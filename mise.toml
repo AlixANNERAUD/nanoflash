@@ -49,11 +49,11 @@ run = [
 ]
 
 [tasks.msrv]
-description = "Build the whole workspace with the minimum supported Rust version (1.85)"
+description = "Build the whole workspace with the minimum supported Rust version (1.95)"
 env.RUSTFLAGS = "-D warnings"
 run = [
-  "mise x rust@1.85 -- cargo build --workspace --locked",
-  "mise x rust@1.85 -- cargo build --workspace --locked --all-features",
+  "mise x rust@1.95 -- cargo build --workspace --locked",
+  "mise x rust@1.95 -- cargo build --workspace --locked --all-features",
 ]
 
 [tasks.cross]
