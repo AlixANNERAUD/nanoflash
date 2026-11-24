@@ -60,7 +60,7 @@ fn parse_inner(text: &str) -> Option<u64> {
 pub fn format(bytes: u64) -> String {
     for (unit, shift) in [("GiB", 30), ("MiB", 20), ("KiB", 10)] {
         let size = 1u64 << shift;
-        if bytes != 0 && bytes % size == 0 {
+        if bytes != 0 && bytes.is_multiple_of(size) {
             return alloc::format!("{} {unit}", bytes / size);
         }
     }

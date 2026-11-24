@@ -141,8 +141,7 @@ fn record_bytes(line: usize, text: &[u8], record: &mut Vec<u8>) -> Result<(), In
         .map_err(|_| IntelHexError::OutOfMemory {
             size: MAXIMUM_RECORD as u64,
         })?;
-    for pair in digits.chunks_exact(2) {
-        let [high, low] = pair else { continue };
+    for [high, low] in digits.as_chunks::<2>().0 {
         match (digit(*high), digit(*low)) {
             (Some(high), Some(low)) => record.push(high << 4 | low),
             _ => {
@@ -287,18 +286,18 @@ pub fn decode_intel_hex(text: &[u8], maximum_span: u64) -> Result<IntelHexImage,
     // The highest address so far, exclusive, and the line of the record that reaches it.
     let mut reach: Option<(u64, usize)> = None;
     for record in &records {
-        if let Some((end, line)) = reach {
-            if record.address < end {
-                return Err(IntelHexError::invalid(
-                    Some(record.line.max(line)),
-                    format!(
-                        "the records of lines {} and {} both cover the byte at 0x{:x}",
-                        record.line.min(line),
-                        record.line.max(line),
-                        record.address
-                    ),
-                ));
-            }
+        if let Some((end, line)) = reach
+            && record.address < end
+        {
+            return Err(IntelHexError::invalid(
+                Some(record.line.max(line)),
+                format!(
+                    "the records of lines {} and {} both cover the byte at 0x{:x}",
+                    record.line.min(line),
+                    record.line.max(line),
+                    record.address
+                ),
+            ));
         }
         let end = record.address + record.length as u64;
         reach = Some((end, record.line));

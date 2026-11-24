@@ -57,10 +57,10 @@ fn inflated_sizes(compressed: &[u8]) -> Option<Vec<u32>> {
         // the block.
         loop {
             let result = inflate(&mut state, input, &mut output, MZFlush::None);
-            if let Err(error) = result.status {
-                if error != MZError::Buf {
-                    return None;
-                }
+            if let Err(error) = result.status
+                && error != MZError::Buf
+            {
+                return None;
             }
             input = input.get(result.bytes_consumed..)?;
             inflated = inflated.checked_add(u32::try_from(result.bytes_written).ok()?)?;

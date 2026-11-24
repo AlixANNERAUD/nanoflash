@@ -312,34 +312,34 @@ fn check_against_chip(prepared: &Prepared, chip: &ChipInformation) -> Result<(),
         )
     });
     for (kind, label, offset, size) in images.chain(erase) {
-        if let Some(writable_from) = chip.writable_from {
-            if offset < writable_from {
-                return Err(Error::BelowWritableFlash {
-                    what: format!("{kind} \"{label}\""),
-                    offset,
-                    writable_from,
-                });
-            }
+        if let Some(writable_from) = chip.writable_from
+            && offset < writable_from
+        {
+            return Err(Error::BelowWritableFlash {
+                what: format!("{kind} \"{label}\""),
+                offset,
+                writable_from,
+            });
         }
         let end = offset.saturating_add(size);
-        if let Some(writable_to) = chip.writable_to {
-            if end > writable_to {
-                return Err(Error::AboveWritableFlash {
-                    what: format!("{kind} \"{label}\""),
-                    end,
-                    writable_to,
-                    protocol: chip.protocol,
-                });
-            }
+        if let Some(writable_to) = chip.writable_to
+            && end > writable_to
+        {
+            return Err(Error::AboveWritableFlash {
+                what: format!("{kind} \"{label}\""),
+                end,
+                writable_to,
+                protocol: chip.protocol,
+            });
         }
-        if let Some(flash_size) = chip.flash_size {
-            if end > flash_size {
-                return Err(Error::OutsideDetectedFlash {
-                    what: format!("{kind} \"{label}\""),
-                    end,
-                    flash_size,
-                });
-            }
+        if let Some(flash_size) = chip.flash_size
+            && end > flash_size
+        {
+            return Err(Error::OutsideDetectedFlash {
+                what: format!("{kind} \"{label}\""),
+                end,
+                flash_size,
+            });
         }
     }
     // Where the bootloader erases from an offset to the end of flash, an erase entry ending
@@ -510,10 +510,10 @@ async fn flash_connected<P: PortProvider, S: ImageSource>(
     }
     prepared.warnings.extend(resolved);
     let layout_size = prepared.layout.as_ref().map(|layout| layout.flash.size);
-    if let (Some(layout), Some(detected)) = (layout_size, chip.flash_size) {
-        if layout > detected {
-            return Err(Error::FlashTooSmall { layout, detected });
-        }
+    if let (Some(layout), Some(detected)) = (layout_size, chip.flash_size)
+        && layout > detected
+    {
+        return Err(Error::FlashTooSmall { layout, detected });
     }
     // Nothing is erased before every image and erase entry is known to fit: `prepare` checked
     // the address range of the protocol and the layout, this checks the flash of the chip and

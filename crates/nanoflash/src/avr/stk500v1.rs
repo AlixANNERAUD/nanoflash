@@ -55,10 +55,10 @@ pub(crate) fn read_page(length: u16) -> [u8; 5] {
 
 /// The payload of an answer: `14`, `payload` bytes, `10`.
 pub(crate) fn answer(bytes: &[u8], payload: usize) -> Result<&[u8], String> {
-    if let [IN_SYNC, data @ .., OK] = bytes {
-        if data.len() == payload {
-            return Ok(data);
-        }
+    if let [IN_SYNC, data @ .., OK] = bytes
+        && data.len() == payload
+    {
+        return Ok(data);
     }
     if bytes.first() == Some(&NO_SYNC) {
         return Err(String::from(

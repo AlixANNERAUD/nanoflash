@@ -383,24 +383,24 @@ fn check_plan(
                 protocol,
             });
         }
-        if let (Some(partition), Some(partition_size)) = (&image.partition, partition_size) {
-            if size > *partition_size {
-                return Err(Error::ImageTooLarge {
-                    label: image.label.clone(),
-                    partition: partition.clone(),
-                    image_size: size,
-                    partition_size: *partition_size,
-                });
-            }
+        if let (Some(partition), Some(partition_size)) = (&image.partition, partition_size)
+            && size > *partition_size
+        {
+            return Err(Error::ImageTooLarge {
+                label: image.label.clone(),
+                partition: partition.clone(),
+                image_size: size,
+                partition_size: *partition_size,
+            });
         }
-        if let Some(layout) = layout {
-            if end > layout.flash.size {
-                return Err(Error::ImageOutsideFlash {
-                    label: image.label.clone(),
-                    end,
-                    flash_size: layout.flash.size,
-                });
-            }
+        if let Some(layout) = layout
+            && end > layout.flash.size
+        {
+            return Err(Error::ImageOutsideFlash {
+                label: image.label.clone(),
+                end,
+                flash_size: layout.flash.size,
+            });
         }
     }
     let mut order: Vec<&PreparedImage> = images.iter().collect();
@@ -523,14 +523,14 @@ fn check_erase(
             protocol,
         });
     }
-    if let Some(layout) = layout {
-        if end > layout.flash.size {
-            return Err(Error::EraseOutsideFlash {
-                entry: erase.label.clone(),
-                end,
-                flash_size: layout.flash.size,
-            });
-        }
+    if let Some(layout) = layout
+        && end > layout.flash.size
+    {
+        return Err(Error::EraseOutsideFlash {
+            entry: erase.label.clone(),
+            end,
+            flash_size: layout.flash.size,
+        });
     }
     Ok(())
 }
@@ -712,14 +712,14 @@ pub async fn prepare<S: ImageSource>(
                 }
             }
         };
-        if let Some((table_index, name, Some(generated))) = &table_image {
-            if *table_index == index {
-                let (head, rest) = bytes.split_at(bytes.len().min(TABLE_SIZE));
-                if head != generated.as_slice() || rest.iter().any(|byte| *byte != 0xFF) {
-                    warnings.push(Warning::PartitionTableDiffers {
-                        partition: name.clone(),
-                    });
-                }
+        if let Some((table_index, name, Some(generated))) = &table_image
+            && *table_index == index
+        {
+            let (head, rest) = bytes.split_at(bytes.len().min(TABLE_SIZE));
+            if head != generated.as_slice() || rest.iter().any(|byte| *byte != 0xFF) {
+                warnings.push(Warning::PartitionTableDiffers {
+                    partition: name.clone(),
+                });
             }
         }
         sizes.push(placement.partition_size);

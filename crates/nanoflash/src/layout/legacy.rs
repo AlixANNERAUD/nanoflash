@@ -15,7 +15,7 @@ pub(super) fn resolve(layout: &Layout) -> Option<ResolvedLayout> {
         failed = true;
     }
     if flash.alignment.is_power_of_two() {
-        if flash.size % flash.alignment != 0 {
+        if !flash.size.is_multiple_of(flash.alignment) {
             failed = true;
         }
     } else {
@@ -139,14 +139,13 @@ fn names_and_slots_are_valid(partitions: &[Partition]) -> bool {
         if partition.name.is_empty() || earlier.any(|other| other.name == partition.name) {
             valid = false;
         }
-        if let Role::Update { slot } = partition.role {
-            if partitions
+        if let Role::Update { slot } = partition.role
+            && partitions
                 .iter()
                 .take(index)
                 .any(|other| other.role == Role::Update { slot })
-            {
-                valid = false;
-            }
+        {
+            valid = false;
         }
         if partition.size == Size::Remaining {
             remaining += 1;
