@@ -94,22 +94,81 @@ pub struct ElfWindow {
     pub skip_from: Option<u64>,
 }
 
-/// A `PT_LOAD` segment with data.
-struct Loaded<'a> {
+/// The most section names given for a segment, and the most bytes of a name kept.
+const MAXIMUM_NAMES: usize = 8;
+const MAXIMUM_NAME_BYTES: usize = 32;
+
+/// A loaded section that has an address: what names a segment in a message.
+struct NamedSection {
     start: u64,
     end: u64,
-    sections: String,
+    name: String,
+}
+
+/// A `PT_LOAD` segment with data.
+struct Loaded<'a> {
+    index: usize,
+    start: u64,
+    end: u64,
+    virtual_start: u64,
+    virtual_end: u64,
     data: &'a [u8],
 }
 
 impl Loaded<'_> {
-    fn describe(&self) -> ElfSegment {
+    /// The names of the sections whose address range lies in the segment, at most
+    /// `MAXIMUM_NAMES` of at most `MAXIMUM_NAME_BYTES` bytes each, else `segment <index>`.
+    ///
+    /// Sections are placed by their virtual address, the segment's `p_vaddr`. Only segments that
+    /// end up in a message or in the skipped list are named, so that a hostile file cannot make
+    /// the names grow with the product of its segments and sections.
+    fn names(&self, sections: &[NamedSection]) -> String {
+        let mut names = String::new();
+        let mut count = 0usize;
+        for section in sections {
+            if section.start < self.virtual_start || section.end > self.virtual_end {
+                continue;
+            }
+            if count == MAXIMUM_NAMES {
+                names.push_str(",...");
+                break;
+            }
+            if count > 0 {
+                names.push(',');
+            }
+            names.push_str(&section.name);
+            count += 1;
+        }
+        if names.is_empty() {
+            names = format!("segment {}", self.index);
+        }
+        names
+    }
+
+    fn describe(&self, sections: &[NamedSection]) -> ElfSegment {
         ElfSegment {
             start: self.start,
             end: self.end,
-            sections: self.sections.clone(),
+            sections: self.names(sections),
         }
     }
+}
+
+/// What a file's segments and sections give.
+struct Collected<'a> {
+    segments: Vec<Loaded<'a>>,
+    sections: Vec<NamedSection>,
+}
+
+/// Appends `item` to `vector`, or says there is not enough memory.
+fn push<T>(vector: &mut Vec<T>, item: T) -> Result<(), ElfError> {
+    vector.try_reserve(1).map_err(|_| ElfError::OutOfMemory {
+        size: (vector.len() as u64)
+            .saturating_add(1)
+            .saturating_mul(core::mem::size_of::<T>() as u64),
+    })?;
+    vector.push(item);
+    Ok(())
 }
 
 /// Checks that the headers of `bytes` parse, and that every `PT_LOAD` segment and every section
@@ -134,11 +193,11 @@ fn validate<Elf: FileHeader<Endian = Endianness>>(bytes: &[u8]) -> Result<(), El
     let segments = header
         .program_headers(endian, bytes)
         .map_err(ElfError::unreadable)?;
-    for segment in segments {
+    for (index, segment) in segments.iter().enumerate() {
         if segment.p_type(endian) == PT_LOAD {
             segment.data(endian, bytes).map_err(|()| {
                 ElfError::invalid(format!(
-                    "it is not an ELF file that can be read: the data of the segment at 0x{:x} is not in the file",
+                    "it is not an ELF file that can be read: the data of the segment at 0x{:x} (segment {index}) is not in the file",
                     segment.p_paddr(endian).into()
                 ))
             })?;
@@ -168,7 +227,7 @@ fn validate<Elf: FileHeader<Endian = Endianness>>(bytes: &[u8]) -> Result<(), El
 /// segments, a segment outside `window`, or segments that span more than `window.maximum_span`;
 /// [`ElfError::OutOfMemory`] when the image cannot be allocated.
 pub fn decode_elf(bytes: &[u8], window: &ElfWindow) -> Result<ElfImage, ElfError> {
-    let mut loaded = match FileKind::parse(bytes).map_err(ElfError::unreadable)? {
+    let collected = match FileKind::parse(bytes).map_err(ElfError::unreadable)? {
         FileKind::Elf32 => collect::<FileHeader32<Endianness>>(bytes)?,
         FileKind::Elf64 => collect::<FileHeader64<Endianness>>(bytes)?,
         _ => {
@@ -177,20 +236,25 @@ pub fn decode_elf(bytes: &[u8], window: &ElfWindow) -> Result<ElfImage, ElfError
             ));
         }
     };
+    let Collected { segments, sections } = collected;
     let mut skipped = Vec::new();
     let mut written = Vec::new();
-    for segment in loaded.drain(..) {
+    for segment in segments {
         if window.skip_from.is_some_and(|from| segment.start >= from) {
-            skipped.push(segment.describe());
+            push(&mut skipped, segment.describe(&sections))?;
         } else {
-            written.push(segment);
+            push(&mut written, segment)?;
         }
     }
     for segment in &written {
         if segment.start < window.start || segment.end > window.end {
             return Err(ElfError::invalid(format!(
                 "its segment 0x{:x}..0x{:x} ({}) is outside the flash, mapped at 0x{:x}..0x{:x}: link it for the flash (memory.x), or fix the base address of the layout",
-                segment.start, segment.end, segment.sections, window.start, window.end
+                segment.start,
+                segment.end,
+                segment.names(&sections),
+                window.start,
+                window.end
             )));
         }
     }
@@ -201,7 +265,12 @@ pub fn decode_elf(bytes: &[u8], window: &ElfWindow) -> Result<ElfImage, ElfError
         {
             return Err(ElfError::invalid(format!(
                 "its segments 0x{:x}..0x{:x} ({}) and 0x{:x}..0x{:x} ({}) overlap",
-                first.start, first.end, first.sections, second.start, second.end, second.sections
+                first.start,
+                first.end,
+                first.names(&sections),
+                second.start,
+                second.end,
+                second.names(&sections)
             )));
         }
     }
@@ -213,7 +282,11 @@ pub fn decode_elf(bytes: &[u8], window: &ElfWindow) -> Result<ElfImage, ElfError
     let start = first.start;
     // Sorted and without overlap: the last segment ends highest.
     let end = last.end;
-    let span = end - start;
+    let span = end.checked_sub(start).ok_or_else(|| {
+        ElfError::invalid(format!(
+            "its segments 0x{start:x}..0x{end:x} are not in increasing order"
+        ))
+    })?;
     if span > window.maximum_span {
         return Err(ElfError::invalid(format!(
             "its segments span 0x{start:x}..0x{end:x}, 0x{span:x} bytes, more than the 0x{:x} bytes it may span",
@@ -228,8 +301,11 @@ pub fn decode_elf(bytes: &[u8], window: &ElfWindow) -> Result<ElfImage, ElfError
     image.resize(size, 0xFF);
     for segment in &written {
         // Inside the span, which fits in memory.
-        let offset = usize::try_from(segment.start - start)
-            .map_err(|_| ElfError::OutOfMemory { size: span })?;
+        let offset = segment
+            .start
+            .checked_sub(start)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .ok_or(ElfError::OutOfMemory { size: span })?;
         if let Some(target) = image
             .get_mut(offset..)
             .and_then(|rest| rest.get_mut(..segment.data.len()))
@@ -245,9 +321,7 @@ pub fn decode_elf(bytes: &[u8], window: &ElfWindow) -> Result<ElfImage, ElfError
 }
 
 /// The `PT_LOAD` segments with file data, at their physical address.
-fn collect<Elf: FileHeader<Endian = Endianness>>(
-    bytes: &[u8],
-) -> Result<Vec<Loaded<'_>>, ElfError> {
+fn collect<Elf: FileHeader<Endian = Endianness>>(bytes: &[u8]) -> Result<Collected<'_>, ElfError> {
     let header = Elf::parse(bytes).map_err(ElfError::unreadable)?;
     let endian = header.endian().map_err(ElfError::unreadable)?;
     let segments = header
@@ -255,7 +329,33 @@ fn collect<Elf: FileHeader<Endian = Endianness>>(
         .map_err(ElfError::unreadable)?;
     // Section names are for messages only: a file whose section headers cannot be read is still
     // loaded.
-    let sections = header.sections(endian, bytes).ok();
+    let mut named = Vec::new();
+    if let Ok(table) = header.sections(endian, bytes) {
+        for section in table.iter() {
+            let start: u64 = section.sh_addr(endian).into();
+            let size: u64 = section.sh_size(endian).into();
+            if section.sh_flags(endian).0 & SHF_ALLOC.0 == 0
+                || section.sh_type(endian) == SHT_NOBITS
+                || size == 0
+            {
+                continue;
+            }
+            let (Some(end), Ok(name)) =
+                (start.checked_add(size), table.section_name(endian, section))
+            else {
+                continue;
+            };
+            let name = name.get(..MAXIMUM_NAME_BYTES).unwrap_or(name);
+            push(
+                &mut named,
+                NamedSection {
+                    start,
+                    end,
+                    name: String::from_utf8_lossy(name).into_owned(),
+                },
+            )?;
+        }
+    }
     let mut loaded = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
         if segment.p_type(endian) != PT_LOAD {
@@ -276,98 +376,55 @@ fn collect<Elf: FileHeader<Endian = Endianness>>(
                 "its segment at 0x{address:x} (segment {index}) ends beyond the 64-bit address space"
             ))
         })?;
-        // Sections are placed by their virtual address, the segment's `p_vaddr`.
         let virtual_start: u64 = segment.p_vaddr(endian).into();
+        // A virtual range that wraps is as large as the address space can hold.
         let virtual_end = virtual_start.saturating_add(segment.p_memsz(endian).into());
-        let mut names = String::new();
-        if let Some(sections) = &sections {
-            for section in sections.iter() {
-                let section_start: u64 = section.sh_addr(endian).into();
-                let section_size: u64 = section.sh_size(endian).into();
-                if section.sh_flags(endian).0 & SHF_ALLOC.0 == 0
-                    || section.sh_type(endian) == SHT_NOBITS
-                    || section_size == 0
-                {
-                    continue;
-                }
-                let inside = section_start >= virtual_start
-                    && section_start
-                        .checked_add(section_size)
-                        .is_some_and(|section_end| section_end <= virtual_end);
-                if !inside {
-                    continue;
-                }
-                let Ok(name) = sections.section_name(endian, section) else {
-                    continue;
-                };
-                if !names.is_empty() {
-                    names.push(',');
-                }
-                names.push_str(&String::from_utf8_lossy(name));
-            }
-        }
-        if names.is_empty() {
-            names = format!("segment {index}");
-        }
-        loaded.push(Loaded {
-            start: address,
-            end,
-            sections: names,
-            data,
-        });
+        push(
+            &mut loaded,
+            Loaded {
+                index,
+                start: address,
+                end,
+                virtual_start,
+                virtual_end,
+                data,
+            },
+        )?;
     }
-    Ok(loaded)
+    Ok(Collected {
+        segments: loaded,
+        sections: named,
+    })
 }
 
+/// The test writer of ELF files, shared with the tests of the modules that read ELF images.
+///
+/// Written by hand, not with `object::write::elf::Writer`: the tests control every field and
+/// write 64-bit and big-endian files, which that writer's two-phase reservation makes longer.
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use alloc::string::ToString;
+pub(crate) mod writer {
     use alloc::vec;
-    use proptest::collection::vec as proptest_vec;
-    use proptest::prelude::*;
-    use std::path::PathBuf;
+    use alloc::vec::Vec;
 
-    const APPLICATION_BIN: &[u8] = include_bytes!("../../tests/images/application.bin");
-    /// A committed fixture, read at run time so that the test that rewrites them can build before
-    /// they exist.
-    fn fixture(name: &str) -> Vec<u8> {
-        std::fs::read(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/images")
-                .join(name),
-        )
-        .unwrap()
-    }
-
-    const PT_LOAD: u32 = 1;
-    const PT_NOTE: u32 = 4;
-    const EM_ARM: u16 = 40;
-    const EM_AVR: u16 = 83;
-    const EM_XTENSA: u16 = 94;
-
-    fn window(start: u64, end: u64) -> ElfWindow {
-        ElfWindow {
-            start,
-            end,
-            maximum_span: 0x200_0000,
-            skip_from: None,
-        }
-    }
+    pub(crate) const PT_LOAD: u32 = 1;
+    pub(crate) const PT_NOTE: u32 = 4;
+    pub(crate) const EM_ARM: u16 = 40;
+    pub(crate) const EM_AVR: u16 = 83;
+    pub(crate) const EM_XTENSA: u16 = 94;
 
     /// One program header and, when it has a name, the section that goes with it.
     #[derive(Clone)]
-    struct Segment<'a> {
-        p_type: u32,
-        paddr: u64,
-        vaddr: u64,
-        data: &'a [u8],
-        memsz: u64,
-        name: &'a str,
-        flags: &'a str,
+    pub(crate) struct Segment<'a> {
+        pub(crate) p_type: u32,
+        pub(crate) paddr: u64,
+        pub(crate) vaddr: u64,
+        pub(crate) data: &'a [u8],
+        pub(crate) memsz: u64,
+        pub(crate) name: &'a str,
+        pub(crate) flags: &'a str,
     }
 
-    fn segment<'a>(
+    pub(crate) fn segment<'a>(
         paddr: u64,
         vaddr: u64,
         data: &'a [u8],
@@ -387,7 +444,7 @@ mod tests {
     }
 
     /// A load segment whose section sits at the same address.
-    fn simple<'a>(address: u64, data: &'a [u8], name: &'a str) -> Segment<'a> {
+    pub(crate) fn simple<'a>(address: u64, data: &'a [u8], name: &'a str) -> Segment<'a> {
         segment(address, address, data, data.len() as u64, name, "AX")
     }
 
@@ -395,7 +452,7 @@ mod tests {
     ///
     /// Written by hand rather than through a library, so that the tests control every field and
     /// can produce 64-bit and big-endian files too.
-    fn write_elf(
+    pub(crate) fn write_elf(
         is_64: bool,
         big_endian: bool,
         machine: u16,
@@ -574,8 +631,40 @@ mod tests {
         out.bytes
     }
 
-    fn elf32(machine: u16, entry: u64, segments: &[Segment<'_>]) -> Vec<u8> {
+    pub(crate) fn elf32(machine: u16, entry: u64, segments: &[Segment<'_>]) -> Vec<u8> {
         write_elf(false, false, machine, entry, segments)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::writer::*;
+    use super::*;
+    use alloc::string::ToString;
+    use alloc::vec;
+    use proptest::collection::vec as proptest_vec;
+    use proptest::prelude::*;
+    use std::path::PathBuf;
+
+    const APPLICATION_BIN: &[u8] = include_bytes!("../../tests/images/application.bin");
+    /// A committed fixture, read at run time so that the test that rewrites them can build before
+    /// they exist.
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/images")
+                .join(name),
+        )
+        .unwrap()
+    }
+
+    fn window(start: u64, end: u64) -> ElfWindow {
+        ElfWindow {
+            start,
+            end,
+            maximum_span: 0x200_0000,
+            skip_from: None,
+        }
     }
 
     fn application_segments() -> Vec<Segment<'static>> {
@@ -817,6 +906,38 @@ mod tests {
     }
 
     #[test]
+    fn section_names_are_bounded() {
+        // A segment that spans the address space, and many sections that share one long name:
+        // the names of a message stay short, however many sections and segments there are.
+        let long = "n".repeat(4000);
+        let data = [1u8; 4];
+        let mut segments = vec![segment(0x10000, 0, &data, 0xFFFF_FFFF, "", "AX")];
+        for index in 0..200u64 {
+            segments.push(segment(
+                0x20000 + index * 4,
+                0x100 + index * 4,
+                &data,
+                4,
+                &long,
+                "AX",
+            ));
+        }
+        let file = write_elf(false, false, EM_ARM, 0, &segments);
+        let text = message(&file, &window(0, 0x10));
+        assert!(text.len() < 600, "{} bytes: {text}", text.len());
+        assert!(text.contains(",..."), "{text}");
+        assert!(text.contains(&"n".repeat(32)), "{text}");
+        assert!(!text.contains(&"n".repeat(33)), "{text}");
+        // Skipped segments are named the same way.
+        let options = ElfWindow {
+            skip_from: Some(0x10000),
+            ..window(0, 0x10)
+        };
+        let error = decode_elf(&file, &options).unwrap_err().to_string();
+        assert!(error.len() < 600, "{error}");
+    }
+
+    #[test]
     fn sixty_four_bit_and_big_endian_files_are_read() {
         let expected = decode_elf(&fixture("application.elf"), &window(0, 0x10_0000)).unwrap();
         for (is_64, big) in [(true, false), (false, true), (true, true)] {
@@ -869,13 +990,15 @@ mod tests {
 
         #[test]
         fn mutated_fixtures_never_panic(
-            index in 0usize..0x2000usize,
+            index in any::<usize>(),
             value in any::<u8>(),
-            truncate in 0usize..0x2000usize,
+            truncate in any::<usize>(),
         ) {
+            // Any byte of the file, section table included, and any length from 0 to the whole.
             let mut file = fixture("application.elf");
-            file[index] = value;
-            file.truncate(truncate.max(1));
+            let length = file.len();
+            file[index % length] = value;
+            file.truncate(truncate % (length + 1));
             let options = window(0, 0x10_0000);
             if let Ok(image) = decode_elf(&file, &options) {
                 prop_assert!(image.bytes.len() as u64 <= options.maximum_span);

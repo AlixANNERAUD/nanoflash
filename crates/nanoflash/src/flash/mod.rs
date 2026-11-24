@@ -3,7 +3,7 @@
 //! writing, verifying and resetting.
 
 #[cfg(feature = "elf")]
-mod elf;
+pub(crate) mod elf;
 mod intel_hex;
 pub(crate) mod prepare;
 mod select;
