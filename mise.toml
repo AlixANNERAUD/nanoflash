@@ -42,6 +42,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features espressif",
   "cargo test -p nanoflash --no-default-features --features samba",
   "cargo test -p nanoflash --no-default-features --features avr",
+  "cargo test -p nanoflash --no-default-features --features elf",
   # The flash tests without the samba feature, so that `disabled_protocol` runs.
   "cargo test -p nanoflash --no-default-features --features espressif,json,testing --test flash",
   "cargo test -p nanoflash --no-default-features --features toml,json",
@@ -60,8 +61,8 @@ run = [
 description = "Build the library for Cortex-M4F and WebAssembly with every no_std feature"
 env.RUSTFLAGS = "-D warnings"
 run = [
-  "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,samba,avr",
-  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,samba,avr,web",
+  "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,samba,avr,elf",
+  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,samba,avr,elf,web",
 ]
 
 [tasks.deny]

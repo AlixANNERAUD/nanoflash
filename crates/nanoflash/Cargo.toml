@@ -30,6 +30,8 @@ samba = ["flash", "dep:crc"]
 # The AVR bootloaders of Arduino's boards: STK500v1 (Optiboot), STK500v2 (the Mega 2560) and
 # AVR109 (Caterina).
 avr = ["flash"]
+# Reading the loadable segments of ELF images, over the `object` crate.
+elf = ["flash", "dep:object"]
 # Replay and record serial sessions from transcripts.
 testing = []
 # The serial transport of the host, over the `serialport` crate (needs the standard library).
@@ -46,6 +48,7 @@ crc = { version = "3", optional = true, default-features = false }
 md-5 = { version = "0.11", optional = true, default-features = false }
 miniz_oxide = { version = "0.9", optional = true, default-features = false, features = ["with-alloc"] }
 sha2 = { version = "0.11", optional = true, default-features = false }
+object = { version = "0.40", optional = true, default-features = false, features = ["read_core", "elf", "unaligned"] }
 serialport = { version = "4.10", optional = true, default-features = false }
 serde_json = { version = "1", optional = true, default-features = false, features = ["alloc"] }
 toml = { version = "1", optional = true, default-features = false, features = ["parse", "serde"] }

@@ -13,7 +13,7 @@ the headroom of every partition, and writes the table each family needs. See `RE
 
 | Crate | Role |
 | --- | --- |
-| `nanoflash` (`crates/nanoflash`) | The library, `no_std` with `alloc`. Features: `toml`, `json`, `table-espressif`, `table-mbr`, `table-linker`, `flash`, `espressif`, `samba`, `avr`, `testing`, `native`, `build`, `web`. |
+| `nanoflash` (`crates/nanoflash`) | The library, `no_std` with `alloc`. Features: `toml`, `json`, `table-espressif`, `table-mbr`, `table-linker`, `flash`, `espressif`, `samba`, `avr`, `elf`, `testing`, `native`, `build`, `web`. |
 | `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `detect`, `image build`. |
 | `nanoflash-web` (`crates/nanoflash-web`) | The WebAssembly modules of the browser package (`publish = false`): `core` (layouts), and one module per backend feature (`espressif`, `samba`, `avr`) that adds `flash` and `detect`. |
 
@@ -30,7 +30,7 @@ Modules of the library:
 | `manifest` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
 | `transport` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
 | `backend`, `error` | The `Backend` trait, progress events, the errors and their class (`flash`). |
-| `flash` | Board selection, image preparation and checks (Intel HEX images decoded for every protocol), the flash and detect orchestration, `image_build` (`flash`). |
+| `flash` | Board selection, image preparation and checks (Intel HEX images decoded for every protocol, ELF images decoded into flat segments (`elf`)), the flash and detect orchestration, `image_build` (`flash`). |
 | `espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes (`espressif`). |
 | `touch` | The 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it (`samba` or `avr`). |
 | `samba` | The SAM-BA backend of Arduino's bootloaders (Nano 33 BLE, SAMD21 boards): the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks (`samba`). |

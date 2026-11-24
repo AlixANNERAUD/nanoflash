@@ -2,6 +2,8 @@
 //! backend: choosing the board a device is, preparing its images, then connecting, erasing,
 //! writing, verifying and resetting.
 
+#[cfg(feature = "elf")]
+mod elf;
 mod intel_hex;
 pub(crate) mod prepare;
 mod select;
@@ -20,12 +22,21 @@ use crate::error::Error;
 use crate::layout::{ResolvedLayout, Role};
 use crate::manifest::{Board, Manifest, Protocol};
 use crate::transport::{DeviceFilter, PortProvider, SerialPort};
+#[cfg(feature = "elf")]
+pub use elf::{ElfError, ElfImage, ElfSegment, ElfWindow, decode_elf, validate_elf};
 pub use intel_hex::{IntelHexError, IntelHexImage, decode_intel_hex, is_intel_hex};
 pub use prepare::{
     ImagePlacement, Prepared, PreparedErase, PreparedImage, Warning, image_build,
     image_build_for_flash, prepare,
 };
 pub use select::{Selection, protocol_for_identity, select};
+
+/// Whether `bytes` start with the magic of an ELF file (`7f 45 4c 46`).
+///
+/// The content decides, not the extension: callers check it before they look at a file name.
+pub fn is_elf(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x7f, b'E', b'L', b'F'])
+}
 
 /// Reads the files a manifest names.
 ///
