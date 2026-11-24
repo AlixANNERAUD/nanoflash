@@ -94,9 +94,13 @@ pub struct ElfWindow {
     pub skip_from: Option<u64>,
 }
 
-/// The most section names given for a segment, and the most bytes of a name kept.
+/// The most section names given for a segment.
 const MAXIMUM_NAMES: usize = 8;
+/// The most bytes of a section name kept.
 const MAXIMUM_NAME_BYTES: usize = 32;
+/// The most skipped segments given section names; the others are named by their index, so that
+/// the work stays linear in the size of the file.
+const MAXIMUM_NAMED_SKIPPED: usize = 16;
 
 /// A loaded section that has an address: what names a segment in a message.
 struct NamedSection {
@@ -241,7 +245,12 @@ pub fn decode_elf(bytes: &[u8], window: &ElfWindow) -> Result<ElfImage, ElfError
     let mut written = Vec::new();
     for segment in segments {
         if window.skip_from.is_some_and(|from| segment.start >= from) {
-            push(&mut skipped, segment.describe(&sections))?;
+            let names: &[NamedSection] = if skipped.len() < MAXIMUM_NAMED_SKIPPED {
+                &sections
+            } else {
+                &[]
+            };
+            push(&mut skipped, segment.describe(names))?;
         } else {
             push(&mut written, segment)?;
         }
@@ -911,11 +920,14 @@ mod tests {
         // the names of a message stay short, however many sections and segments there are.
         let long = "n".repeat(4000);
         let data = [1u8; 4];
-        let mut segments = vec![segment(0x10000, 0, &data, 0xFFFF_FFFF, "", "AX")];
+        let mut segments = vec![
+            segment(0x100, 0x100, &data, 0xFFFF_FFFF, ".text", "AX"),
+            segment(0x10000, 0, &data, 0xFFFF_FFFF, "", "AX"),
+        ];
         for index in 0..200u64 {
             segments.push(segment(
                 0x20000 + index * 4,
-                0x100 + index * 4,
+                0x1000 + index * 4,
                 &data,
                 4,
                 &long,
@@ -923,18 +935,54 @@ mod tests {
             ));
         }
         let file = write_elf(false, false, EM_ARM, 0, &segments);
+        let options = ElfWindow {
+            skip_from: Some(0x10000),
+            ..window(0, 0x1000)
+        };
+        let image = decode_elf(&file, &options).unwrap();
+        let text = &image.skipped[0].sections;
+        assert!(text.len() < 600, "{} bytes: {text}", text.len());
+        assert!(text.ends_with(",..."), "{text}");
+        assert!(text.contains(&"n".repeat(32)), "{text}");
+        assert!(!text.contains(&"n".repeat(33)), "{text}");
+        // The same names in an error message.
         let text = message(&file, &window(0, 0x10));
         assert!(text.len() < 600, "{} bytes: {text}", text.len());
         assert!(text.contains(",..."), "{text}");
-        assert!(text.contains(&"n".repeat(32)), "{text}");
-        assert!(!text.contains(&"n".repeat(33)), "{text}");
-        // Skipped segments are named the same way.
+    }
+
+    #[test]
+    fn only_the_first_skipped_segments_are_named() {
+        // Many skipped segments, each with a section of its own: naming all of them would cost
+        // their number times the number of sections.
+        let data = [1u8; 4];
+        let names: Vec<String> = (0..3000).map(|index| alloc::format!(".s{index}")).collect();
+        let mut segments = vec![segment(0x100, 0x100, &data, 4, ".text", "AX")];
+        for (index, name) in names.iter().enumerate() {
+            let index = index as u64;
+            segments.push(segment(
+                0x10000 + index * 4,
+                0x1000 + index * 4,
+                &data,
+                4,
+                name,
+                "AX",
+            ));
+        }
+        let file = write_elf(false, false, EM_AVR, 0, &segments);
         let options = ElfWindow {
             skip_from: Some(0x10000),
-            ..window(0, 0x10)
+            ..window(0, 0x1000)
         };
-        let error = decode_elf(&file, &options).unwrap_err().to_string();
-        assert!(error.len() < 600, "{error}");
+        let image = decode_elf(&file, &options).unwrap();
+        assert_eq!(image.skipped.len(), 3000);
+        for (index, segment) in image.skipped.iter().enumerate() {
+            if index < 16 {
+                assert_eq!(segment.sections, alloc::format!(".s{index}"));
+            } else {
+                assert_eq!(segment.sections, alloc::format!("segment {}", index + 1));
+            }
+        }
     }
 
     #[test]
