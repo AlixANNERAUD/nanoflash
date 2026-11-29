@@ -420,7 +420,9 @@ fn elf_image(
 
 /// Whether the file `path` with the content `bytes` is an ELF image: the content decides, and a
 /// name that ends in `.elf` makes a file that is not an ELF file an error, not a binary image.
-fn is_elf_image(path: &str, bytes: &[u8]) -> bool {
+///
+/// `bytes` may be only the start of the file: the magic is its first four bytes.
+pub fn is_elf_image(path: &str, bytes: &[u8]) -> bool {
     is_elf(bytes) || path.to_ascii_lowercase().ends_with(".elf")
 }
 
@@ -2435,5 +2437,45 @@ mod tests {
                 message: "the Espressif bootloader boots an application image, not the segments of an ELF file".into(),
             }
         );
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn the_avr_spaces_are_skipped_by_protocol_and_by_machine() {
+        use crate::flash::elf::writer::{EM_ARM, EM_AVR, segment, simple, write_elf};
+        let data = [segment(
+            0x81_0000,
+            0x81_0000,
+            &[1, 2, 3, 4],
+            4,
+            ".eeprom",
+            "WA",
+        )];
+        // An AVR protocol skips the spaces of a file that does not name an AVR machine.
+        let flash = [simple(0, &[7; 16], ".text")];
+        let both = [&flash[..], &data[..]].concat();
+        let board = Manifest::from_toml(UNO_ELF_BOARD).unwrap().boards.remove(0);
+        let mut source = MemorySource::default();
+        source
+            .files
+            .insert("../layouts/uno.toml".into(), UNO.as_bytes().to_vec());
+        source.files.insert(
+            "../images/avr-application.elf".into(),
+            write_elf(false, false, EM_ARM, 0, &both),
+        );
+        let prepared = prepare_with(&board, &mut source).unwrap();
+        assert_eq!(prepared.warnings.len(), 1);
+        // A file that names an AVR machine is skipped on a protocol that is not an AVR one.
+        let flash = [simple(0x1_0000, &[7; 16], ".text")];
+        let both = [&flash[..], &data[..]].concat();
+        let mut source = nano33_source(&write_elf(false, false, EM_AVR, 0, &both));
+        let prepared = prepare_with(&nano33_board(), &mut source).unwrap();
+        assert_eq!(prepared.warnings.len(), 1);
+        // Neither: the segment is outside the flash.
+        let mut source = nano33_source(&write_elf(false, false, EM_ARM, 0, &both));
+        assert!(matches!(
+            prepare_with(&nano33_board(), &mut source),
+            Err(Error::Elf { .. })
+        ));
     }
 }

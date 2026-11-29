@@ -223,10 +223,13 @@ fn validate<Elf: FileHeader<Endian = Endianness>>(bytes: &[u8]) -> Result<(), El
     Ok(())
 }
 
-/// Whether `bytes` is an ELF file made for an AVR chip (`e_machine` 83), whose segments from
+/// Whether `bytes` start an ELF file made for an AVR chip (`e_machine` 83), whose segments from
 /// `0x800000` are the data, EEPROM, fuse, lock and signature spaces of avr-gcc, not the flash.
 pub fn is_avr_elf(bytes: &[u8]) -> bool {
     const EM_AVR: u16 = 83;
+    if !super::is_elf(bytes) {
+        return false;
+    }
     let machine = bytes
         .get(18..20)
         .and_then(|field| <[u8; 2]>::try_from(field).ok());
@@ -1094,5 +1097,9 @@ mod tests {
         assert!(!is_avr_elf(&arm));
         assert!(!is_avr_elf(&avr[..19]));
         assert!(!is_avr_elf(&[]));
+        // The magic decides first: other bytes with the machine fields are not an ELF file.
+        let mut other = avr.clone();
+        other[0] = 0;
+        assert!(!is_avr_elf(&other));
     }
 }

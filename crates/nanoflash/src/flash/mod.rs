@@ -27,7 +27,7 @@ pub use elf::{ElfError, ElfImage, ElfSegment, ElfWindow, decode_elf, is_avr_elf,
 pub use intel_hex::{IntelHexError, IntelHexImage, decode_intel_hex, is_intel_hex};
 pub use prepare::{
     ImagePlacement, Prepared, PreparedErase, PreparedImage, SourceFormat, Warning, image_build,
-    image_build_for_flash, prepare,
+    image_build_for_flash, is_elf_image, prepare,
 };
 pub use select::{Selection, protocol_for_identity, select};
 

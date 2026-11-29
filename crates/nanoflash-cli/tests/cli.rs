@@ -1245,6 +1245,99 @@ fn check_reads_elf_images() {
 }
 
 #[test]
+fn check_warns_about_the_segments_of_an_avr_elf_that_are_not_written() {
+    let layout = fixture("uno.toml");
+    let avr = images("avr-application.elf");
+    let argument = format!("application={}", path_text(&avr));
+    let output = run(&[
+        "layout",
+        "check",
+        path_text(&layout),
+        "--image",
+        &argument,
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document = document(&output);
+    let warning = &document["warnings"][0];
+    assert_eq!(warning["kind"], "elf-segments-not-written", "{document}");
+    assert!(
+        warning["message"]
+            .as_str()
+            .unwrap()
+            .contains(".eeprom at 0x810000..0x810004"),
+        "{document}"
+    );
+    let output = run(&["layout", "check", path_text(&layout), "--image", &argument]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("warning: the ELF image")
+            && text(&output.stderr).contains(".eeprom at 0x810000..0x810004"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn check_refuses_an_elf_image_that_starts_elsewhere() {
+    // application.elf starts at 0x10000; the bootloader partition of the Nano 33 BLE is below.
+    let layout = fixture("nrf52840-arduino.toml");
+    let elf = images("application.elf");
+    let argument = format!("bootloader={}", path_text(&elf));
+    let output = run(&[
+        "layout",
+        "check",
+        path_text(&layout),
+        "--image",
+        &argument,
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["errors"][0]["kind"], "misplaced-elf", "{document}");
+    assert!(
+        document["errors"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("starts at 0x10000"),
+        "{document}"
+    );
+}
+
+#[test]
+fn check_refuses_a_file_named_elf_that_is_not_one() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = directory.path().join("firmware.elf");
+    fs::write(&file, [0u8; 64]).unwrap();
+    let layout = fixture("uno.toml");
+    let argument = format!("application={}", path_text(&file));
+    let output = run(&["layout", "check", path_text(&layout), "--image", &argument]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("it is not an ELF file"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn check_measures_a_large_binary_image_without_reading_it() {
+    // A sparse file of 1 GiB: it is larger than the partition, and measuring it is enough.
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = directory.path().join("large.bin");
+    fs::File::create(&file).unwrap().set_len(1 << 30).unwrap();
+    let layout = fixture("uno.toml");
+    let argument = format!("application={}", path_text(&file));
+    let output = run(&["layout", "check", path_text(&layout), "--image", &argument]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("application"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
 fn layout_check_names_the_line_of_a_bad_hex_image() {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let hex = directory.path().join("broken.hex");

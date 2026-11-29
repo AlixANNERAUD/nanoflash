@@ -5,14 +5,15 @@ use crate::output::{self, Failure};
 use crate::source;
 use nanoflash::error::Error;
 use nanoflash::flash::{
-    ElfError, ElfWindow, IntelHexError, Warning, decode_elf, decode_intel_hex, is_avr_elf, is_elf,
-    is_intel_hex, prepare,
+    ElfError, ElfWindow, IntelHexError, Warning, decode_elf, decode_intel_hex, is_avr_elf,
+    is_elf_image, is_intel_hex, prepare,
 };
 use nanoflash::layout::{ImageSize, Layout, LayoutErrors, ResolvedLayout};
 use nanoflash::manifest::{Board, Manifest};
 use nanoflash::quantity;
 use nanoflash::table::{TableError, espressif, linker, mbr};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 /// Read the layout at `path` and resolve it, for `flash_size` when given (a layout whose flash
@@ -34,9 +35,14 @@ pub fn load(path: &Path, flash_size: Option<&str>) -> Result<ResolvedLayout, Fai
 }
 
 /// The size of the image of an `--image` argument: its file, or its decoded span for Intel HEX
-/// (`.hex`), which may span at most the flash of `layout` and must start where its partition
-/// does (the base address of the flash plus the offset of the partition).
-fn image_size(argument: &str, layout: &ResolvedLayout) -> Result<ImageSize, Failure> {
+/// (`.hex`) and ELF files (found by their content), which may span at most the flash of `layout`
+/// and must start where their partition does (the base address of the flash plus the offset of
+/// the partition). A binary file is measured, not read. The warning is that of `prepare`: the
+/// segments of an ELF file that are not written.
+fn image_size(
+    argument: &str,
+    layout: &ResolvedLayout,
+) -> Result<(ImageSize, Option<Warning>), Failure> {
     let Some((partition, file)) = argument.split_once('=') else {
         return Err(Failure::Input(format!(
             "bad --image argument \"{argument}\": expected PARTITION=FILE"
@@ -54,9 +60,16 @@ fn image_size(argument: &str, layout: &ResolvedLayout) -> Result<ImageSize, Fail
             "cannot read image {file}: not a regular file"
         )));
     }
-    let content = fs::read(file)
-        .map_err(|error| Failure::Input(format!("cannot read image {file}: {error}")))?;
-    let size = if is_elf(&content) || file.to_ascii_lowercase().ends_with(".elf") {
+    let unreadable =
+        |error: std::io::Error| Failure::Input(format!("cannot read image {file}: {error}"));
+    // The start of the file tells whether it is an ELF file; only then is the whole file read.
+    let mut prefix = Vec::new();
+    fs::File::open(file)
+        .and_then(|opened| opened.take(4).read_to_end(&mut prefix))
+        .map_err(unreadable)?;
+    let mut warning = None;
+    let size = if is_elf_image(file, &prefix) {
+        let content = fs::read(file).map_err(unreadable)?;
         // The window of a flat image: the flash of the layout. The data, EEPROM, fuse and lock
         // spaces of an AVR file are not part of it, as when the image is flashed.
         let base_address = layout.flash.base_address;
@@ -93,8 +106,15 @@ fn image_size(argument: &str, layout: &ResolvedLayout) -> Result<ImageSize, Fail
                 }));
             }
         }
+        if !image.skipped.is_empty() {
+            warning = Some(Warning::ElfSegmentsNotWritten {
+                path: file.to_string(),
+                segments: image.skipped,
+            });
+        }
         u64::try_from(image.bytes.len()).unwrap_or(u64::MAX)
     } else if is_intel_hex(file) {
+        let content = fs::read(file).map_err(unreadable)?;
         let image = decode_intel_hex(&content, layout.flash.size).map_err(|error| {
             Failure::Input(match error {
                 IntelHexError::Invalid { line, message } => Error::IntelHex {
@@ -128,10 +148,13 @@ fn image_size(argument: &str, layout: &ResolvedLayout) -> Result<ImageSize, Fail
     } else {
         metadata.len()
     };
-    Ok(ImageSize {
-        partition: partition.to_string(),
-        size,
-    })
+    Ok((
+        ImageSize {
+            partition: partition.to_string(),
+            size,
+        },
+        warning,
+    ))
 }
 
 /// The manifest to check images against, and the board to use.
@@ -244,10 +267,20 @@ pub fn check(
             warnings = Some(found);
             sizes
         }
-        None => images
-            .iter()
-            .map(|argument| image_size(argument, &resolved))
-            .collect::<Result<Vec<_>, _>>()?,
+        None => {
+            let mut sizes = Vec::new();
+            let mut found = Vec::new();
+            for argument in images {
+                let (size, warning) = image_size(argument, &resolved)?;
+                sizes.push(size);
+                found.extend(warning);
+            }
+            // Without a manifest, the document has a warning list only when there is a warning.
+            if !found.is_empty() {
+                warnings = Some(found);
+            }
+            sizes
+        }
     };
     let mut report = resolved
         .report(&sizes)
