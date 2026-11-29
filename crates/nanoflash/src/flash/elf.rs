@@ -223,6 +223,20 @@ fn validate<Elf: FileHeader<Endian = Endianness>>(bytes: &[u8]) -> Result<(), El
     Ok(())
 }
 
+/// Whether `bytes` is an ELF file made for an AVR chip (`e_machine` 83), whose segments from
+/// `0x800000` are the data, EEPROM, fuse, lock and signature spaces of avr-gcc, not the flash.
+pub fn is_avr_elf(bytes: &[u8]) -> bool {
+    const EM_AVR: u16 = 83;
+    let machine = bytes
+        .get(18..20)
+        .and_then(|field| <[u8; 2]>::try_from(field).ok());
+    match (bytes.get(5), machine) {
+        (Some(1), Some(field)) => u16::from_le_bytes(field) == EM_AVR,
+        (Some(2), Some(field)) => u16::from_be_bytes(field) == EM_AVR,
+        _ => false,
+    }
+}
+
 /// Reads the `PT_LOAD` segments with data of `bytes` into the flat image they describe.
 ///
 /// # Errors
@@ -1068,5 +1082,17 @@ mod tests {
             }
             let _ = validate_elf(&file);
         }
+    }
+
+    #[test]
+    fn avr_files_are_found_by_their_machine() {
+        let avr = write_elf(false, false, EM_AVR, 0, &[simple(0, &[1; 4], ".text")]);
+        assert!(is_avr_elf(&avr));
+        let big_endian = write_elf(false, true, EM_AVR, 0, &[simple(0, &[1; 4], ".text")]);
+        assert!(is_avr_elf(&big_endian));
+        let arm = write_elf(false, false, EM_ARM, 0, &[simple(0, &[1; 4], ".text")]);
+        assert!(!is_avr_elf(&arm));
+        assert!(!is_avr_elf(&avr[..19]));
+        assert!(!is_avr_elf(&[]));
     }
 }

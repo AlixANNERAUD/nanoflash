@@ -1210,6 +1210,40 @@ fn layout_check_counts_hex_images_decoded() {
     assert_eq!(entry["image_size"], 300, "{entry}");
 }
 
+/// The size `layout check` reports for the image of `partition`.
+fn checked_image_size(layout: &str, partition: &str, image: &Path) -> Value {
+    let layout = fixture(layout);
+    let argument = format!("{partition}={}", path_text(image));
+    let output = run(&[
+        "layout",
+        "check",
+        path_text(&layout),
+        "--image",
+        &argument,
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let entry = document["report"]["partitions"]
+        .as_array()
+        .or_else(|| document["partitions"].as_array())
+        .and_then(|partitions| partitions.iter().find(|entry| entry["name"] == partition))
+        .unwrap_or_else(|| panic!("{document}"));
+    entry["image_size"].clone()
+}
+
+#[test]
+fn check_reads_elf_images() {
+    let elf = images("application.elf");
+    assert_eq!(
+        checked_image_size("nrf52840-arduino.toml", "application", &elf),
+        8192
+    );
+    // An AVR file has data spaces above the flash, which are not part of the image.
+    let avr = images("avr-application.elf");
+    assert_eq!(checked_image_size("uno.toml", "application", &avr), 300);
+}
+
 #[test]
 fn layout_check_names_the_line_of_a_bad_hex_image() {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();

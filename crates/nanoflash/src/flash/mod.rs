@@ -23,10 +23,10 @@ use crate::layout::{ResolvedLayout, Role};
 use crate::manifest::{Board, Manifest, Protocol};
 use crate::transport::{DeviceFilter, PortProvider, SerialPort};
 #[cfg(feature = "elf")]
-pub use elf::{ElfError, ElfImage, ElfSegment, ElfWindow, decode_elf, validate_elf};
+pub use elf::{ElfError, ElfImage, ElfSegment, ElfWindow, decode_elf, is_avr_elf, validate_elf};
 pub use intel_hex::{IntelHexError, IntelHexImage, decode_intel_hex, is_intel_hex};
 pub use prepare::{
-    ImagePlacement, Prepared, PreparedErase, PreparedImage, Warning, image_build,
+    ImagePlacement, Prepared, PreparedErase, PreparedImage, SourceFormat, Warning, image_build,
     image_build_for_flash, prepare,
 };
 pub use select::{Selection, protocol_for_identity, select};
@@ -658,6 +658,7 @@ mod tests {
                     offset,
                     bytes: alloc::vec![0xA5; size],
                     placement: ImagePlacement::Offset,
+                    format: SourceFormat::Binary,
                 })
                 .collect(),
             erase: erase

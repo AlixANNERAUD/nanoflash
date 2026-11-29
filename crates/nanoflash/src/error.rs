@@ -127,6 +127,35 @@ pub enum Error {
         /// The partition it is written to, when it names one.
         partition: Option<String>,
     },
+    /// An image is an ELF file, and this build of nanoflash does not read ELF files (the `elf`
+    /// feature).
+    ElfNotEnabled {
+        /// The path, as written in the manifest, or the file given to the command line.
+        path: String,
+    },
+    /// An ELF image cannot be flashed.
+    #[cfg(feature = "elf")]
+    Elf {
+        /// The path, as written in the manifest, or the file given to the command line.
+        path: String,
+        /// What is wrong.
+        message: String,
+    },
+    /// A valid ELF image does not start where it is written: its addresses are those of the
+    /// memory map, the base address of the flash plus the offset it is written at.
+    #[cfg(feature = "elf")]
+    MisplacedElf {
+        /// The path, as written in the manifest, or the file given to the command line.
+        path: String,
+        /// The address of its first byte.
+        start: u64,
+        /// The address it is written at: the base address of the flash plus its offset.
+        expected: u64,
+        /// The base address of the flash of the layout; 0 without a layout.
+        base_address: u64,
+        /// The partition it is written to, when it names one.
+        partition: Option<String>,
+    },
     /// An image does not have the SHA-256 digest the manifest gives.
     ChecksumMismatch {
         /// The path, as written in the manifest.
@@ -209,7 +238,7 @@ pub enum Error {
         partition_offset: u64,
         /// The flash size the layout was resolved for.
         flash_size: u64,
-        /// Whether the input is an Intel HEX image, whose addresses are in its file.
+        /// Whether its addresses are in its file (Intel HEX or ELF).
         intel_hex: bool,
     },
     /// An image ends after the end of the flash.
@@ -479,6 +508,7 @@ impl Error {
             | Error::ImageRejected { .. }
             | Error::IntelHex { .. }
             | Error::MisplacedIntelHex { .. }
+            | Error::ElfNotEnabled { .. }
             | Error::ImageNeedsLayout { .. }
             | Error::UnknownPartition { .. }
             | Error::MisalignedImage { .. }
@@ -511,6 +541,8 @@ impl Error {
             | Error::ImageBelowWritten { .. }
             | Error::PageOutOfEraseOrder { .. }
             | Error::NotConnected { .. } => ErrorClass::Input,
+            #[cfg(feature = "elf")]
+            Error::Elf { .. } | Error::MisplacedElf { .. } => ErrorClass::Input,
             Error::Transport { .. }
             | Error::NoResponse { .. }
             | Error::NoSync { .. }
@@ -678,6 +710,49 @@ impl fmt::Display for Error {
                     (None, _) => write!(
                         formatter,
                         ": it starts below the flash, which starts at 0x{base_address:x}: rebuild it for this board, or fix the base address of the layout"
+                    ),
+                }
+            }
+            Error::ElfNotEnabled { path } => write!(
+                formatter,
+                "the image \"{path}\" is an ELF file, which this build of nanoflash does not read: give its binary image (objcopy -O binary) or its Intel HEX image"
+            ),
+            #[cfg(feature = "elf")]
+            Error::Elf { path, message } => write!(
+                formatter,
+                "the ELF image \"{path}\" cannot be flashed: {message}"
+            ),
+            #[cfg(feature = "elf")]
+            Error::MisplacedElf {
+                path,
+                start,
+                expected,
+                base_address,
+                partition,
+            } => {
+                write!(
+                    formatter,
+                    "the ELF image \"{path}\" starts at 0x{start:x}, but "
+                )?;
+                match partition {
+                    Some(partition) => write!(
+                        formatter,
+                        "the partition \"{partition}\" it is written to starts at 0x{expected:x}"
+                    )?,
+                    None => write!(formatter, "the manifest places it at 0x{expected:x}")?,
+                }
+                match (start.checked_sub(*base_address), partition) {
+                    (Some(offset), Some(_)) => write!(
+                        formatter,
+                        ": link it for that partition (memory.x), or fix the partition of the image (it starts at the flash offset 0x{offset:x})"
+                    ),
+                    (Some(offset), None) => write!(
+                        formatter,
+                        ": fix the offset of the image to 0x{offset:x}, or name the partition that starts there"
+                    ),
+                    (None, _) => write!(
+                        formatter,
+                        ": it starts below the flash, which starts at 0x{base_address:x}: link it for this board, or fix the base address of the layout"
                     ),
                 }
             }

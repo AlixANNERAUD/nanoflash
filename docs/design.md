@@ -8,8 +8,9 @@ nanoflash **lays out flash and writes firmware** for boards of any vendor throug
 natively (Rust library and command line) and in the browser (WebAssembly, an npm package and a
 drop-in web component).
 
-It is project-agnostic: it knows nothing about any operating system, image format or signing
-scheme. Callers bring those through documented hooks.
+It is project-agnostic: it knows nothing about any operating system or signing scheme. It reads
+the image formats that flashing needs (binary, Intel HEX and ELF) and nothing else. Callers
+bring signing and other formats through documented hooks.
 
 ## Goals, non-goals, anti-goals
 
@@ -24,14 +25,14 @@ Goals:
 - Backends, in order: Espressif ROM loader, SAM-BA (with Arduino's bossac dialect), the
   STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU, UF2, then
   CMSIS-DAP and Nordic serial DFU.
-- Binary and Intel HEX images for every backend.
+- Binary, Intel HEX and ELF images for every backend.
 - A `build` crate so firmware `build.rs` scripts read the same layout file (single source of
   truth).
 - CI-friendly command line: clear errors, `--json`, no prompts unless asked.
 
 Non-goals:
 
-- Building firmware images from ELF files, or any vendor image format beyond what flashing needs.
+- Building firmware, or vendor image formats beyond what flashing needs.
 - Signing, encryption, secure boot provisioning (verification is a caller hook).
 - A serial monitor or debugger.
 - Browsers without Web Serial or WebUSB (Firefox, Safari): the command line is the fallback.
@@ -102,7 +103,7 @@ page leaves out.
 
 | Crate | Role |
 | --- | --- |
-| `nanoflash` (`crates/nanoflash`) | The library, `no_std` + `alloc` by default. Modules: `layout` (model, resolution, checks, report), `manifest` (board manifest, esp-web-tools conversion), `transport` (traits), `table` (writers), `flash` (orchestration, Intel HEX), `espressif`, `samba`, `avr`, `touch` (the 1200-baud touch SAM-BA and AVR109 share), `build` (constants and `memory.x` for `build.rs`), `native` and `web` (transports), `testing` (transcript replay and recording). |
+| `nanoflash` (`crates/nanoflash`) | The library, `no_std` + `alloc` by default. Modules: `layout` (model, resolution, checks, report), `manifest` (board manifest, esp-web-tools conversion), `transport` (traits), `table` (writers), `flash` (orchestration, Intel HEX, ELF), `espressif`, `samba`, `avr`, `touch` (the 1200-baud touch SAM-BA and AVR109 share), `build` (constants and `memory.x` for `build.rs`), `native` and `web` (transports), `testing` (transcript replay and recording). |
 | `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command. |
 | `nanoflash-web` (`crates/nanoflash-web`) | `wasm-bindgen` bindings, built once per backend into separate WebAssembly modules. |
 
@@ -346,7 +347,7 @@ and resets into the application.
   checks of the plan again. Then come the checks against the chip (`writable_from`,
   `writable_to`, erases to the end of flash) and the backend's `check_plan`, on the new places.
 - *Inputs tied to an offset* (R9). An image or an erase entry given by offset, and an Intel HEX
-  image (its addresses are in the file, even when the manifest names its partition), may not
+  or ELF image (its addresses are in the file, even when the manifest names its partition), may not
   overlap a partition that moves with the flash (`fixed-offset-on-moving-partition`): it would
   stay where the partition was on the minimum. This is checked before connecting against the
   minimum, and again after resolving for the chip, since a partition that moves by a whole step
@@ -475,6 +476,21 @@ sha256 = "9f86d0..."               # optional
   the lowest to the highest address, `0xFF` in the gaps. Its lowest address is an address of the
   memory map: it must equal the offset of the image plus the `base-address` of the flash of the
   layout. `.eep` files (EEPROM) are refused.
+- **ELF images** are found by their content (the magic `7f 45 4c 46`), whatever their name, and
+  decoded in `prepare` after the SHA-256 check, the verifier and the `.eep` refusal. The check
+  for ELF content comes before the check for the `.hex` extension. A file named `.elf` that is not an ELF file is refused.
+  This needs the `elf` feature (`object`); without it, an ELF image is refused with
+  `ElfNotEnabled`. For every protocol but Espressif, the image is the `PT_LOAD` segments that
+  have file data, at their physical address (`p_paddr`, where `.data` is stored in the flash),
+  from the lowest to the highest byte with `0xFF` in the gaps, as an Intel HEX image. The bytes
+  that a segment has only in memory (`.bss`) are not written. The segments must not overlap and
+  must lie in the flash window, from the `base-address` of the layout for the size of its flash
+  (without a layout, from 0 for the address limit of the protocol, spanning at most 32 MiB). The
+  lowest address must equal the offset of the image plus the `base-address`, as for Intel HEX
+  (`misplaced-elf`). The segments of an AVR file from `0x800000` (the data, EEPROM, fuse and
+  lock spaces of avr-gcc) are not written and are named in an `elf-segments-not-written`
+  warning; this applies to the three AVR protocols and to any file whose machine is AVR. On the
+  Espressif protocol an ELF image is refused until its application images exist.
 
 ### Command line
 

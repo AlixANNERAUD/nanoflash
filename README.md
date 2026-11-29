@@ -20,10 +20,10 @@ and a drop-in web component).
 - **One asynchronous engine per protocol**, the same natively and in the browser: Espressif ROM
   bootloader, SAM-BA (Arduino's bossac dialect), the STK500v1, STK500v2 and AVR109 bootloaders
   of Arduino's AVR boards, then USB DFU, UF2, CMSIS-DAP and Nordic serial DFU.
-- **Binary and Intel HEX images** (`.hex`, as Arduino, PlatformIO and `objcopy` write them), for
-  every protocol.
-- **Project-agnostic**: no operating system, image format or signing scheme is built in; callers
-  supply them through hooks.
+- **Binary, Intel HEX and ELF images** (`.hex`, as Arduino, PlatformIO and `objcopy` write them;
+  ELF files by content, with the `elf` feature), for every protocol.
+- **Project-agnostic**: no operating system or signing scheme is built in; callers supply them
+  through hooks.
 
 > **Status:** layout checks and the table writers (Espressif, MBR, linker regions and constants)
 > are available, in the library and in the `nanoflash` command, and so is flashing, natively and
@@ -246,7 +246,7 @@ A board whose layout has `size = "detect"` is checked against the minimum of the
 connecting, image sizes included, then placed again for the flash the chip reports: images and
 erase entries that name a partition follow it, the partition table is generated for that size,
 and nanoflash warns about what grew or moved. Images and erase entries given by offset, Intel HEX
-images and a manifest image of the partition table cannot follow the chip, and are refused when
+and ELF images and a manifest image of the partition table cannot follow the chip, and are refused when
 they touch a partition that moves or, for the table, when any partition grows or moves. On an
 Espressif board, build the bootloader for this flash size or with flash size detection (one bootloader per
 flash size): the chip refuses a bootloader header that names more flash than it has.

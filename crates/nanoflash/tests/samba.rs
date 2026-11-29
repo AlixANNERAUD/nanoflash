@@ -1309,6 +1309,29 @@ fn flashes_the_nano_33_ble_fixture() {
     assert!(recorder.messages.is_empty(), "{:?}", recorder.messages);
 }
 
+#[cfg(feature = "elf")]
+#[test]
+fn flashes_an_elf_like_its_binary() {
+    let mut source = fixture_source();
+    source.files.insert(
+        "../images/application.elf".into(),
+        fixture("images/application.elf"),
+    );
+    let mut recorder = Recorder::default();
+    let (result, provider) = run_flash(
+        &board("nano33ble-elf"),
+        &transcript("flash-nano33ble"),
+        &mut source,
+        &FlashOptions::default(),
+        &mut recorder,
+    );
+    let report = result.unwrap();
+    assert_eq!(images(&report), [("application", 0x1_0000, 8192)]);
+    assert!(report.verified);
+    assert!(report.warnings.is_empty());
+    provider.finish().unwrap();
+}
+
 #[test]
 fn flashes_an_mkr_wifi_1010() {
     let mut recorder = Recorder::default();

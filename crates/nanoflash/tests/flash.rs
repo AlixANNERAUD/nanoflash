@@ -707,3 +707,27 @@ fn the_esp32_rom_is_written_uncompressed() {
 fn the_esp32_c3_rom_is_written_compressed() {
     flash_qemu("esp32c3", 0x0, None, "> c0 00 11 ");
 }
+
+// Only meaningful when the elf feature is off.
+#[cfg(not(feature = "elf"))]
+#[test]
+fn an_elf_needs_the_feature() {
+    let text = String::from_utf8(fixture("boards/nano33ble-elf.toml")).unwrap();
+    let manifest = Manifest::from_toml(&text).unwrap();
+    let mut files = BTreeMap::new();
+    for path in [
+        "../layouts/nrf52840-arduino.toml",
+        "../images/application.elf",
+    ] {
+        files.insert(path.to_string(), fixture(&path[3..]));
+    }
+    let mut source = MemorySource { files };
+    let error = block_on(nanoflash::flash::prepare(
+        &manifest.boards[0],
+        &mut source,
+        &mut (),
+    ))
+    .unwrap_err();
+    assert!(matches!(error, Error::ElfNotEnabled { .. }), "{error:?}");
+    assert!(error.to_string().contains("objcopy -O binary"), "{error}");
+}

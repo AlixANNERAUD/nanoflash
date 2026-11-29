@@ -1583,6 +1583,37 @@ fn flashes(name: &str, transcript_name: &str) -> FlashReport {
     report
 }
 
+#[cfg(feature = "elf")]
+#[test]
+fn flashes_an_elf_like_its_hex_file() {
+    let mut source = fixture_source();
+    source.files.insert(
+        "../images/avr-application.elf".into(),
+        fixture("images/avr-application.elf"),
+    );
+    let mut recorder = Recorder::default();
+    let (result, provider) = run_flash(
+        &board("uno-elf"),
+        &transcript("flash-uno"),
+        &mut source,
+        &mut recorder,
+    );
+    let report = result.unwrap();
+    provider.finish().unwrap();
+    assert!(report.verified);
+    assert_eq!(images(&report), [("application", 0, 300)]);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    match &report.warnings[0] {
+        nanoflash::flash::Warning::ElfSegmentsNotWritten { path, segments } => {
+            assert_eq!(path, "../images/avr-application.elf");
+            assert_eq!(segments.len(), 1);
+            assert_eq!(segments[0].sections, ".eeprom");
+            assert_eq!((segments[0].start, segments[0].end), (0x81_0000, 0x81_0004));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn committed_flash_and_detect_transcripts_are_their_parts() {
     let leave_uno = "> 51 20\n< 14 10\n";

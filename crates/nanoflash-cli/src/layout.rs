@@ -4,7 +4,10 @@ use crate::Format;
 use crate::output::{self, Failure};
 use crate::source;
 use nanoflash::error::Error;
-use nanoflash::flash::{IntelHexError, Warning, decode_intel_hex, is_intel_hex, prepare};
+use nanoflash::flash::{
+    ElfError, ElfWindow, IntelHexError, Warning, decode_elf, decode_intel_hex, is_avr_elf, is_elf,
+    is_intel_hex, prepare,
+};
 use nanoflash::layout::{ImageSize, Layout, LayoutErrors, ResolvedLayout};
 use nanoflash::manifest::{Board, Manifest};
 use nanoflash::quantity;
@@ -51,10 +54,48 @@ fn image_size(argument: &str, layout: &ResolvedLayout) -> Result<ImageSize, Fail
             "cannot read image {file}: not a regular file"
         )));
     }
-    let size = if is_intel_hex(file) {
-        let text = fs::read(file)
-            .map_err(|error| Failure::Input(format!("cannot read image {file}: {error}")))?;
-        let image = decode_intel_hex(&text, layout.flash.size).map_err(|error| {
+    let content = fs::read(file)
+        .map_err(|error| Failure::Input(format!("cannot read image {file}: {error}")))?;
+    let size = if is_elf(&content) || file.to_ascii_lowercase().ends_with(".elf") {
+        // The window of a flat image: the flash of the layout. The data, EEPROM, fuse and lock
+        // spaces of an AVR file are not part of it, as when the image is flashed.
+        let base_address = layout.flash.base_address;
+        let window = ElfWindow {
+            start: base_address,
+            end: base_address.saturating_add(layout.flash.size),
+            maximum_span: layout.flash.size,
+            skip_from: is_avr_elf(&content).then_some(0x80_0000),
+        };
+        let image = decode_elf(&content, &window).map_err(|error| {
+            Failure::Input(match error {
+                ElfError::Invalid { message } => Error::Elf {
+                    path: file.to_string(),
+                    message,
+                }
+                .to_string(),
+                ElfError::OutOfMemory { .. } => format!("cannot read image {file}: {error}"),
+            })
+        })?;
+        // An unknown partition is reported with the others by the layout's report.
+        let target = layout
+            .partitions
+            .iter()
+            .find(|found| found.definition.name == partition);
+        if let Some(target) = target {
+            let expected = base_address.saturating_add(target.offset);
+            if image.start != expected {
+                return Err(Failure::Error(Error::MisplacedElf {
+                    path: file.to_string(),
+                    start: image.start,
+                    expected,
+                    base_address,
+                    partition: Some(partition.to_string()),
+                }));
+            }
+        }
+        u64::try_from(image.bytes.len()).unwrap_or(u64::MAX)
+    } else if is_intel_hex(file) {
+        let image = decode_intel_hex(&content, layout.flash.size).map_err(|error| {
             Failure::Input(match error {
                 IntelHexError::Invalid { line, message } => Error::IntelHex {
                     path: file.to_string(),

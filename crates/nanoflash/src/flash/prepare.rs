@@ -8,7 +8,10 @@ use core::fmt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "elf")]
+use super::elf::{ElfError, ElfSegment, ElfWindow, decode_elf, is_avr_elf};
 use super::intel_hex::{IntelHexError, decode_intel_hex, is_eeprom_image, is_intel_hex};
+use super::is_elf;
 use super::{ImageSource, ImageVerifier};
 use crate::backend::Region;
 use crate::error::Error;
@@ -50,6 +53,21 @@ pub struct PreparedImage {
     pub bytes: Vec<u8>,
     /// How the offset was chosen, which says whether it follows the flash of the chip.
     pub placement: ImagePlacement,
+    /// What the bytes were made from.
+    pub format: SourceFormat,
+}
+
+/// What the bytes of an image were made from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceFormat {
+    /// The file as it is, or an image nanoflash generated.
+    Binary,
+    /// An Intel HEX file, decoded into the flat image it describes.
+    IntelHex,
+    /// An ELF file, decoded into the flat image of its loadable segments.
+    Elf,
+    /// An ELF file, made into an application image of the Espressif bootloader.
+    ElfApplication,
 }
 
 /// How the offset of an image was chosen.
@@ -120,6 +138,16 @@ pub enum Warning {
     FlashSizeNotDetected {
         /// The minimum flash size of the layout.
         minimum_flash_size: u64,
+    },
+    /// An ELF image has loadable segments that are not part of the program memory of the chip
+    /// (for the AVR protocols, the data, EEPROM, fuse and lock spaces from `0x800000`). They are
+    /// not written.
+    #[cfg(feature = "elf")]
+    ElfSegmentsNotWritten {
+        /// The path, as written in the manifest, or the file given to the command line.
+        path: String,
+        /// The segments that are not written.
+        segments: Vec<ElfSegment>,
     },
 }
 
@@ -215,6 +243,20 @@ impl fmt::Display for Warning {
                 formatter,
                 "the chip did not report its flash size, so the layout was resolved for its minimum of 0x{minimum_flash_size:x} bytes: the partitions that grow with the flash have their smallest size"
             ),
+            #[cfg(feature = "elf")]
+            Warning::ElfSegmentsNotWritten { path, segments } => {
+                write!(
+                    formatter,
+                    "the ELF image \"{path}\" has segments outside the program memory, which are not written"
+                )?;
+                write_list(formatter, segments, ": ", |formatter, segment| {
+                    write!(
+                        formatter,
+                        "{} at 0x{:x}..0x{:x}",
+                        segment.sections, segment.start, segment.end
+                    )
+                })
+            }
         }
     }
 }
@@ -286,6 +328,100 @@ fn intel_hex_image(
             size,
         },
     })
+}
+
+/// The first address of the data, EEPROM, fuse and lock spaces of avr-gcc.
+#[cfg(feature = "elf")]
+const AVR_NON_PROGRAM_SPACE: u64 = 0x80_0000;
+
+/// Decodes the ELF `bytes` read from `path` into its flat image, checks where it starts, and
+/// warns about the segments that are not written.
+///
+/// The Espressif protocol is refused until its application images exist: the bootloader boots an
+/// application image, which the flat segments of an ELF file are not.
+#[cfg(feature = "elf")]
+fn elf_image(
+    path: &str,
+    bytes: &[u8],
+    protocol: Protocol,
+    layout: &Option<ResolvedLayout>,
+    offset: u64,
+    partition: &Option<String>,
+    warnings: &mut Vec<Warning>,
+) -> Result<Vec<u8>, Error> {
+    let elf_error = |message: String| Error::Elf {
+        path: path.to_string(),
+        message,
+    };
+    if protocol == Protocol::Espressif {
+        return Err(elf_error(
+            "the Espressif bootloader boots an application image, not the segments of an ELF file"
+                .to_string(),
+        ));
+    }
+    let base = layout
+        .as_ref()
+        .map_or(0, |layout| layout.flash.base_address);
+    let (size, maximum_span) = layout.as_ref().map_or_else(
+        || (address_limit(protocol), MAXIMUM_HEX_SPAN),
+        |layout| (layout.flash.size, layout.flash.size),
+    );
+    let avr = matches!(
+        protocol,
+        Protocol::Stk500v1 | Protocol::Stk500v2 | Protocol::Avr109
+    ) || is_avr_elf(bytes);
+    let window = ElfWindow {
+        start: base,
+        end: base.saturating_add(size),
+        maximum_span,
+        skip_from: avr.then_some(AVR_NON_PROGRAM_SPACE),
+    };
+    let image = decode_elf(bytes, &window).map_err(|error| match error {
+        ElfError::Invalid { message } => elf_error(message),
+        ElfError::OutOfMemory { size } => Error::OutOfMemory {
+            what: format!("ELF image \"{path}\""),
+            size,
+        },
+    })?;
+    let expected = base.saturating_add(offset);
+    if image.start != expected {
+        return Err(Error::MisplacedElf {
+            path: path.to_string(),
+            start: image.start,
+            expected,
+            base_address: base,
+            partition: partition.clone(),
+        });
+    }
+    if !image.skipped.is_empty() {
+        warnings.push(Warning::ElfSegmentsNotWritten {
+            path: path.to_string(),
+            segments: image.skipped,
+        });
+    }
+    Ok(image.bytes)
+}
+
+/// Refuses the ELF image `path`: this build of nanoflash does not read ELF files.
+#[cfg(not(feature = "elf"))]
+fn elf_image(
+    path: &str,
+    _bytes: &[u8],
+    _protocol: Protocol,
+    _layout: &Option<ResolvedLayout>,
+    _offset: u64,
+    _partition: &Option<String>,
+    _warnings: &mut Vec<Warning>,
+) -> Result<Vec<u8>, Error> {
+    Err(Error::ElfNotEnabled {
+        path: path.to_string(),
+    })
+}
+
+/// Whether the file `path` with the content `bytes` is an ELF image: the content decides, and a
+/// name that ends in `.elf` makes a file that is not an ELF file an error, not a binary image.
+fn is_elf_image(path: &str, bytes: &[u8]) -> bool {
+    is_elf(bytes) || path.to_ascii_lowercase().ends_with(".elf")
 }
 
 fn hexadecimal(bytes: &[u8]) -> String {
@@ -422,18 +558,19 @@ fn check_plan(
 }
 
 /// An input tied to flash offsets: an image or an erase entry given by offset, or an Intel HEX
-/// image, whose addresses are in its file.
+/// or ELF image, whose addresses are in its file.
 struct FixedSpan {
     what: String,
     start: u64,
     end: u64,
+    /// Whether the addresses of the input are in its file (Intel HEX or ELF).
     intel_hex: bool,
 }
 
 /// The inputs of `board` tied to flash offsets, among the prepared `images` and `erase` entries.
 ///
-/// An Intel HEX image is found by its target in the manifest: no two images share an offset, nor
-/// a partition, once `check_plan` accepted them.
+/// An Intel HEX or ELF image is found by its target in the manifest: no two images share an
+/// offset, nor a partition, once `check_plan` accepted them.
 fn fixed_spans(board: &Board, images: &[PreparedImage], erase: &[PreparedErase]) -> Vec<FixedSpan> {
     let mut spans = Vec::new();
     for image in images {
@@ -444,21 +581,25 @@ fn fixed_spans(board: &Board, images: &[PreparedImage], erase: &[PreparedErase])
             (ImagePlacement::Offset, ImageTarget::Offset(offset)) => image.offset == *offset,
             _ => false,
         };
-        let hex = board
+        let tied = matches!(image.format, SourceFormat::IntelHex | SourceFormat::Elf);
+        let manifest = board
             .images
             .iter()
-            .find(|manifest| target(&manifest.target) && is_intel_hex(&manifest.path));
-        let what = match (hex, image.placement) {
-            (Some(manifest), _) => format!("Intel HEX image \"{}\"", manifest.path),
-            (None, ImagePlacement::Offset) => format!("image \"{}\"", image.label),
-            (None, _) => continue,
+            .find(|manifest| target(&manifest.target));
+        let what = match (manifest, tied, image.placement) {
+            (Some(manifest), true, _) if image.format == SourceFormat::Elf => {
+                format!("ELF image \"{}\"", manifest.path)
+            }
+            (Some(manifest), true, _) => format!("Intel HEX image \"{}\"", manifest.path),
+            (_, _, ImagePlacement::Offset) => format!("image \"{}\"", image.label),
+            _ => continue,
         };
         let size = u64::try_from(image.bytes.len()).unwrap_or(u64::MAX);
         spans.push(FixedSpan {
             what,
             start: image.offset,
             end: image.offset.saturating_add(size),
-            intel_hex: hex.is_some(),
+            intel_hex: tied,
         });
     }
     for entry in erase.iter().filter(|entry| entry.partition.is_none()) {
@@ -648,8 +789,8 @@ pub async fn prepare<S: ImageSource>(
     let mut images = Vec::with_capacity(placements.len());
     let mut sizes = Vec::with_capacity(placements.len());
     for (index, placement) in placements.into_iter().enumerate() {
-        let bytes = match placement.origin {
-            Origin::Generated(bytes) => bytes,
+        let (bytes, format) = match placement.origin {
+            Origin::Generated(bytes) => (bytes, SourceFormat::Binary),
             Origin::File(path, expected) => {
                 let bytes = source
                     .read(path)
@@ -686,7 +827,20 @@ pub async fn prepare<S: ImageSource>(
                             .to_string(),
                     });
                 }
-                if is_intel_hex(path) {
+                if is_elf_image(path, &bytes) {
+                    // Addresses of an ELF file are the addresses of the memory map, as those of
+                    // an Intel HEX file.
+                    let bytes = elf_image(
+                        path,
+                        &bytes,
+                        board.protocol,
+                        &layout,
+                        placement.offset,
+                        &placement.partition,
+                        &mut warnings,
+                    )?;
+                    (bytes, SourceFormat::Elf)
+                } else if is_intel_hex(path) {
                     // Addresses of an Intel HEX file are the addresses of the memory map: the
                     // offset of the placement plus the base address of the flash of the layout.
                     let base = layout
@@ -706,9 +860,9 @@ pub async fn prepare<S: ImageSource>(
                             partition: placement.partition.clone(),
                         });
                     }
-                    image.bytes
+                    (image.bytes, SourceFormat::IntelHex)
                 } else {
-                    bytes
+                    (bytes, SourceFormat::Binary)
                 }
             }
         };
@@ -729,6 +883,7 @@ pub async fn prepare<S: ImageSource>(
             offset: placement.offset,
             bytes,
             placement: placement.placement,
+            format,
         });
     }
 
@@ -2092,6 +2247,193 @@ mod tests {
         assert_eq!(
             nothing.to_string(),
             "the Intel HEX image \"a.hex\" is invalid: m: rebuild it, or give its binary form"
+        );
+    }
+
+    #[cfg(feature = "elf")]
+    const NANO33_ELF_BOARD: &str = include_str!("../../tests/boards/nano33ble-elf.toml");
+    #[cfg(feature = "elf")]
+    const UNO_ELF_BOARD: &str = include_str!("../../tests/boards/uno-elf.toml");
+    #[cfg(feature = "elf")]
+    const APPLICATION_ELF: &[u8] = include_bytes!("../../tests/images/application.elf");
+    #[cfg(feature = "elf")]
+    const AVR_ELF: &[u8] = include_bytes!("../../tests/images/avr-application.elf");
+
+    /// A source with the layout of the Nano 33 BLE and `elf` as its application image.
+    #[cfg(feature = "elf")]
+    fn nano33_source(elf: &[u8]) -> MemorySource {
+        let mut source = MemorySource::default();
+        source.files.insert(
+            "../layouts/nrf52840-arduino.toml".into(),
+            include_bytes!("../../tests/layouts/nrf52840-arduino.toml").to_vec(),
+        );
+        source
+            .files
+            .insert("../images/application.elf".into(), elf.to_vec());
+        source
+    }
+
+    #[cfg(feature = "elf")]
+    fn nano33_board() -> Board {
+        Manifest::from_toml(NANO33_ELF_BOARD)
+            .unwrap()
+            .boards
+            .remove(0)
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn elf_images_are_decoded_and_placed() {
+        let prepared = prepare_with(&nano33_board(), &mut nano33_source(APPLICATION_ELF)).unwrap();
+        assert_eq!(prepared.images.len(), 1);
+        let image = &prepared.images[0];
+        assert_eq!(image.offset, 0x1_0000);
+        assert_eq!(image.bytes, APPLICATION);
+        assert_eq!(image.format, SourceFormat::Elf);
+        assert!(prepared.warnings.is_empty());
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn elf_is_detected_by_content() {
+        for name in ["firmware", "firmware.bin", "firmware.hex"] {
+            let mut board = nano33_board();
+            board.images[0].path = name.into();
+            let mut source = nano33_source(APPLICATION_ELF);
+            source.files.insert(name.into(), APPLICATION_ELF.to_vec());
+            let prepared = prepare_with(&board, &mut source).unwrap();
+            assert_eq!(prepared.images[0].bytes, APPLICATION, "{name}");
+            assert_eq!(prepared.images[0].format, SourceFormat::Elf, "{name}");
+        }
+        // A file that is named like an ELF file and is not one is an error, not a binary.
+        let mut source = nano33_source(APPLICATION);
+        match prepare_with(&nano33_board(), &mut source).unwrap_err() {
+            Error::Elf { path, message } => {
+                assert_eq!(path, "../images/application.elf");
+                assert!(message.starts_with("it is not an ELF file"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn misplaced_elf_names_the_partition() {
+        let mut board = nano33_board();
+        board.images[0].target = crate::manifest::ImageTarget::Offset(0x2_0000);
+        let error = prepare_with(&board, &mut nano33_source(APPLICATION_ELF)).unwrap_err();
+        assert_eq!(
+            error,
+            Error::MisplacedElf {
+                path: "../images/application.elf".into(),
+                start: 0x1_0000,
+                expected: 0x2_0000,
+                base_address: 0,
+                partition: None,
+            }
+        );
+        assert_eq!(error.class(), crate::ErrorClass::Input);
+        assert_eq!(
+            error.to_string(),
+            "the ELF image \"../images/application.elf\" starts at 0x10000, but the manifest places it at 0x20000: fix the offset of the image to 0x10000, or name the partition that starts there"
+        );
+        // Written to a partition that starts elsewhere.
+        let mut board = nano33_board();
+        board.images[0].target = crate::manifest::ImageTarget::Partition("bootloader".into());
+        let error = prepare_with(&board, &mut nano33_source(APPLICATION_ELF)).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::MisplacedElf {
+                    start: 0x1_0000,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        let text = error.to_string();
+        assert!(
+            text.contains("0x10000") && text.contains("\"bootloader\""),
+            "{text}"
+        );
+        assert!(
+            text.contains("link it for that partition (memory.x)"),
+            "{text}"
+        );
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn elf_on_a_moving_partition_is_refused() {
+        use crate::flash::elf::writer::{EM_ARM, elf32, simple};
+        let core = elf32(EM_ARM, 0, &[simple(0x3F_0000, &[1; 16], ".text")]);
+        let mut source = moving_source();
+        source.files.insert("core.elf".into(), core);
+        let text = "[[board]]\nidentifier = \"b\"\nprotocol = \"samba\"\nchip = \"nrf52840\"\nlayout = \"m.toml\"\n[[board.image]]\npartition = \"coredump\"\npath = \"core.elf\"\n";
+        let board = Manifest::from_toml(text).unwrap().boards.remove(0);
+        match prepare_with(&board, &mut source).unwrap_err() {
+            Error::FixedOffsetOnMovingPartition {
+                what,
+                intel_hex,
+                partition,
+                ..
+            } => {
+                assert!(what.starts_with("ELF image"), "{what}");
+                assert!(intel_hex);
+                assert_eq!(partition, "coredump");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn avr_elf_warns_about_eeprom() {
+        let board = Manifest::from_toml(UNO_ELF_BOARD).unwrap().boards.remove(0);
+        let mut source = MemorySource::default();
+        source
+            .files
+            .insert("../layouts/uno.toml".into(), UNO.as_bytes().to_vec());
+        source
+            .files
+            .insert("../images/avr-application.elf".into(), AVR_ELF.to_vec());
+        let prepared = prepare_with(&board, &mut source).unwrap();
+        let decoded = decode_intel_hex(HEX.as_bytes(), 0x8000).unwrap();
+        assert_eq!(prepared.images[0].bytes, decoded.bytes);
+        assert_eq!(prepared.images[0].format, SourceFormat::Elf);
+        assert_eq!(
+            prepared.warnings,
+            [Warning::ElfSegmentsNotWritten {
+                path: "../images/avr-application.elf".into(),
+                segments: alloc::vec![ElfSegment {
+                    start: 0x81_0000,
+                    end: 0x81_0004,
+                    sections: ".eeprom".into(),
+                }],
+            }]
+        );
+        assert_eq!(
+            prepared.warnings[0].to_string(),
+            "the ELF image \"../images/avr-application.elf\" has segments outside the program memory, which are not written: .eeprom at 0x810000..0x810004"
+        );
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn espressif_elf_is_not_decoded_flat() {
+        const ESP_ELF: &[u8] = include_bytes!("../../tests/images/esp32s3-application.elf");
+        let mut source = fixture_source();
+        source
+            .files
+            .insert("../images/application.bin".into(), ESP_ELF.to_vec());
+        let manifest = Manifest::from_toml(BOARD).unwrap();
+        let error = prepare_with(&manifest.boards[0], &mut source).unwrap_err();
+        assert_eq!(
+            error,
+            Error::Elf {
+                path: "../images/application.bin".into(),
+                message: "the Espressif bootloader boots an application image, not the segments of an ELF file".into(),
+            }
         );
     }
 }

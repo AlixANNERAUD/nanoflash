@@ -80,7 +80,10 @@ transcripts, and `hardware/README.md` describes the boards in the loop.
   `gzip -9`; `mise run web-size` (and CI) fails above it.
 - Never use em or en dashes in any text; use hyphens or commas.
 - Conventional commits; no co-author lines.
-- Features only add; never gate code on the absence of a feature. `default = []`.
+- Features only add; never gate code on the absence of a feature. `default = []`. The one allowed
+  pattern is a refusal when a feature is missing, as `Backends::new` (`ProtocolNotEnabled`) and
+  the ELF images in `prepare` (`ElfNotEnabled`) do: a function with a `#[cfg(feature = ...)]`
+  body and a `#[cfg(not(feature = ...))]` body that returns the error.
 - Layouts with `size = "detect"`: fixed offsets ascend in file order (only the last segment
   depends on the flash). Offline outputs (`layout check`, constants, linker regions, `build`,
   `image build` without `--flash-size`) resolve at the minimum, and the constants and linker
@@ -88,7 +91,7 @@ transcripts, and `hardware/README.md` describes the boards in the loop.
   minimum (image sizes included). After `connect`, and before any check against the chip or any
   erase, the layout is resolved again for the reported flash, partition-named images and erase
   entries are placed again, the table is regenerated and every plan check runs again. Anything
-  tied to an offset (offset images and erases, Intel HEX, a manifest table image) never sits on
+  tied to an offset (offset images and erases, Intel HEX, ELF, a manifest table image) never sits on
   a partition that moves.
 - Every error message names the partitions and addresses involved; addresses print as `0x`
   hexadecimal.
