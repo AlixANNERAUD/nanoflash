@@ -156,6 +156,39 @@ pub enum Error {
         /// The partition it is written to, when it names one.
         partition: Option<String>,
     },
+    /// The image source could not build the Espressif application image of an ELF file.
+    #[cfg(feature = "elf")]
+    ApplicationImage {
+        /// The path, as written in the manifest, or the file given to the command line.
+        path: String,
+        /// The partition the image is written to, when it names one.
+        partition: Option<String>,
+        /// Why the image could not be built, as the image source says.
+        reason: String,
+    },
+    /// An ELF image is written where the Espressif bootloader does not boot an application from:
+    /// a partition that is not a `firmware` or `update` partition, or an offset that starts no
+    /// partition of the layout.
+    #[cfg(feature = "elf")]
+    ElfNotAnApplication {
+        /// The path, as written in the manifest, or the file given to the command line.
+        path: String,
+        /// The partition it is written to, when it names one.
+        partition: Option<String>,
+        /// The flash offset it is written at.
+        offset: u64,
+    },
+    /// The Espressif application image of an ELF file is written at an offset that is not a
+    /// page of the bootloader (a multiple of 0x10000), or that is below the first page.
+    #[cfg(feature = "elf")]
+    MisalignedApplicationImage {
+        /// The path, as written in the manifest, or the file given to the command line.
+        path: String,
+        /// The partition it is written to, when it names one.
+        partition: Option<String>,
+        /// The flash offset it is written at.
+        offset: u64,
+    },
     /// An image does not have the SHA-256 digest the manifest gives.
     ChecksumMismatch {
         /// The path, as written in the manifest.
@@ -542,7 +575,11 @@ impl Error {
             | Error::PageOutOfEraseOrder { .. }
             | Error::NotConnected { .. } => ErrorClass::Input,
             #[cfg(feature = "elf")]
-            Error::Elf { .. } | Error::MisplacedElf { .. } => ErrorClass::Input,
+            Error::Elf { .. }
+            | Error::MisplacedElf { .. }
+            | Error::ApplicationImage { .. }
+            | Error::ElfNotAnApplication { .. }
+            | Error::MisalignedApplicationImage { .. } => ErrorClass::Input,
             Error::Transport { .. }
             | Error::NoResponse { .. }
             | Error::NoSync { .. }
@@ -755,6 +792,54 @@ impl fmt::Display for Error {
                         ": it starts below the flash, which starts at 0x{base_address:x}: link it for this board, or fix the base address of the layout"
                     ),
                 }
+            }
+            #[cfg(feature = "elf")]
+            Error::ApplicationImage {
+                path,
+                partition,
+                reason,
+            } => {
+                write!(
+                    formatter,
+                    "the Espressif application image of the ELF file \"{path}\""
+                )?;
+                if let Some(partition) = partition {
+                    write!(formatter, " for the partition \"{partition}\"")?;
+                }
+                write!(formatter, " could not be built: {reason}")
+            }
+            #[cfg(feature = "elf")]
+            Error::ElfNotAnApplication {
+                path,
+                partition,
+                offset,
+            } => {
+                write!(formatter, "the ELF image \"{path}\" is written ")?;
+                if let Some(partition) = partition {
+                    write!(formatter, "to the partition \"{partition}\" ")?;
+                }
+                write!(
+                    formatter,
+                    "at 0x{offset:x}, but the Espressif bootloader boots only applications from ELF files, in a \"firmware\" or \"update\" partition: give the binary image of the bootloader or of the data"
+                )
+            }
+            #[cfg(feature = "elf")]
+            Error::MisalignedApplicationImage {
+                path,
+                partition,
+                offset,
+            } => {
+                write!(
+                    formatter,
+                    "the Espressif application image of \"{path}\" goes "
+                )?;
+                if let Some(partition) = partition {
+                    write!(formatter, "to the partition \"{partition}\" ")?;
+                }
+                write!(
+                    formatter,
+                    "at 0x{offset:x}, but the bootloader maps applications in pages of 0x10000 bytes: place it at a multiple of 0x10000, not below 0x10000"
+                )
             }
             Error::ImageRejected { path, reason } => {
                 write!(formatter, "the image \"{path}\" was rejected: {reason}")

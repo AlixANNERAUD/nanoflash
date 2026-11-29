@@ -135,6 +135,72 @@ fn flashes_the_fixture_board() {
     );
 }
 
+/// Builds the application image of an ELF file as the fixture's `application.bin`.
+#[cfg(feature = "elf")]
+struct BuildingSource(MemorySource);
+
+#[cfg(feature = "elf")]
+impl nanoflash::flash::ImageSource for BuildingSource {
+    async fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        nanoflash::flash::ImageSource::read(&mut self.0, path).await
+    }
+
+    async fn application_image(
+        &mut self,
+        request: &nanoflash::flash::ApplicationImageRequest<'_>,
+    ) -> Result<Vec<u8>, String> {
+        assert_eq!(request.chip, "esp32-s3");
+        assert_eq!(request.partition, Some("application"));
+        Ok(fixture("images/application.bin"))
+    }
+}
+
+#[cfg(feature = "elf")]
+#[test]
+fn flashes_an_espressif_elf() {
+    let manifest =
+        Manifest::from_json(core::str::from_utf8(&fixture("boards/esp32-s3-elf.json")).unwrap())
+            .unwrap();
+    let mut source = fixture_source();
+    source.files.insert(
+        "../images/esp32s3-application.elf".into(),
+        fixture("images/esp32s3-application.elf"),
+    );
+    let mut source = BuildingSource(source);
+    let mut progress = Recorder::default();
+    let (port, mut provider) = replay(Transcript::parse(&transcript("flash-esp32s3-usb")).unwrap());
+    let hooks = Hooks {
+        source: &mut source,
+        verifier: &mut (),
+        progress: &mut progress,
+    };
+    let report = block_on(flash(
+        &manifest,
+        port,
+        &mut provider,
+        hooks,
+        &FlashOptions::default(),
+    ))
+    .unwrap();
+    assert_eq!(report.board, "esp32-s3-devkitc");
+    let images: Vec<(&str, u64, u64)> = report
+        .images
+        .iter()
+        .map(|image| (image.label.as_str(), image.offset, image.size))
+        .collect();
+    assert_eq!(
+        images,
+        [
+            ("bootloader", 0x0, 4096),
+            ("partition-table", 0x8000, 0xC00),
+            ("application", 0x20000, 8192),
+        ]
+    );
+    assert!(report.verified);
+    assert!(report.warnings.is_empty());
+    provider.finish().unwrap();
+}
+
 #[test]
 fn no_verify_skips_the_digests() {
     let text: String = transcript("flash-esp32s3-usb")

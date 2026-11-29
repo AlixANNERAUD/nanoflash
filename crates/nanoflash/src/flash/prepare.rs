@@ -9,7 +9,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 #[cfg(feature = "elf")]
-use super::elf::{ElfError, ElfSegment, ElfWindow, decode_elf, is_avr_elf};
+use super::elf::{ElfError, ElfSegment, ElfWindow, decode_elf, is_avr_elf, validate_elf};
 use super::intel_hex::{IntelHexError, decode_intel_hex, is_eeprom_image, is_intel_hex};
 use super::is_elf;
 use super::{ImageSource, ImageVerifier};
@@ -337,8 +337,8 @@ const AVR_NON_PROGRAM_SPACE: u64 = 0x80_0000;
 /// Decodes the ELF `bytes` read from `path` into its flat image, checks where it starts, and
 /// warns about the segments that are not written.
 ///
-/// The Espressif protocol is refused until its application images exist: the bootloader boots an
-/// application image, which the flat segments of an ELF file are not.
+/// The Espressif protocol does not come here: its bootloader boots an application image, which
+/// the flat segments of an ELF file are not (see `application_image`).
 #[cfg(feature = "elf")]
 fn elf_image(
     path: &str,
@@ -353,12 +353,6 @@ fn elf_image(
         path: path.to_string(),
         message,
     };
-    if protocol == Protocol::Espressif {
-        return Err(elf_error(
-            "the Espressif bootloader boots an application image, not the segments of an ELF file"
-                .to_string(),
-        ));
-    }
     let base = layout
         .as_ref()
         .map_or(0, |layout| layout.flash.base_address);
@@ -416,6 +410,121 @@ fn elf_image(
     Err(Error::ElfNotEnabled {
         path: path.to_string(),
     })
+}
+
+/// The size of a page that the Espressif bootloader maps: an application image starts at a
+/// multiple of it, and not below the first one (the bootloader and the partition table are
+/// below it).
+#[cfg(feature = "elf")]
+const APPLICATION_PAGE: u64 = 0x1_0000;
+
+/// Refuses an Espressif application image at `offset` that does not start on a page.
+#[cfg(feature = "elf")]
+fn check_application_offset(path: &str, partition: Option<&str>, offset: u64) -> Result<(), Error> {
+    if offset < APPLICATION_PAGE || !offset.is_multiple_of(APPLICATION_PAGE) {
+        return Err(Error::MisalignedApplicationImage {
+            path: path.to_string(),
+            partition: partition.map(ToString::to_string),
+            offset,
+        });
+    }
+    Ok(())
+}
+
+/// Builds the Espressif application image of the ELF `bytes` read from `path` through `source`,
+/// after it checked the file and where the image goes.
+///
+/// The check order is the file, then the partition (a `firmware` or `update` partition, or an
+/// offset that starts one; an offset on a board without layout is accepted), then the page.
+#[cfg(feature = "elf")]
+async fn application_image<S: ImageSource>(
+    source: &mut S,
+    board: &Board,
+    layout: &Option<ResolvedLayout>,
+    path: &str,
+    bytes: &[u8],
+    placement: &Placement<'_>,
+) -> Result<Vec<u8>, Error> {
+    validate_elf(bytes).map_err(|error| match error {
+        ElfError::Invalid { message } => Error::Elf {
+            path: path.to_string(),
+            message,
+        },
+        ElfError::OutOfMemory { size } => Error::OutOfMemory {
+            what: format!("ELF image \"{path}\""),
+            size,
+        },
+    })?;
+    let partition = placement.partition.as_deref();
+    if let Some(layout) = layout {
+        let role = partition
+            .and_then(|name| layout.partition(name))
+            .map(|partition| &partition.definition.role);
+        if !matches!(role, Some(Role::Firmware | Role::Update { .. })) {
+            return Err(Error::ElfNotAnApplication {
+                path: path.to_string(),
+                partition: placement.partition.clone(),
+                offset: placement.offset,
+            });
+        }
+    }
+    check_application_offset(path, partition, placement.offset)?;
+    let request = super::ApplicationImageRequest {
+        path,
+        elf: bytes,
+        chip: &board.chip,
+        offset: placement.offset,
+        partition,
+        partition_size: placement.partition_size,
+        flash_size: layout.as_ref().map(|layout| layout.flash.size),
+    };
+    let image =
+        source
+            .application_image(&request)
+            .await
+            .map_err(|reason| Error::ApplicationImage {
+                path: path.to_string(),
+                partition: placement.partition.clone(),
+                reason,
+            })?;
+    if image.is_empty() {
+        return Err(Error::ApplicationImage {
+            path: path.to_string(),
+            partition: placement.partition.clone(),
+            reason: "the image is empty".to_string(),
+        });
+    }
+    Ok(image)
+}
+
+/// The bytes of the ELF image `path`, and what they were made from: the application image of the
+/// Espressif bootloader, or the flat segments of the file.
+async fn elf_content<S: ImageSource>(
+    source: &mut S,
+    board: &Board,
+    layout: &Option<ResolvedLayout>,
+    path: &str,
+    bytes: &[u8],
+    placement: &Placement<'_>,
+    warnings: &mut Vec<Warning>,
+) -> Result<(Vec<u8>, SourceFormat), Error> {
+    #[cfg(feature = "elf")]
+    if board.protocol == Protocol::Espressif {
+        let image = application_image(source, board, layout, path, bytes, placement).await?;
+        return Ok((image, SourceFormat::ElfApplication));
+    }
+    #[cfg(not(feature = "elf"))]
+    let _ = &source;
+    let image = elf_image(
+        path,
+        bytes,
+        board.protocol,
+        layout,
+        placement.offset,
+        &placement.partition,
+        warnings,
+    )?;
+    Ok((image, SourceFormat::Elf))
 }
 
 /// Whether the file `path` with the content `bytes` is an ELF image: the content decides, and a
@@ -569,6 +678,24 @@ struct FixedSpan {
     intel_hex: bool,
 }
 
+/// The image of the manifest of `board` that `image` was read from, found by its target: no two
+/// images share an offset, nor a partition, once `check_plan` accepted them.
+fn manifest_image<'b>(
+    board: &'b Board,
+    image: &PreparedImage,
+) -> Option<&'b crate::manifest::Image> {
+    board
+        .images
+        .iter()
+        .find(|manifest| match (image.placement, &manifest.target) {
+            (ImagePlacement::Partition, ImageTarget::Partition(name)) => {
+                image.partition.as_deref() == Some(name.as_str())
+            }
+            (ImagePlacement::Offset, ImageTarget::Offset(offset)) => image.offset == *offset,
+            _ => false,
+        })
+}
+
 /// The inputs of `board` tied to flash offsets, among the prepared `images` and `erase` entries.
 ///
 /// An Intel HEX or ELF image is found by its target in the manifest: no two images share an
@@ -576,18 +703,8 @@ struct FixedSpan {
 fn fixed_spans(board: &Board, images: &[PreparedImage], erase: &[PreparedErase]) -> Vec<FixedSpan> {
     let mut spans = Vec::new();
     for image in images {
-        let target = |target: &ImageTarget| match (image.placement, target) {
-            (ImagePlacement::Partition, ImageTarget::Partition(name)) => {
-                image.partition.as_deref() == Some(name.as_str())
-            }
-            (ImagePlacement::Offset, ImageTarget::Offset(offset)) => image.offset == *offset,
-            _ => false,
-        };
         let tied = matches!(image.format, SourceFormat::IntelHex | SourceFormat::Elf);
-        let manifest = board
-            .images
-            .iter()
-            .find(|manifest| target(&manifest.target));
+        let manifest = manifest_image(board, image);
         let what = match (manifest, tied, image.placement) {
             (Some(manifest), true, _) if image.format == SourceFormat::Elf => {
                 format!("ELF image \"{}\"", manifest.path)
@@ -832,16 +949,16 @@ pub async fn prepare<S: ImageSource>(
                 if is_elf_image(path, &bytes) {
                     // Addresses of an ELF file are the addresses of the memory map, as those of
                     // an Intel HEX file.
-                    let bytes = elf_image(
+                    elf_content(
+                        source,
+                        board,
+                        &layout,
                         path,
                         &bytes,
-                        board.protocol,
-                        &layout,
-                        placement.offset,
-                        &placement.partition,
+                        &placement,
                         &mut warnings,
-                    )?;
-                    (bytes, SourceFormat::Elf)
+                    )
+                    .await?
                 } else if is_intel_hex(path) {
                     // Addresses of an Intel HEX file are the addresses of the memory map: the
                     // offset of the placement plus the base address of the flash of the layout.
@@ -999,6 +1116,15 @@ pub(crate) fn place_for_flash(
         }
     }
     let layout = Some(resolved);
+    // A partition that moved may no longer start on a page of the bootloader.
+    #[cfg(feature = "elf")]
+    for image in images
+        .iter()
+        .filter(|image| image.format == SourceFormat::ElfApplication)
+    {
+        let path = manifest_image(board, image).map_or(image.label.as_str(), |m| m.path.as_str());
+        check_application_offset(path, image.partition.as_deref(), image.offset)?;
+    }
     check_plan(board.protocol, &layout, &images, &sizes)?;
     for entry in &erase {
         check_erase(board.protocol, &layout, entry)?;
@@ -2421,22 +2547,249 @@ mod tests {
     }
 
     #[cfg(feature = "elf")]
+    const ESP_ELF: &[u8] = include_bytes!("../../tests/images/esp32s3-application.elf");
+
+    /// Records the requests for application images and answers `application.bin`.
+    #[cfg(feature = "elf")]
+    struct BuildingSource {
+        inner: MemorySource,
+        requests: Vec<Asked>,
+    }
+
+    /// What one request asked for, owned.
+    #[cfg(feature = "elf")]
+    #[derive(Debug, PartialEq)]
+    struct Asked {
+        chip: String,
+        offset: u64,
+        partition: Option<String>,
+        partition_size: Option<u64>,
+        flash_size: Option<u64>,
+        elf: Vec<u8>,
+    }
+
+    #[cfg(feature = "elf")]
+    impl ImageSource for BuildingSource {
+        async fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+            self.inner.read(path).await
+        }
+
+        async fn application_image(
+            &mut self,
+            request: &super::super::ApplicationImageRequest<'_>,
+        ) -> Result<Vec<u8>, String> {
+            self.requests.push(Asked {
+                chip: request.chip.to_string(),
+                offset: request.offset,
+                partition: request.partition.map(ToString::to_string),
+                partition_size: request.partition_size,
+                flash_size: request.flash_size,
+                elf: request.elf.to_vec(),
+            });
+            Ok(APPLICATION.to_vec())
+        }
+    }
+
+    #[cfg(feature = "elf")]
+    fn building_source(path: &str) -> BuildingSource {
+        let mut inner = fixture_source();
+        inner.files.insert(path.into(), ESP_ELF.to_vec());
+        BuildingSource {
+            inner,
+            requests: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "elf")]
     #[test]
-    fn espressif_elf_is_not_decoded_flat() {
-        const ESP_ELF: &[u8] = include_bytes!("../../tests/images/esp32s3-application.elf");
-        let mut source = fixture_source();
-        source
-            .files
-            .insert("../images/application.bin".into(), ESP_ELF.to_vec());
+    fn espressif_elf_asks_the_source() {
+        let mut source = building_source("../images/application.bin");
         let manifest = Manifest::from_toml(BOARD).unwrap();
-        let error = prepare_with(&manifest.boards[0], &mut source).unwrap_err();
+        let prepared = block_on(prepare(&manifest.boards[0], &mut source, &mut ())).unwrap();
+        assert_eq!(source.requests.len(), 1);
         assert_eq!(
-            error,
-            Error::Elf {
-                path: "../images/application.bin".into(),
-                message: "the Espressif bootloader boots an application image, not the segments of an ELF file".into(),
+            source.requests[0],
+            Asked {
+                chip: "esp32-s3".into(),
+                offset: 0x2_0000,
+                partition: Some("application".into()),
+                partition_size: Some(0x10_0000),
+                flash_size: Some(0x80_0000),
+                elf: ESP_ELF.to_vec(),
             }
         );
+        let image = prepared
+            .images
+            .iter()
+            .find(|image| image.label == "application")
+            .unwrap();
+        assert_eq!(image.bytes, APPLICATION);
+        assert_eq!(image.format, SourceFormat::ElfApplication);
+        assert_eq!(image.placement, ImagePlacement::Partition);
+        assert_eq!(image.offset, 0x2_0000);
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn espressif_elf_refusals() {
+        let elf_to = |target: &str| format!("[[board.image]]\n{target}\npath = \"e.elf\"\n");
+        let mut source = building_source("e.elf");
+        // A partition that is not an application.
+        let on_bootloader = board(&elf_to("partition = \"bootloader\""));
+        assert_eq!(
+            block_on(prepare(&on_bootloader, &mut source, &mut ())).unwrap_err(),
+            Error::ElfNotAnApplication {
+                path: "e.elf".into(),
+                partition: Some("bootloader".into()),
+                offset: 0,
+            }
+        );
+        // An offset on a board with a layout that starts no partition there.
+        let nowhere = board(&elf_to("offset = 0x30000"));
+        assert_eq!(
+            block_on(prepare(&nowhere, &mut source, &mut ())).unwrap_err(),
+            Error::ElfNotAnApplication {
+                path: "e.elf".into(),
+                partition: None,
+                offset: 0x3_0000,
+            }
+        );
+        // An offset that is not a page of the bootloader, and the offsets below the first one.
+        let without_layout = |target: &str| {
+            let text = format!(
+                "[[board]]\nidentifier = \"b\"\nprotocol = \"espressif\"\nchip = \"esp32-s3\"\n{}",
+                elf_to(target)
+            );
+            Manifest::from_toml(&text).unwrap().boards.remove(0)
+        };
+        for offset in [0x1_8000, 0] {
+            assert_eq!(
+                block_on(prepare(
+                    &without_layout(&format!("offset = {offset}")),
+                    &mut source,
+                    &mut ()
+                ))
+                .unwrap_err(),
+                Error::MisalignedApplicationImage {
+                    path: "e.elf".into(),
+                    partition: None,
+                    offset,
+                }
+            );
+        }
+        assert!(source.requests.is_empty());
+        // An image by offset on a board without a layout is accepted.
+        block_on(prepare(
+            &without_layout("offset = 0x10000"),
+            &mut source,
+            &mut (),
+        ))
+        .unwrap();
+        // A file that is not a valid ELF file.
+        let mut broken = building_source("e.elf");
+        broken
+            .inner
+            .files
+            .insert("e.elf".into(), ESP_ELF[..40].to_vec());
+        let error = block_on(prepare(
+            &board(&elf_to("partition = \"application\"")),
+            &mut broken,
+            &mut (),
+        ))
+        .unwrap_err();
+        assert!(matches!(error, Error::Elf { .. }), "{error:?}");
+        // A source that builds no application image.
+        let mut plain = fixture_source();
+        plain.files.insert("e.elf".into(), ESP_ELF.to_vec());
+        let application = board(&elf_to("partition = \"application\""));
+        match prepare_with(&application, &mut plain).unwrap_err() {
+            Error::ApplicationImage {
+                path,
+                partition,
+                reason,
+            } => {
+                assert_eq!(path, "e.elf");
+                assert_eq!(partition.as_deref(), Some("application"));
+                assert!(reason.contains("espflash save-image"), "{reason}");
+            }
+            other => panic!("{other:?}"),
+        }
+        // The reason of the source is passed through.
+        struct Failing(MemorySource);
+        impl ImageSource for Failing {
+            async fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+                self.0.read(path).await
+            }
+            async fn application_image(
+                &mut self,
+                _request: &super::super::ApplicationImageRequest<'_>,
+            ) -> Result<Vec<u8>, String> {
+                Err("the stack is too deep".into())
+            }
+        }
+        let mut failing = Failing(plain);
+        let error = block_on(prepare(&application, &mut failing, &mut ())).unwrap_err();
+        assert!(
+            error.to_string().contains("the stack is too deep"),
+            "{error}"
+        );
+        assert_eq!(error.class(), crate::ErrorClass::Input);
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn the_messages_of_application_images_name_what_is_wrong() {
+        let refused = Error::ElfNotAnApplication {
+            path: "e.elf".into(),
+            partition: Some("bootloader".into()),
+            offset: 0,
+        };
+        assert_eq!(
+            refused.to_string(),
+            "the ELF image \"e.elf\" is written to the partition \"bootloader\" at 0x0, but the Espressif bootloader boots only applications from ELF files, in a \"firmware\" or \"update\" partition: give the binary image of the bootloader or of the data"
+        );
+        let misaligned = Error::MisalignedApplicationImage {
+            path: "e.elf".into(),
+            partition: Some("application".into()),
+            offset: 0x1_8000,
+        };
+        assert!(
+            misaligned
+                .to_string()
+                .contains("\"application\" at 0x18000, but the bootloader maps applications in pages of 0x10000 bytes"),
+            "{misaligned}"
+        );
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn a_moved_application_is_checked_again() {
+        // Only a crash-record partition moves with the flash, and it is no application place:
+        // the check stands for a layout rule that changes, so the image is made by hand here.
+        let board = board_of(
+            "m.toml",
+            "[[board.image]]\npartition = \"coredump\"\npath = \"small.bin\"\n",
+        );
+        let mut prepared = prepare_with(&board, &mut moving_source()).unwrap();
+        for image in &mut prepared.images {
+            if image.label == "coredump" {
+                image.format = SourceFormat::ElfApplication;
+            }
+        }
+        // 0x3F0000 on the minimum, and a page on a flash of whole pages.
+        assert!(place_for_flash(prepared.clone(), &board, 0x100_0000).is_ok());
+        match place_for_flash(prepared, &board, 0x100_1000).unwrap_err() {
+            Error::MisalignedApplicationImage {
+                path,
+                partition,
+                offset,
+            } => {
+                assert_eq!(path, "small.bin");
+                assert_eq!(partition.as_deref(), Some("coredump"));
+                assert_eq!(offset, 0xFF_1000);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[cfg(feature = "elf")]

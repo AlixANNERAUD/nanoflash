@@ -46,6 +46,44 @@ pub fn is_elf(bytes: &[u8]) -> bool {
 pub trait ImageSource {
     /// The bytes of the file at `path`, or what went wrong.
     async fn read(&mut self, path: &str) -> Result<Vec<u8>, String>;
+
+    /// The Espressif application image of the ELF file `request.elf`, or what went wrong.
+    ///
+    /// The bootloader of an Espressif chip boots application images, not the segments of an ELF
+    /// file. Building one needs code this library does not contain, so the caller provides it. The
+    /// default refuses.
+    #[cfg(feature = "elf")]
+    async fn application_image(
+        &mut self,
+        request: &ApplicationImageRequest<'_>,
+    ) -> Result<Vec<u8>, String> {
+        let _ = request;
+        Err("this program builds no Espressif application image from an ELF file: use the nanoflash command, or give the image espflash save-image writes".into())
+    }
+}
+
+/// What an [`ImageSource`] needs to build the Espressif application image of an ELF file.
+///
+/// The image goes where `offset` says, in a partition of `partition_size` bytes, on a flash of
+/// `flash_size` bytes.
+#[cfg(feature = "elf")]
+#[derive(Debug, Clone, Copy)]
+pub struct ApplicationImageRequest<'a> {
+    /// The path of the ELF file, as written in the manifest, for messages.
+    pub path: &'a str,
+    /// The content of the ELF file, checked with [`validate_elf`].
+    pub elf: &'a [u8],
+    /// The chip of the board, as the manifest writes it (`esp32-s3`).
+    pub chip: &'a str,
+    /// The flash offset the image is written at.
+    pub offset: u64,
+    /// The partition the image is written to, when it names one.
+    pub partition: Option<&'a str>,
+    /// The size of that partition, or of the one that starts at `offset`.
+    pub partition_size: Option<u64>,
+    /// The flash size of the layout: its minimum for a layout with `size = "detect"`; `None`
+    /// without a layout.
+    pub flash_size: Option<u64>,
 }
 
 /// Decides whether an image may be flashed, such as by checking a signature.
