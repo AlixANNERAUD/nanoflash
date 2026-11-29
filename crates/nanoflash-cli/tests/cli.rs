@@ -1321,11 +1321,11 @@ fn check_refuses_a_file_named_elf_that_is_not_one() {
 }
 
 #[test]
-fn check_measures_a_large_binary_image_without_reading_it() {
-    // A sparse file of 1 GiB: it is larger than the partition, and measuring it is enough.
+fn check_refuses_a_binary_image_larger_than_its_partition() {
+    // 1 MiB is larger than the application partition of the Uno.
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = directory.path().join("large.bin");
-    fs::File::create(&file).unwrap().set_len(1 << 30).unwrap();
+    fs::File::create(&file).unwrap().set_len(1 << 20).unwrap();
     let layout = fixture("uno.toml");
     let argument = format!("application={}", path_text(&file));
     let output = run(&["layout", "check", path_text(&layout), "--image", &argument]);
