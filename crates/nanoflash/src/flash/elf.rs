@@ -284,7 +284,9 @@ pub fn decode_elf(bytes: &[u8], window: &ElfWindow) -> Result<ElfImage, ElfError
             )));
         }
     }
-    written.sort_by_key(|segment| (segment.start, segment.end));
+    // Segments with equal keys are refused as an overlap below, so the sort needs no stability.
+    // An unstable sort works in place: it makes no allocation that the input would size.
+    written.sort_unstable_by_key(|segment| (segment.start, segment.end));
     for pair in written.windows(2) {
         if let [first, second] = pair
             && second.start < first.end
