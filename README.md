@@ -434,7 +434,14 @@ $ nanoflash run firmware.elf --board boards/nano33ble.toml --json
 
 ### `cargo nanoflash`
 
-`cargo install nanoflash-cli` installs two commands: `nanoflash` and `cargo-nanoflash`. Cargo
+Nothing is on crates.io yet. Until the first registry release, install the command from the
+repository:
+
+```console
+$ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
+```
+
+This installs two commands: `nanoflash` and `cargo-nanoflash`. Cargo
 runs the second one as a subcommand, so `cargo nanoflash <arguments>` does the same as
 `nanoflash <arguments>`, with the same output and the same exit code:
 
@@ -463,8 +470,12 @@ Enable the `build` feature in the build dependencies of the firmware:
 
 ```toml
 [build-dependencies]
-nanoflash = { version = "0.1", features = ["build"] }
+nanoflash = { git = "https://github.com/AlixANNERAUD/nanoflash", features = ["build"] }
 ```
+
+Until the first registry release, the dependency comes from the repository. `Build::package`
+and `Build::memory` exist in no published version. After the release, use
+`nanoflash = { version = "0.1", features = ["build"] }`.
 
 ```rust
 // build.rs

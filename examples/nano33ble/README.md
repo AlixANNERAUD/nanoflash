@@ -28,7 +28,14 @@ file starts at the offset of the `application` partition and fits its size.
 
 ## Flash
 
-Attach the board, install the command with `cargo install nanoflash-cli`, and run:
+Attach the board and install the command. Nothing is on crates.io yet, so install it from the
+repository until the first registry release:
+
+```console
+$ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
+```
+
+Then run:
 
 ```console
 $ cargo run --release
