@@ -40,12 +40,12 @@ directory. A build script reads the `Cargo.toml` in `CARGO_MANIFEST_DIR`.
 
 ```toml
 [build-dependencies]
-nanoflash = { git = "https://github.com/AlixANNERAUD/nanoflash", features = ["build"] }
+nanoflash = { version = "0.1", features = ["build"] }
 ```
 
-Until the first registry release, the dependency comes from the repository. `Build::package` and
-`Build::memory` exist in no published version. After the release, use
-`nanoflash = { version = "0.1", features = ["build"] }`.
+The dependency comes from crates.io. `Build::package` and `Build::memory` exist since version
+0.1.0. The example firmware `examples/nano33ble` uses a path dependency, so that CI builds it
+against the library of the same commit.
 
 ### Functions
 

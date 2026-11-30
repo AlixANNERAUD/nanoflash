@@ -8,11 +8,14 @@ file. [Build and cargo features](../reference/build-and-cargo.md) lists every fu
 
 ```toml
 [build-dependencies]
-nanoflash = { git = "https://github.com/AlixANNERAUD/nanoflash", features = ["build"] }
+nanoflash = { version = "0.1", features = ["build"] }
 ```
 
-Until the first registry release, the dependency comes from the repository. After the release, use
-`nanoflash = { version = "0.1", features = ["build"] }`.
+The dependency comes from crates.io. To use the state of the `main` branch, which can be newer than
+the last release, replace `version = "0.1"` with
+`git = "https://github.com/AlixANNERAUD/nanoflash"`. The example firmware
+[`examples/nano33ble`](https://github.com/AlixANNERAUD/nanoflash/tree/main/examples/nano33ble)
+uses a path dependency instead, so that CI builds it against the library of the same commit.
 
 ## Generate the constants from a layout file
 

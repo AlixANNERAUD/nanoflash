@@ -23,6 +23,9 @@ its memory layout from nanoflash, and how Cargo flashes it. The tutorial [Flash 
 - The `Cargo.lock` of the package records the version of the path dependency `nanoflash`. A release
   of the library changes that version, and the next build of the example updates the lockfile.
   `mise run example` does not pass `--locked` for this reason.
+- The example uses the path dependency `nanoflash = { path = "../../crates/nanoflash", features = ["build"] }`,
+  so that CI builds the library of the same commit. In your own firmware, use the crates.io
+  version: `nanoflash = { version = "0.1", features = ["build"] }`.
 
 ## Build
 

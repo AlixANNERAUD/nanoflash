@@ -2,12 +2,12 @@
 
 The crate `nanoflash` is the library behind the command and the browser package. It is `no_std`
 with `alloc`, and it builds for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown` with every
-`no_std` feature. The API documentation is on [docs.rs](https://docs.rs/nanoflash) once the crate
-is published. Until then, add it from the repository:
+`no_std` feature. The API documentation is on [docs.rs](https://docs.rs/nanoflash). Add the crate
+from crates.io:
 
 ```toml
 [dependencies]
-nanoflash = { git = "https://github.com/AlixANNERAUD/nanoflash", features = ["toml", "flash", "espressif", "native"] }
+nanoflash = { version = "0.1", features = ["toml", "flash", "espressif", "native"] }
 ```
 
 ## Features
