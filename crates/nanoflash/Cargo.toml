@@ -44,6 +44,10 @@ cargo = ["toml"]
 # The serial transport of the browser, over Web Serial (stays `no_std`).
 web = ["dep:wasm-bindgen", "dep:js-sys", "dep:wasm-bindgen-futures"]
 
+# docs.rs builds the default features only, which are none: document every feature.
+[package.metadata.docs.rs]
+all-features = true
+
 [dependencies]
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 mbrman = { version = "0.7", optional = true, default-features = false }
