@@ -9,7 +9,22 @@ use crate::guard::guarded;
 use defmt_decoder::{Encoding, Locations, Table};
 
 /// The longest frame that is decoded, without its final zero byte. A longer frame is malformed.
-const MAXIMUM_FRAME_LENGTH: usize = 65536;
+///
+/// A defmt frame is short: it holds the index of a statement and the values of its arguments.
+/// The limit also bounds the nesting of the formats in a frame, which `defmt-decoder` decodes
+/// recursively (see [`DefmtDecoder::decode`]).
+const MAXIMUM_FRAME_LENGTH: usize = 4096;
+
+/// A frame of at most this length is decoded on the current thread. A longer frame is decoded on
+/// a thread with a stack of `LARGE_STACK_SIZE` bytes. The nesting of the formats in a short frame
+/// is too shallow to overflow the stack of the current thread, even in a build without
+/// optimisation.
+const SHORT_FRAME_LENGTH: usize = 64;
+
+/// The stack of the thread that decodes a long frame. One level of nested format needs several
+/// kibibytes in a build without optimisation, and a frame nests about 3000 levels at most. The
+/// longest frame needs between 16 and 32 MiB in that build.
+const LARGE_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 /// The byte that starts the two bytes of the start of a frame.
 const MARKER: u8 = 0xff;
@@ -173,7 +188,37 @@ impl DefmtDecoder {
     }
 
     /// Decodes the frame in the buffer.
+    ///
+    /// `defmt-decoder` decodes the nested formats of a frame, and prints them, by recursive calls
+    /// without a depth limit. A frame of `MAXIMUM_FRAME_LENGTH` bytes nests about 3000 levels,
+    /// which overflows the stack of the monitor in a build without optimisation. A frame that is
+    /// longer than `SHORT_FRAME_LENGTH` therefore runs on a thread with a large stack. The stack
+    /// is memory that the system maps and fills only when it is used. A shorter frame cannot nest
+    /// deeply enough to need it, and most frames are shorter, so they run on the current thread.
     fn decode(&self) -> Piece {
+        let decoded = if self.frame.len() <= SHORT_FRAME_LENGTH {
+            self.decode_frame()
+        } else {
+            std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(LARGE_STACK_SIZE)
+                    .spawn_scoped(scope, || self.decode_frame())
+                    .ok()
+                    .and_then(|thread| thread.join().ok())
+                    .flatten()
+            })
+        };
+        decoded.map_or(Piece::Malformed, Piece::Frame)
+    }
+
+    /// Decodes the frame in the buffer on the current thread. Returns `None` for a frame that
+    /// cannot be decoded.
+    fn decode_frame(&self) -> Option<DefmtFrame> {
+        // `guarded` catches panics only. In `defmt-decoder` 1.2.0 an allocation failure aborts the
+        // process: the count of a `{=[?]}` argument is read from the frame and goes to
+        // `Vec::with_capacity` before any element is read. A stack overflow aborts it too (see
+        // `decode`). `MAXIMUM_FRAME_LENGTH` and the large stack bound the recursion, but nothing
+        // here bounds the size of the allocation.
         let decoded = guarded(|| {
             // A new stream decoder for each frame: a frame that fails leaves nothing behind.
             let mut stream = self.table.new_stream_decoder();
@@ -192,10 +237,7 @@ impl DefmtDecoder {
                 module: location.map(|location| location.module.clone()),
             })
         });
-        match decoded.flatten() {
-            Some(frame) => Piece::Frame(frame),
-            None => Piece::Malformed,
-        }
+        decoded.flatten()
     }
 }
 
@@ -268,6 +310,11 @@ mod tests {
     /// Written by hand, not with the `write` feature of the `object` crate: that feature adds a
     /// hash map crate with the Zlib licence to the dependencies, which `deny.toml` does not allow.
     fn elf(version: &str, encoding: &str) -> Vec<u8> {
+        elf_with(version, encoding, &[INFO_SYMBOL])
+    }
+
+    /// Like [`elf`], with the format strings `statements`. The statement `n` has the index `n + 1`.
+    fn elf_with(version: &str, encoding: &str, statements: &[&str]) -> Vec<u8> {
         const SHT_PROGBITS: u32 = 1;
         const SHT_SYMTAB: u32 = 2;
         const SHT_STRTAB: u32 = 3;
@@ -279,7 +326,11 @@ mod tests {
         let encoding = format!("_defmt_encoding_ = {encoding}");
         let mut strings = vec![0u8];
         let mut name_offsets = Vec::new();
-        for name in [INFO_SYMBOL, version.as_str(), encoding.as_str()] {
+        let names = statements
+            .iter()
+            .copied()
+            .chain([version.as_str(), encoding.as_str()]);
+        for name in names {
             name_offsets.push(u32::try_from(strings.len()).unwrap());
             strings.extend_from_slice(name.as_bytes());
             strings.push(0);
@@ -294,11 +345,13 @@ mod tests {
         }
         // The symbol table: the null symbol, then (name, value, size, info, section).
         let mut symbols = vec![0u8; 16];
-        for (name, value, section) in [
-            (name_offsets[0], 1u32, 1u16),
-            (name_offsets[1], 0, SHN_ABS),
-            (name_offsets[2], 0, SHN_ABS),
-        ] {
+        let mut entries = Vec::new();
+        for (index, offset) in name_offsets.iter().take(statements.len()).enumerate() {
+            entries.push((*offset, u32::try_from(index + 1).unwrap(), 1u16));
+        }
+        entries.push((name_offsets[statements.len()], 0, SHN_ABS));
+        entries.push((name_offsets[statements.len() + 1], 0, SHN_ABS));
+        for (name, value, section) in entries {
             symbols.extend_from_slice(&name.to_le_bytes());
             symbols.extend_from_slice(&value.to_le_bytes());
             symbols.extend_from_slice(&0u32.to_le_bytes());
@@ -314,7 +367,7 @@ mod tests {
             file.extend_from_slice(data);
             (offset, u32::try_from(data.len()).unwrap())
         };
-        let defmt = place(&mut file, &[0, 0]);
+        let defmt = place(&mut file, &vec![0; statements.len() + 1]);
         let symbol_table = place(&mut file, &symbols);
         let string_table = place(&mut file, &strings);
         let section_name_table = place(&mut file, &section_names);
@@ -505,7 +558,7 @@ mod tests {
     #[test]
     fn a_frame_that_is_too_long_is_malformed_and_dropped() {
         let mut bytes = vec![0xff, 0x00];
-        bytes.resize(2 + MAXIMUM_FRAME_LENGTH + 1, 0x41);
+        bytes.resize(2 + 4097, 0x41);
         bytes.push(0x00);
         bytes.extend(b"after\n");
         bytes.extend(framed(&FRAME));
@@ -517,13 +570,96 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_that_is_too_long_is_reported_before_its_end() {
+        // The decoder does not wait for the final zero byte to give up on a long frame.
+        let mut bytes = vec![0xff, 0x00];
+        bytes.resize(2 + 4097, 0x41);
+        assert_eq!(decoder().push(&bytes), vec![Piece::Malformed]);
+    }
+
+    #[test]
     fn a_frame_of_the_maximum_length_is_decoded_not_dropped() {
         let mut bytes = vec![0xff, 0x00];
-        bytes.resize(2 + MAXIMUM_FRAME_LENGTH, 0x41);
-        bytes.push(0x00);
+        bytes.resize(2 + 4096, 0x41);
         // The bytes are not a frame of the table, but the decoder tries.
+        assert_eq!(decoder().push(&bytes), Vec::new());
+        bytes.push(0x00);
         let pieces = push_all(&mut decoder(), &[&bytes]);
         assert_eq!(pieces, vec![Piece::Malformed]);
+    }
+
+    /// rzcobs for data where no group of 7 bytes is without a zero byte.
+    fn rzcobs_encode(raw: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for chunk in raw.chunks(7) {
+            let mut control = 0u8;
+            for i in 0..7 {
+                // The group is read from its last byte; missing bytes are zero.
+                let byte = chunk.get(6 - i).copied().unwrap_or(0);
+                if byte == 0 {
+                    control |= 1 << (6 - i);
+                }
+            }
+            assert_ne!(control, 0);
+            out.extend(chunk.iter().copied().filter(|byte| *byte != 0));
+            out.push(control);
+        }
+        out
+    }
+
+    /// A table where the statement 2 prints one nested format, the statement 3 prints one nested
+    /// format again, and the statement 4 prints a `u8`.
+    fn nested_decoder() -> DefmtDecoder {
+        let statement = |tag: &str, data: &str, index: u32| {
+            format!(
+                r#"{{"package":"fixture","tag":"{tag}","data":"{data}","disambiguator":"{index}","crate_name":"fixture"}}"#
+            )
+        };
+        let top = statement("defmt_info", "{=?}", 2);
+        let recursive = statement("defmt_derived", "{=?}", 3);
+        let leaf = statement("defmt_derived", "{=u8}", 4);
+        let elf = elf_with("4", "rzcobs", &[INFO_SYMBOL, &top, &recursive, &leaf]);
+        DefmtDecoder::new(&elf).unwrap().unwrap()
+    }
+
+    /// The raw frame of the statement 2 with `depth` levels of nested format, as rzcobs.
+    ///
+    /// rzcobs writes each group of 7 raw bytes as its non-zero bytes and one byte for the zero
+    /// bytes. A group without a zero byte needs another form, which this function does not
+    /// write: the raw frame has a zero byte in every group.
+    fn nested_frame(depth: usize) -> Vec<u8> {
+        let mut raw = vec![2, 0];
+        for _ in 0..depth {
+            raw.extend_from_slice(&[3, 0]);
+        }
+        raw.extend_from_slice(&[4, 0, 21]);
+        let mut encoded = Vec::new();
+        for group in raw.chunks(7) {
+            let mut zeros = 0u8;
+            for position in 0..7 {
+                // The decoder reads a group from its last byte. Missing bytes are zero.
+                if group.get(6 - position).copied().unwrap_or(0) == 0 {
+                    zeros |= 1 << (6 - position);
+                }
+            }
+            encoded.extend(group.iter().copied().filter(|byte| *byte != 0));
+            encoded.push(zeros);
+        }
+        encoded
+    }
+
+    #[test]
+    fn a_frame_of_the_maximum_length_with_nested_formats_is_decoded() {
+        // The longest nesting that fits in a frame. `defmt-decoder` recurses once for each level.
+        // The depth is high enough to overflow a stack of 2 MiB in a build without optimisation.
+        let frame = nested_frame(3150);
+        assert!(frame.len() <= MAXIMUM_FRAME_LENGTH, "{}", frame.len());
+        assert!(frame.len() > MAXIMUM_FRAME_LENGTH - 200, "{}", frame.len());
+        let pieces = nested_decoder().push(&framed(&frame));
+        let [Piece::Frame(decoded)] = pieces.as_slice() else {
+            panic!("{pieces:?}");
+        };
+        assert_eq!(decoded.message, "21");
     }
 
     #[test]
