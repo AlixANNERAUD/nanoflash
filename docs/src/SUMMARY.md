@@ -1,0 +1,53 @@
+# Summary
+
+[Introduction](introduction.md)
+
+# Tutorials
+
+- [Flash your first ESP32-S3](tutorials/flash-esp32-s3.md)
+- [Flash and monitor a Nano 33 BLE with cargo run](tutorials/cargo-run-nano-33-ble.md)
+- [Add a flash button to a web page](tutorials/flash-button.md)
+
+# How-to guides
+
+- [Install nanoflash](how-to/install.md)
+- [Write a layout file](how-to/write-a-layout.md)
+- [Write a board manifest](how-to/write-a-board-manifest.md)
+- [Check a layout and write its table](how-to/check-a-layout.md)
+- [Flash a board](how-to/flash-a-board.md)
+- [Erase the flash](how-to/erase-the-flash.md)
+- [Build one flash image](how-to/build-a-flash-image.md)
+- [Monitor the serial output](how-to/monitor-the-serial-output.md)
+- [Decode defmt logs](how-to/decode-defmt.md)
+- [Flash and monitor with cargo run](how-to/use-the-cargo-runner.md)
+- [Generate memory.x and layout constants](how-to/generate-memory-x.md)
+- [Migrate from esptool, bossac or avrdude](how-to/migrate.md)
+- [Use the browser package](how-to/use-the-browser-package.md)
+- [Use the flasher page](how-to/use-the-flasher-page.md)
+- [Release and publish](how-to/release-and-publish.md)
+- [Run the hardware tests](how-to/run-hardware-tests.md)
+- [Develop and contribute](how-to/develop.md)
+
+# Reference
+
+- [Layout file](reference/layout-file.md)
+- [Board manifest](reference/board-manifest.md)
+- [Command line](reference/command-line.md)
+- [Errors and warnings](reference/errors.md)
+- [Supported boards and protocols](reference/supported-boards.md)
+- [Library](reference/library.md)
+- [Build and cargo features](reference/build-and-cargo.md)
+- [Browser API](reference/browser-api.md)
+- [Release archives](reference/release-archives.md)
+
+# Explanation
+
+- [How nanoflash works](explanation/how-it-works.md)
+- [Checks before the first erase](explanation/checks-before-erase.md)
+- [Growable partitions](explanation/growable-partitions.md)
+- [How the generated memory.x is protected](explanation/memory-x.md)
+- [The serial monitor and defmt](explanation/monitor.md)
+- [Browser support and security](explanation/browser-security.md)
+- [How nanoflash is tested](explanation/testing.md)
+- [Design decisions](explanation/design-decisions.md)
+- [Prior art and licences](explanation/prior-art.md)
