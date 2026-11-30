@@ -19,6 +19,11 @@ The sections "Publish to crates.io" and "Publish to npm" tell how to change that
 5. The job `release-plz-release` outputs the list of releases (`releases`, a JSON array of
    `package_name`, `prs`, `tag` and `version`).
 
+The lockfile of the example firmware (`examples/nano33ble/Cargo.lock`) records the version of
+the path dependency `nanoflash`. release-plz does not update it. `mise run example` builds the
+example without `--locked`, so Cargo updates that entry. Commit the changed lockfile with the
+next change of the example.
+
 A tag and a release created with `GITHUB_TOKEN` start no other workflow. A workflow that must
 run for a release is called by `release.yml` itself.
 
