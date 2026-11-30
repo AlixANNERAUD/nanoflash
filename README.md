@@ -183,7 +183,7 @@ verified
 An Espressif board can take an ELF file as the image of its application partition. The
 `nanoflash` command turns it into an application image with espflash 4.7 (`image build` does the
 same). The partition must have the role `firmware` or `update`, and the image goes at a multiple
-of 0x10000, not below 0x10000. The command writes a temporary file in `TMPDIR` and removes it.
+of 0x10000, not below 0x10000. The command writes a temporary file in the temporary directory of the system (`TMPDIR` on Unix) and removes it.
 Other programs that use the library must provide the conversion themselves.
 
 A board behind Arduino's SAM-BA bootloader flashes the same way: nanoflash touches the sketch's

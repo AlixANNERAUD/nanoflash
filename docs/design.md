@@ -96,7 +96,7 @@ The command line is the exception, and only for one task: it uses `image_format`
 depend on `espflash`. The command line writes a temporary partition table with `esp-idf-part`
 and passes its path to `espflash`, which takes it as a file. With no bootloader path,
 `espflash` reads the header of its bundled bootloader for the flash mode and frequency of the
-application header. The command line therefore links all the bundled bootloaders, about 264 KB.
+application header. The command line therefore links all the bundled bootloaders, about 750 KB.
 nanoflash never writes them to a device.
 
 CMSIS-DAP in the browser would today mean DAPjs next to probe-rs, which is two engines (an
@@ -513,7 +513,7 @@ sha256 = "9f86d0..."               # optional
 
   The `nanoflash` command builds the image with `espflash` 4.7. It writes a partition table with
   one `factory` application partition, at the offset and with the size of the partition of the
-  layout, to a temporary file in the temporary directory of the system (`TMPDIR`), and removes
+  layout, to a temporary file in the temporary directory of the system (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows), and removes
   the file afterward. A panic of `espflash` on a malformed ELF file becomes an error. The
   library, the web package and other programs that use the library refuse, because they provide
   no `application_image`.
