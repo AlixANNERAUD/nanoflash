@@ -173,11 +173,20 @@ async fn touch<S: SerialPort>(
     match reset {
         ResetSequence::Touch1200 => {
             port.set_baud_rate(TOUCH_BAUD_RATE).await?;
-            port.set_signals(Signals {
-                dtr: false,
-                rts: false,
-            })
-            .await?;
+            // Some sketches restart as soon as they see the new rate, before DTR is cleared.
+            // The host then reports the device that left with an error that is not always a
+            // disconnection (`EPROTO` or `ESHUTDOWN` from the Linux USB serial driver). The wait
+            // for the bootloader's device that follows tells whether the touch worked.
+            if port
+                .set_signals(Signals {
+                    dtr: false,
+                    rts: false,
+                })
+                .await
+                .is_err()
+            {
+                return Ok(());
+            }
         }
         ResetSequence::Custom(steps) => run_steps(port, steps).await?,
         // The board sits in its bootloader already.
@@ -283,6 +292,56 @@ mod tests {
                 })
             );
         }
+    }
+
+    /// A sketch that restarts when it sees 1200 baud: clearing DTR afterwards fails.
+    struct LeavesAtTouchRate {
+        baud_rate: u32,
+    }
+
+    impl SerialPort for LeavesAtTouchRate {
+        async fn read(
+            &mut self,
+            _buffer: &mut [u8],
+            _timeout: Duration,
+        ) -> Result<usize, TransportError> {
+            Err(TransportError::Disconnected)
+        }
+
+        async fn write(&mut self, _data: &[u8]) -> Result<(), TransportError> {
+            Err(TransportError::Disconnected)
+        }
+
+        async fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), TransportError> {
+            self.baud_rate = baud_rate;
+            Ok(())
+        }
+
+        async fn set_signals(&mut self, _signals: Signals) -> Result<(), TransportError> {
+            if self.baud_rate == TOUCH_BAUD_RATE {
+                Err(TransportError::Io {
+                    message: "Protocol error".into(),
+                })
+            } else {
+                Ok(())
+            }
+        }
+
+        async fn sleep(&mut self, _duration: Duration) {}
+
+        fn identity(&self) -> Option<UsbIdentity> {
+            Some(usb(0x1209, 0x0001))
+        }
+    }
+
+    #[test]
+    fn a_sketch_that_leaves_at_the_touch_rate_is_touched() {
+        let mut port = LeavesAtTouchRate { baud_rate: 115_200 };
+        assert_eq!(
+            pollster::block_on(touch(&mut port, &ResetSequence::Touch1200, Protocol::Samba)),
+            Ok(())
+        );
+        assert_eq!(port.baud_rate, TOUCH_BAUD_RATE);
     }
 
     #[test]
