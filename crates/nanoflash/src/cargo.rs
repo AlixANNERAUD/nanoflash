@@ -82,7 +82,20 @@ pub fn manifest_from_environment() -> Option<PathBuf> {
 }
 
 /// The nearest `Cargo.toml`: in `start`, or else in the nearest ancestor that has one.
+///
+/// A relative `start` is resolved first (`.` and `..` included), so the walk goes above the
+/// working directory, and the result is an absolute path. An absolute `start` is walked as it is
+/// written.
 pub fn find_manifest(start: &Path) -> Option<PathBuf> {
+    let resolved;
+    let start = if start.is_relative() {
+        resolved = std::fs::canonicalize(start)
+            .or_else(|_| std::path::absolute(start))
+            .unwrap_or_else(|_| start.to_path_buf());
+        resolved.as_path()
+    } else {
+        start
+    };
     start
         .ancestors()
         .map(|directory| directory.join(MANIFEST))
@@ -325,6 +338,32 @@ mod tests {
         assert_eq!(
             find_manifest(&inner.join("src")),
             Some(inner.join("Cargo.toml"))
+        );
+    }
+
+    #[test]
+    fn a_relative_start_is_resolved_before_the_walk() {
+        // The tests of a crate run in its directory. The relative path goes up to the scratch
+        // directory, and from there to the package: a walk over the text of the path would stop
+        // at the empty path and find the Cargo.toml of this crate instead.
+        let (directory, path) = package("relative", "[package]\nname = \"outer\"\n");
+        let deep = directory.join("src/deep");
+        fs::create_dir_all(&deep).unwrap();
+        let relative = Path::new("../../target/test-scratch")
+            .join(directory.file_name().unwrap())
+            .join("src/deep");
+        assert!(relative.is_relative());
+        let found = find_manifest(&relative).unwrap();
+        assert_eq!(
+            fs::canonicalize(found).unwrap(),
+            fs::canonicalize(path).unwrap()
+        );
+        // From the directory above the crate: a Cargo.toml above it, not the one of the crate.
+        let found = find_manifest(Path::new("..")).unwrap();
+        assert!(found.is_absolute(), "{}", found.display());
+        assert_ne!(
+            fs::canonicalize(found).unwrap(),
+            fs::canonicalize(MANIFEST).unwrap()
         );
     }
 
