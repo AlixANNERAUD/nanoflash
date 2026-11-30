@@ -232,7 +232,7 @@ field) or from files on the computer, and it needs a browser with Web Serial.
 
 GitHub Pages serves the page at <https://alixanneraud.github.io/nanoflash/>. The workflow
 `.github/workflows/pages.yml` deploys it after each push to `main` that changes `web/`,
-`crates/nanoflash/`, `crates/nanoflash-web/`, `Cargo.lock` or `mise.toml`, and when you start it by
+`crates/nanoflash/`, `crates/nanoflash-web/`, `Cargo.toml`, `Cargo.lock`, `mise.toml` or the workflow, and when you start it by
 hand. The footer of the page shows the version of `web/package.json` and the commit that the site
 was built from (`site.json`).
 

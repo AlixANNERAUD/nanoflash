@@ -10,6 +10,7 @@ on:
       - "web/**"
       - "crates/nanoflash/**"
       - "crates/nanoflash-web/**"
+      - "Cargo.toml"
       - "Cargo.lock"
       - "mise.toml"
       - ".github/workflows/pages.yml"
@@ -28,16 +29,19 @@ jobs:
   build:
     if: github.repository_owner == 'AlixANNERAUD'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: jdx/mise-action@v5
-      # The shared build cache is acceptable here: the site is rebuilt on every push, and the size
-      # check of `mise run pages` runs on the result.
+      # The shared build cache is acceptable here: only runs on `main` save cache entries, so a
+      # branch cannot place an entry that this build reads.
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: web
-      # Builds the WebAssembly modules, fails when one is over 256000 bytes with gzip -9, then
-      # assembles target/pages.
+      # Builds the WebAssembly modules, fails when one is over 256000 bytes with gzip -9, runs the
+      # tests of the web package (the flasher page included), then assembles target/pages.
       - run: mise run pages
       - uses: actions/upload-pages-artifact@v5
         with:
@@ -45,8 +49,10 @@ jobs:
 
   deploy:
     needs: build
-    if: github.repository_owner == 'AlixANNERAUD'
+    # Only `main` is deployed, also for a run started by hand on another branch.
+    if: github.repository_owner == 'AlixANNERAUD' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write

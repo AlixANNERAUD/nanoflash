@@ -96,7 +96,7 @@ SBOM and attests nothing. It keeps each archive and its checksum as a workflow a
 `https://alixanneraud.github.io/nanoflash/`. It runs:
 
 - after each push to `main` that changes `web/`, `crates/nanoflash/`, `crates/nanoflash-web/`,
-  `Cargo.lock`, `mise.toml` or the workflow;
+  `Cargo.toml`, `Cargo.lock`, `mise.toml` or the workflow;
 - when you start it by hand (`gh workflow run pages.yml --ref main`).
 
 The job `build` runs `mise run pages`. That task builds the four WebAssembly modules and runs
@@ -120,7 +120,7 @@ Enable GitHub Pages once, before the first push that runs the workflow. Without 
    ```
 
 2. Start the workflow: `gh workflow run pages.yml --ref main`.
-3. Check that the job `deploy` prints the URL of the page, then open the page in Chrome or Edge.
+3. Open the URL that the run page shows for the job `deploy` in Chrome or Edge.
    The footer shows the version and the commit.
 
 To check the site on the computer, run `mise run pages-serve` and open `http://localhost:8000/`.

@@ -187,8 +187,8 @@ description = "Build the WebAssembly modules, check their size and run the tests
 depends = ["web-size", "web-test"]
 
 [tasks.pages]
-description = "Build the flasher site into target/pages (the WebAssembly modules, their size check, the package and the page)"
-depends = ["web-size"]
+description = "Build the flasher site into target/pages (the WebAssembly modules, their size check, the tests, the package and the page)"
+depends = ["web-size", "web-test"]
 tools = { node = "22" }
 run = [
   "npm --prefix web ci",
@@ -206,8 +206,7 @@ run = [
   cp -r web/dist/. target/pages/nanoflash/
   find target/pages/nanoflash -name '*.d.ts' -delete
   commit=$(git rev-parse --short HEAD)
-  version=$(node -p "require('./web/package.json').version")
-  printf '{ "commit": "%s", "version": "%s" }\n' "$commit" "$version" > target/pages/site.json
+  COMMIT="$commit" node -e "const fs = require('fs'); const version = require('./web/package.json').version; fs.writeFileSync('target/pages/site.json', JSON.stringify({ commit: process.env.COMMIT, version }) + '\\n')"
   find target/pages -type f | sort
   ''',
 ]
