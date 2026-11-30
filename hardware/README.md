@@ -262,6 +262,23 @@ from the manifest.
 the runner on the machine that has the boards, and build the firmware and write
 `hardware/boards.toml` in its checkout before a run.
 
+## Monitor and run check
+
+`mise run test-hardware` flashes boards only. Nothing in the loop runs `nanoflash monitor`,
+`nanoflash run` or an ELF image. Check them by hand with the Arduino Nano 33 BLE and the hello
+sketch above, before a registry release:
+
+1. Run `nanoflash monitor --board hardware/nano33ble/manifest.toml`. Expect `Hello world!` lines
+   and exit with Ctrl-C. Then run it with `--reset`: the board restarts through its bootloader
+   and the lines come back. Run it with `--raw` and type a key.
+2. From `examples/nano33ble`, run `cargo run --release`. Expect the flash report, the restart
+   of the board and its serial output. The example prints nothing, so the check is that the
+   command flashes and keeps the monitor open. Add `-- --no-monitor` to flash only.
+3. Run `nanoflash monitor --elf <ELF file with defmt>` on a firmware that uses defmt, and check
+   that the frames are decoded.
+4. Run `nanoflash flash` with an ELF file as the image of the manifest, on one Espressif board
+   and one SAM-BA board.
+
 ## Browser check
 
 The browser package (`web/`) is checked by hand against a board:
