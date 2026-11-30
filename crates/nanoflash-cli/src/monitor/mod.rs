@@ -1,0 +1,531 @@
+//! The serial monitor: shows what a board writes, sends what the user types and follows the
+//! board when it leaves and comes back.
+
+pub mod lines;
+pub mod ports;
+
+use lines::{LineSplitter, Record, json_line};
+use nanoflash::Error;
+use nanoflash::transport::{Duration, SerialPort, Signals, TransportError};
+use ports::{MonitorPorts, MonitorTarget};
+use std::time::{Instant, SystemTime};
+
+/// How long one read waits for the device. The monitor looks at the input at least this often.
+pub const READ_TIMEOUT: Duration = Duration::from_millis(20);
+/// How long the monitor waits for a device that left, by default.
+pub const RECONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The pause between two tries to open the device again.
+pub const RECONNECT_INTERVAL: Duration = Duration::from_millis(250);
+/// A replayed session fails after this many empty reads in a row with no input.
+pub const REPLAY_IDLE_READS: u32 = 100;
+/// The size of the read buffer.
+const BUFFER_SIZE: usize = 4096;
+
+/// What the user did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    /// Nothing.
+    Nothing,
+    /// Bytes to send to the device.
+    Send(Vec<u8>),
+    /// Stop the monitor.
+    Quit,
+}
+
+/// The terminal side of the monitor.
+pub trait Console {
+    /// Takes the input that is ready. Must not wait.
+    fn input(&mut self) -> Input;
+    /// Whether no input can ever come again: the source is closed and everything it gave was
+    /// taken.
+    fn input_closed(&self) -> bool;
+    /// Shows bytes of the device, or a line of JSON.
+    fn output(&mut self, bytes: &[u8]) -> std::io::Result<()>;
+    /// Shows a note for the user, on standard error.
+    fn note(&mut self, text: &str);
+}
+
+/// The options of a monitor.
+#[derive(Debug, Clone)]
+pub struct MonitorOptions {
+    /// The baud rate of the port.
+    pub baud_rate: u32,
+    /// Print JSON lines instead of the raw output.
+    pub json: bool,
+    /// The state of DTR and RTS after each open.
+    pub signals: Signals,
+    /// How long to wait for a device that left.
+    pub reconnect_timeout: Duration,
+}
+
+/// The result of waiting for a port.
+enum Opened<Port> {
+    Port(Port),
+    Quit,
+}
+
+fn output_error(error: std::io::Error) -> Error {
+    TransportError::Io {
+        message: format!("standard output: {error}"),
+    }
+    .into()
+}
+
+/// Shows an event: a JSON line in JSON mode, else a note.
+fn emit(
+    console: &mut dyn Console,
+    options: &MonitorOptions,
+    record: &Record<'_>,
+    note: &str,
+) -> Result<(), Error> {
+    if options.json {
+        let line = json_line(SystemTime::now(), record);
+        console.output(line.as_bytes()).map_err(output_error)
+    } else {
+        console.note(note);
+        Ok(())
+    }
+}
+
+/// Shows the unfinished line, in JSON mode.
+fn flush(
+    splitter: &mut LineSplitter,
+    console: &mut dyn Console,
+    options: &MonitorOptions,
+) -> Result<(), Error> {
+    if options.json
+        && let Some(line) = splitter.flush()
+    {
+        let text = json_line(SystemTime::now(), &Record::Line(&line));
+        console.output(text.as_bytes()).map_err(output_error)?;
+    }
+    Ok(())
+}
+
+/// Opens the port of `target`. Tries once at least, then until `options.reconnect_timeout`
+/// has passed. Looks at the input between two tries.
+async fn open_within<P: MonitorPorts>(
+    ports: &mut P,
+    target: &MonitorTarget,
+    options: &MonitorOptions,
+    console: &mut dyn Console,
+) -> Result<Opened<P::Port>, Error> {
+    let start = Instant::now();
+    loop {
+        match ports.open_target(target, options.baud_rate).await {
+            Ok(port) => return Ok(Opened::Port(port)),
+            // A transcript that diverged cannot recover.
+            Err(error @ TransportError::Replay { .. }) => return Err(error.into()),
+            Err(_) => {}
+        }
+        if start.elapsed() >= options.reconnect_timeout {
+            return Err(TransportError::NotFound {
+                filter: target.to_string(),
+            }
+            .into());
+        }
+        if console.input() == Input::Quit {
+            return Ok(Opened::Quit);
+        }
+        std::thread::sleep(RECONNECT_INTERVAL);
+    }
+}
+
+/// Sets the lines of a new port and reports it.
+async fn start<P: MonitorPorts>(
+    ports: &P,
+    port: &mut P::Port,
+    target: &MonitorTarget,
+    options: &MonitorOptions,
+    console: &mut dyn Console,
+) -> Result<(), Error> {
+    let name = ports.name(port, target);
+    if let Err(error) = port.set_signals(options.signals).await {
+        console.note(&format!("could not set DTR and RTS on {name}: {error}"));
+    }
+    emit(
+        console,
+        options,
+        &Record::Connected(&name),
+        &format!("connected to {name}"),
+    )
+}
+
+/// Writes `bytes` to the port. Returns `true` when the device left.
+async fn send<Port: SerialPort>(port: &mut Port, bytes: &[u8]) -> Result<bool, Error> {
+    match port.write(bytes).await {
+        Ok(()) => Ok(false),
+        Err(TransportError::Disconnected) => Ok(true),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Follows the output of a port until the user quits, the device does not come back, or a
+/// replayed session ends.
+///
+/// `port` is the port that is already open, if there is one. The monitor sets `DTR` and `RTS`
+/// on it too. When the device leaves, the monitor opens `target` again for at most
+/// `options.reconnect_timeout`. The wait is bounded: every read waits at most [`READ_TIMEOUT`].
+pub async fn monitor<P: MonitorPorts>(
+    ports: &mut P,
+    port: Option<P::Port>,
+    target: &MonitorTarget,
+    options: &MonitorOptions,
+    console: &mut dyn Console,
+) -> Result<(), Error> {
+    let mut splitter = LineSplitter::new();
+    let mut port = match port {
+        Some(port) => port,
+        None => match open_within(ports, target, options, console).await? {
+            Opened::Port(port) => port,
+            Opened::Quit => return Ok(()),
+        },
+    };
+    start(ports, &mut port, target, options, console).await?;
+    let mut buffer = [0u8; BUFFER_SIZE];
+    let mut empty_reads: u32 = 0;
+    let mut last_input = Instant::now();
+    loop {
+        let mut lost = false;
+        match port.read(&mut buffer, READ_TIMEOUT).await {
+            Ok(count) if count > 0 => {
+                empty_reads = 0;
+                let received = buffer.get(..count).unwrap_or_default();
+                if options.json {
+                    for line in splitter.push(received) {
+                        let text = json_line(SystemTime::now(), &Record::Line(&line));
+                        console.output(text.as_bytes()).map_err(output_error)?;
+                    }
+                } else {
+                    console.output(received).map_err(output_error)?;
+                }
+                // A device that never stops sending must not hide the input.
+                if last_input.elapsed() >= READ_TIMEOUT {
+                    last_input = Instant::now();
+                    match console.input() {
+                        Input::Send(bytes) => lost = send(&mut port, &bytes).await?,
+                        Input::Quit => {
+                            flush(&mut splitter, console, options)?;
+                            return Ok(());
+                        }
+                        Input::Nothing => {}
+                    }
+                }
+            }
+            Ok(_) => {
+                if let Some(Ok(())) = ports.replay() {
+                    flush(&mut splitter, console, options)?;
+                    return Ok(());
+                }
+                empty_reads = empty_reads.saturating_add(1);
+                last_input = Instant::now();
+                match console.input() {
+                    Input::Send(bytes) => {
+                        empty_reads = 0;
+                        lost = send(&mut port, &bytes).await?;
+                    }
+                    Input::Quit => {
+                        flush(&mut splitter, console, options)?;
+                        return Ok(());
+                    }
+                    Input::Nothing => {
+                        if let Some(Err(error)) = ports.replay()
+                            && empty_reads >= REPLAY_IDLE_READS
+                            && console.input_closed()
+                        {
+                            return Err(error.into());
+                        }
+                    }
+                }
+                // A replayed read does not wait: pause, so that a replay that waits for the
+                // input does not use a whole processor.
+                if ports.replay().is_some() {
+                    std::thread::sleep(READ_TIMEOUT);
+                }
+            }
+            Err(TransportError::Disconnected) => lost = true,
+            Err(error) => return Err(error.into()),
+        }
+        if lost {
+            flush(&mut splitter, console, options)?;
+            emit(console, options, &Record::Disconnected, "the device left")?;
+            console.note(&format!(
+                "the device left; waiting up to {} s for {target}",
+                options.reconnect_timeout.as_secs()
+            ));
+            port = match open_within(ports, target, options, console).await? {
+                Opened::Port(port) => port,
+                Opened::Quit => return Ok(()),
+            };
+            start(ports, &mut port, target, options, console).await?;
+            empty_reads = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nanoflash::testing::{Transcript, replay};
+    use nanoflash::transport::{DeviceFilter, PortProvider, UsbIdentity};
+    use pollster::block_on;
+    use std::collections::VecDeque;
+
+    struct ScriptedConsole {
+        inputs: VecDeque<Input>,
+        output: Vec<u8>,
+        notes: Vec<String>,
+    }
+
+    impl ScriptedConsole {
+        fn new(inputs: Vec<Input>) -> Self {
+            ScriptedConsole {
+                inputs: inputs.into(),
+                output: Vec::new(),
+                notes: Vec::new(),
+            }
+        }
+
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.output).into_owned()
+        }
+    }
+
+    impl Console for ScriptedConsole {
+        fn input(&mut self) -> Input {
+            self.inputs.pop_front().unwrap_or(Input::Nothing)
+        }
+        fn input_closed(&self) -> bool {
+            self.inputs.is_empty()
+        }
+        fn output(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+            self.output.extend_from_slice(bytes);
+            Ok(())
+        }
+        fn note(&mut self, text: &str) {
+            self.notes.push(text.to_string());
+        }
+    }
+
+    fn arduino() -> MonitorTarget {
+        MonitorTarget::Devices(vec![DeviceFilter {
+            vendor: 0x2341,
+            product: Some(0x805a),
+            serial_number: None,
+        }])
+    }
+
+    fn options(json: bool, dtr: bool, rts: bool) -> MonitorOptions {
+        MonitorOptions {
+            baud_rate: 115_200,
+            json,
+            signals: Signals { dtr, rts },
+            reconnect_timeout: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn replayed_output_is_passed_through() {
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=1 rts=0\n< \"boot\\r\\n\"\n> \"ping\\n\"\n< \"pong\\r\\n\"",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![Input::Send(b"ping\n".to_vec())]);
+        block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &options(false, true, false),
+            &mut console,
+        ))
+        .unwrap();
+        assert_eq!(console.text(), "boot\r\npong\r\n");
+        assert_eq!(console.notes, vec!["connected to 2341:805a"]);
+    }
+
+    #[test]
+    fn the_device_is_opened_again_after_it_left() {
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=1 rts=0\n< \"a\\n\"\n! disconnect\n! reopen 2341:805a\n! signals dtr=1 rts=0\n< \"b\\n\"",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![]);
+        block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &options(true, true, false),
+            &mut console,
+        ))
+        .unwrap();
+        let records: Vec<String> = console
+            .text()
+            .lines()
+            .map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                match value.get("event").and_then(|event| event.as_str()) {
+                    Some(event) => event.to_string(),
+                    None => format!("line {}", value["line"].as_str().unwrap()),
+                }
+            })
+            .collect();
+        assert_eq!(
+            records,
+            ["connected", "line a", "disconnected", "connected", "line b"]
+        );
+    }
+
+    #[test]
+    fn quit_flushes_the_unfinished_line() {
+        let transcript =
+            Transcript::parse("! identity 2341:805a\n! signals dtr=0 rts=0\n< \"partial\"\n> 01")
+                .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![Input::Nothing, Input::Quit]);
+        block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &options(true, false, false),
+            &mut console,
+        ))
+        .unwrap();
+        let last = console.text().lines().last().unwrap().to_string();
+        let value: serde_json::Value = serde_json::from_str(&last).unwrap();
+        assert_eq!(value["line"], "partial");
+        assert_eq!(value["complete"], false);
+    }
+
+    #[test]
+    fn a_replay_that_expects_more_fails() {
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"a\\n\"\n> \"never\\n\"",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![]);
+        let error = block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &options(false, false, false),
+            &mut console,
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("transcript line 4"), "{error}");
+    }
+
+    #[test]
+    fn reconnection_is_bounded() {
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"a\\n\"\n! disconnect\n! open-fails not-found",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![]);
+        let error = block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &options(true, false, false),
+            &mut console,
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("2341:805a"), "{error}");
+        assert!(console.text().contains("\"event\":\"disconnected\""));
+    }
+
+    /// A port that sends one chunk and refuses to set the signals.
+    struct StubbornPort {
+        chunk: Option<Vec<u8>>,
+    }
+
+    impl SerialPort for StubbornPort {
+        async fn read(
+            &mut self,
+            buffer: &mut [u8],
+            _timeout: Duration,
+        ) -> Result<usize, TransportError> {
+            let Some(chunk) = self.chunk.take() else {
+                return Ok(0);
+            };
+            let count = chunk.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&chunk[..count]);
+            Ok(count)
+        }
+        async fn write(&mut self, _data: &[u8]) -> Result<(), TransportError> {
+            Ok(())
+        }
+        async fn set_baud_rate(&mut self, _baud_rate: u32) -> Result<(), TransportError> {
+            Ok(())
+        }
+        async fn set_signals(&mut self, _signals: Signals) -> Result<(), TransportError> {
+            Err(TransportError::Io {
+                message: "no modem lines".into(),
+            })
+        }
+        async fn sleep(&mut self, _duration: Duration) {}
+        fn identity(&self) -> Option<UsbIdentity> {
+            None
+        }
+    }
+
+    struct StubbornPorts;
+
+    impl PortProvider for StubbornPorts {
+        type Port = StubbornPort;
+        async fn open(
+            &mut self,
+            filter: &DeviceFilter,
+            _baud_rate: u32,
+            _timeout: Duration,
+        ) -> Result<StubbornPort, TransportError> {
+            Err(TransportError::NotFound {
+                filter: filter.to_string(),
+            })
+        }
+    }
+
+    impl MonitorPorts for StubbornPorts {
+        async fn open_target(
+            &mut self,
+            target: &MonitorTarget,
+            _baud_rate: u32,
+        ) -> Result<StubbornPort, TransportError> {
+            Err(TransportError::NotFound {
+                filter: target.to_string(),
+            })
+        }
+        fn name(&self, _port: &StubbornPort, _target: &MonitorTarget) -> String {
+            "stubborn".into()
+        }
+    }
+
+    #[test]
+    fn signals_errors_are_only_noted() {
+        let mut ports = StubbornPorts;
+        let port = StubbornPort {
+            chunk: Some(b"hello\n".to_vec()),
+        };
+        let mut console = ScriptedConsole::new(vec![Input::Nothing, Input::Quit]);
+        block_on(monitor(
+            &mut ports,
+            Some(port),
+            &arduino(),
+            &options(false, true, true),
+            &mut console,
+        ))
+        .unwrap();
+        assert!(
+            console
+                .notes
+                .iter()
+                .any(|note| note.contains("could not set DTR and RTS on stubborn")),
+            "{:?}",
+            console.notes
+        );
+        assert_eq!(console.text(), "hello\n");
+    }
+}

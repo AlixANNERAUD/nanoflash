@@ -6,6 +6,9 @@ mod device;
 mod espressif_image;
 mod image;
 mod layout;
+// The commands that use the monitor come with the next tasks.
+#[allow(dead_code)]
+mod monitor;
 mod output;
 mod source;
 

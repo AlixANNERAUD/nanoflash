@@ -133,11 +133,16 @@ pub fn print_warnings(warnings: &[Warning]) {
 
 /// The JSON document of a successful `flash`, each warning with its `message`.
 pub fn flash_json(report: &FlashReport) -> String {
+    render(&json!({"ok": true, "report": flash_value(report)}))
+}
+
+/// The report of a flash as JSON, each warning with its `message`.
+pub fn flash_value(report: &FlashReport) -> Value {
     let mut value = serde_json::to_value(report).unwrap_or(Value::Null);
     if let Some(Value::Array(warnings)) = value.get_mut("warnings") {
         *warnings = report.warnings.iter().map(warning_json).collect();
     }
-    render(&json!({"ok": true, "report": value}))
+    value
 }
 
 /// The JSON document of a successful `detect`.
