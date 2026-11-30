@@ -568,6 +568,58 @@ a layout resolved for a larger flash):
   wrong place. A partition that does both has `MINIMUM_SIZE` only.
 - The other partitions keep `OFFSET`, `SIZE` and `ADDRESS`.
 
+## Example firmware
+
+[`examples/nano33ble`](examples/nano33ble) is a firmware for the Arduino Nano 33 BLE that uses
+the pieces above. It is a package of its own (it has its own `[workspace]` and `Cargo.lock`),
+with these files:
+
+| File | Role |
+| --- | --- |
+| `Cargo.toml` | Names the board in `[package.metadata.nanoflash]`, and depends on `cortex-m-rt` and `panic-halt`. |
+| `board/manifest.toml`, `board/layout.toml` | The board manifest, and the layout of its flash: Arduino's bootloader in the first 64 KiB, the application after it. |
+| `build.rs` | `Build::package().memory("RAM", 0x2000_0000, 256 * 1024).generate()`: writes the constants of the layout and the whole `memory.x`. The firmware keeps no `memory.x`. |
+| `src/main.rs` | Includes the constants and loops forever. |
+| `.cargo/config.toml` | The target `thumbv7em-none-eabihf` and the runner `nanoflash run`. |
+
+```console
+$ cd examples/nano33ble
+$ cargo build --release          # links with the generated memory.x
+$ cargo run --release            # writes the ELF file to the board through SAM-BA
+```
+
+`cargo run` needs a board attached and the `nanoflash` command installed. Press the reset button
+of the board twice if the touch at 1200 baud does not start its bootloader. Nothing in the
+repository runs `cargo run` on a board: `mise run example` builds the firmware and checks, with
+`nanoflash layout check --image application=<ELF file>`, that the ELF file starts at the offset
+of the `application` partition (`0x10000`) and fits its size. CI runs the same task.
+
+### Move a firmware from bossac to `nanoflash run`
+
+A firmware that Cargo flashes with a runner that calls `objcopy` and `bossac` can use
+`nanoflash run` instead. The runner takes the ELF file, so the conversion is not needed.
+
+1. Add a board manifest and a layout file (copy the ones of the example), and name the manifest
+   in `[package.metadata.nanoflash]`.
+2. List the USB identities that the board has. The application and the bootloader have
+   different ones, and the touch at 1200 baud moves the board from the first to the second:
+
+   ```toml
+   [[board]]
+   identifier = "arduino-nano-33-ble"
+   protocol = "samba"
+   chip = "nrf52840"
+   layout = "layout.toml"
+   reset = "touch-1200"
+   # The application of a firmware with its own USB identity, and the Arduino sketch.
+   application-devices = [{ vendor = 0x1209, product = 0x0001 }, { vendor = 0x2341, product = 0x805a }]
+   bootloader-devices = [{ vendor = 0x2341, product = 0x005a }]
+   ```
+
+3. Replace the runner in `.cargo/config.toml` with `nanoflash run`. When the serial port of the
+   application speaks a binary protocol and not text, the monitor would show garbage and keep
+   the port open. Use `nanoflash run --no-monitor`, which only flashes.
+
 ## Browser support
 
 The browser package flashes over Web Serial, which only Chromium-based browsers implement

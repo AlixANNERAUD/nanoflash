@@ -1,0 +1,8 @@
+[build]
+target = "thumbv7em-none-eabihf"
+
+[target.thumbv7em-none-eabihf]
+# The runner writes the ELF file that Cargo built to the board and shows its serial output. The
+# board is the one of `[package.metadata.nanoflash]`. Install the command with
+# `cargo install nanoflash-cli`.
+runner = "nanoflash run"

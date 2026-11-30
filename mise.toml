@@ -10,8 +10,11 @@ mr-boxington = "latest"
 web_modules = "core espressif samba avr"
 
 [tasks.fmt]
-description = "Check formatting"
-run = "cargo fmt --all --check"
+description = "Check formatting of the workspace and of the example firmware"
+run = [
+  "cargo fmt --all --check",
+  "cargo fmt --manifest-path examples/nano33ble/Cargo.toml --check",
+]
 
 [tasks.clippy]
 description = "Run clippy on the workspace, with default and all features"
@@ -67,9 +70,14 @@ run = [
 ]
 
 [tasks.deny]
-description = "Check licenses, security advisories, bans and sources of the dependencies (cargo-deny)"
+description = "Check licenses, security advisories, bans and sources of the dependencies of the workspace and of the example firmware (cargo-deny)"
 tools = { "aqua:EmbarkStudios/cargo-deny" = "latest" }
-run = "cargo deny check"
+run = [
+  "cargo deny check",
+  # The example has its own lockfile, so the workspace check does not read it. The program is
+  # called directly: the Cargo wrapper of mr-boxington fails to read the example.
+  "cd examples/nano33ble && cargo-deny --config ../../deny.toml check",
+]
 
 [tasks.coverage]
 description = "Coverage of the workspace, written to coverage.lcov"
@@ -179,6 +187,15 @@ depends = ["web-size", "web-test"]
 [tasks.check]
 description = "Everything to run before pushing"
 depends = ["fmt", "clippy", "test", "cross"]
+
+[tasks.example]
+description = "Build the Nano 33 BLE example firmware for Cortex-M4F, and check that its ELF file fits the application partition of its layout at its offset"
+# The example is a standalone package (it has its own workspace), so it has its own lockfile.
+env.CARGO_TARGET_DIR = "{{config_root}}/target/example"
+run = [
+  "cd examples/nano33ble && cargo build --release --locked",
+  "cargo run -p nanoflash-cli --bin nanoflash -- layout check examples/nano33ble/board/layout.toml --image application={{config_root}}/target/example/thumbv7em-none-eabihf/release/nanoflash-example-nano33ble",
+]
 
 [tasks.test-qemu]
 description = "Flash Espressif's QEMU (ESP32 and ESP32-C3) in download mode and replay the traffic (x86-64 or AArch64 Linux, needs libslirp)"

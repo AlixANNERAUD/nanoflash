@@ -1,0 +1,29 @@
+[package]
+name = "nanoflash-example-nano33ble"
+version = "0.1.0"
+description = "A firmware for the Arduino Nano 33 BLE that gets its memory layout from nanoflash and is flashed with cargo run"
+edition = "2024"
+rust-version = "1.95"
+authors = ["Alix ANNERAUD <alix@anneraud.fr>"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+# The example is not a member of the workspace of the repository: it has its own lockfile and
+# its own target, and it builds for a microcontroller.
+[workspace]
+
+[dependencies]
+cortex-m-rt = "0.7.5"
+panic-halt = "1"
+
+[build-dependencies]
+nanoflash = { path = "../../crates/nanoflash", features = ["build"] }
+
+# The board of the firmware. `cargo run` (through the runner of `.cargo/config.toml`) and
+# `cargo nanoflash` read it.
+[package.metadata.nanoflash]
+board = "board/manifest.toml"
+
+[profile.release]
+# Debug information is not written to the flash: it stays in the ELF file.
+debug = 2

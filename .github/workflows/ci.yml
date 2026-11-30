@@ -94,6 +94,20 @@ jobs:
           cache-key-suffix: web
       - run: mise run web
 
+  # Builds the Nano 33 BLE example firmware, linked with the memory.x that nanoflash generates, and
+  # checks that its ELF file fits the application partition of its layout. It builds the command
+  # from the source, so it does not depend on a release.
+  example:
+    name: Example firmware (Nano 33 BLE)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: example
+      - run: mise run example
+
   deny:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-latest

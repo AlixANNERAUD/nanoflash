@@ -744,6 +744,11 @@ One pull request each, stacked:
 5. The AVR backend (STK500v1, STK500v2, AVR109) for the Arduino Uno, Nano, Mega 2560 and
    Leonardo, with Intel HEX images for every protocol and an `avr` WebAssembly module; tested
    against transcripts and simavr, with the boards in the hardware in the loop.
+6. The Rust toolchain: ELF images, `nanoflash monitor` and `nanoflash run` (a Cargo runner), the
+   board in `[package.metadata.nanoflash]`, `cargo nanoflash`, the `build` feature writing a
+   whole `memory.x`, and the example firmware `examples/nano33ble`, which CI builds for
+   `thumbv7em-none-eabihf` and checks against its layout. Tested against transcripts; flashing a
+   board with `cargo run` needs a board attached.
 
 Afterwards, in this order unless reprioritised: GPT writer and file system images, USB DFU, UF2,
 CMSIS-DAP, Nordic serial DFU.

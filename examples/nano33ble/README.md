@@ -1,0 +1,36 @@
+# Nano 33 BLE example
+
+A firmware for the Arduino Nano 33 BLE (nRF52840). It does nothing: it shows how a firmware gets
+its memory layout from nanoflash, and how Cargo flashes it.
+
+- `Cargo.toml` names the board in `[package.metadata.nanoflash]`.
+- `board/manifest.toml` is the board manifest. It lists no image: the runner supplies the ELF file.
+- `board/layout.toml` is the layout of the flash: Arduino's bootloader in the first 64 KiB, the
+  application after it, from `0x10000`.
+- `build.rs` writes the constants of the layout and the whole `memory.x` that `cortex-m-rt`
+  includes. The firmware has no `memory.x` of its own, and `nanoflash` refuses one.
+- `src/main.rs` includes the constants and loops forever. `cortex-m-rt` and `panic-halt` need
+  `unsafe` code in their macros, so this package is not part of the workspace of the repository,
+  which forbids `unsafe` code.
+- `.cargo/config.toml` sets the target `thumbv7em-none-eabihf` and the runner `nanoflash run`.
+
+## Build
+
+```console
+$ cargo build --release
+```
+
+From the root of the repository, `mise run example` builds the firmware and checks that its ELF
+file starts at the offset of the `application` partition and fits its size.
+
+## Flash
+
+Attach the board, install the command with `cargo install nanoflash-cli`, and run:
+
+```console
+$ cargo run --release
+```
+
+Cargo builds the firmware and hands the ELF file to `nanoflash run`. `nanoflash run` restarts the
+board into its bootloader, writes the application through SAM-BA, restarts the board into the
+application and shows its serial output. Add `-- --no-monitor` to flash only.
