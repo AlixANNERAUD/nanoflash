@@ -189,12 +189,17 @@ description = "Everything to run before pushing"
 depends = ["fmt", "clippy", "test", "cross"]
 
 [tasks.example]
-description = "Build the Nano 33 BLE example firmware for Cortex-M4F, and check that its ELF file fits the application partition of its layout at its offset"
-# The example is a standalone package (it has its own workspace), so it has its own lockfile.
-env.CARGO_TARGET_DIR = "{{config_root}}/target/example"
+description = "Build the Nano 33 BLE example firmware for Cortex-M4F, check that its ELF file fits the application partition of its layout at its offset, and check that the linker refuses a memory.x that appears after a build"
+# The example is a standalone package (it has its own workspace), so it has its own lockfile and
+# its own target directory, below the target directory of the caller.
+env.CARGO_TARGET_DIR = "{{ get_env(name='CARGO_TARGET_DIR', default=config_root ~ '/target') }}/example"
 run = [
   "cd examples/nano33ble && cargo build --release --locked",
-  "cargo run -p nanoflash-cli --bin nanoflash -- layout check examples/nano33ble/board/layout.toml --image application={{config_root}}/target/example/thumbv7em-none-eabihf/release/nanoflash-example-nano33ble",
+  "cd examples/nano33ble && cargo clippy --release --locked -- -D warnings",
+  "cargo run --locked -p nanoflash-cli --bin nanoflash -- layout check examples/nano33ble/board/layout.toml --image application=$CARGO_TARGET_DIR/thumbv7em-none-eabihf/release/nanoflash-example-nano33ble",
+  # Cargo does not rerun the build script when a memory.x appears after the build, so only the
+  # guard script of nanoflash can refuse it.
+  "examples/check-shadowed-memory-script.sh examples/nano33ble cargo build --release --locked",
 ]
 
 [tasks.test-qemu]
