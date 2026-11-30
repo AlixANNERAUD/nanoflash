@@ -761,6 +761,28 @@ mod tests {
     }
 
     #[test]
+    fn the_monitor_target_is_never_an_empty_list_of_devices() {
+        let devices = espressif();
+        let arduino = identity(0x2341, 0x805a);
+        assert_eq!(
+            monitor_target(&devices, Some(&arduino), Some("/dev/ttyACM0")),
+            MonitorTarget::Devices(devices.clone())
+        );
+        assert_eq!(
+            monitor_target(&[], Some(&arduino), Some("/dev/ttyACM0")),
+            MonitorTarget::Devices(vec![DeviceFilter::exact(&arduino)])
+        );
+        assert_eq!(
+            monitor_target(&[], None, Some("/dev/ttyAMA0")),
+            MonitorTarget::Path("/dev/ttyAMA0".to_string())
+        );
+        assert_eq!(
+            monitor_target(&[], None, None),
+            MonitorTarget::Path("replay".to_string())
+        );
+    }
+
+    #[test]
     fn signals_follow_the_board() {
         let classic = board("espressif", Some("espressif-classic"));
         assert_eq!(monitor_signals(Some(&classic), None), lines(false, false));

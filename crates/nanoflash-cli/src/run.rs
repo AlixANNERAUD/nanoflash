@@ -10,7 +10,7 @@ use crate::device::{
 };
 use crate::monitor::console::{self, TerminalConsole};
 use crate::monitor::lines::{Record, json_line};
-use crate::monitor::ports::MonitorPorts;
+use crate::monitor::ports::{MonitorPorts, MonitorTarget};
 use crate::monitor::{self, Console, MonitorOptions};
 use crate::output::{self, Failure};
 use crate::source::{self, FileSource};
@@ -18,7 +18,7 @@ use crate::{ProgressFormat, layout};
 use nanoflash::flash::{FlashOptions, FlashReport, Hooks, flash};
 use nanoflash::layout::Role;
 use nanoflash::manifest::{Board, Image, ImageTarget, Manifest};
-use nanoflash::transport::SerialPort;
+use nanoflash::transport::{SerialPort, UsbIdentity};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -196,6 +196,19 @@ pub fn with_application(
     Ok(())
 }
 
+/// The port the monitor follows once the board is flashed: the application devices of `board`,
+/// else the exact identity of the port that was open, else its path.
+fn application_target(
+    board: Option<&Board>,
+    identity: Option<&UsbIdentity>,
+    path: Option<&str>,
+) -> MonitorTarget {
+    let application_devices = board.map_or(&[][..], |board| &board.application_devices[..]);
+    // The path is reached only when the port has no USB identity. Such a port does not leave and
+    // come back under another name, so its path is the right target.
+    device::monitor_target(application_devices, identity, path)
+}
+
 /// Flashes, then watches the serial output of the board.
 struct RunOperation {
     /// The manifest, with the one board that is flashed.
@@ -226,7 +239,7 @@ impl MonitorOperation for RunOperation {
     async fn run<P: MonitorPorts>(
         mut self,
         port: P::Port,
-        _path: Option<String>,
+        path: Option<String>,
         provider: &mut P,
     ) -> Result<String, Failure> {
         // The identity is read now: flashing takes the port, and the bootloader of a SAM-BA or
@@ -253,9 +266,7 @@ impl MonitorOperation for RunOperation {
         }
         let board = self.manifest.boards.first();
         let signals = device::monitor_signals(board, identity.as_ref());
-        let application_devices = board.map_or(&[][..], |board| &board.application_devices[..]);
-        // The path of the first port is the one of the bootloader, maybe: it is not used.
-        let target = device::monitor_target(application_devices, identity.as_ref(), None);
+        let target = application_target(board, identity.as_ref(), path.as_deref());
         if !self.json {
             output::print_warnings(&report.warnings);
         }
@@ -340,6 +351,7 @@ pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
 mod tests {
     use super::*;
     use nanoflash::manifest::{Image, ImageTarget};
+    use nanoflash::transport::DeviceFilter;
     use std::fs;
     use std::path::PathBuf;
 
@@ -463,6 +475,33 @@ mod tests {
             ));
         }
         Manifest::parse(&text).unwrap()
+    }
+
+    #[test]
+    fn a_port_without_identity_is_followed_by_its_path() {
+        // A board without application devices, on a port that is not USB: the path is the only
+        // way to find the port again. The target never is an empty list of devices.
+        let manifest = without_layout(&[0]);
+        let board = manifest.boards.first();
+        assert_eq!(
+            application_target(board, None, Some("/dev/ttyAMA0")),
+            MonitorTarget::Path("/dev/ttyAMA0".to_string())
+        );
+        // A replayed port has no path: any port that opens again is the one.
+        assert_eq!(
+            application_target(board, None, None),
+            MonitorTarget::Path("replay".to_string())
+        );
+        // The identity comes before the path.
+        let identity = UsbIdentity {
+            vendor: 0x303a,
+            product: 0x1001,
+            serial_number: None,
+        };
+        assert_eq!(
+            application_target(board, Some(&identity), Some("/dev/ttyACM0")),
+            MonitorTarget::Devices(vec![DeviceFilter::exact(&identity)])
+        );
     }
 
     #[test]
