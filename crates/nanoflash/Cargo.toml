@@ -6,10 +6,11 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Vendor-neutral toolkit to lay out the flash of a microcontroller board and write firmware to it."
+description = "Lay out the flash of ESP32 and Arduino boards and write firmware to them through their bootloaders, natively or in the browser over Web Serial."
+homepage = "https://alixanneraud.github.io/nanoflash/"
 readme = "../../README.md"
-keywords = ["flash", "embedded", "partition-table", "firmware", "no-std"]
-categories = ["embedded", "no-std"]
+keywords = ["esp32", "arduino", "flash", "partition-table", "web-serial"]
+categories = ["embedded", "no-std", "hardware-support", "wasm"]
 
 [features]
 default = []

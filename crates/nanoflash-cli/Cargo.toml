@@ -6,9 +6,10 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The nanoflash command: lay out flash and write firmware to microcontroller boards."
-keywords = ["flash", "embedded", "firmware", "cli"]
-categories = ["command-line-utilities", "embedded"]
+description = "Flash ESP32 and Arduino boards from the command line or cargo run, with a serial monitor that decodes defmt: an alternative to esptool, bossac and avrdude."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+keywords = ["esp32", "arduino", "flasher", "serial-monitor", "cargo-runner"]
+categories = ["command-line-utilities", "embedded", "hardware-support", "development-tools::cargo-plugins"]
 
 [lib]
 path = "src/lib.rs"

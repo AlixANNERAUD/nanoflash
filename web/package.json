@@ -1,8 +1,21 @@
 {
   "name": "nanoflash",
   "version": "0.1.0",
-  "description": "Vendor-neutral toolkit to lay out the flash of a microcontroller board and write firmware to it, in the browser over Web Serial.",
+  "description": "Flash ESP32 and Arduino boards from a web page over Web Serial: a TypeScript API and a <nanoflash-button> web component, with the Rust flasher compiled to WebAssembly.",
+  "keywords": [
+    "esp32",
+    "arduino",
+    "web-serial",
+    "webserial",
+    "flasher",
+    "firmware",
+    "microcontroller",
+    "webassembly",
+    "esptool",
+    "partition-table"
+  ],
   "license": "MIT OR Apache-2.0",
+  "homepage": "https://alixanneraud.github.io/nanoflash/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/AlixANNERAUD/nanoflash.git",
