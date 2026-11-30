@@ -240,20 +240,41 @@ impl Operation for FlashOperation {
         port: P::Port,
         provider: &mut P,
     ) -> Result<FlashReport, Error> {
-        let mut reporter = Reporter::new(self.progress);
-        flash(
+        flash_with_progress(
             &self.manifest,
             port,
             provider,
-            Hooks {
-                source: &mut self.source,
-                verifier: &mut (),
-                progress: &mut reporter,
-            },
+            &mut self.source,
             &self.options,
+            self.progress,
         )
         .await
     }
+}
+
+/// Flashes the board with the progress of `progress` on standard error. `flash` and `run` share
+/// it.
+pub async fn flash_with_progress<P: PortProvider>(
+    manifest: &Manifest,
+    port: P::Port,
+    provider: &mut P,
+    source: &mut FileSource,
+    options: &FlashOptions,
+    progress: ProgressFormat,
+) -> Result<FlashReport, Error> {
+    let mut reporter = Reporter::new(progress);
+    flash(
+        manifest,
+        port,
+        provider,
+        Hooks {
+            source,
+            verifier: &mut (),
+            progress: &mut reporter,
+        },
+        options,
+    )
+    .await
 }
 
 struct DetectOperation {
@@ -354,11 +375,17 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
             progress: progress_format(arguments.progress, arguments.json),
         },
     )?;
-    if arguments.json {
-        return Ok(output::flash_json(&report));
+    Ok(flash_output(&report, arguments.json))
+}
+
+/// What `flash` prints for a report: the JSON document, or the sentences after the warnings on
+/// standard error. `run --no-monitor` prints the same.
+pub fn flash_output(report: &FlashReport, json: bool) -> String {
+    if json {
+        return output::flash_json(report);
     }
     output::print_warnings(&report.warnings);
-    Ok(flash_text(&report))
+    flash_text(report)
 }
 
 /// The sentences `flash` prints for a report.
@@ -541,11 +568,23 @@ pub struct MonitorArguments<'a> {
 }
 
 /// Whether the board restarts into its bootloader when a port opens at 1200 baud.
-pub fn touches_at_1200_baud(board: &Board) -> bool {
+fn touches_at_1200_baud(board: &Board) -> bool {
     matches!(
         board.reset,
         Some(ResetSequence::Touch1200 | ResetSequence::Uf2Touch1200)
     )
+}
+
+/// Refuses the baud rate 1200 for the monitor of a board that restarts into its bootloader when
+/// a port opens at that rate.
+pub fn refuse_touch_rate(boards: &[Board], baud_rate: u32) -> Result<(), Failure> {
+    if baud_rate == 1200 && boards.iter().any(touches_at_1200_baud) {
+        return Err(input(
+            "1200 baud asks the sketch to restart into its bootloader: choose another rate"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// The monitor over an open port.
@@ -666,12 +705,7 @@ pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failu
             "the manifest has no board \"{identifier}\": check --board-identifier"
         )));
     }
-    if arguments.baud_rate == 1200 && boards.iter().any(touches_at_1200_baud) {
-        return Err(input(
-            "1200 baud asks the sketch to restart into its bootloader: choose another rate"
-                .to_string(),
-        ));
-    }
+    refuse_touch_rate(&boards, arguments.baud_rate)?;
     let application_devices: Vec<DeviceFilter> = boards
         .iter()
         .flat_map(|board| board.application_devices.iter())

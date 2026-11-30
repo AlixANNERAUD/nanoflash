@@ -6,7 +6,8 @@
 //! `flash` already reset the board into the application.
 
 use crate::device::{
-    self, Connection, MonitorOperation, Reporter, flash_options, flash_text, progress_format,
+    self, Connection, MonitorOperation, flash_options, flash_output, flash_text,
+    flash_with_progress, progress_format,
 };
 use crate::monitor::console::{self, TerminalConsole};
 use crate::monitor::lines::{Record, json_line};
@@ -15,7 +16,7 @@ use crate::monitor::{self, Console, MonitorOptions};
 use crate::output::{self, Failure};
 use crate::source::{self, FileSource};
 use crate::{ProgressFormat, layout};
-use nanoflash::flash::{FlashOptions, FlashReport, Hooks, flash};
+use nanoflash::flash::FlashOptions;
 use nanoflash::layout::Role;
 use nanoflash::manifest::{Board, Image, ImageTarget, Manifest};
 use nanoflash::transport::{SerialPort, UsbIdentity};
@@ -244,17 +245,6 @@ struct RunOperation {
     progress: ProgressFormat,
 }
 
-impl RunOperation {
-    /// The report of the flash: for `--no-monitor`, what `flash` prints.
-    fn document(&self, report: &FlashReport) -> String {
-        if self.json {
-            return output::flash_json(report);
-        }
-        output::print_warnings(&report.warnings);
-        flash_text(report)
-    }
-}
-
 impl MonitorOperation for RunOperation {
     type Output = String;
 
@@ -267,24 +257,18 @@ impl MonitorOperation for RunOperation {
         // The identity is read now: flashing takes the port, and the bootloader of a SAM-BA or
         // Caterina board has another identity than the application.
         let identity = port.identity();
-        let report = {
-            let mut reporter = Reporter::new(self.progress);
-            flash(
-                &self.manifest,
-                port,
-                provider,
-                Hooks {
-                    source: &mut self.source,
-                    verifier: &mut (),
-                    progress: &mut reporter,
-                },
-                &self.flash,
-            )
-            .await
-            .map_err(Failure::Error)?
-        };
+        let report = flash_with_progress(
+            &self.manifest,
+            port,
+            provider,
+            &mut self.source,
+            &self.flash,
+            self.progress,
+        )
+        .await
+        .map_err(Failure::Error)?;
         if self.no_monitor {
-            return Ok(self.document(&report));
+            return Ok(flash_output(&report, self.json));
         }
         let board = self.manifest.boards.first();
         let signals = device::monitor_signals(board, identity.as_ref());
@@ -334,14 +318,8 @@ pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
         &source.directory,
         arguments.image,
     )?;
-    if !arguments.no_monitor
-        && arguments.baud_rate == 1200
-        && manifest.boards.iter().any(device::touches_at_1200_baud)
-    {
-        return Err(input(
-            "1200 baud asks the sketch to restart into its bootloader: choose another rate"
-                .to_string(),
-        ));
+    if !arguments.no_monitor {
+        device::refuse_touch_rate(&manifest.boards, arguments.baud_rate)?;
     }
     let connection = Connection {
         port: arguments.port,
