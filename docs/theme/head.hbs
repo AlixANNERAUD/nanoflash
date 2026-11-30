@@ -1,9 +1,10 @@
 {{!-- mdBook inserts this file in the head of every page. It adds the tags that search engines and
 link previews read. The address of the site is written here and in docs/site.mjs, because a
-template cannot read it from book.toml. mdBook already writes the meta description from the
-description of book.toml. {{ path }} is the source file (ending in .md): `node docs/site.mjs
-canonical` changes it to the address of the built page. Print, table of contents and error pages
-have no chapter title: they are not indexed. --}}
+template cannot read it from book.toml. mdBook writes the description of book.toml in the three
+description tags: `node docs/site.mjs canonical` replaces it with the first paragraph of each page.
+{{ path }} is the source file (ending in .md): the same command changes it to the address of the
+built page. Print, table of contents and error pages have no chapter title: they are not indexed.
+The theme-color tag is written by mdBook. --}}
 {{#if chapter_title}}
 <link rel="canonical" href="https://alixanneraud.github.io/nanoflash/{{ path }}">
 <meta property="og:site_name" content="nanoflash">
@@ -12,10 +13,13 @@ have no chapter title: they are not indexed. --}}
 <meta property="og:title" content="{{ title }}">
 <meta property="og:description" content="{{ description }}">
 <meta property="og:url" content="https://alixanneraud.github.io/nanoflash/{{ path }}">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="https://alixanneraud.github.io/nanoflash/images/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="nanoflash: flash ESP32 and Arduino boards from Rust and the browser">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{{ title }}">
 <meta name="twitter:description" content="{{ description }}">
-<meta name="theme-color" content="#1f6feb">
 {{else}}
 <meta name="robots" content="noindex">
 {{/if}}
