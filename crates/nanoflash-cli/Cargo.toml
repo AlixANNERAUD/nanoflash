@@ -19,6 +19,7 @@ getargs = "0.5"
 getargs-derive = { version = "0.1.1", features = ["std"] }
 nanoflash = { path = "../nanoflash", version = "0.1.0", features = ["toml", "json", "table-espressif", "table-mbr", "table-linker", "espressif", "samba", "avr", "elf", "native", "testing"] }
 esp-idf-part = "0.6"
+jiff = { version = "1", default-features = false, features = ["std"] }
 espflash = { version = "4.7", default-features = false }
 pollster = "1"
 serde = { version = "1", features = ["derive"] }

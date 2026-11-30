@@ -78,38 +78,12 @@ pub enum Record<'a> {
 }
 
 /// The time as RFC 3339 in UTC with milliseconds, such as `1970-01-01T00:00:01.500Z`. A time
-/// before 1970 prints as 1970. The `humantime` crate does this, but a security advisory marks
-/// it as unmaintained (RUSTSEC-2026-0542), and `mise run deny` refuses it.
+/// that `jiff` cannot represent (outside the years -9999 to 9999) prints as the epoch.
 fn rfc3339(time: SystemTime) -> String {
-    let elapsed = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default();
-    let seconds = elapsed.as_secs();
-    let days = seconds / 86_400;
-    let rest = seconds % 86_400;
-    // Days since 1970-01-01 to a civil date (the algorithm of H. Hinnant, for dates from
-    // 1970, with unsigned arithmetic). 719468 is the day count from 0000-03-01 to 1970-01-01.
-    let shifted = days.saturating_add(719_468);
-    let era = shifted / 146_097;
-    let day_of_era = shifted % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_part = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
-    let month = if month_part < 10 {
-        month_part + 3
-    } else {
-        month_part - 9
-    };
-    let year = year_of_era + era.saturating_mul(400) + u64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60,
-        elapsed.subsec_millis()
-    )
+    match jiff::Timestamp::try_from(time) {
+        Ok(timestamp) => format!("{timestamp:.3}"),
+        Err(_) => "1970-01-01T00:00:00.000Z".to_string(),
+    }
 }
 
 /// The line of JSON for `record` at `timestamp`: compact, ends with a newline. The members
@@ -187,9 +161,10 @@ mod tests {
         assert_eq!(at(951_782_400), "2000-02-29T00:00:00.000Z");
         assert_eq!(at(1_782_345_678), "2026-06-25T00:01:18.000Z");
         assert_eq!(at(4_102_444_799), "2099-12-31T23:59:59.000Z");
+        assert_eq!(at(4_107_542_400), "2100-03-01T00:00:00.000Z");
         assert_eq!(
             rfc3339(SystemTime::UNIX_EPOCH - Duration::from_secs(5)),
-            "1970-01-01T00:00:00.000Z"
+            "1969-12-31T23:59:55.000Z"
         );
     }
 
