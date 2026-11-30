@@ -10,9 +10,17 @@ description = "The nanoflash command: lay out flash and write firmware to microc
 keywords = ["flash", "embedded", "firmware", "cli"]
 categories = ["command-line-utilities", "embedded"]
 
+[lib]
+path = "src/lib.rs"
+doc = false
+
 [[bin]]
 name = "nanoflash"
 path = "src/main.rs"
+
+[[bin]]
+name = "cargo-nanoflash"
+path = "src/bin/cargo-nanoflash.rs"
 
 [dependencies]
 getargs = "0.5"

@@ -14,7 +14,7 @@ the headroom of every partition, and writes the table each family needs. See `RE
 | Crate | Role |
 | --- | --- |
 | `nanoflash` (`crates/nanoflash`) | The library, `no_std` with `alloc`. Features: `toml`, `json`, `table-espressif`, `table-mbr`, `table-linker`, `flash`, `espressif`, `samba`, `avr`, `elf`, `testing`, `native`, `build`, `cargo`, `web`. |
-| `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `detect`, `image build`, `monitor`, `run`. |
+| `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `detect`, `image build`, `monitor`, `run`. Its code is the library of the crate (`src/lib.rs`, `main_with`); the binaries `nanoflash` (`src/main.rs`) and `cargo-nanoflash` (`src/bin/cargo-nanoflash.rs`, the Cargo subcommand: it drops a leading `nanoflash` argument) only call it. |
 | `nanoflash-web` (`crates/nanoflash-web`) | The WebAssembly modules of the browser package (`publish = false`): `core` (layouts), and one module per backend feature (`espressif`, `samba`, `avr`) that adds `flash` and `detect`. |
 
 The browser package is the npm package `nanoflash` in `web/`: TypeScript (`strict`), ES modules,

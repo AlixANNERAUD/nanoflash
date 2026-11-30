@@ -3064,3 +3064,145 @@ fn layout_check_identifier_needs_a_manifest_with_a_layout_file() {
         "error: --board-identifier needs --manifest when a layout file is given\n"
     );
 }
+
+/// Runs `cargo-nanoflash <arguments>` in `directory`, with no Cargo variable.
+fn run_cargo_subcommand_in(directory: &Path, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cargo-nanoflash"))
+        .current_dir(directory)
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("CARGO_MANIFEST_PATH")
+        .args(arguments)
+        .output()
+        .expect("the cargo-nanoflash binary runs")
+}
+
+fn run_cargo_subcommand(arguments: &[&str]) -> Output {
+    run_cargo_subcommand_in(Path::new(env!("CARGO_MANIFEST_DIR")), arguments)
+}
+
+/// The two outputs hold the same standard output, standard error and exit code.
+fn assert_same_output(subcommand: &Output, command: &Output) {
+    assert_eq!(text(&subcommand.stdout), text(&command.stdout));
+    assert_eq!(text(&subcommand.stderr), text(&command.stderr));
+    assert_eq!(subcommand.status.code(), command.status.code());
+}
+
+#[test]
+fn cargo_subcommand_matches_the_command() {
+    let layout = fixture(ESP32);
+    let subcommand = run_cargo_subcommand(&["nanoflash", "layout", "check", path_text(&layout)]);
+    let command = run(&["layout", "check", path_text(&layout)]);
+    assert_eq!(command.status.code(), Some(0));
+    assert!(
+        text(&command.stdout).contains("partition-table"),
+        "{}",
+        text(&command.stdout)
+    );
+    assert_same_output(&subcommand, &command);
+}
+
+#[test]
+fn cargo_subcommand_without_its_name() {
+    let layout = fixture(ESP32);
+    let subcommand = run_cargo_subcommand(&["layout", "check", path_text(&layout)]);
+    let command = run(&["layout", "check", path_text(&layout)]);
+    assert_eq!(command.status.code(), Some(0));
+    assert_same_output(&subcommand, &command);
+}
+
+#[test]
+fn cargo_subcommand_drops_its_name_once() {
+    // Only the first argument is the name Cargo adds: a second "nanoflash" is a bad command.
+    let subcommand = run_cargo_subcommand(&["nanoflash", "nanoflash", "layout"]);
+    let command = run(&["nanoflash", "layout"]);
+    assert_eq!(command.status.code(), Some(1));
+    assert_same_output(&subcommand, &command);
+}
+
+#[test]
+fn cargo_subcommand_help_and_errors() {
+    let version = run_cargo_subcommand(&["nanoflash", "--version"]);
+    assert_eq!(version.status.code(), Some(0));
+    assert_eq!(
+        text(&version.stdout),
+        format!("nanoflash {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    assert_same_output(&version, &run(&["--version"]));
+    assert_same_output(&run_cargo_subcommand(&["--version"]), &run(&["--version"]));
+    assert_same_output(
+        &run_cargo_subcommand(&["nanoflash", "--help"]),
+        &run(&["--help"]),
+    );
+    // A bad option with --json: exit 1 and one JSON document, as `nanoflash` does.
+    let subcommand = run_cargo_subcommand(&["nanoflash", "flash", "--bogus", "--json"]);
+    let command = run(&["flash", "--bogus", "--json"]);
+    assert_eq!(subcommand.status.code(), Some(1));
+    assert!(subcommand.stderr.is_empty(), "{}", text(&subcommand.stderr));
+    assert_eq!(document(&subcommand)["ok"], false);
+    assert_same_output(&subcommand, &command);
+    // The same without --json: the error and the usage on standard error.
+    let subcommand = run_cargo_subcommand(&["nanoflash", "flash", "--bogus"]);
+    let command = run(&["flash", "--bogus"]);
+    assert_eq!(subcommand.status.code(), Some(1));
+    assert_same_output(&subcommand, &command);
+    // `monitor --json` reports a failure as a JSON line, with or without the name Cargo adds.
+    // The lines differ by their time stamp only.
+    let command = run(&["monitor", "--bogus", "--json"]);
+    assert_eq!(command.status.code(), Some(1));
+    let expected = json_line_without_timestamp(&command);
+    assert_eq!(expected["event"], "error");
+    for arguments in [
+        &["nanoflash", "monitor", "--bogus", "--json"][..],
+        &["monitor", "--bogus", "--json"][..],
+    ] {
+        let subcommand = run_cargo_subcommand(arguments);
+        assert_eq!(subcommand.status.code(), Some(1));
+        assert!(subcommand.stderr.is_empty(), "{}", text(&subcommand.stderr));
+        assert_eq!(json_line_without_timestamp(&subcommand), expected);
+    }
+}
+
+/// The one JSON line on standard output, without its time stamp.
+fn json_line_without_timestamp(output: &Output) -> Value {
+    let mut line = document(output);
+    line.as_object_mut().unwrap().remove("timestamp").unwrap();
+    line
+}
+
+#[cfg(unix)]
+#[test]
+fn cargo_subcommand_refuses_an_argument_that_is_not_unicode() {
+    use std::os::unix::ffi::OsStrExt;
+    let argument = std::ffi::OsStr::from_bytes(b"layout\xff");
+    let subcommand = Command::new(env!("CARGO_BIN_EXE_cargo-nanoflash"))
+        .args(["nanoflash"])
+        .arg(argument)
+        .output()
+        .unwrap();
+    let command = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .arg(argument)
+        .output()
+        .unwrap();
+    assert_eq!(command.status.code(), Some(1));
+    assert!(!command.stderr.is_empty());
+    assert_same_output(&subcommand, &command);
+}
+
+#[test]
+fn cargo_subcommand_reads_the_package() {
+    let transcript = nano_33_ble_flash_transcript();
+    let output = run_cargo_subcommand_in(
+        &package_directory("firmware").join("src"),
+        &[
+            "nanoflash",
+            "flash",
+            "--replay",
+            path_text(&transcript),
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["ok"], true);
+    assert_eq!(document["report"]["board"], "arduino-nano-33-ble");
+}

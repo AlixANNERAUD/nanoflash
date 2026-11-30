@@ -389,6 +389,31 @@ $ nanoflash run firmware.elf --board boards/nano33ble.toml --json
 {"timestamp":"2026-11-30T09:30:03.412Z","line":"hello from the sketch"}
 ```
 
+### `cargo nanoflash`
+
+`cargo install nanoflash-cli` installs two commands: `nanoflash` and `cargo-nanoflash`. Cargo
+runs the second one as a subcommand, so `cargo nanoflash <arguments>` does the same as
+`nanoflash <arguments>`, with the same output and the same exit code:
+
+```console
+$ cargo nanoflash flash
+$ cargo nanoflash monitor --baud-rate 9600
+$ cargo nanoflash layout check
+```
+
+Cargo passes the name `nanoflash` as the first argument to `cargo-nanoflash`, and the command
+drops it. `cargo-nanoflash flash` without that name works too. `cargo nanoflash` does not set the
+Cargo variables, so it finds the package from the working directory (see above).
+
+`cargo nanoflash flash` only flashes. It does not build the firmware: `cargo run` builds with
+the target, the profile and the features that Cargo knows, and hands the ELF file to the runner.
+To flash without `cargo run`, build first, and name the built ELF file as an image of the
+board manifest, for example `../target/thumbv7em-none-eabihf/release/firmware`:
+
+```console
+$ cargo build --release && cargo nanoflash flash
+```
+
 ## Use the layout in a firmware
 
 Enable the `build` feature in the build dependencies of the firmware:

@@ -114,7 +114,7 @@ page leaves out.
 | Crate | Role |
 | --- | --- |
 | `nanoflash` (`crates/nanoflash`) | The library, `no_std` + `alloc` by default. Modules: `layout` (model, resolution, checks, report), `manifest` (board manifest, esp-web-tools conversion), `transport` (traits), `table` (writers), `flash` (orchestration, Intel HEX, ELF), `espressif`, `samba`, `avr`, `touch` (the 1200-baud touch SAM-BA and AVR109 share), `build` (constants and `memory.x` for `build.rs`), `native` and `web` (transports), `testing` (transcript replay and recording). |
-| `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command. |
+| `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command and its twin `cargo-nanoflash` (`cargo nanoflash`). Both binaries call `main_with` of the library of the crate, which holds all the code (`#[doc(hidden)]`: the command is the interface). |
 | `nanoflash-web` (`crates/nanoflash-web`) | `wasm-bindgen` bindings, built once per backend into separate WebAssembly modules. |
 
 Features of `nanoflash` (every one only adds):
@@ -570,6 +570,17 @@ nanoflash run <image> [--board <manifest>] [--no-monitor] [--board-identifier <i
   layout of that board, with the images of its manifest (or the `--image` arguments); with
   `--manifest` and no layout file, the layout of the board of that manifest. Boards of a manifest
   that use different layouts need `--board-identifier`.
+- `cargo-nanoflash` is the same command under the name Cargo looks for to run a subcommand. Cargo
+  runs `cargo-nanoflash nanoflash <arguments>`; the binary drops the first argument when it is
+  exactly `nanoflash`, once, then runs the command. Run directly, without that name, it behaves
+  alike. The output, the errors and the exit codes are those of `nanoflash`, `--help`,
+  `--version` and a bad option with `--json` included, because both binaries call the same
+  function. Cargo sets no variable for a subcommand, so the package is found from the working
+  directory. `cargo nanoflash flash` only flashes: building would mean finding the target, the
+  profile and the binary that `cargo run` already knows, so a firmware is built first
+  (`cargo build --release && cargo nanoflash flash`), and a manifest image names the built ELF
+  file. An argument that is not Unicode text is an input error on every platform but Unix, where
+  arguments are bytes, as for a path.
 - `image build` merges the images into one flat file padded with `0xFF` (or the layout's disk
   image for MBR and GPT). For a `detect` layout it builds for the minimum flash size, since a
   merged image cannot follow the chip, and `--fill` pads to that size; `--flash-size` builds for
