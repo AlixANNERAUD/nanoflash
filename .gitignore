@@ -5,3 +5,4 @@ node_modules/
 /hardware/*/firmware/
 /web/src/wasm/
 /web/flasher/dist/
+/docs/book/

@@ -1,0 +1,18 @@
+[book]
+title = "nanoflash"
+description = "Flash firmware to ESP32, Arduino (AVR, SAMD, nRF52) and other microcontroller boards from one Rust tool, on the command line or in the browser over Web Serial. An alternative to esptool, bossac and avrdude, with partition tables, a Cargo runner and a serial monitor with defmt."
+authors = ["Alix ANNERAUD"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+# A page listed in SUMMARY.md but missing is an error, not a new empty page.
+create-missing = false
+
+[output.html]
+# Published at https://alixanneraud.github.io/nanoflash/ by .github/workflows/pages.yml, with the
+# flasher page at /nanoflash/flasher/. theme/head.hbs and site.mjs repeat the address.
+site-url = "/nanoflash/"
+git-repository-url = "https://github.com/AlixANNERAUD/nanoflash"
+edit-url-template = "https://github.com/AlixANNERAUD/nanoflash/edit/main/docs/{path}"

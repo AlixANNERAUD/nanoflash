@@ -1,0 +1,21 @@
+{{!-- mdBook inserts this file in the head of every page. It adds the tags that search engines and
+link previews read. The address of the site is written here and in docs/site.mjs, because a
+template cannot read it from book.toml. mdBook already writes the meta description from the
+description of book.toml. {{ path }} is the source file (ending in .md): `node docs/site.mjs
+canonical` changes it to the address of the built page. Print, table of contents and error pages
+have no chapter title: they are not indexed. --}}
+{{#if chapter_title}}
+<link rel="canonical" href="https://alixanneraud.github.io/nanoflash/{{ path }}">
+<meta property="og:site_name" content="nanoflash">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="en">
+<meta property="og:title" content="{{ title }}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:url" content="https://alixanneraud.github.io/nanoflash/{{ path }}">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{{ title }}">
+<meta name="twitter:description" content="{{ description }}">
+<meta name="theme-color" content="#1f6feb">
+{{else}}
+<meta name="robots" content="noindex">
+{{/if}}

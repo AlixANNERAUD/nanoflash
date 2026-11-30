@@ -4,6 +4,8 @@
 rust = { version = "stable", components = "rustfmt,clippy,llvm-tools", targets = "thumbv7em-none-eabihf,wasm32-unknown-unknown", mr_boxington = true }
 mr-boxington = "latest"
 "aqua:taiki-e/cargo-llvm-cov" = "latest"
+# Builds the guide in docs/ (mise run docs).
+"github:rust-lang/mdBook" = { version = "0.5.4", bin = "mdbook" }
 
 [vars]
 # The WebAssembly modules of the web package: core, then one per backend feature of nanoflash-web.
@@ -186,36 +188,51 @@ run = [
 description = "Build the WebAssembly modules, check their size and run the tests of the web package"
 depends = ["web-size", "web-test"]
 
+[tasks.docs]
+description = "Build the guide in docs/ into docs/book, with the canonical address of every page"
+tools = { node = "22" }
+run = [
+  "mdbook build docs",
+  "node docs/site.mjs canonical docs/book",
+]
+
 [tasks.pages]
-description = "Build the flasher site into target/pages (the WebAssembly modules, their size check, the tests, the package and the page)"
-depends = ["web-size", "web-test"]
+description = "Build the site into target/pages: the guide at the root and the flasher page in flasher/ (the WebAssembly modules, their size check, the tests, the package, the page, the sitemap)"
+depends = ["web-size", "web-test", "docs"]
 tools = { node = "22" }
 run = [
   "npm --prefix web ci",
   "npm --prefix web run build",
   "npm --prefix web run build:flasher",
-  # The page works only with flasher.css, flasher/ and nanoflash/ next to index.html, and every
-  # link is relative, because the site lives below /nanoflash/. The type declarations of the
-  # package are not needed in a browser. site.json is what the footer of the page shows.
+  # The guide is the root of the site (https://alixanneraud.github.io/nanoflash/). The flasher page
+  # is below it, in flasher/. The page works only with flasher.css, flasher/ and nanoflash/ next
+  # to its index.html, and every link is relative, so the page does not depend on where the site
+  # lives. The type declarations of the package are not needed in a browser. site.json is what the
+  # footer of the page shows. A file or directory of the guide named flasher would collide with
+  # this directory: the task stops in that case.
   '''
   set -e
   rm -rf target/pages
-  mkdir -p target/pages/flasher target/pages/nanoflash
-  cp web/flasher/index.html web/flasher/flasher.css target/pages/
-  cp web/flasher/dist/*.js target/pages/flasher/
-  cp -r web/dist/. target/pages/nanoflash/
-  find target/pages/nanoflash -name '*.d.ts' -delete
+  mkdir -p target/pages
+  cp -r docs/book/. target/pages/
+  if [ -e target/pages/flasher ]; then echo "the guide has a flasher entry: it collides with the flasher page" >&2; exit 1; fi
+  mkdir -p target/pages/flasher/flasher target/pages/flasher/nanoflash
+  cp web/flasher/index.html web/flasher/flasher.css target/pages/flasher/
+  cp web/flasher/dist/*.js target/pages/flasher/flasher/
+  cp -r web/dist/. target/pages/flasher/nanoflash/
+  find target/pages/flasher/nanoflash -name '*.d.ts' -delete
   commit=$(git rev-parse --short HEAD)
-  COMMIT="$commit" node -e "const fs = require('fs'); const version = require('./web/package.json').version; fs.writeFileSync('target/pages/site.json', JSON.stringify({ commit: process.env.COMMIT, version }) + '\\n')"
+  COMMIT="$commit" node -e "const fs = require('fs'); const version = require('./web/package.json').version; fs.writeFileSync('target/pages/flasher/site.json', JSON.stringify({ commit: process.env.COMMIT, version }) + '\\n')"
+  node docs/site.mjs sitemap target/pages
   find target/pages -type f | sort
   ''',
 ]
 
 [tasks.pages-serve]
-description = "Build the flasher site and serve it at http://localhost:8000/ (open it in Chrome or Edge)"
+description = "Build the site and serve it at http://localhost:8000/ (the guide), with the flasher page at http://localhost:8000/flasher/ (open it in Chrome or Edge)"
 depends = ["pages"]
 run = [
-  "echo 'Open http://localhost:8000/ in Chrome or Edge'",
+  "echo 'Open http://localhost:8000/flasher/ in Chrome or Edge for the flasher page'",
   "python3 -m http.server 8000 --bind 127.0.0.1 --directory target/pages",
 ]
 
