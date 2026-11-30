@@ -191,15 +191,17 @@ depends = ["fmt", "clippy", "test", "cross"]
 [tasks.example]
 description = "Build the Nano 33 BLE example firmware for Cortex-M4F, check that its ELF file fits the application partition of its layout at its offset, and check that the linker refuses a memory.x that appears after a build"
 # The example is a standalone package (it has its own workspace), so it has its own lockfile and
-# its own target directory, below the target directory of the caller.
+# its own target directory, below the target directory of the caller. The builds of the example do
+# not pass --locked: its lockfile records the version of the path dependency nanoflash, and a
+# release changes that version without changing the lockfile. Cargo then updates that one entry.
 env.CARGO_TARGET_DIR = "{{ get_env(name='CARGO_TARGET_DIR', default=config_root ~ '/target') }}/example"
 run = [
-  "cd examples/nano33ble && cargo build --release --locked",
-  "cd examples/nano33ble && cargo clippy --release --locked -- -D warnings",
+  "cd examples/nano33ble && cargo build --release",
+  "cd examples/nano33ble && cargo clippy --release -- -D warnings",
   "cargo run --locked -p nanoflash-cli --bin nanoflash -- layout check examples/nano33ble/board/layout.toml --image application=$CARGO_TARGET_DIR/thumbv7em-none-eabihf/release/nanoflash-example-nano33ble",
   # Cargo does not rerun the build script when a memory.x appears after the build, so only the
   # guard script of nanoflash can refuse it.
-  "examples/check-shadowed-memory-script.sh examples/nano33ble cargo build --release --locked",
+  "examples/check-shadowed-memory-script.sh examples/nano33ble cargo build --release",
 ]
 
 [tasks.test-qemu]
