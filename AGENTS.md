@@ -67,8 +67,16 @@ a checksum and a build provenance attestation, and one SBOM per target. `binarie
 by hand as a dry run. The metadata `[package.metadata.binstall]` in `crates/nanoflash-cli/Cargo.toml`
 names these archives, so its `pkg-url` and `bin-dir` must follow every change of their names or of
 their directory. `docs/src/how-to/release-and-publish.md` describes the release, and
-`docs/src/reference/release-archives.md` the assets; the first also tells how to publish to
+`docs/src/reference/release-archives.md` the assets. The first also tells how to publish to
 crates.io and npm.
+
+Release-plz publishes nothing to a registry. The workflow `publish.yml` publishes a release by
+hand: `gh workflow run publish.yml --ref main -f tag=vX.Y.Z` (inputs `tag`, `crates`, `npm`). It
+runs only from `main` in the repository of the owner and checks the tag against the version. The
+job `crates` runs `cargo publish --workspace --locked` with the secret `CARGO_REGISTRY_TOKEN`. The
+job `npm` publishes `web/` with provenance and needs the secret `NPM_TOKEN`. The crates
+`nanoflash` and `nanoflash-cli` are on crates.io since version 0.1.0. The npm package is not
+published yet.
 
 Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
 transcripts of `nanoflash monitor` and `nanoflash run` are in `crates/nanoflash-cli/tests/transcripts`);
@@ -141,5 +149,6 @@ change to `web/flasher` or `docs/`, also run `mise run pages` (it assembles the 
 `target/pages`).
 
 Releases run in git-only mode: they create tags and GitHub releases, and publish nothing to
-crates.io or npm. See `docs/src/how-to/release-and-publish.md`. No workflow passes
-`CARGO_REGISTRY_TOKEN`.
+crates.io or npm. Only `publish.yml` publishes, by hand, and only from `main`. See
+`docs/src/how-to/release-and-publish.md`. No other workflow passes `CARGO_REGISTRY_TOKEN` or
+`NPM_TOKEN`. `publish.yml` passes each secret to the steps of one job only.

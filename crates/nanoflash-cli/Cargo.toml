@@ -49,7 +49,7 @@ toml = "1"
 workspace = true
 
 # cargo-binstall downloads the archives of the release `nanoflash-cli-vX.Y.Z` (see
-# .github/workflows/binaries.yml). It finds a package only after the crate is on crates.io.
+# .github/workflows/binaries.yml). It finds a package, because the crate is on crates.io.
 # `{ archive-suffix }` is ".tgz" for the format "tgz", but the archives end in ".tar.gz", so the
 # URLs spell out the suffix. Every archive holds the directory `nanoflash-<target>`, which holds
 # every binary: the URL has no `{ bin }`, so cargo-binstall downloads one archive for all of them.

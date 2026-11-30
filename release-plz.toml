@@ -1,7 +1,8 @@
 [workspace]
 release_always = false
-# Releases only create git tags and GitHub releases. Nothing is published to crates.io.
-# See docs/src/how-to/release-and-publish.md for the change that enables publishing.
+# Releases only create git tags and GitHub releases. release-plz publishes nothing to a registry.
+# The workflow .github/workflows/publish.yml publishes a release by hand. See
+# docs/src/how-to/release-and-publish.md.
 git_only = true
 semver_check = true
 dependencies_update = false

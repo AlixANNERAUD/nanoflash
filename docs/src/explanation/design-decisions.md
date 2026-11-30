@@ -53,11 +53,12 @@ These would make nanoflash a failure even if it worked:
   forbids `unsafe` code. [Invariants](../reference/library.md#invariants) lists these rules.
 - Distribution channels: git tags and GitHub releases first (archives of the command, with a
   checksum, a software bill of materials and a build provenance attestation for each target, see
-  [Release archives](../reference/release-archives.md)), then crates.io and npm. Nothing is published to crates.io or npm until the author
-  enables it after the hardware check. The archives hold every binary of `nanoflash-cli` and have
+  [Release archives](../reference/release-archives.md)), then crates.io and npm. release-plz publishes nothing to a registry. The workflow `publish.yml`
+  publishes a release to crates.io by hand, after the hardware check, and to npm when the secret
+  `NPM_TOKEN` exists. The crates are on crates.io since version 0.1.0. The npm package is not
+  published yet. The archives hold every binary of `nanoflash-cli` and have
   no version in their names, so one URL always gives the latest command. `cargo binstall` reads
-  `[package.metadata.binstall]` of `nanoflash-cli` and downloads the same archives once the crate
-  is on crates.io. The macOS binaries are not signed. There is no container image.
+  `[package.metadata.binstall]` of `nanoflash-cli` and downloads the same archives. The macOS binaries are not signed. There is no container image.
 
 ## Approaches considered
 

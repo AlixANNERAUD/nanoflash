@@ -47,4 +47,6 @@ https://github.com/AlixANNERAUD/nanoflash/releases/latest/download/nanoflash-<ta
 For a given version, replace `latest/download` with `download/nanoflash-cli-vX.Y.Z`.
 
 `[package.metadata.binstall]` in `crates/nanoflash-cli/Cargo.toml` names these archives, so that
-`cargo binstall nanoflash-cli` downloads them once the crate is on crates.io.
+`cargo binstall nanoflash-cli` downloads them. The crate `nanoflash-cli` is on crates.io since
+version 0.1.0. The workflow `publish.yml` publishes it (see
+[Release and publish](../how-to/release-and-publish.md)).

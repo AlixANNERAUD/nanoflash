@@ -1,7 +1,8 @@
 # Release and publish
 
-This page is for maintainers. Releases create git tags and GitHub releases. Releases publish nothing to crates.io or npm.
-The sections "Publish to crates.io" and "Publish to npm" tell how to change that.
+This page is for maintainers. A release creates git tags and GitHub releases. It publishes nothing
+to crates.io or npm. A second step, the workflow `publish.yml`, publishes a release to the
+registries by hand (see "Publish to crates.io and npm").
 
 ## How a release happens
 
@@ -21,6 +22,8 @@ The sections "Publish to crates.io" and "Publish to npm" tell how to change that
 6. The job `plan` reads that list. When it contains `nanoflash-cli`, the job `binaries` calls
    `.github/workflows/binaries.yml` with the tag of that release. Otherwise `binaries` does not
    run.
+7. To publish the release to crates.io, start `publish.yml` by hand (see "Publish to crates.io
+   and npm").
 
 The lockfile of the example firmware (`examples/nano33ble/Cargo.lock`) records the version of
 the path dependency `nanoflash`. release-plz does not update it. `mise run example` builds the
@@ -137,41 +140,86 @@ not read it, and its `Sitemap:` line does not make the sitemap known. Do one of 
 Search Console checks the ownership of the property with an HTML file or a `meta` tag. Neither is
 in the site yet.
 
-## Before the first registry release
+## Publish to crates.io and npm
 
-Do not publish before the hardware check. A published version cannot be changed. Crates.io
-accepts a yank, but not a replacement of the files.
+release-plz runs in git-only mode, so it never publishes. The workflow
+`.github/workflows/publish.yml` publishes a release to the registries. It starts by hand only
+(`workflow_dispatch`). The crates `nanoflash` and `nanoflash-cli` have been on crates.io since
+version 0.1.0. The npm package `nanoflash` is not published yet.
+
+### Before you publish
+
+A published version cannot be replaced. Crates.io and npm accept a yank or a deprecation, but not
+a change of the files. Before you publish a version:
 
 1. Run the hardware checks of [Run the hardware tests](run-hardware-tests.md) with the boards of
    the loop, including the monitor and run check and the browser check.
 2. Fix every failure on `main` and let release-plz propose the next version.
-3. Do not merge the release pull request before the check passes.
+3. Merge the release pull request only after the checks pass.
+4. Wait for `release.yml` to create the release and for `binaries.yml` to upload the archives.
+   The command `cargo binstall nanoflash-cli` needs the archives of the release.
 
-## Publish to crates.io
+### Start the workflow
 
-Make these two changes in one commit:
+Start the workflow on the branch `main` and name the tag of the library release:
 
-1. In `release-plz.toml`, remove the line `git_only = true`.
-2. In `.github/workflows/release.yml`, add this line to the `env` of the step "Release" and
-   to the `env` of the step "Release PR":
+```sh
+gh workflow run publish.yml --ref main -f tag=v0.1.0
+```
 
-   ```yaml
-   CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-   ```
+The workflow has three inputs:
 
-The repository secret `CARGO_REGISTRY_TOKEN` must exist. release-plz publishes only in a run
-that executes `release`. With `release_always = false` this run is the next merge of a release
-pull request. That run publishes the version of that pull request, not an older version. To
-publish the current versions at once, set `release_always = true` for one push to `main`, then
-set it back to `false`.
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `tag` | none | The tag of the library release, `vX.Y.Z`. The jobs check out this tag and publish its sources. |
+| `crates` | `true` | Run the job `crates`: publish `nanoflash` and `nanoflash-cli` to crates.io. |
+| `npm` | `false` | Run the job `npm`: publish the npm package `nanoflash`. |
 
-release-plz publishes `nanoflash` before `nanoflash-cli`, because the command depends on the
-library. `cargo binstall nanoflash-cli` works only after the command is on crates.io.
+Both jobs run only in the repository of the owner, and only when the run starts on `main`. A run
+on another branch publishes nothing, so that the secrets never reach the workflow file of another
+branch. Runs of the workflow do not overlap, and a running publication is not cancelled.
 
-## Publish to npm
+### The job `crates`
 
-No workflow publishes the npm package `nanoflash`. Publish by hand:
+1. Checks that the tag has the form `vX.Y.Z` and that `version` in `crates/nanoflash/Cargo.toml`
+   is the version of the tag. The job fails otherwise.
+2. Runs `mise run package`, the same package check as `release.yml`: every crate is packed and
+   built from its package.
+3. Runs `cargo publish --workspace --locked` with the secret `CARGO_REGISTRY_TOKEN`. Cargo
+   publishes `nanoflash` before `nanoflash-cli`, because the command depends on the library. It
+   skips `nanoflash-web` (`publish = false`).
 
-1. Check that `version` in `web/package.json` is the version of the release.
-2. Run `mise run web`.
-3. Run `npm publish` in the directory `web/`.
+The repository secret `CARGO_REGISTRY_TOKEN` must exist. A version that is already on crates.io
+makes the publication fail. Start the next release instead.
+
+### The job `npm`
+
+The package `nanoflash` is not published yet. The job needs the repository secret `NPM_TOKEN`,
+which does not exist yet. Create it once:
+
+1. On npmjs.com, create a granular access token with the permission to publish the package
+   `nanoflash`. Choose the option that lets the token bypass two-factor authentication, because
+   the workflow cannot enter a code.
+2. Add the token as the repository secret `NPM_TOKEN` (Settings, Secrets and variables, Actions).
+
+Then start the job for the tag of the release. The first package version is the one that
+`web/package.json` has at that tag:
+
+```sh
+gh workflow run publish.yml --ref main -f tag=v0.1.0 -f crates=false -f npm=true
+```
+
+The job:
+
+1. Checks that `version` in `web/package.json` is the version of the tag.
+2. Fails when the secret `NPM_TOKEN` is empty or missing.
+3. Runs `mise run web`: builds the WebAssembly modules, checks their size, builds the package and
+   runs its tests. This step has no token.
+4. Runs `npm publish --access public --provenance --ignore-scripts` in `web/` with the token. The
+   provenance statement of npm is signed with the OpenID Connect token of the run, so the job
+   has the permission `id-token: write`.
+
+After the first publication, npm trusted publishing can replace the token. Add the workflow
+`publish.yml` of this repository as a trusted publisher of the package in the package settings on
+npmjs.com. Then remove the secret `NPM_TOKEN` and the step that sets the token. This is not done
+yet.
