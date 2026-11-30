@@ -14,7 +14,8 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
 
-The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP and Nordic serial DFU are planned.
+The browser package reads binary and Intel HEX images only: its WebAssembly modules do not have
+the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP and Nordic serial DFU are planned.
 
 ## Espressif
 

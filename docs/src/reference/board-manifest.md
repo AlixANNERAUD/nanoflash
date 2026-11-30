@@ -91,7 +91,7 @@ Image formats:
   SHA-256 check, the verifier and the `.eep` refusal. The check for ELF content comes before the
   check for the `.hex` extension. A file named `.elf` that is not an ELF file is refused. Reading ELF
   files needs the `elf` feature of the library: without it, an ELF image is refused
-  (`elf-not-enabled`). The command has it.
+  (`elf-not-enabled`). The command has it. The WebAssembly modules of the browser package do not.
   - For every protocol but Espressif, the image is the `PT_LOAD` segments that have file data, at
     their physical address (`p_paddr`, where `.data` is stored in the flash), from the lowest to the
     highest byte with `0xFF` in the gaps, as for an Intel HEX image. The bytes that a segment has
