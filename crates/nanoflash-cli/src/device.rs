@@ -1,6 +1,7 @@
 //! `nanoflash flash` and `nanoflash detect`: talking to a board, or replaying a transcript.
 
 use crate::monitor::console::{self, TerminalConsole};
+use crate::monitor::defmt::DefmtDecoder;
 use crate::monitor::ports::{MonitorPorts, MonitorTarget};
 use crate::monitor::{self, Console, MonitorOptions};
 use crate::output::{self, Failure};
@@ -562,6 +563,8 @@ pub struct MonitorArguments<'a> {
     pub baud_rate: u32,
     pub raw: bool,
     pub reset: bool,
+    /// The ELF file whose defmt frames the monitor decodes.
+    pub elf: Option<&'a Path>,
     pub json: bool,
     pub progress: Option<ProgressFormat>,
     pub replay: Option<&'a Path>,
@@ -598,6 +601,8 @@ struct MonitorRun {
     baud_rate: u32,
     raw: bool,
     reset: bool,
+    /// Decodes the defmt frames of the output, if the user gave an ELF file.
+    defmt: Option<DefmtDecoder>,
     json: bool,
     progress: ProgressFormat,
 }
@@ -675,10 +680,25 @@ impl MonitorOperation for MonitorRun {
             signals,
             reconnect_timeout: monitor::RECONNECT_TIMEOUT,
         };
-        monitor::monitor(provider, open, &target, &options, &mut console)
+        monitor::monitor(provider, open, &target, &options, &mut console, self.defmt)
             .await
             .map_err(Failure::Error)
     }
+}
+
+/// The decoder of the defmt frames of the ELF file `path`. A file without a defmt table is an
+/// error: the user asked for decoding.
+fn defmt_decoder(path: &Path) -> Result<DefmtDecoder, Failure> {
+    let elf = fs::read(path)
+        .map_err(|error| input(format!("cannot read {}: {error}", path.display())))?;
+    DefmtDecoder::new(&elf)
+        .map_err(|error| input(format!("{}: {error}", path.display())))?
+        .ok_or_else(|| {
+            input(format!(
+                "{} has no defmt table: it is not the ELF file of a firmware built with defmt",
+                path.display()
+            ))
+        })
 }
 
 /// `nanoflash monitor`: shows what a board writes to its serial port until the user quits.
@@ -706,6 +726,10 @@ pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failu
         )));
     }
     refuse_touch_rate(&boards, arguments.baud_rate)?;
+    let defmt = match arguments.elf {
+        Some(path) => Some(defmt_decoder(path)?),
+        None => None,
+    };
     let application_devices: Vec<DeviceFilter> = boards
         .iter()
         .flat_map(|board| board.application_devices.iter())
@@ -736,6 +760,7 @@ pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failu
             baud_rate: arguments.baud_rate,
             raw: arguments.raw,
             reset: arguments.reset,
+            defmt,
             json: arguments.json,
             progress: progress_format(arguments.progress, arguments.json),
         },

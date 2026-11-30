@@ -2,13 +2,12 @@
 //! board when it leaves and comes back.
 
 pub mod console;
-// The monitor does not use the decoder yet.
-#[allow(dead_code)]
 pub mod defmt;
 pub mod lines;
 pub mod ports;
 
-use lines::{LineSplitter, Record, json_line};
+use defmt::{DefmtDecoder, Piece};
+use lines::{LineSplitter, MALFORMED_TEXT, Record, defmt_text, json_line};
 use nanoflash::Error;
 use nanoflash::transport::{Duration, SerialPort, Signals, TransportError};
 use ports::{MonitorPorts, MonitorTarget};
@@ -91,19 +90,120 @@ fn emit(
     }
 }
 
-/// Shows the unfinished line, in JSON mode.
-fn flush(
-    splitter: &mut LineSplitter,
-    console: &mut dyn Console,
-    options: &MonitorOptions,
-) -> Result<(), Error> {
-    if options.json
-        && let Some(line) = splitter.flush()
-    {
-        let text = json_line(SystemTime::now(), &Record::Line(&line));
-        console.output(text.as_bytes()).map_err(output_error)?;
+/// What the monitor shows of the bytes of a device: the lines of text and, with a decoder, the
+/// defmt frames among them.
+struct Stream {
+    splitter: LineSplitter,
+    defmt: Option<DefmtDecoder>,
+    /// Whether the last byte shown, in human mode, ended a line.
+    at_line_start: bool,
+}
+
+impl Stream {
+    fn new(defmt: Option<DefmtDecoder>) -> Self {
+        Stream {
+            splitter: LineSplitter::new(),
+            defmt,
+            at_line_start: true,
+        }
     }
-    Ok(())
+
+    /// Shows the bytes that the device sent.
+    fn push(
+        &mut self,
+        bytes: &[u8],
+        console: &mut dyn Console,
+        options: &MonitorOptions,
+    ) -> Result<(), Error> {
+        match self.defmt.as_mut() {
+            Some(decoder) => {
+                let pieces = decoder.push(bytes);
+                self.show(pieces, console, options)
+            }
+            None => self.text(bytes, console, options),
+        }
+    }
+
+    /// Shows what is left when the device leaves or the monitor ends: a byte that may have
+    /// started a frame, a frame that did not end, and, in JSON mode, the unfinished line.
+    fn finish(&mut self, console: &mut dyn Console, options: &MonitorOptions) -> Result<(), Error> {
+        if let Some(decoder) = self.defmt.as_mut() {
+            let pieces = decoder.finish();
+            self.show(pieces, console, options)?;
+        }
+        self.flush_line(console, options)
+    }
+
+    fn show(
+        &mut self,
+        pieces: Vec<Piece>,
+        console: &mut dyn Console,
+        options: &MonitorOptions,
+    ) -> Result<(), Error> {
+        for piece in pieces {
+            match piece {
+                Piece::Text(bytes) => self.text(&bytes, console, options)?,
+                Piece::Frame(frame) if options.json => {
+                    self.flush_line(console, options)?;
+                    let text = json_line(SystemTime::now(), &Record::Defmt(&frame));
+                    console.output(text.as_bytes()).map_err(output_error)?;
+                }
+                Piece::Malformed if options.json => {
+                    self.flush_line(console, options)?;
+                    let text = json_line(SystemTime::now(), &Record::MalformedDefmt);
+                    console.output(text.as_bytes()).map_err(output_error)?;
+                }
+                Piece::Frame(frame) => self.own_line(&defmt_text(&frame), console)?,
+                Piece::Malformed => self.own_line(MALFORMED_TEXT, console)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Shows text of the device.
+    fn text(
+        &mut self,
+        bytes: &[u8],
+        console: &mut dyn Console,
+        options: &MonitorOptions,
+    ) -> Result<(), Error> {
+        if options.json {
+            for line in self.splitter.push(bytes) {
+                let text = json_line(SystemTime::now(), &Record::Line(&line));
+                console.output(text.as_bytes()).map_err(output_error)?;
+            }
+            Ok(())
+        } else {
+            if let Some(last) = bytes.last() {
+                self.at_line_start = *last == b'\n';
+            }
+            console.output(bytes).map_err(output_error)
+        }
+    }
+
+    /// Shows `text`, which ends with a newline, after a line break if a line is open.
+    fn own_line(&mut self, text: &str, console: &mut dyn Console) -> Result<(), Error> {
+        if !self.at_line_start {
+            console.output(b"\n").map_err(output_error)?;
+        }
+        self.at_line_start = true;
+        console.output(text.as_bytes()).map_err(output_error)
+    }
+
+    /// Shows the unfinished line, in JSON mode.
+    fn flush_line(
+        &mut self,
+        console: &mut dyn Console,
+        options: &MonitorOptions,
+    ) -> Result<(), Error> {
+        if options.json
+            && let Some(line) = self.splitter.flush()
+        {
+            let text = json_line(SystemTime::now(), &Record::Line(&line));
+            console.output(text.as_bytes()).map_err(output_error)?;
+        }
+        Ok(())
+    }
 }
 
 /// Opens the port of `target`. Tries once at least, then until `options.reconnect_timeout`
@@ -176,14 +276,19 @@ async fn send<Port: SerialPort>(port: &mut Port, bytes: &[u8]) -> Result<bool, E
 /// `port` is the port that is already open, if there is one. The monitor sets `DTR` and `RTS`
 /// on it too. When the device leaves, the monitor opens `target` again for at most
 /// `options.reconnect_timeout`. The wait is bounded: every read waits at most [`READ_TIMEOUT`].
+///
+/// With `defmt`, the frames among the text of the device are decoded. The decoder ends its
+/// stream each time the device leaves, so that half a frame of the old connection does not hide
+/// the text of the new one.
 pub async fn monitor<P: MonitorPorts>(
     ports: &mut P,
     port: Option<P::Port>,
     target: &MonitorTarget,
     options: &MonitorOptions,
     console: &mut dyn Console,
+    defmt: Option<DefmtDecoder>,
 ) -> Result<(), Error> {
-    let mut splitter = LineSplitter::new();
+    let mut stream = Stream::new(defmt);
     let mut port = match port {
         Some(port) => port,
         None => match open_within(ports, target, options, console).await? {
@@ -204,14 +309,7 @@ pub async fn monitor<P: MonitorPorts>(
             Ok(count) if count > 0 => {
                 empty_reads = 0;
                 let received = buffer.get(..count).unwrap_or_default();
-                if options.json {
-                    for line in splitter.push(received) {
-                        let text = json_line(SystemTime::now(), &Record::Line(&line));
-                        console.output(text.as_bytes()).map_err(output_error)?;
-                    }
-                } else {
-                    console.output(received).map_err(output_error)?;
-                }
+                stream.push(received, console, options)?;
                 // A device that never stops sending must not hide the input.
                 if last_input.elapsed() >= READ_TIMEOUT {
                     last_input = Instant::now();
@@ -222,7 +320,7 @@ pub async fn monitor<P: MonitorPorts>(
                         }
                         Input::Send(bytes) => pending.extend_from_slice(&bytes),
                         Input::Quit => {
-                            flush(&mut splitter, console, options)?;
+                            stream.finish(console, options)?;
                             return Ok(());
                         }
                         Input::Nothing => {}
@@ -231,7 +329,7 @@ pub async fn monitor<P: MonitorPorts>(
             }
             Ok(_) => {
                 if let Some(Ok(())) = ports.replay() {
-                    flush(&mut splitter, console, options)?;
+                    stream.finish(console, options)?;
                     return Ok(());
                 }
                 empty_reads = empty_reads.saturating_add(1);
@@ -247,7 +345,7 @@ pub async fn monitor<P: MonitorPorts>(
                         lost = send(&mut port, &bytes).await?;
                     }
                     Input::Quit => {
-                        flush(&mut splitter, console, options)?;
+                        stream.finish(console, options)?;
                         return Ok(());
                     }
                     Input::Nothing => {
@@ -269,7 +367,7 @@ pub async fn monitor<P: MonitorPorts>(
             Err(error) => return Err(error.into()),
         }
         if lost {
-            flush(&mut splitter, console, options)?;
+            stream.finish(console, options)?;
             emit(console, options, &Record::Disconnected, "the device left")?;
             console.note(&format!(
                 "the device left; waiting up to {} s for {target}",
@@ -365,6 +463,7 @@ mod tests {
             &arduino(),
             &options(false, true, false),
             &mut console,
+            None,
         ))
         .unwrap();
         assert_eq!(console.text(), "boot\r\npong\r\n");
@@ -385,6 +484,7 @@ mod tests {
             &arduino(),
             &options(true, true, false),
             &mut console,
+            None,
         ))
         .unwrap();
         let records: Vec<String> = console
@@ -417,6 +517,7 @@ mod tests {
             &arduino(),
             &options(true, false, false),
             &mut console,
+            None,
         ))
         .unwrap();
         let last = console.text().lines().last().unwrap().to_string();
@@ -439,6 +540,7 @@ mod tests {
             &arduino(),
             &options(false, false, false),
             &mut console,
+            None,
         ))
         .unwrap_err();
         assert!(error.to_string().contains("transcript line 4"), "{error}");
@@ -458,6 +560,7 @@ mod tests {
             &arduino(),
             &options(true, false, false),
             &mut console,
+            None,
         ))
         .unwrap_err();
         assert!(error.to_string().contains("2341:805a"), "{error}");
@@ -514,6 +617,7 @@ mod tests {
             &arduino(),
             &options(false, false, false),
             &mut console,
+            None,
         ))
         .unwrap_err();
         assert_eq!(error, Error::from(denied));
@@ -535,6 +639,7 @@ mod tests {
             &arduino(),
             &options(false, false, false),
             &mut console,
+            None,
         ))
         .unwrap_err();
         assert_eq!(ports.tries, 1);
@@ -620,6 +725,7 @@ mod tests {
             &arduino(),
             &options(false, true, true),
             &mut console,
+            None,
         ))
         .unwrap();
         assert!(
@@ -670,6 +776,7 @@ mod tests {
             &arduino(),
             &options(false, false, false),
             &mut console,
+            None,
         ))
         .unwrap();
         assert_eq!(console.inner.text(), "ab");
@@ -692,6 +799,7 @@ mod tests {
             &arduino(),
             &settings,
             &mut console,
+            None,
         ))
         .unwrap_err();
         assert!(error.to_string().contains("transcript line 5"), "{error}");
@@ -714,6 +822,7 @@ mod tests {
             &arduino(),
             &settings,
             &mut console,
+            None,
         ))
         .unwrap();
         assert!(console.text().contains("\"event\":\"disconnected\""));
@@ -818,6 +927,7 @@ mod tests {
             &arduino(),
             &options(false, false, false),
             &mut console,
+            None,
         ))
         .unwrap_err();
         assert!(error.to_string().contains("2341:805a"), "{error}");
@@ -834,10 +944,134 @@ mod tests {
             &arduino(),
             &options(true, false, false),
             &mut console,
+            None,
         ))
         .unwrap_err();
         assert!(error.to_string().contains("2341:805a"), "{error}");
         assert_eq!(seen.get(), Some(false));
         assert!(console.text().contains("\"event\":\"disconnected\""));
+    }
+
+    const DEFMT_ELF: &[u8] = include_bytes!("../../tests/images/defmt.elf");
+
+    /// The decoder of the fixture: one statement, `temperature {=u8}`.
+    fn defmt() -> Option<DefmtDecoder> {
+        DefmtDecoder::new(DEFMT_ELF).unwrap()
+    }
+
+    /// Replays `transcript` and returns what the console showed.
+    fn replayed_text(transcript: &str, json: bool, decoder: Option<DefmtDecoder>) -> String {
+        let transcript = Transcript::parse(&format!(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n{transcript}"
+        ))
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![]);
+        block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &options(json, false, false),
+            &mut console,
+            decoder,
+        ))
+        .unwrap();
+        console.text()
+    }
+
+    /// The kind of each JSON line: the event, `line <text>` or `defmt <message>`.
+    fn kinds(output: &str) -> Vec<String> {
+        output
+            .lines()
+            .map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                if let Some(event) = value["event"].as_str() {
+                    event.to_string()
+                } else if let Some(text) = value["line"].as_str() {
+                    format!("line {text}")
+                } else {
+                    format!("defmt {}", value["defmt"]["message"].as_str().unwrap())
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn defmt_frames_print_on_their_own_line() {
+        let output = replayed_text(
+            "< \"boot\\r\\n\" ff 00 01 15 7a 00 \"after\\r\\n\"",
+            false,
+            defmt(),
+        );
+        assert_eq!(output, "boot\r\n[INFO ] temperature 21\nafter\r\n");
+    }
+
+    #[test]
+    fn a_frame_after_an_unfinished_line_starts_a_new_line() {
+        let output = replayed_text("< \"abc\" ff 00 01 15 7a 00 \"def\\n\"", false, defmt());
+        assert_eq!(output, "abc\n[INFO ] temperature 21\ndef\n");
+    }
+
+    #[test]
+    fn malformed_frames_are_marked() {
+        let output = replayed_text("< ff 00 01 02 03 00 \"ok\\n\"", false, defmt());
+        assert_eq!(output, "[MALFORMED defmt frame]\nok\n");
+    }
+
+    #[test]
+    fn without_a_decoder_the_frames_are_text() {
+        let output = replayed_text("< \"a\" ff 00 \"b\\n\"", false, None);
+        // The console text is decoded lossily: the byte `ff` is not UTF-8.
+        assert_eq!(output, "a\u{fffd}\0b\n");
+    }
+
+    #[test]
+    fn defmt_frames_are_json_records_among_lines() {
+        let output = replayed_text(
+            "< \"boot\\r\\n\" ff 00 01 15 7a 00 \"after\\r\\n\"",
+            true,
+            defmt(),
+        );
+        assert_eq!(
+            kinds(&output),
+            [
+                "connected",
+                "line boot",
+                "defmt temperature 21",
+                "line after"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unfinished_line_is_emitted_before_a_frame() {
+        let output = replayed_text("< \"abc\" ff 00 01 15 7a 00 \"def\\n\"", true, defmt());
+        assert_eq!(
+            kinds(&output),
+            ["connected", "line abc", "defmt temperature 21", "line def"]
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
+        assert_eq!(value["complete"], false);
+    }
+
+    #[test]
+    fn a_frame_that_the_device_did_not_finish_is_malformed_when_it_leaves() {
+        // The old connection ends inside a frame: the text of the new one must not be swallowed.
+        let output = replayed_text(
+            "< ff 00 01\n! disconnect\n! reopen 2341:805a\n! signals dtr=0 rts=0\n< \"b\\n\"",
+            true,
+            defmt(),
+        );
+        assert_eq!(
+            kinds(&output),
+            [
+                "connected",
+                "malformed_defmt_frame",
+                "disconnected",
+                "connected",
+                "line b"
+            ]
+        );
     }
 }

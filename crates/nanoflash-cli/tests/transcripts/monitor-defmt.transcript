@@ -1,0 +1,7 @@
+# monitor of a firmware that prints a line, a defmt frame and a line on one port: the frame is
+# framed as esp-println does (ff 00, the rzcobs bytes 01 15 7a of "temperature 21", 00)
+! identity 2341:805a
+! signals dtr=1 rts=0
+< "boot\r\n"
+< ff 00 01 15 7a 00
+< "after\r\n"

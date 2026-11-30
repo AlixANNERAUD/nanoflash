@@ -1998,6 +1998,83 @@ fn monitor_json_lines() {
     assert_eq!(events, ["connected", "disconnected", "connected"]);
 }
 
+/// The transcript of a device that prints a line, a defmt frame (`temperature 21`, framed as
+/// esp-println does) and a line.
+fn defmt_transcript() -> PathBuf {
+    monitor_transcript("monitor-defmt.transcript")
+}
+
+#[test]
+fn monitor_decodes_defmt() {
+    let elf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/images/defmt.elf");
+    let output = monitor_replaying(
+        &defmt_transcript(),
+        b"",
+        &["--elf", path_text(&elf), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let values: Vec<Value> = text(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let frame = values
+        .iter()
+        .find_map(|value| value.get("defmt"))
+        .expect("a defmt record");
+    assert_eq!(frame["message"], "temperature 21");
+    assert_eq!(frame["level"], "info");
+    assert!(frame["location"].is_null(), "{frame}");
+    let lines: Vec<&str> = values
+        .iter()
+        .filter_map(|value| value["line"].as_str())
+        .collect();
+    assert_eq!(lines, ["boot", "after"]);
+}
+
+#[test]
+fn monitor_prints_defmt_frames_on_their_own_line() {
+    let elf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/images/defmt.elf");
+    let output = monitor_replaying(&defmt_transcript(), b"", &["--elf", path_text(&elf)]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "boot\r\n[INFO ] temperature 21\nafter\r\n"
+    );
+}
+
+#[test]
+fn monitor_without_elf_shows_the_frame_bytes_as_text() {
+    let output = monitor_replaying(&defmt_transcript(), b"", &["--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(!text(&output.stdout).contains("\"defmt\""));
+}
+
+#[test]
+fn monitor_refuses_an_elf_file_without_a_defmt_table() {
+    let elf = images("application.elf");
+    let output = monitor_replaying(
+        &defmt_transcript(),
+        b"",
+        &["--elf", path_text(&elf), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let failure: Value =
+        serde_json::from_str(text(&output.stdout).lines().last().unwrap()).unwrap();
+    let message = failure.to_string();
+    assert!(message.contains("has no defmt table"), "{message}");
+}
+
+#[test]
+fn monitor_refuses_a_missing_elf_file() {
+    let output = monitor_replaying(&defmt_transcript(), b"", &["--elf", "does-not-exist.elf"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("cannot read does-not-exist.elf"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
 #[test]
 fn monitor_resets_first() {
     let board = nano_33_ble();

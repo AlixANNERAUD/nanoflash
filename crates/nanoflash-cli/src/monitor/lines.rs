@@ -1,5 +1,6 @@
 //! Lines of device output, and the JSON lines that describe a monitor session.
 
+use super::defmt::DefmtFrame;
 use nanoflash::flash::FlashReport;
 use serde_json::{Value, json};
 use std::time::SystemTime;
@@ -67,6 +68,10 @@ impl LineSplitter {
 pub enum Record<'a> {
     /// A line of device output.
     Line(&'a Line),
+    /// A defmt frame that the monitor decoded.
+    Defmt(&'a DefmtFrame),
+    /// A defmt frame that the monitor could not decode.
+    MalformedDefmt,
     /// The monitor opened the port with this name.
     Connected(&'a str),
     /// The device left.
@@ -75,6 +80,31 @@ pub enum Record<'a> {
     Flashed(&'a FlashReport),
     /// A failure, as the objects of the error document.
     Error(&'a [Value]),
+}
+
+/// What the human output shows for a defmt frame that could not be decoded.
+pub const MALFORMED_TEXT: &str = "[MALFORMED defmt frame]\n";
+
+/// What the human output shows for a defmt frame: `[INFO ] message (file:line)` on its own line.
+/// The timestamp of the device comes first, if the firmware defines one. A part that the frame
+/// does not have is left out.
+pub fn defmt_text(frame: &DefmtFrame) -> String {
+    let mut text = String::new();
+    if let Some(timestamp) = &frame.device_timestamp {
+        text.push_str(timestamp);
+        text.push(' ');
+    }
+    if let Some(level) = &frame.level {
+        text.push_str(&format!("[{:<5}] ", level.to_uppercase()));
+    }
+    text.push_str(&frame.message);
+    match (&frame.file, frame.line) {
+        (Some(file), Some(line)) => text.push_str(&format!(" ({file}:{line})")),
+        (Some(file), None) => text.push_str(&format!(" ({file})")),
+        _ => {}
+    }
+    text.push('\n');
+    text
 }
 
 /// The time as RFC 3339 in UTC with milliseconds, such as `1970-01-01T00:00:01.500Z`. A time
@@ -86,36 +116,72 @@ fn rfc3339(time: SystemTime) -> String {
     }
 }
 
-/// The line of JSON for `record` at `timestamp`: compact, ends with a newline. The members
-/// keep a fixed order, `timestamp` first.
-pub fn json_line(timestamp: SystemTime, record: &Record<'_>) -> String {
-    let mut members: Vec<(&str, Value)> = vec![("timestamp", json!(rfc3339(timestamp)))];
-    match record {
-        Record::Line(line) => {
-            members.push(("line", json!(line.text)));
-            if !line.complete {
-                members.push(("complete", json!(false)));
-            }
-        }
-        Record::Connected(port) => {
-            members.push(("event", json!("connected")));
-            members.push(("port", json!(port)));
-        }
-        Record::Disconnected => members.push(("event", json!("disconnected"))),
-        Record::Flashed(report) => {
-            members.push(("event", json!("flashed")));
-            members.push(("report", crate::output::flash_value(report)));
-        }
-        Record::Error(errors) => {
-            members.push(("event", json!("error")));
-            members.push(("errors", json!(errors)));
-        }
-    }
+/// A JSON object whose members keep their order. `serde_json` sorts the keys of its objects, and
+/// the members of a record have a fixed order that reads well, so the objects are written here.
+fn object(members: &[(&str, String)]) -> String {
     let body: Vec<String> = members
         .iter()
         .map(|(key, value)| format!("{}:{value}", json!(key)))
         .collect();
-    format!("{{{}}}\n", body.join(","))
+    format!("{{{}}}", body.join(","))
+}
+
+/// The line of JSON for `record` at `timestamp`: compact, ends with a newline. The members
+/// keep a fixed order, `timestamp` first.
+pub fn json_line(timestamp: SystemTime, record: &Record<'_>) -> String {
+    let mut members: Vec<(&str, String)> =
+        vec![("timestamp", json!(rfc3339(timestamp)).to_string())];
+    match record {
+        Record::Line(line) => {
+            members.push(("line", json!(line.text).to_string()));
+            if !line.complete {
+                members.push(("complete", "false".to_string()));
+            }
+        }
+        Record::Defmt(frame) => {
+            let location = if frame.file.is_some() || frame.line.is_some() || frame.module.is_some()
+            {
+                object(&[
+                    ("file", json!(frame.file).to_string()),
+                    ("line", json!(frame.line).to_string()),
+                    ("module", json!(frame.module).to_string()),
+                ])
+            } else {
+                "null".to_string()
+            };
+            members.push((
+                "defmt",
+                object(&[
+                    ("level", json!(frame.level).to_string()),
+                    ("message", json!(frame.message).to_string()),
+                    (
+                        "device_timestamp",
+                        json!(frame.device_timestamp).to_string(),
+                    ),
+                    ("location", location),
+                ]),
+            ));
+        }
+        Record::MalformedDefmt => {
+            members.push(("event", json!("malformed_defmt_frame").to_string()))
+        }
+        Record::Connected(port) => {
+            members.push(("event", json!("connected").to_string()));
+            members.push(("port", json!(port).to_string()));
+        }
+        Record::Disconnected => members.push(("event", json!("disconnected").to_string())),
+        Record::Flashed(report) => {
+            members.push(("event", json!("flashed").to_string()));
+            members.push(("report", crate::output::flash_value(report).to_string()));
+        }
+        Record::Error(errors) => {
+            members.push(("event", json!("error").to_string()));
+            members.push(("errors", json!(errors).to_string()));
+        }
+    }
+    let mut line = object(&members);
+    line.push('\n');
+    line
 }
 
 #[cfg(test)]
@@ -166,6 +232,64 @@ mod tests {
             rfc3339(SystemTime::UNIX_EPOCH - Duration::from_secs(5)),
             "1969-12-31T23:59:55.000Z"
         );
+    }
+
+    fn frame() -> DefmtFrame {
+        DefmtFrame {
+            level: Some("info".into()),
+            message: "temperature 21".into(),
+            device_timestamp: None,
+            file: Some("src/main.rs".into()),
+            line: Some(12),
+            module: Some("fixture".into()),
+        }
+    }
+
+    #[test]
+    fn defmt_frames_are_json_records() {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_millis(1500);
+        assert_eq!(
+            json_line(time, &Record::Defmt(&frame())),
+            "{\"timestamp\":\"1970-01-01T00:00:01.500Z\",\"defmt\":{\"level\":\"info\",\"message\":\"temperature 21\",\"device_timestamp\":null,\"location\":{\"file\":\"src/main.rs\",\"line\":12,\"module\":\"fixture\"}}}\n"
+        );
+        let bare = DefmtFrame {
+            level: None,
+            device_timestamp: Some("0.001".into()),
+            file: None,
+            line: None,
+            module: None,
+            ..frame()
+        };
+        assert_eq!(
+            json_line(time, &Record::Defmt(&bare)),
+            "{\"timestamp\":\"1970-01-01T00:00:01.500Z\",\"defmt\":{\"level\":null,\"message\":\"temperature 21\",\"device_timestamp\":\"0.001\",\"location\":null}}\n"
+        );
+        assert_eq!(
+            json_line(time, &Record::MalformedDefmt),
+            "{\"timestamp\":\"1970-01-01T00:00:01.500Z\",\"event\":\"malformed_defmt_frame\"}\n"
+        );
+    }
+
+    #[test]
+    fn defmt_frames_print_on_their_own_line() {
+        assert_eq!(
+            defmt_text(&frame()),
+            "[INFO ] temperature 21 (src/main.rs:12)\n"
+        );
+        let warning = DefmtFrame {
+            level: Some("warn".into()),
+            file: None,
+            ..frame()
+        };
+        assert_eq!(defmt_text(&warning), "[WARN ] temperature 21\n");
+        let plain = DefmtFrame {
+            level: None,
+            device_timestamp: Some("0.001".into()),
+            file: None,
+            ..frame()
+        };
+        assert_eq!(defmt_text(&plain), "0.001 temperature 21\n");
+        assert_eq!(MALFORMED_TEXT, "[MALFORMED defmt frame]\n");
     }
 
     #[test]

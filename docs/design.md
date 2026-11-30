@@ -553,7 +553,7 @@ nanoflash layout write <layout> --format espressif|mbr|gpt|linker --output <file
 nanoflash image build [--board <manifest>] [--board-identifier <id>] [--flash-size <size>] --output image.bin
 nanoflash flash [--board <manifest>] [--port <port>] [--board-identifier <id>] [--no-verify] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--json]
-nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <id>] [--baud-rate <rate>] [--raw] [--reset] [--json]
+nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <id>] [--baud-rate <rate>] [--raw] [--reset] [--elf <file>] [--json]
 nanoflash run <image> [--board <manifest>] [--no-monitor] [--board-identifier <id>] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--json]
 ```
 
@@ -619,6 +619,46 @@ nanoflash run <image> [--board <manifest>] [--no-monitor] [--board-identifier <i
   (RFC 3339, UTC, milliseconds): `{"timestamp":..,"line":".."}` (`"complete":false` is added for
   output that ended without a line feed), and the events `connected` (with the `port`),
   `disconnected` and, for a failure, `error` (with `errors`). Notes go to standard error.
+- `monitor --elf <file>` decodes the defmt frames among the text of the port, with
+  `defmt-decoder` (a dependency of the CLI only). The decoder (`monitor/defmt.rs`) reads the
+  table of the `.defmt` section and the locations of the DWARF information. It accepts the
+  `rzcobs` encoding only: a frame in `rzcobs` never contains a `00` byte, so a frame can be
+  found in a byte stream. The framing is the one of `esp-println`: the bytes `ff 00`, the frame,
+  and the byte `00`. A plain stream of frames (`defmt-serial`) is not supported. Every other byte
+  is text. The decoder is a state machine over the bytes, so a frame may span several reads, and
+  the pieces do not depend on how the reads split the bytes (a property test checks it). A byte
+  `ff` at the end of a read is kept until the next read decides. Each frame is decoded by a new
+  stream decoder, under `catch_unwind` (`guard.rs`): a panic or an error gives a malformed frame.
+  When the device leaves or the monitor ends, the decoder ends its stream (`finish`): the kept
+  byte is text, and an unfinished frame is malformed, so half a frame of the old connection does
+  not hide the text of the new one. In human mode, a frame is `[INFO ] message (file:line)` on its
+  own line (after a line feed if a line is open), and `[MALFORMED defmt frame]` when it cannot be
+  decoded. With `--json`, a frame is `{"timestamp":..,"defmt":{"level":..,"message":"..",
+  "device_timestamp":..,"location":{"file":..,"line":..,"module":..}}}` (`location` is `null`
+  without debug information) and a malformed frame is the event `malformed_defmt_frame`; the
+  unfinished line is emitted before a frame, so the order of the output is kept. `run` decodes
+  the frames when its image is an ELF file with a defmt table; a table that it cannot use gives a
+  note, not an error, because the user did not ask for decoding. `monitor --elf` with a file that
+  has no table is an input error.
+
+  Limits of the decoder:
+  - A `ff 00` in plain text starts a frame, as the framing cannot tell it from a real one. The
+    bytes up to the next `00` are not text. A frame is at most 4096 bytes: a longer frame is
+    malformed, and the decoder drops the bytes up to the next `00`. A firmware that prints text
+    only (no `00` byte) loses its output after a stray `ff 00` until the next `00`.
+  - The limit of 4096 bytes bounds the nesting of the formats in a frame, which `defmt-decoder`
+    decodes recursively without a depth limit. A frame of more than 64 bytes is decoded on a
+    thread with a stack of 64 MiB (the system fills it only when it is used), because a frame
+    of 4096 bytes can nest about 3000 levels and overflows a smaller stack in a build without
+    optimisation. If the thread cannot start, the frame is malformed.
+  - `defmt-decoder` 1.2.0 can still abort the process: it reads the count of a `{=[?]}` argument
+    from the frame and allocates the memory for that count before it reads an element. A count
+    of `0xffffffff` fails the allocation, and Rust ends the process: `catch_unwind` does not
+    catch it. A pre-parser of the frame would be needed to prevent it. It is tracked in
+    https://github.com/AlixANNERAUD/nanoflash/issues/8.
+  - The tests do not cover the `file`, `line` and `module` of a frame: they need DWARF
+    information in the fixture, and a hand-written one is long. The conversion is a copy of the
+    fields of `defmt-decoder`.
 - `run` is a runner for Cargo: `runner = "nanoflash run"` in `.cargo/config.toml`, with the board
   in `[package.metadata.nanoflash]` (`runner = "nanoflash run --board boards/nano33ble.toml"` also
   works, with a path relative to the directory of `cargo run`). Cargo appends the executable it built, then the arguments after `--`,
@@ -645,7 +685,8 @@ nanoflash run <image> [--board <manifest>] [--no-monitor] [--board-identifier <i
   first line is `{"timestamp":..,"event":"flashed","report":{..}}`, with the report of
   `flash --json`. With `--no-monitor`, the output is exactly that of `flash`, one document
   with `--json`. `--baud-rate` is the baud rate of the monitor and `--flash-baud-rate` the one
-  of flashing.
+  of flashing. When the image is an ELF file with a `.defmt` section, the monitor of `run` decodes
+  the defmt frames as `monitor --elf` does.
 
 ### Web layer
 

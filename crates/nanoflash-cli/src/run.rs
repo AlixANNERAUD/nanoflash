@@ -10,6 +10,7 @@ use crate::device::{
     flash_with_progress, progress_format,
 };
 use crate::monitor::console::{self, TerminalConsole};
+use crate::monitor::defmt::DefmtDecoder;
 use crate::monitor::lines::{Record, json_line};
 use crate::monitor::ports::{MonitorPorts, MonitorTarget};
 use crate::monitor::{self, Console, MonitorOptions};
@@ -243,6 +244,38 @@ struct RunOperation {
     raw: bool,
     json: bool,
     progress: ProgressFormat,
+    /// Decodes the defmt frames of the output, when the image is the ELF file of a firmware that
+    /// uses defmt.
+    defmt: Option<DefmtDecoder>,
+    /// Why the image has no decoder, when it is an ELF file with a defmt table that nanoflash
+    /// cannot use.
+    defmt_note: Option<String>,
+}
+
+/// The ELF magic number.
+const ELF_MAGIC: &[u8] = b"\x7fELF";
+
+/// The decoder of the defmt frames of `image`, when it is an ELF file with a defmt table. The
+/// second value is a note for the user when the table cannot be used: the firmware is flashed
+/// all the same, as the user did not ask for decoding.
+fn image_decoder(image: &Path) -> (Option<DefmtDecoder>, Option<String>) {
+    // A file that cannot be read is reported by the flash.
+    let Ok(bytes) = std::fs::read(image) else {
+        return (None, None);
+    };
+    if !bytes.starts_with(ELF_MAGIC) {
+        return (None, None);
+    }
+    match DefmtDecoder::new(&bytes) {
+        Ok(decoder) => (decoder, None),
+        Err(error) => (
+            None,
+            Some(format!(
+                "the defmt frames of {} are not decoded: {error}",
+                image.display()
+            )),
+        ),
+    }
 }
 
 impl MonitorOperation for RunOperation {
@@ -286,6 +319,9 @@ impl MonitorOperation for RunOperation {
         console
             .output(shown.as_bytes())
             .map_err(|error| Failure::Error(monitor::output_error(error)))?;
+        if let Some(note) = &self.defmt_note {
+            console.note(note);
+        }
         if !self.json {
             console.note(&format!(
                 "monitoring {target} at {} baud; Ctrl-C quits",
@@ -298,7 +334,7 @@ impl MonitorOperation for RunOperation {
             signals,
             reconnect_timeout: monitor::RECONNECT_TIMEOUT,
         };
-        monitor::monitor(provider, None, &target, &options, &mut console)
+        monitor::monitor(provider, None, &target, &options, &mut console, self.defmt)
             .await
             .map_err(Failure::Error)?;
         Ok(String::new())
@@ -321,6 +357,11 @@ pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
     if !arguments.no_monitor {
         device::refuse_touch_rate(&manifest.boards, arguments.baud_rate)?;
     }
+    let (defmt, defmt_note) = if arguments.no_monitor {
+        (None, None)
+    } else {
+        image_decoder(arguments.image)
+    };
     let connection = Connection {
         port: arguments.port,
         replay: arguments.replay,
@@ -343,6 +384,8 @@ pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
             raw: arguments.raw,
             json: arguments.json,
             progress: progress_format(arguments.progress, arguments.json),
+            defmt,
+            defmt_note,
         },
     )
 }
@@ -369,6 +412,45 @@ mod tests {
     fn nano_33_ble() -> Manifest {
         let text = fs::read_to_string(fixtures().join("nano33ble.toml")).unwrap();
         Manifest::parse(&text).unwrap()
+    }
+
+    fn defmt_image() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/images/defmt.elf")
+    }
+
+    #[test]
+    fn an_elf_image_with_a_defmt_table_has_a_decoder() {
+        let (decoder, note) = image_decoder(&defmt_image());
+        assert!(decoder.is_some());
+        assert_eq!(note, None);
+    }
+
+    #[test]
+    fn an_image_without_a_defmt_table_has_no_decoder_and_no_note() {
+        let elf = fixtures().join("../images/application.elf");
+        let binary = fixtures().join("../images/application.bin");
+        for image in [elf.as_path(), binary.as_path(), Path::new("missing.elf")] {
+            let (decoder, note) = image_decoder(image);
+            assert!(decoder.is_none(), "{}", image.display());
+            assert_eq!(note, None, "{}", image.display());
+        }
+    }
+
+    #[test]
+    fn a_defmt_table_that_cannot_be_used_is_a_note() {
+        let directory = scratch();
+        let mut bytes = fs::read(defmt_image()).unwrap();
+        // The table is the symbols of the file: a file cut in the middle has none that works.
+        bytes.truncate(bytes.len() / 2);
+        let path = directory.path().join("cut.elf");
+        fs::write(&path, bytes).unwrap();
+        let (decoder, note) = image_decoder(&path);
+        assert!(decoder.is_none());
+        let note = note.unwrap();
+        assert!(
+            note.contains("cut.elf") && note.contains("not decoded"),
+            "{note}"
+        );
     }
 
     fn message(result: Result<(), Failure>) -> String {

@@ -111,6 +111,9 @@ enum Command {
         /// Reset the board into its application first, through its bootloader.
         #[arg(long)]
         reset: bool,
+        /// Decode the defmt frames of this firmware's ELF file in the output.
+        #[arg(long, value_name = "FILE")]
+        elf: Option<PathBuf>,
         /// Print one JSON object per line of output, with its time.
         #[arg(long)]
         json: bool,
@@ -423,6 +426,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             baud_rate,
             raw,
             reset,
+            elf,
             json,
             progress,
             replay,
@@ -439,6 +443,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                         baud_rate,
                         raw,
                         reset,
+                        elf: elf.as_deref(),
                         json,
                         progress,
                         replay: replay.as_deref(),
