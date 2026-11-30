@@ -548,15 +548,28 @@ sha256 = "9f86d0..."               # optional
 ### Command line
 
 ```
-nanoflash layout check <layout> [--manifest <manifest>] [--flash-size <size>] [--json]
+nanoflash layout check [<layout>] [--manifest <manifest>] [--board-identifier <id>] [--flash-size <size>] [--json]
 nanoflash layout write <layout> --format espressif|mbr|gpt|linker --output <file> [--flash-size <size>]
-nanoflash image build --board <manifest> [--board-identifier <id>] [--flash-size <size>] --output image.bin
-nanoflash flash --board <manifest> [--port <port>] [--board-identifier <id>] [--no-verify] [--json]
+nanoflash image build [--board <manifest>] [--board-identifier <id>] [--flash-size <size>] --output image.bin
+nanoflash flash [--board <manifest>] [--port <port>] [--board-identifier <id>] [--no-verify] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--json]
-nanoflash monitor [--port <port>] [--board <manifest>] [--baud-rate <rate>] [--raw] [--reset] [--json]
-nanoflash run <image> --board <manifest> [--no-monitor] [--board-identifier <id>] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--json]
+nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <id>] [--baud-rate <rate>] [--raw] [--reset] [--json]
+nanoflash run <image> [--board <manifest>] [--no-monitor] [--board-identifier <id>] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--json]
 ```
 
+- `--board` is optional on `flash`, `image build`, `monitor` and `run`. Without it, the board is
+  the one that `[package.metadata.nanoflash]` of the `Cargo.toml` of the package names: `board`
+  (the path of a board manifest, relative to the directory of that `Cargo.toml`) and
+  `board-identifier` (optional; `--board-identifier` replaces it). Unknown keys are refused. The
+  `Cargo.toml` is the one that `CARGO_MANIFEST_PATH` names, else the one in `CARGO_MANIFEST_DIR`
+  (Cargo sets both for the runner of `cargo run`, and keeps the working directory), else the
+  nearest one from the working directory upwards. The first one found decides: a virtual
+  workspace or a package without the table names no board, and the error names that `Cargo.toml`
+  and the table to add. No table of the workspace is read. `monitor` accepts that there is no
+  board, unless `--board-identifier` is given. `layout check` without a layout file checks the
+  layout of that board, with the images of its manifest (or the `--image` arguments); with
+  `--manifest` and no layout file, the layout of the board of that manifest. Boards of a manifest
+  that use different layouts need `--board-identifier`.
 - `image build` merges the images into one flat file padded with `0xFF` (or the layout's disk
   image for MBR and GPT). For a `detect` layout it builds for the minimum flash size, since a
   merged image cannot follow the chip, and `--fill` pads to that size; `--flash-size` builds for
@@ -595,8 +608,9 @@ nanoflash run <image> --board <manifest> [--no-monitor] [--board-identifier <id>
   (RFC 3339, UTC, milliseconds): `{"timestamp":..,"line":".."}` (`"complete":false` is added for
   output that ended without a line feed), and the events `connected` (with the `port`),
   `disconnected` and, for a failure, `error` (with `errors`). Notes go to standard error.
-- `run` is a runner for Cargo: `runner = "nanoflash run --board boards/nano33ble.toml"` in
-  `.cargo/config.toml`. Cargo appends the executable it built, then the arguments after `--`,
+- `run` is a runner for Cargo: `runner = "nanoflash run"` in `.cargo/config.toml`, with the board
+  in `[package.metadata.nanoflash]` (`runner = "nanoflash run --board boards/nano33ble.toml"` also
+  works, with a path relative to the directory of `cargo run`). Cargo appends the executable it built, then the arguments after `--`,
   so the image is a positional argument and the options may come before or after it. It flashes
   the image, then runs the monitor. The image replaces the application image of the board: with
   a layout, the image that targets the single partition with the role `firmware` (by its name or

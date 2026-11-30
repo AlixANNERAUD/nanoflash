@@ -1,6 +1,7 @@
 //! `nanoflash layout`: checking a layout and writing the files derived from it.
 
 use crate::Format;
+use crate::board::{self, BoardChoice};
 use crate::output::{self, Failure};
 use crate::source;
 use nanoflash::error::Error;
@@ -14,7 +15,7 @@ use nanoflash::quantity;
 use nanoflash::table::{TableError, espressif, linker, mbr};
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Read the layout at `path` and resolve it, for `flash_size` when given (a layout whose flash
 /// size is "detect"), else for its own flash size (the minimum of a "detect" layout).
@@ -248,6 +249,68 @@ fn manifest_sizes(
         })
         .collect();
     Ok((sizes, prepared.warnings))
+}
+
+/// The arguments of `layout check`.
+pub struct CheckArguments<'a> {
+    /// The layout file; without it, the layout of the board.
+    pub layout: Option<&'a Path>,
+    /// The images, as `PARTITION=FILE`.
+    pub images: &'a [String],
+    /// The board manifest.
+    pub manifest: Option<&'a Path>,
+    /// The board of the manifest.
+    pub board_identifier: Option<&'a str>,
+    /// The flash size to resolve a "detect" layout for.
+    pub flash_size: Option<&'a str>,
+    /// Whether to print JSON.
+    pub json: bool,
+}
+
+/// `nanoflash layout check`. With a layout file, that layout is checked, and the images of
+/// `--manifest` if it is given. Without one, the layout is that of the board of `--manifest`, else
+/// of the Cargo package; the images are then the `--image` arguments if there are any, else those
+/// of the board manifest.
+pub fn check_command(arguments: &CheckArguments<'_>) -> Result<String, Failure> {
+    if let Some(layout) = arguments.layout {
+        if arguments.manifest.is_none() && arguments.board_identifier.is_some() {
+            return Err(Failure::Input(
+                "--board-identifier needs --manifest when a layout file is given".to_string(),
+            ));
+        }
+        let choice = arguments.manifest.map(|manifest| ManifestChoice {
+            manifest,
+            board_identifier: arguments.board_identifier,
+        });
+        return check(
+            layout,
+            arguments.images,
+            choice,
+            arguments.json,
+            arguments.flash_size,
+        );
+    }
+    let board = board::choose(arguments.manifest, arguments.board_identifier)?;
+    let layout = board_layout(&board)?;
+    let choice = arguments.images.is_empty().then(|| ManifestChoice {
+        manifest: &board.manifest,
+        board_identifier: board.board_identifier.as_deref(),
+    });
+    check(
+        &layout,
+        arguments.images,
+        choice,
+        arguments.json,
+        arguments.flash_size,
+    )
+}
+
+/// The layout file of the board that `board` names, as a path from the working directory.
+fn board_layout(board: &BoardChoice) -> Result<PathBuf, Failure> {
+    let (manifest, source) = source::load_manifest(&board.manifest)?;
+    let layout = nanoflash::cargo::layout_of(&manifest, board.board_identifier.as_deref())
+        .map_err(|message| Failure::Input(format!("{}: {message}", board.manifest.display())))?;
+    Ok(source.directory.join(layout))
 }
 
 pub fn check(

@@ -1,0 +1,9 @@
+# A package that names its board. The tests of the command run in it.
+[package]
+name = "firmware"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata.nanoflash]
+board = "../../../../nanoflash/tests/boards/nano33ble.toml"

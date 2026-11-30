@@ -313,12 +313,20 @@ $ nanoflash monitor --port /dev/ttyACM0 --json
 ## Flash and monitor with cargo run
 
 `nanoflash run` is a runner for Cargo. It writes the firmware that Cargo built to the board,
-then shows what the firmware writes to its serial port, as `nanoflash monitor` does. Add the
-runner to `.cargo/config.toml` of the firmware:
+then shows what the firmware writes to its serial port, as `nanoflash monitor` does. Name the
+board in the `Cargo.toml` of the firmware, and add the runner to `.cargo/config.toml`:
 
 ```toml
+# Cargo.toml
+[package.metadata.nanoflash]
+board = "boards/nano33ble.toml"     # the board manifest, relative to this Cargo.toml
+# board-identifier = "arduino-nano-33-ble"   # the board of the manifest, when it has several
+```
+
+```toml
+# .cargo/config.toml
 [target.thumbv7em-none-eabihf]
-runner = "nanoflash run --board boards/nano33ble.toml"
+runner = "nanoflash run"
 ```
 
 Then `cargo run --release` builds, flashes and monitors:
@@ -331,10 +339,27 @@ verified
 hello from the sketch
 ```
 
-Cargo gives the ELF file to the runner. The path in `runner` is relative to the directory where
-`cargo run` is invoked, not to the directory of `.cargo/config.toml`: invoke it from the same
-directory every time, or write an absolute path. This holds until the board is named in
-`Cargo.toml`. The arguments after `--` in `cargo run -- ...` are options of `nanoflash run`.
+Cargo gives the ELF file to the runner. The arguments after `--` in `cargo run -- ...` are
+options of `nanoflash run`.
+
+The table `[package.metadata.nanoflash]` takes the keys `board` (required) and `board-identifier`
+(optional); other keys are refused. The path in `board` is relative to the directory of the
+`Cargo.toml` that holds it, so `cargo run` works from any directory of the package. Commands
+that take `--board` (`flash`, `monitor`, `run`, `image build`) use the board of the package when
+you do not pass it, and `--board-identifier` replaces the one of the metadata. `layout check`
+without a layout file checks the layout of that board, with its images (the `--image` arguments
+replace them); with `--manifest` and no layout file, it checks the layout of the board of that
+manifest. `monitor` works without a board: a `Cargo.toml` with no metadata is not an error there.
+
+The package is found like this:
+
+1. The `Cargo.toml` that `CARGO_MANIFEST_PATH` names, else the one in `CARGO_MANIFEST_DIR`.
+   Cargo sets both for the runner (`CARGO_MANIFEST_PATH` only in recent versions).
+2. Else the nearest `Cargo.toml` from the working directory upwards.
+
+The first `Cargo.toml` found decides. A virtual workspace, a package without the table, and a
+`Cargo.toml` above one that has no table, all name no board; the message names the `Cargo.toml`
+that was read. The metadata of `[workspace.metadata.nanoflash]` is not read.
 
 - The image replaces the application image of the board. With a layout, this is the image of
   the one partition with the role `firmware` (by name or by offset); the image is added when the

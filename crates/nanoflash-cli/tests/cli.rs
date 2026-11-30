@@ -2692,3 +2692,375 @@ mod pseudo_terminal {
         drop(slave);
     }
 }
+
+// The board of a Cargo package, when no --board is given.
+
+fn package_directory(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/packages")
+        .join(name)
+}
+
+/// Runs `nanoflash <arguments>` in `directory`, with the Cargo variables of `variables` and no
+/// other: the test process itself runs under Cargo, which sets them.
+fn run_in(directory: &Path, variables: &[(&str, &Path)], arguments: &[&str]) -> Output {
+    run_in_with_input(directory, variables, arguments, b"")
+}
+
+/// As [`run_in`], with `stdin` as standard input.
+fn run_in_with_input(
+    directory: &Path,
+    variables: &[(&str, &Path)],
+    arguments: &[&str],
+    stdin: &[u8],
+) -> Output {
+    use std::io::Write;
+    let temporary = scratch();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nanoflash"));
+    command
+        .current_dir(directory)
+        .env("TMPDIR", temporary.path())
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("CARGO_MANIFEST_PATH")
+        .args(arguments)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    for (name, value) in variables {
+        command.env(name, value);
+    }
+    let mut child = command.spawn().expect("the nanoflash binary runs");
+    let mut input = child.stdin.take().unwrap();
+    // The command may end before it reads everything.
+    let _ = input.write_all(stdin);
+    drop(input);
+    child.wait_with_output().unwrap()
+}
+
+/// The path as the command sees it: its working directory has no symbolic link.
+fn real(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap()
+}
+
+fn nano_33_ble_flash_transcript() -> PathBuf {
+    samba_transcript("flash-nano33ble.transcript")
+}
+
+#[test]
+fn flash_takes_the_board_of_the_package() {
+    let transcript = nano_33_ble_flash_transcript();
+    // From a subdirectory: the board path is relative to the Cargo.toml, not to the directory.
+    let output = run_in(
+        &package_directory("firmware").join("src"),
+        &[],
+        &["flash", "--replay", path_text(&transcript), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["ok"], true);
+    assert_eq!(document["report"]["board"], "arduino-nano-33-ble");
+}
+
+#[test]
+fn an_explicit_board_wins_over_the_package() {
+    let transcript = nano_33_ble_flash_transcript();
+    let board = boards(USB_BOARD);
+    let output = run_in(
+        &package_directory("firmware"),
+        &[],
+        &[
+            "flash",
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+        ],
+    );
+    // The board of the package would flash this transcript; the Espressif board does not.
+    assert_ne!(output.status.code(), Some(0));
+    assert!(
+        !text(&output.stdout).contains("arduino-nano-33-ble"),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn the_runner_finds_the_package_from_cargo() {
+    let transcript = nano_33_ble_flash_transcript();
+    let application = images("application.elf");
+    let directory = package_directory("firmware");
+    let cargo_toml = directory.join("Cargo.toml");
+    let working_directory = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    for variables in [
+        [("CARGO_MANIFEST_DIR", directory.as_path())],
+        [("CARGO_MANIFEST_PATH", cargo_toml.as_path())],
+    ] {
+        let output = run_in(
+            working_directory,
+            &variables,
+            &[
+                "run",
+                path_text(&application),
+                "--no-monitor",
+                "--replay",
+                path_text(&transcript),
+                "--json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert_eq!(document(&output)["report"]["board"], "arduino-nano-33-ble");
+    }
+}
+
+#[test]
+fn no_board_names_the_cargo_toml() {
+    let transcript = nano_33_ble_flash_transcript();
+    let plain = real(&package_directory("plain"));
+    let output = run_in(&plain, &[], &["flash", "--replay", path_text(&transcript)]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        text(&output.stderr),
+        format!(
+            "error: no board: pass --board <MANIFEST>, or add to {}: [package.metadata.nanoflash] board = \"boards/board.toml\"\n",
+            plain.join("Cargo.toml").display()
+        )
+    );
+    // The first Cargo.toml decides: the virtual workspace of this repository names no board.
+    let root = real(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    let output = run_in(
+        &root,
+        &[],
+        &["flash", "--replay", path_text(&transcript), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let message = document(&output)["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        message.contains(&format!("add to {}:", root.join("Cargo.toml").display())),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_wrong_package_is_explained() {
+    let directory = scratch();
+    fs::write(
+        directory.path().join("Cargo.toml"),
+        "[package]\nname = \"wrong\"\n\n[package.metadata.nanoflash]\nport = \"x\"\n",
+    )
+    .unwrap();
+    let transcript = nano_33_ble_flash_transcript();
+    let output = run_in(
+        directory.path(),
+        &[],
+        &["flash", "--replay", path_text(&transcript)],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("Cargo.toml: [package.metadata.nanoflash] has an unknown key \"port\""),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn board_identifier_overrides_the_metadata() {
+    let directory = scratch();
+    let board = boards("nano33ble.toml");
+    fs::write(
+        directory.path().join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"firmware\"\n\n[package.metadata.nanoflash]\nboard = {:?}\nboard-identifier = \"none-such\"\n",
+            path_text(&board)
+        ),
+    )
+    .unwrap();
+    let transcript = nano_33_ble_flash_transcript();
+    let output = run_in(
+        directory.path(),
+        &[],
+        &["flash", "--replay", path_text(&transcript)],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("none-such"),
+        "{}",
+        text(&output.stderr)
+    );
+    let output = run_in(
+        directory.path(),
+        &[],
+        &[
+            "flash",
+            "--board-identifier",
+            "arduino-nano-33-ble",
+            "--replay",
+            path_text(&transcript),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+#[test]
+fn layout_check_of_the_package() {
+    let output = run_in(
+        &package_directory("firmware"),
+        &[],
+        &["layout", "check", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["ok"], true);
+    let partitions = document["report"]["partitions"].as_array().unwrap();
+    let application = partitions
+        .iter()
+        .find(|partition| partition["name"] == "application")
+        .expect("the application partition");
+    // The layout is nrf52840-arduino: the application starts after the 64 KiB bootloader, and
+    // application.bin (8 KiB, the image of the board manifest) leaves the rest as headroom.
+    assert_eq!(application["offset"], 0x10000);
+    assert_eq!(application["image_size"], 8192);
+    assert_eq!(application["headroom"], 0xE0000 - 8192);
+}
+
+#[test]
+fn layout_check_of_a_manifest_without_a_layout() {
+    let board = boards("nano33ble.toml");
+    let output = run_in(
+        Path::new(env!("CARGO_TARGET_TMPDIR")),
+        &[],
+        &["layout", "check", "--manifest", path_text(&board), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(document(&output)["ok"], true);
+}
+
+#[test]
+fn layout_check_of_the_package_takes_images() {
+    let directory = scratch();
+    let image = image_of(directory.path(), 4096);
+    let argument = format!("application={}", path_text(&image));
+    let output = run_in(
+        &package_directory("firmware"),
+        &[],
+        &["layout", "check", "--image", &argument, "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document = document(&output);
+    let application = document["report"]["partitions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|partition| partition["name"] == "application")
+        .unwrap()
+        .clone();
+    assert_eq!(application["image_size"], 4096);
+}
+
+#[test]
+fn layout_check_without_a_layout_and_without_a_board() {
+    let output = run_in(&package_directory("plain"), &[], &["layout", "check"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).starts_with("error: no board: pass --board <MANIFEST>"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn image_build_takes_the_board_of_the_package() {
+    let directory = scratch();
+    let destination = directory.path().join("flash.bin");
+    let output = run_in(
+        &package_directory("firmware"),
+        &[],
+        &[
+            "image",
+            "build",
+            "--output",
+            path_text(&destination),
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(document(&output)["ok"], true);
+    assert!(fs::metadata(&destination).unwrap().len() > 0);
+}
+
+#[test]
+fn monitor_takes_the_board_of_the_package() {
+    let transcript = monitor_transcript("monitor-nano33ble.transcript");
+    let output = run_in_with_input(
+        &package_directory("firmware"),
+        &[],
+        &["monitor", "--replay", path_text(&transcript)],
+        b"ping\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "boot\r\npong\r\nagain\r\n");
+}
+
+#[test]
+fn monitor_without_a_board_still_works() {
+    let directory = scratch();
+    let transcript = directory.path().join("no-board.transcript");
+    fs::write(&transcript, "! signals dtr=0 rts=0\n< \"hi\\r\\n\"\n").unwrap();
+    // A Cargo.toml without the table is no reason to refuse: the board is optional here.
+    let output = run_in(
+        &package_directory("plain"),
+        &[],
+        &["monitor", "--replay", path_text(&transcript)],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "hi\r\n");
+}
+
+#[test]
+fn monitor_board_identifier_needs_a_board() {
+    let directory = scratch();
+    let transcript = directory.path().join("no-board.transcript");
+    fs::write(&transcript, "! signals dtr=0 rts=0\n< \"hi\\r\\n\"\n").unwrap();
+    let output = run_in(
+        &package_directory("plain"),
+        &[],
+        &[
+            "monitor",
+            "--board-identifier",
+            "x",
+            "--replay",
+            path_text(&transcript),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).starts_with("error: no board: pass --board <MANIFEST>"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn layout_check_identifier_needs_a_manifest_with_a_layout_file() {
+    let layout = fixture(ESP32);
+    let output = run_in(
+        &package_directory("firmware"),
+        &[],
+        &[
+            "layout",
+            "check",
+            path_text(&layout),
+            "--board-identifier",
+            "arduino-nano-33-ble",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stderr),
+        "error: --board-identifier needs --manifest when a layout file is given\n"
+    );
+}

@@ -1,0 +1,6 @@
+# A package that names no board. The tests of the command run in it.
+[package]
+name = "plain"
+version = "0.0.0"
+edition = "2024"
+publish = false

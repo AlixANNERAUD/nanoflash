@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod board;
 mod device;
 mod espressif_image;
 mod image;
@@ -37,13 +38,13 @@ enum Command {
     },
     /// Write the images of a board to the device on a serial port.
     Flash {
-        /// The board manifest (TOML or JSON).
+        /// The board manifest (TOML or JSON); by default the board of the Cargo package.
         #[arg(long, value_name = "MANIFEST")]
-        board: PathBuf,
+        board: Option<PathBuf>,
         /// The serial port; by default the only one that suits the board.
         #[arg(long, conflicts_with = "replay")]
         port: Option<String>,
-        /// The board of the manifest to flash, when the device cannot tell.
+        /// The board of the manifest to flash, when the device cannot tell; by default the one the Cargo package names.
         #[arg(long)]
         board_identifier: Option<String>,
         /// Erase the whole flash of the chip before writing; on SAM-BA, all of it after the bootloader; on AVR, the flash below the bootloader.
@@ -90,11 +91,11 @@ enum Command {
         /// The serial port; by default the only one that suits the board, else the only USB serial port.
         #[arg(long, conflicts_with = "replay")]
         port: Option<String>,
-        /// The board manifest (TOML or JSON): its USB identities find the port; --reset uses its protocol and reset sequence.
+        /// The board manifest (TOML or JSON): its USB identities find the port; --reset uses its protocol and reset sequence. By default the board of the Cargo package, if it names one.
         #[arg(long, value_name = "MANIFEST")]
         board: Option<PathBuf>,
-        /// The board of the manifest, when it has several.
-        #[arg(long, requires = "board")]
+        /// The board of the manifest, when it has several; by default the one the Cargo package names.
+        #[arg(long)]
         board_identifier: Option<String>,
         /// The baud rate of the serial output.
         #[arg(long, default_value_t = 115_200)]
@@ -118,10 +119,10 @@ enum Command {
     Run {
         /// The firmware to flash: the ELF file Cargo builds, or a binary or Intel HEX image.
         image: PathBuf,
-        /// The board manifest (TOML or JSON): the image replaces the one of its "firmware" partition.
+        /// The board manifest (TOML or JSON): the image replaces the one of its "firmware" partition. By default the board of the Cargo package.
         #[arg(long, value_name = "MANIFEST")]
-        board: PathBuf,
-        /// The board of the manifest, when it has several.
+        board: Option<PathBuf>,
+        /// The board of the manifest, when it has several; by default the one the Cargo package names.
         #[arg(long)]
         board_identifier: Option<String>,
         /// The serial port; by default the only one that suits the board.
@@ -165,10 +166,10 @@ enum Command {
 enum ImageCommand {
     /// Merge the images of a board into one flash image.
     Build {
-        /// The board manifest (TOML or JSON).
+        /// The board manifest (TOML or JSON); by default the board of the Cargo package.
         #[arg(long, value_name = "MANIFEST")]
-        board: PathBuf,
-        /// The board of the manifest, when it has several.
+        board: Option<PathBuf>,
+        /// The board of the manifest, when it has several; by default the one the Cargo package names.
         #[arg(long)]
         board_identifier: Option<String>,
         /// The file to write.
@@ -219,8 +220,8 @@ enum ProtocolArgument {
 enum LayoutCommand {
     /// Check a layout and print the offset, size and headroom of every partition.
     Check {
-        /// The layout file.
-        layout: PathBuf,
+        /// The layout file; by default the layout of the board of the Cargo package, or of --manifest.
+        layout: Option<PathBuf>,
         /// An image written to a partition, as PARTITION=FILE (repeatable).
         #[arg(
             long = "image",
@@ -231,8 +232,8 @@ enum LayoutCommand {
         /// A board manifest: check the images it writes instead.
         #[arg(long, value_name = "MANIFEST")]
         manifest: Option<PathBuf>,
-        /// The board of the manifest, when several use the layout.
-        #[arg(long, requires = "manifest")]
+        /// The board of the manifest, when several use the layout; by default the one the Cargo package names.
+        #[arg(long)]
         board_identifier: Option<String>,
         /// Resolve a layout whose flash size is "detect" for this flash size, such as "16 MiB"; images are still checked against the minimum flash size, as `flash` does.
         #[arg(long, value_name = "SIZE")]
@@ -314,16 +315,17 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                 board_identifier,
                 flash_size,
                 json,
-            } => {
-                let choice = manifest.as_deref().map(|manifest| layout::ManifestChoice {
-                    manifest,
+            } => (
+                Mode::document(json),
+                layout::check_command(&layout::CheckArguments {
+                    layout: layout.as_deref(),
+                    images: &images,
+                    manifest: manifest.as_deref(),
                     board_identifier: board_identifier.as_deref(),
-                });
-                (
-                    Mode::document(json),
-                    layout::check(&layout, &images, choice, json, flash_size.as_deref()),
-                )
-            }
+                    flash_size: flash_size.as_deref(),
+                    json,
+                }),
+            ),
             LayoutCommand::Write {
                 layout,
                 format,
@@ -348,17 +350,19 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             replay,
         } => (
             Mode::document(json),
-            device::flash_command(&device::FlashArguments {
-                board: &board,
-                port: port.as_deref(),
-                board_identifier: board_identifier.as_deref(),
-                erase_all,
-                no_verify,
-                baud_rate,
-                progress,
-                json,
-                record: record.as_deref(),
-                replay: replay.as_deref(),
+            board::choose(board.as_deref(), board_identifier.as_deref()).and_then(|choice| {
+                device::flash_command(&device::FlashArguments {
+                    board: &choice.manifest,
+                    port: port.as_deref(),
+                    board_identifier: choice.board_identifier.as_deref(),
+                    erase_all,
+                    no_verify,
+                    baud_rate,
+                    progress,
+                    json,
+                    record: record.as_deref(),
+                    replay: replay.as_deref(),
+                })
             }),
         ),
         Command::Detect {
@@ -391,17 +395,23 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             replay,
         } => (
             if json { Mode::JsonLines } else { Mode::Human },
-            device::monitor_command(&device::MonitorArguments {
-                port: port.as_deref(),
-                board: board.as_deref(),
-                board_identifier: board_identifier.as_deref(),
-                baud_rate,
-                raw,
-                reset,
-                json,
-                progress,
-                replay: replay.as_deref(),
-            }),
+            board::choose_optional(board.as_deref(), board_identifier.as_deref()).and_then(
+                |choice| {
+                    device::monitor_command(&device::MonitorArguments {
+                        port: port.as_deref(),
+                        board: choice.as_ref().map(|choice| choice.manifest.as_path()),
+                        board_identifier: choice
+                            .as_ref()
+                            .and_then(|choice| choice.board_identifier.as_deref()),
+                        baud_rate,
+                        raw,
+                        reset,
+                        json,
+                        progress,
+                        replay: replay.as_deref(),
+                    })
+                },
+            ),
         ),
         Command::Run {
             image,
@@ -423,20 +433,22 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             } else {
                 Mode::document(json)
             },
-            run::run_command(&run::RunArguments {
-                image: &image,
-                board: &board,
-                board_identifier: board_identifier.as_deref(),
-                port: port.as_deref(),
-                erase_all,
-                no_verify,
-                baud_rate,
-                flash_baud_rate,
-                no_monitor,
-                raw,
-                json,
-                progress,
-                replay: replay.as_deref(),
+            board::choose(board.as_deref(), board_identifier.as_deref()).and_then(|choice| {
+                run::run_command(&run::RunArguments {
+                    image: &image,
+                    board: &choice.manifest,
+                    board_identifier: choice.board_identifier.as_deref(),
+                    port: port.as_deref(),
+                    erase_all,
+                    no_verify,
+                    baud_rate,
+                    flash_baud_rate,
+                    no_monitor,
+                    raw,
+                    json,
+                    progress,
+                    replay: replay.as_deref(),
+                })
             }),
         ),
         Command::Image { command } => match command {
@@ -449,14 +461,16 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                 json,
             } => (
                 Mode::document(json),
-                image::build(
-                    &board,
-                    board_identifier.as_deref(),
-                    &output,
-                    fill,
-                    flash_size.as_deref(),
-                    json,
-                ),
+                board::choose(board.as_deref(), board_identifier.as_deref()).and_then(|choice| {
+                    image::build(
+                        &choice.manifest,
+                        choice.board_identifier.as_deref(),
+                        &output,
+                        fill,
+                        flash_size.as_deref(),
+                        json,
+                    )
+                }),
             ),
         },
     }
