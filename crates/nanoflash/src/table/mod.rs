@@ -154,6 +154,11 @@ pub enum TableError {
         /// The minimum flash size of the layout.
         minimum_flash_size: u64,
     },
+    /// A memory region given to the linker writer has the name of a region of the layout.
+    DuplicateRegion {
+        /// The name of the region.
+        name: String,
+    },
 }
 
 impl fmt::Display for TableError {
@@ -272,6 +277,10 @@ impl fmt::Display for TableError {
             } => write!(
                 formatter,
                 "the {writer} writer describes what a firmware can count on with any flash, so it needs the layout resolved for its minimum flash of {minimum_flash_size:#x} bytes, not for {flash_size:#x}"
+            ),
+            TableError::DuplicateRegion { name } => write!(
+                formatter,
+                "the region {name} is both a partition of the layout and a memory region given to the build: rename one"
             ),
         }
     }

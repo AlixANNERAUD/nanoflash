@@ -333,8 +333,60 @@ include!(concat!(env!("OUT_DIR"), "/nanoflash_layout.rs"));
 ```
 
 The build script also writes `nanoflash_memory.x`, the `MEMORY` regions of the layout, to
-`OUT_DIR` and adds that directory to the linker search path. The firmware's own `memory.x` must
-include it:
+`OUT_DIR` and adds that directory to the linker search path.
+
+### The layout of the board of the package
+
+Name the board once, in the `Cargo.toml` of the firmware:
+
+```toml
+[package.metadata.nanoflash]
+board = "boards/board.toml"
+```
+
+`board` is a board manifest, relative to the `Cargo.toml`. The `layout` of its board is the layout
+file, relative to the manifest. Without `board-identifier`, all boards of the manifest must use
+the same layout. `Build::package()` reads that layout, so `build.rs` does not repeat the path.
+`generate` prints `cargo:rerun-if-changed` for the manifest and for the layout.
+
+```rust
+// build.rs
+fn main() {
+    nanoflash::build::Build::package().generate().unwrap();
+}
+```
+
+### Do not keep a `memory.x`
+
+The linker script of `cortex-m-rt` (`link.x`) starts with `INCLUDE memory.x`, and it uses the
+regions `FLASH` and `RAM`. `Build::memory` adds the regions that are not partitions, such as the
+RAM, and writes the whole `memory.x` to `OUT_DIR`:
+
+```rust
+// build.rs
+fn main() {
+    nanoflash::build::Build::package()
+        .memory("RAM", 0x2000_0000, 256 * 1024)
+        .generate()
+        .unwrap();
+}
+```
+
+The text is the `MEMORY` block of `nanoflash_memory.x`, then the regions given, so the firmware
+has no `memory.x` of its own. Two rules apply:
+
+- A `-Tnanoflash_memory.x` argument does not work. `link.x` includes a file named `memory.x`, so
+  the regions must be in a file with that name on the linker search path.
+- The linker looks in its working directory first. A `memory.x` in the package directory would be
+  linked instead of the generated file, so `generate` fails with an error that names it when
+  `memory` was called. Remove the file. Without `memory`, nothing changes.
+
+A region given to `memory` must not have the name of a region of the layout (`FLASH` for the
+firmware partition, the name of any other partition in upper case, or its `linker` region): the
+build fails and names the region.
+
+The old way still works when the layout holds every region that the firmware needs. Keep a
+`memory.x` in the package directory that includes the generated regions, and do not call `memory`:
 
 ```
 INCLUDE nanoflash_memory.x

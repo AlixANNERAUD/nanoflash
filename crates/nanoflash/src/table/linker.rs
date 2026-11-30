@@ -33,6 +33,31 @@ const NOT_RAW: &[&str] = &["self", "super", "crate"];
 /// comment says so. A partition that moves with the flash gets no region, only a comment: no
 /// `ORIGIN` is right on every device, and a firmware that uses it fails to link.
 pub fn memory_regions(layout: &ResolvedLayout) -> Result<String, TableError> {
+    memory_script(layout, &[])
+}
+
+/// A memory region that is not a partition of the layout, such as the RAM of the device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryRegion {
+    /// The name of the region in the linker script, such as `RAM`.
+    pub name: String,
+    /// The address of the first byte.
+    pub origin: u64,
+    /// The size in bytes.
+    pub length: u64,
+}
+
+/// The `MEMORY` block of [`memory_regions`], with the regions of `extra` after the regions of the
+/// layout, written in the same way.
+///
+/// This is the whole text of a `memory.x` for `cortex-m-rt`, which needs the regions `FLASH` and
+/// `RAM`. A region of `extra` that has the name of a region of the layout (a partition that moves
+/// with the flash has no region, but its name is still taken) is an error. The names are not
+/// checked otherwise: the linker refuses a name that it cannot read.
+pub fn memory_script(
+    layout: &ResolvedLayout,
+    extra: &[MemoryRegion],
+) -> Result<String, TableError> {
     at_minimum(layout, REGIONS_WRITER)?;
     let firmware_without_region: Vec<&ResolvedPartition> = layout
         .partitions
@@ -107,6 +132,18 @@ pub fn memory_regions(layout: &ResolvedLayout) -> Result<String, TableError> {
             text,
             "  {region} : ORIGIN = {origin:#010X}, LENGTH = {:#010X}",
             partition.size
+        );
+    }
+    for region in extra {
+        if taken.iter().any(|(name, _)| *name == region.name) {
+            return Err(TableError::DuplicateRegion {
+                name: region.name.clone(),
+            });
+        }
+        let _ = writeln!(
+            text,
+            "  {} : ORIGIN = {:#010X}, LENGTH = {:#010X}",
+            region.name, region.origin, region.length
         );
     }
     text.push_str("}\n");
@@ -405,6 +442,46 @@ pub mod log {\n    // Moves with the flash of the device: its offset is only kno
 \x20 /* STORAGE grows with the flash of the device: LENGTH is its size on the minimum flash. */\n\
 \x20 STORAGE : ORIGIN = 0x00050000, LENGTH = 0x0002F000\n\
 \x20 /* LOG moves with the flash of the device: no region. */\n}\n"
+        );
+    }
+
+    #[test]
+    fn memory_script_adds_regions() {
+        let layout = fixture("nrf52840-arduino.toml");
+        let regions = [MemoryRegion {
+            name: "RAM".into(),
+            origin: 0x2000_0000,
+            length: 0x40000,
+        }];
+        let text = memory_script(&layout, &regions).unwrap();
+        let mut expected = memory_regions(&layout).unwrap();
+        expected.truncate(expected.len() - "}\n".len());
+        expected.push_str("\x20 RAM : ORIGIN = 0x20000000, LENGTH = 0x00040000\n}\n");
+        assert_eq!(text, expected);
+        assert_eq!(
+            memory_script(&layout, &[]).unwrap(),
+            memory_regions(&layout).unwrap()
+        );
+    }
+
+    #[test]
+    fn memory_script_refuses_a_duplicate() {
+        let layout = fixture("nrf52840-arduino.toml");
+        let regions = [MemoryRegion {
+            name: "FLASH".into(),
+            origin: 0x2000_0000,
+            length: 0x40000,
+        }];
+        let error = memory_script(&layout, &regions).unwrap_err();
+        assert_eq!(
+            error,
+            TableError::DuplicateRegion {
+                name: "FLASH".into()
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "the region FLASH is both a partition of the layout and a memory region given to the build: rename one"
         );
     }
 

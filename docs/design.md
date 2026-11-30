@@ -124,7 +124,7 @@ Features of `nanoflash` (every one only adds):
 | `toml`, `json` | parsing layouts and manifests | no |
 | `espressif`, `samba`, `avr` (STK500v1, STK500v2 and AVR109) | backends | no |
 | `table-espressif`, `table-mbr`, `table-linker` | writers | no |
-| `build` | helpers for `build.rs` (implies `toml`, `table-linker`) | yes |
+| `build` | helpers for `build.rs` (implies `toml`, `json`, `table-linker`, `cargo`) | yes |
 | `native` | `serialport` transport, port listing | yes |
 | `web` | Web Serial transport over hand-written `wasm-bindgen` bindings (no `web_sys_unstable_apis` flag needed downstream) | no |
 | `testing` | transcript replay and recording transports | no |
@@ -266,7 +266,25 @@ pub const FLASH_SIZE: u32 = 0x800000;
 ```
 
 It prints `cargo:rerun-if-changed` for the layout and fails the build with the same errors as
-`layout check`. Optionally it writes `memory.x` through the `linker` writer.
+`layout check`. `Build::layout(path)` and `Build::package()` are the two sources of the layout
+(`generate(path)` is `Build::layout(path).generate()`). `Build::package()` reads
+`[package.metadata.nanoflash]` of the `Cargo.toml` in `CARGO_MANIFEST_DIR` (the `cargo` feature),
+takes the layout of the board manifest it names, and prints `cargo:rerun-if-changed` for that
+manifest too. A manifest whose boards use different layouts needs `board-identifier`.
+
+The `linker` writer produces `nanoflash_memory.x`, the `MEMORY` block of the layout. `link.x` of
+`cortex-m-rt` starts with `INCLUDE memory.x` and uses the regions `FLASH` and `RAM`, so a
+`-Tnanoflash_memory.x` argument cannot replace the `memory.x` of the firmware: the file must be
+named `memory.x` and be on the linker search path. `Build::memory(name, origin, length)` adds a
+region that is not a partition (the RAM), and `generate` writes the whole `memory.x` (the regions of
+the layout, then the regions given) to `OUT_DIR`, which `generate` puts on the search path. Two
+errors protect it:
+
+- The linker looks in its working directory first, so a `memory.x` in the package directory would
+  win. `generate` refuses it when `memory` was called (`BuildError::MemoryScriptShadowed`). Without
+  `memory`, a `memory.x` that includes `nanoflash_memory.x` works as before.
+- A region given to `memory` with the name of a region of the layout is refused
+  (`TableError::DuplicateRegion`).
 
 In a layout that detects the flash size, the constants and regions state what holds on every
 device, so both writers need the layout resolved for its minimum flash and refuse another

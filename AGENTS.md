@@ -38,7 +38,7 @@ Modules of the library:
 | `native` | The host serial port over `serialport` (`native`, needs `std`). |
 | `web` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports (`web`, `no_std`, through `wasm-bindgen` and `js-sys`, without `web-sys`). |
 | `testing` | Transcript replay and recording, `MemorySource` (`testing`). |
-| `build` | Constants and linker regions for a firmware's `build.rs` (`build`, needs `std`). |
+| `build` | Constants and linker regions for a firmware's `build.rs`, from a layout file or from the board of the package, and a whole `memory.x` (`build`, needs `std`). |
 | `cargo` | The board that `[package.metadata.nanoflash]` of a `Cargo.toml` names: finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest (`cargo`, needs `std`). |
 
 Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
