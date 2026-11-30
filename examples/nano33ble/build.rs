@@ -7,7 +7,8 @@ fn main() {
     nanoflash::build::Build::package()
         .memory("RAM", 0x2000_0000, 256 * 1024)
         .generate()
-        .unwrap();
+        // `Display` of the error is the message with its hint. `unwrap` would print `Debug`.
+        .unwrap_or_else(|error| panic!("{error}"));
     // The runtime of the firmware chooses its linker script.
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
 }

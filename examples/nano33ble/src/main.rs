@@ -2,6 +2,9 @@
 //! reaches the firmware and how `cargo run` flashes it.
 #![no_std]
 #![no_main]
+// The `unsafe` that `#[cortex_m_rt::entry]` expands to does not count: the lint ignores code that
+// a macro of another crate writes.
+#![forbid(unsafe_code)]
 
 use panic_halt as _;
 

@@ -8,10 +8,13 @@ its memory layout from nanoflash, and how Cargo flashes it.
 - `board/layout.toml` is the layout of the flash: Arduino's bootloader in the first 64 KiB, the
   application after it, from `0x10000`.
 - `build.rs` writes the constants of the layout and the whole `memory.x` that `cortex-m-rt`
-  includes. The firmware has no `memory.x` of its own, and `nanoflash` refuses one.
-- `src/main.rs` includes the constants and loops forever. `cortex-m-rt` and `panic-halt` need
-  `unsafe` code in their macros, so this package is not part of the workspace of the repository,
-  which forbids `unsafe` code.
+  includes. The firmware has no `memory.x` of its own, and `nanoflash` refuses one: the build script
+  when it runs, and the linker at every link.
+- `src/main.rs` includes the constants and loops forever. It has `#![forbid(unsafe_code)]`:
+  the `unsafe` that `#[cortex_m_rt::entry]` expands to does not count, because the lint ignores
+  code that a macro of another crate writes.
+- The package is a separate package, not a member of the workspace of the repository, because it
+  builds for a microcontroller and has its own `Cargo.lock` and its own target directory.
 - `.cargo/config.toml` sets the target `thumbv7em-none-eabihf` and the runner `nanoflash run`.
 
 ## Build

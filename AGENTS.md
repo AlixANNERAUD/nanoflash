@@ -27,8 +27,9 @@ The example firmware `examples/nano33ble` is a standalone package (its own `[wor
 `[package.metadata.nanoflash]`, the `build` feature writing a whole `memory.x`, and `cargo run` with
 the runner `nanoflash run`. `mise run example` (and the CI job `example`) builds it with
 `--locked` and checks with `layout check --image` that its ELF file fits the `application`
-partition. It has no `memory.x`: `Build::generate` refuses one. The `example` task builds
-`nanoflash-cli` from the source, not from a release.
+partition. It has no `memory.x`: `Build::generate` refuses one when the build script runs, and
+the linker refuses one at every link (`nanoflash_memory_guard.x`). The `example` task checks the
+second refusal. It builds `nanoflash-cli` from the source, not from a release.
 
 Modules of the library:
 
@@ -63,9 +64,9 @@ transcripts, and `hardware/README.md` describes the boards in the loop.
 - `crates/nanoflash` is `#![no_std]` with `extern crate alloc`; only the `build`, `cargo` and `native`
   features enable `std`. It must build for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`
   with every no_std feature.
-- `#![forbid(unsafe_code)]` in every crate of the workspace. The one exception is the example
-  firmware `examples/nano33ble`: it is not a crate of the workspace, and the macros of
-  `cortex-m-rt` (`#[entry]`) expand to `unsafe` code that `forbid` refuses.
+- `#![forbid(unsafe_code)]` in every crate, the example firmware `examples/nano33ble` included.
+  The `unsafe` that `#[cortex_m_rt::entry]` expands to does not count: the lint ignores code
+  that a macro of another crate writes.
 - No panics on any input or device answer: checked arithmetic for every offset and size
   (`u64`), no indexing that can fail, no `unwrap` outside tests, fallible allocation for buffers
   sized by the input.
@@ -110,10 +111,10 @@ transcripts, and `hardware/README.md` describes the boards in the loop.
 
 ## Before pushing
 
-Run `mise run check` (format, clippy, tests, cross builds) and `mise run deny`. After a change to the `build` or `cargo` features or to
-`examples/nano33ble`, also run `mise run example`. After a change to
-the browser package, the `web` feature or `nanoflash-web`, also run `mise run web` (builds the
-modules, checks their size, type-checks the package and runs its Node tests).
+Run `mise run check` (format, clippy, tests, cross builds) and `mise run deny`. After a change to
+the `build` or `cargo` features or to `examples/nano33ble`, also run `mise run example`. After a
+change to the browser package, the `web` feature or `nanoflash-web`, also run `mise run web`
+(builds the modules, checks their size, type-checks the package and runs its Node tests).
 
 Releases run in git-only mode: they create tags and GitHub releases, and publish nothing to
 crates.io or npm. See `docs/releasing.md`. No workflow passes `CARGO_REGISTRY_TOKEN`.
