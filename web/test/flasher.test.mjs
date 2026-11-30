@@ -11,9 +11,10 @@ import {
   lastSegment,
   LocalFilesError,
   otherOrigins,
+  resolveManifest,
   rewriteManifest,
 } from "../flasher/dist/local.js";
-import { manifestFromQuery, manifestFromText } from "../flasher/dist/source.js";
+import { manifestFromQuery, manifestFromText, trustLabel } from "../flasher/dist/source.js";
 import { installFetch, installNavigator, repositoryFile } from "./environment.mjs";
 import { mockPort } from "./mock-serial.mjs";
 
@@ -244,6 +245,77 @@ test("lists_the_origins_that_a_manifest_loads_files_from", () => {
     "https://cdn.example.net",
   ]);
   assert.deepEqual(otherOrigins(repositoryFile(HARDWARE), new URL("https://boards.example.org/m.json")), []);
+});
+
+test("origins_of_other_schemes_and_of_relative_paths", () => {
+  const manifest = new URL("https://boards.example.org/boards/m.json");
+  const text = JSON.stringify({
+    board: [
+      {
+        layout: "../layout.toml",
+        image: [
+          { path: "data:application/octet-stream;base64,AA==" },
+          { path: "blob:https://boards.example.org/1234" },
+          { path: "https://cdn.example.net/a.bin" },
+        ],
+      },
+    ],
+  });
+  // A relative path has the origin of the manifest, not the origin of the page. An opaque origin
+  // is listed by its scheme, never as "null". A blob: URL is the page's own file.
+  assert.deepEqual(otherOrigins(text, manifest), ["data:", "https://cdn.example.net"]);
+});
+
+test("resolves_the_paths_against_the_manifest_url", () => {
+  const text = repositoryFile(HARDWARE);
+  const base = new URL("https://raw.example.org/user/repository/main/boards/manifest.json");
+  const resolved = JSON.parse(resolveManifest(text, base));
+  const original = JSON.parse(text);
+  assert.equal(resolved.board[0].layout, "https://raw.example.org/user/repository/main/boards/layout.toml");
+  assert.deepEqual(
+    resolved.board[0].image.map((image) => image.path),
+    [
+      "https://raw.example.org/user/repository/main/boards/firmware/bootloader.bin",
+      "https://raw.example.org/user/repository/main/boards/firmware/hello_world.bin",
+    ],
+  );
+  resolved.board[0].layout = original.board[0].layout;
+  resolved.board[0].image.forEach((image, index) => {
+    image.path = original.board[0].image[index].path;
+  });
+  assert.deepEqual(resolved, original);
+  assert.deepEqual(otherOrigins(resolveManifest(text, base), base), []);
+  assert.equal(refusal(() => resolveManifest("[", base, "m.json")).startsWith("m.json is not JSON"), true);
+});
+
+test("trust_label", () => {
+  const manifest = new URL("https://raw.githubusercontent.com/user/repository/main/m.json?x=1");
+  assert.equal(
+    trustLabel(manifest, []),
+    "I trust the firmware at https://raw.githubusercontent.com/user/repository/main/m.json?x=1",
+  );
+  assert.equal(
+    trustLabel(manifest, ["https://cdn.example.net", "data:"]),
+    "I trust the firmware at https://raw.githubusercontent.com/user/repository/main/m.json?x=1 and the files that it loads from https://cdn.example.net, data:",
+  );
+  assert.equal(
+    trustLabel(undefined, ["https://cdn.example.net"]),
+    "I trust the files that the selected manifest loads from https://cdn.example.net",
+  );
+});
+
+test("manifest_from_query_refuses_look_alike_origins", () => {
+  // The same host with another scheme is another origin: refused on an https: page.
+  assert.equal(manifestFromQuery("?manifest=http://alixanneraud.github.io/nanoflash/m.json", PAGE).kind, "error");
+  for (const text of ["//example.org/m.json", "/\\example.org/m.json"]) {
+    const source = manifestFromQuery(`?manifest=${encodeURIComponent(text)}`, PAGE);
+    assert.equal(source.kind, "url", text);
+    assert.equal(source.trusted, false, text);
+    assert.equal(source.url.origin, "https://example.org", text);
+  }
+  const relative = manifestFromQuery("?manifest=../other/m.json", PAGE);
+  assert.equal(relative.kind, "url");
+  assert.equal(relative.trusted, true);
 });
 
 test("content_security_policy_allows_the_import_map", () => {

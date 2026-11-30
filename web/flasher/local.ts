@@ -146,15 +146,35 @@ export function boardNames(text: string, name = "The manifest"): string[] {
 }
 
 /**
+ * The manifest `text` with every path resolved against `base` (the URL of the manifest). The page
+ * gives the result to the button as a `blob:` URL, where a relative path has no meaning, and so
+ * the button reads exactly the text that the page showed. A path that is not a URL stays as it is.
+ */
+export function resolveManifest(text: string, base: URL, name = "The manifest"): string {
+  const manifest = parse(text, name);
+  forEachPath(manifest, (holder, key) => {
+    try {
+      holder[key] = new URL(String(holder[key]), base).href;
+    } catch {
+      // A path that is not a URL fails later, when the button reads the file.
+    }
+  });
+  return JSON.stringify(manifest);
+}
+
+/**
  * The origins, other than the origin of `base`, that the manifest `text` loads files from: the
- * origin of every path of the manifest, resolved against `base` (the URL of the manifest).
+ * origin of every path of the manifest, resolved against `base` (the URL of the manifest). An
+ * opaque origin (`data:`) is listed by its scheme. A `blob:` URL is a file that the page made.
  */
 export function otherOrigins(text: string, base: URL, name = "The manifest"): string[] {
   const manifest = parse(text, name);
   const origins = new Set<string>();
   forEachPath(manifest, (holder, key) => {
     try {
-      const { origin } = new URL(String(holder[key]), base);
+      const url = new URL(String(holder[key]), base);
+      if (url.protocol === "blob:") return;
+      const origin = url.origin === "null" ? url.protocol : url.origin;
       if (origin !== base.origin) origins.add(origin);
     } catch {
       // A path that is not a URL fails later, when the button reads the file.

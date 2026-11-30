@@ -40,3 +40,16 @@ export function manifestFromQuery(search: string, page: URL): ManifestSource {
   if (value === null) return { kind: "none" };
   return manifestFromText(value, page);
 }
+
+/**
+ * The text beside the trust checkbox. `manifest` is the URL of a manifest that the page fetched
+ * (the whole URL, not only its origin: one origin such as `raw.githubusercontent.com` serves many
+ * publishers), and `origins` are the other origins that the manifest loads files from. Without
+ * `manifest`, the manifest was selected on the computer.
+ */
+export function trustLabel(manifest: URL | undefined, origins: readonly string[]): string {
+  const list = origins.join(", ");
+  if (manifest === undefined) return `I trust the files that the selected manifest loads from ${list}`;
+  if (origins.length === 0) return `I trust the firmware at ${manifest.href}`;
+  return `I trust the firmware at ${manifest.href} and the files that it loads from ${list}`;
+}
