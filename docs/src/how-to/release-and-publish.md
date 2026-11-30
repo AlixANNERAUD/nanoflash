@@ -33,12 +33,9 @@ run for a release is called by `release.yml` itself.
 ## Assets of the release of the command
 
 The release `nanoflash-cli-vX.Y.Z` has no assets for the minutes that `binaries.yml` needs to
-build and upload them. `binaries.yml` builds the command for six targets on native runners:
-`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`,
-`aarch64-apple-darwin`, `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
-
-For each target, the release has three assets: the archive, its checksum and its SBOM.
-[Release archives](../reference/release-archives.md) describes them.
+build and upload them. `binaries.yml` builds the command for six targets on native runners.
+[Release archives](../reference/release-archives.md) lists the targets and the three assets of
+each target: the archive, its checksum and its software bill of materials.
 
 The job `build` attests the build provenance of each archive. Verify an archive with:
 
@@ -90,7 +87,7 @@ SBOM and attests nothing. It keeps each archive and its checksum as a workflow a
 `.github/workflows/pages.yml` deploys the site to `https://alixanneraud.github.io/nanoflash/`.
 The guide (`docs/`, built with mdBook) is the root of the site. The flasher page (`web/flasher`)
 is at `https://alixanneraud.github.io/nanoflash/flasher/`. The site has a `sitemap.xml` and a
-`robots.txt` at its root. The workflow runs:
+`robots.txt` at its root (see "Make the sitemap known to search engines"). The workflow runs:
 
 - after each push to `main` that changes `docs/`, `web/`, `crates/nanoflash/`,
   `crates/nanoflash-web/`, `Cargo.toml`, `Cargo.lock`, `mise.toml` or the workflow;
@@ -123,6 +120,22 @@ Enable GitHub Pages once, before the first push that runs the workflow. Without 
 
 To check the site on the computer, run `mise run pages-serve`. It serves the guide at
 `http://localhost:8000/` and the flasher page at `http://localhost:8000/flasher/`.
+
+### Make the sitemap known to search engines
+
+Crawlers read `robots.txt` only at the root of the host, here
+`https://alixanneraud.github.io/robots.txt`. That address belongs to another repository, which
+does not exist. The file `robots.txt` of this site is at `/nanoflash/robots.txt`, so crawlers do
+not read it, and its `Sitemap:` line does not make the sitemap known. Do one of these steps:
+
+- Add the property `https://alixanneraud.github.io/nanoflash/` (a URL prefix) in Google Search
+  Console and in Bing Webmaster Tools, and submit `https://alixanneraud.github.io/nanoflash/sitemap.xml`
+  in each tool.
+- Or create the repository `AlixANNERAUD.github.io` and put a `robots.txt` at its root with the
+  line `Sitemap: https://alixanneraud.github.io/nanoflash/sitemap.xml`.
+
+Search Console checks the ownership of the property with an HTML file or a `meta` tag. Neither is
+in the site yet.
 
 ## Before the first registry release
 

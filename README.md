@@ -48,11 +48,40 @@ and one format.
 
 ## Quick start
 
-Install the command from [GitHub Releases](https://alixanneraud.github.io/nanoflash/how-to/install.html)
-(static Linux, macOS and Windows binaries), or build it from the source with Rust 1.95 or later:
+Install the command from the Linux, macOS and Windows binaries of
+[GitHub Releases](https://github.com/AlixANNERAUD/nanoflash/releases) (the
+[install guide](https://alixanneraud.github.io/nanoflash/how-to/install.html) shows how to check
+them), or build it from the source with Rust 1.95 or later:
 
 ```console
 $ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
+```
+
+Describe the flash of the board in a layout file. It gives the flash size and the partitions, and
+nanoflash computes the offsets that you do not give:
+
+```toml
+# layouts/esp32-s3-8mb.toml
+[flash]
+size = "8 MiB"
+
+[[partition]]
+name = "bootloader"
+role = "bootloader"
+offset = 0x0
+size = "32 KiB"
+
+[[partition]]
+name = "partition-table"
+role = "partition-table"
+offset = 0x8000
+size = "4 KiB"
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0x10000
+size = "3 MiB"
 ```
 
 Describe the board in a manifest that names its layout and images:
