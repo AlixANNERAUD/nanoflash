@@ -51,9 +51,10 @@ pub struct MemoryRegion {
 /// layout, written in the same way.
 ///
 /// This is the whole text of a `memory.x` for `cortex-m-rt`, which needs the regions `FLASH` and
-/// `RAM`. A region of `extra` that has the name of a region of the layout (a partition that moves
-/// with the flash has no region, but its name is still taken) is an error. The names are not
-/// checked otherwise: the linker refuses a name that it cannot read.
+/// `RAM`. A region of `extra` is an error when its name is not valid (as for the `linker.region`
+/// attribute of a partition), when it has the name of a region of the layout (a partition that
+/// moves with the flash has no region, but its name is still taken), or when an earlier region of
+/// `extra` has the same name.
 pub fn memory_script(
     layout: &ResolvedLayout,
     extra: &[MemoryRegion],
@@ -82,12 +83,7 @@ pub fn memory_script(
         let name = partition.definition.name.as_str();
         let region = match explicit_region(partition) {
             Some(region) => {
-                let valid = !region.is_empty()
-                    && !region.starts_with(|character: char| character.is_ascii_digit())
-                    && region
-                        .chars()
-                        .all(|character| character.is_ascii_alphanumeric() || character == '_');
-                if !valid {
+                if !valid_region_name(region) {
                     return Err(unknown_value(
                         REGIONS_WRITER,
                         name,
@@ -134,9 +130,23 @@ pub fn memory_script(
             partition.size
         );
     }
-    for region in extra {
+    for (index, region) in extra.iter().enumerate() {
+        if !valid_region_name(&region.name) {
+            return Err(TableError::InvalidRegionName {
+                name: region.name.clone(),
+            });
+        }
         if taken.iter().any(|(name, _)| *name == region.name) {
             return Err(TableError::DuplicateRegion {
+                name: region.name.clone(),
+            });
+        }
+        if extra
+            .iter()
+            .take(index)
+            .any(|earlier| earlier.name == region.name)
+        {
+            return Err(TableError::RepeatedRegion {
                 name: region.name.clone(),
             });
         }
@@ -271,6 +281,16 @@ fn explicit_region(partition: &ResolvedPartition) -> Option<&str> {
         .linker
         .as_ref()
         .and_then(|attributes| attributes.region.as_deref())
+}
+
+/// Whether a linker script can hold `name` as the name of a region: ASCII letters, digits and `_`,
+/// and not starting with a digit.
+fn valid_region_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|character: char| character.is_ascii_digit())
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
 /// The error for `identifier` when an earlier partition already turned into it.
@@ -482,6 +502,54 @@ pub mod log {\n    // Moves with the flash of the device: its offset is only kno
         assert_eq!(
             error.to_string(),
             "the region FLASH is both a partition of the layout and a memory region given to the build: rename one"
+        );
+    }
+
+    #[test]
+    fn memory_script_refuses_a_region_name_the_linker_cannot_read() {
+        let layout = fixture("nrf52840-arduino.toml");
+        for name in ["", "2RAM", "RA M", "RAM:", "RAM\n}", "R\u{c4}M"] {
+            let regions = [MemoryRegion {
+                name: name.into(),
+                origin: 0x2000_0000,
+                length: 0x40000,
+            }];
+            let error = memory_script(&layout, &regions).unwrap_err();
+            assert_eq!(
+                error,
+                TableError::InvalidRegionName { name: name.into() },
+                "{name:?}"
+            );
+        }
+        let error = memory_script(
+            &layout,
+            &[MemoryRegion {
+                name: "RA M".into(),
+                origin: 0,
+                length: 1,
+            }],
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "the memory region \"RA M\" given to the build has a name that the linker cannot read: use ASCII letters, digits and _, and do not start with a digit"
+        );
+    }
+
+    #[test]
+    fn memory_script_refuses_a_region_given_twice() {
+        let layout = fixture("nrf52840-arduino.toml");
+        let region = |origin| MemoryRegion {
+            name: "RAM".into(),
+            origin,
+            length: 0x1000,
+        };
+        let error =
+            memory_script(&layout, &[region(0x2000_0000), region(0x3000_0000)]).unwrap_err();
+        assert_eq!(error, TableError::RepeatedRegion { name: "RAM".into() });
+        assert_eq!(
+            error.to_string(),
+            "the memory region RAM is given to the build more than once: give each region once"
         );
     }
 

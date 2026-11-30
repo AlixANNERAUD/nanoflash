@@ -159,6 +159,16 @@ pub enum TableError {
         /// The name of the region.
         name: String,
     },
+    /// A memory region given to the linker writer has a name that a linker script cannot hold.
+    InvalidRegionName {
+        /// The name of the region as given.
+        name: String,
+    },
+    /// Two memory regions given to the linker writer have the same name.
+    RepeatedRegion {
+        /// The name of the region.
+        name: String,
+    },
 }
 
 impl fmt::Display for TableError {
@@ -281,6 +291,14 @@ impl fmt::Display for TableError {
             TableError::DuplicateRegion { name } => write!(
                 formatter,
                 "the region {name} is both a partition of the layout and a memory region given to the build: rename one"
+            ),
+            TableError::InvalidRegionName { name } => write!(
+                formatter,
+                "the memory region \"{name}\" given to the build has a name that the linker cannot read: use ASCII letters, digits and _, and do not start with a digit"
+            ),
+            TableError::RepeatedRegion { name } => write!(
+                formatter,
+                "the memory region {name} is given to the build more than once: give each region once"
             ),
         }
     }

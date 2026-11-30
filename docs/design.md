@@ -288,7 +288,9 @@ errors protect it:
   module (`workspace_root`: a `[workspace]` table in the `Cargo.toml` itself, `package.workspace`,
   or the nearest ancestor with a `[workspace]` table), without a `cargo metadata` process. Without
   `memory`, a `memory.x` that includes `nanoflash_memory.x` works as before.
-- A region given to `memory` with the name of a region of the layout is refused
+- A region given to `memory` is refused when its name is not valid (`TableError::InvalidRegionName`,
+  the rule of the `linker.region` attribute), when an earlier region given has the same name
+  (`TableError::RepeatedRegion`), or when it has the name of a region of the layout
   (`TableError::DuplicateRegion`).
 
 In a layout that detects the flash size, the constants and regions state what holds on every
