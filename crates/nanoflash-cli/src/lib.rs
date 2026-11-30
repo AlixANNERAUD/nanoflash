@@ -9,6 +9,7 @@
 mod board;
 mod device;
 mod espressif_image;
+mod guard;
 mod image;
 mod layout;
 mod monitor;

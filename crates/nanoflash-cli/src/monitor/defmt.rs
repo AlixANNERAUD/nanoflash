@@ -5,7 +5,7 @@
 //! rzcobs encoding never contains a zero byte, so the next `00` ends the frame. Every other byte
 //! is text.
 
-use crate::espressif_image::guarded;
+use crate::guard::guarded;
 use defmt_decoder::{Encoding, Locations, Table};
 
 /// The longest frame that is decoded, without its final zero byte. A longer frame is malformed.

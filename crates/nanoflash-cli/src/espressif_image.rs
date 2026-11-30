@@ -4,21 +4,14 @@
 //! no code for that format, so the command line uses `image_format` of espflash (without its
 //! serial port code). This is the only place where espflash is used.
 
+use crate::guard::guarded;
 use esp_idf_part::{AppType, Flags, Partition, PartitionTable, SubType, Type};
 use espflash::flasher::{FlashData, FlashSettings, FlashSize};
 use espflash::image_format::idf::IdfBootloaderFormat;
 use espflash::target::Chip;
 use nanoflash::flash::ApplicationImageRequest;
-use std::cell::Cell;
 use std::io::Write;
-use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::Once;
-
-// espflash indexes the ELF file in places and can panic on a malformed one. The code below turns
-// such a panic into an error. It needs unwinding.
-#[cfg(panic = "abort")]
-compile_error!("nanoflash-cli needs panic = \"unwind\": it catches the panics of espflash");
 
 /// The name of the application partition in the table written for espflash.
 const PARTITION_NAME: &str = "factory";
@@ -28,33 +21,6 @@ const DEFAULT_FLASH_SIZE: u64 = 0x40_0000;
 
 /// The offset of the partition table in the flash that ESP-IDF uses.
 const PARTITION_TABLE_OFFSET: u32 = 0x8000;
-
-thread_local! {
-    /// Whether this thread is inside a call to espflash that [`guarded`] watches.
-    static GUARDED: Cell<bool> = const { Cell::new(false) };
-}
-
-static HOOK: Once = Once::new();
-
-/// Runs `body` and turns a panic into `None`, without a message on the standard error stream.
-///
-/// The panic hook is global. It is installed once, and it hides only the panics of threads that
-/// are inside `guarded`. Other threads, such as parallel tests, keep the previous hook. The
-/// defmt decoder of the monitor uses this function too.
-pub(crate) fn guarded<T>(body: impl FnOnce() -> T) -> Option<T> {
-    HOOK.call_once(|| {
-        let previous = panic::take_hook();
-        panic::set_hook(Box::new(move |information| {
-            if !GUARDED.with(Cell::get) {
-                previous(information);
-            }
-        }));
-    });
-    GUARDED.with(|flag| flag.set(true));
-    let result = panic::catch_unwind(AssertUnwindSafe(body));
-    GUARDED.with(|flag| flag.set(false));
-    result.ok()
-}
 
 /// The flash size as espflash names it, or `None` for a size it does not know.
 fn flash_size(size: u64) -> Option<FlashSize> {
@@ -365,14 +331,6 @@ mod tests {
         let renamed = new_table + 40 * 4;
         changed[renamed..renamed + 4].copy_from_slice(&names_size.to_le_bytes());
         changed
-    }
-
-    #[test]
-    fn guarded_turns_a_panic_into_none() {
-        assert_eq!(guarded(|| 1), Some(1));
-        assert_eq!(guarded(|| -> u8 { panic!("test") }), None);
-        // The flag is reset, so the next call still works.
-        assert_eq!(guarded(|| 2), Some(2));
     }
 
     #[test]
