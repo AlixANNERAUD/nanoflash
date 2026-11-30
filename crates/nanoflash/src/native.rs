@@ -263,13 +263,16 @@ fn keep(failure: &mut Option<TransportError>, error: TransportError) {
 }
 
 /// Opens the first of `ports` that `filter` selects and `open` accepts. The error of a port that
-/// matches but does not open (no permission, for example) goes to `failure`.
+/// matches but does not open (no permission, for example) goes to `failure`. When no port is
+/// selected, the device is gone: `failure` is cleared, so that the wait ends with `NotFound`, not
+/// with the error of a port that is no longer there.
 fn open_matching<T>(
     ports: &[PortInformation],
     filter: &DeviceFilter,
     failure: &mut Option<TransportError>,
     mut open: impl FnMut(&PortInformation) -> Result<T, TransportError>,
 ) -> Option<T> {
+    let mut any_selected = false;
     for port in ports {
         let selected = port
             .identity
@@ -278,10 +281,14 @@ fn open_matching<T>(
         if !selected {
             continue;
         }
+        any_selected = true;
         match open(port) {
             Ok(opened) => return Some(opened),
             Err(error) => keep(failure, error),
         }
+    }
+    if !any_selected {
+        *failure = None;
     }
     None
 }
@@ -400,6 +407,27 @@ mod tests {
                 message: "/dev/ttyACM0: Permission denied".to_string()
             })
         );
+    }
+
+    #[test]
+    fn an_error_of_a_port_that_is_gone_is_forgotten() {
+        let filter = DeviceFilter {
+            vendor: 0x2341,
+            product: None,
+            serial_number: None,
+        };
+        let mut failure = None;
+        // First poll: the port is there and does not open yet (udev has not set its rights).
+        let ports = [usb_port("/dev/ttyACM0", 0x2341, 0x805a)];
+        open_matching(&ports, &filter, &mut failure, |_| {
+            Err::<(), _>(TransportError::Io {
+                message: "/dev/ttyACM0: Permission denied".to_string(),
+            })
+        });
+        assert!(failure.is_some());
+        // Next poll: the device left. The wait then ends with NotFound, not with the old error.
+        open_matching(&[], &filter, &mut failure, |_| Ok(()));
+        assert_eq!(failure, None);
     }
 
     #[test]
