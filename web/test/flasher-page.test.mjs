@@ -261,6 +261,18 @@ test("a manifest on the computer that names files of another origin needs the ti
   assert.equal(page.manifest(), null);
 });
 
+test("a manifest on the computer cannot hide another origin in a URL without slashes", async () => {
+  for (const path of ["https:evil.example/application.bin", "https:/evil.example/application.bin"]) {
+    await openPage();
+    const text = manifestText([path, "firmware/boot.bin"], "layout.toml");
+    selectFiles([file("manifest.json", text), file("layout.toml", "x"), file("boot.bin", "x")]);
+    await settled();
+    assert.equal(page.manifest(), null, path);
+    assert.equal(page.find("trust-line").hidden, false, path);
+    assert.equal(page.find("other-origins").textContent, "https://evil.example", path);
+  }
+});
+
 test("a manifest on the computer that names only selected files needs no tick", async () => {
   await openPage();
   selectFiles([

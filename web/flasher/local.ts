@@ -95,7 +95,19 @@ export function rewriteManifest(
   const paths = new Map<string, string>();
   forEachPath(manifest, (holder, key) => {
     const path = String(holder[key]);
-    if (isAbsolute(path)) return;
+    if (isAbsolute(path)) {
+      // The button reads the path against the blob: URL of the manifest, and the page checks it
+      // against the URL of the page. Without "//", the two bases give two hosts
+      // ("https:evil.example/a.bin"). The parsed URL has one meaning for both.
+      let url: URL;
+      try {
+        url = new URL(path);
+      } catch {
+        throw new LocalFilesError(`The manifest names ${path}, which is not a URL.`);
+      }
+      holder[key] = url.href;
+      return;
+    }
     const file = lastSegment(path);
     const other = paths.get(file);
     if (other !== undefined && other !== path) {

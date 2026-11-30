@@ -201,7 +201,9 @@ async function chooseFiles(files: readonly File[]): Promise<void> {
     const manifestUrl = URL.createObjectURL(new Blob([manifest], { type: "application/json" }));
     blobUrls.push(manifestUrl);
     // A file on the computer is the visitor's own. A URL in the manifest is not: it needs the tick.
-    const others = otherOrigins(manifest, page);
+    // The button reads the paths against the blob: URL of the manifest: check them against it too.
+    // A blob: URL has the origin of the page.
+    const others = otherOrigins(manifest, new URL(manifestUrl));
     crossOrigin = others.length > 0;
     listBoards(boards);
     otherOriginsList.textContent = others.join(", ");

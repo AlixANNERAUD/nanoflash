@@ -228,6 +228,19 @@ test("lists_the_boards_of_a_manifest", () => {
   assert.deepEqual(boardNames("{}", "manifest.json"), []);
 });
 
+test("normalises_absolute_urls_without_slashes", () => {
+  // A URL with a scheme and no "//" means another host when the button reads it against the blob:
+  // URL of the manifest, so the page must see the same host.
+  for (const path of ["https:evil.example/a.bin", "https:/evil.example/a.bin", "HTTPS:evil.example/a.bin"]) {
+    const text = JSON.stringify({ board: [{ identifier: "b", image: [{ partition: "application", path }] }] });
+    const { manifest } = rewriteManifest(text, new Map());
+    assert.equal(JSON.parse(manifest).board[0].image[0].path, "https://evil.example/a.bin", path);
+    assert.deepEqual(otherOrigins(manifest, new URL("https://alixanneraud.github.io/nanoflash/")), [
+      "https://evil.example",
+    ]);
+  }
+});
+
 test("lists_the_origins_that_a_manifest_loads_files_from", () => {
   const text = JSON.stringify({
     board: [
