@@ -1,0 +1,27 @@
+# cargo-deny for the example firmware, which has its own lockfile. The workspace has its own
+# configuration, `deny.toml` in the root of the repository: it lists advisory ignores and licences
+# that only the workspace needs, and cargo-deny warns about each one that this lockfile does not use.
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

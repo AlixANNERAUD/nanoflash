@@ -76,7 +76,7 @@ run = [
   "cargo deny check",
   # The example has its own lockfile, so the workspace check does not read it. The program is
   # called directly: the Cargo wrapper of mr-boxington fails to read the example.
-  "cd examples/nano33ble && cargo-deny --config ../../deny.toml check",
+  "cd examples/nano33ble && cargo-deny --config deny.toml check",
 ]
 
 [tasks.coverage]
