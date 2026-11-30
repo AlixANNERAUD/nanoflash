@@ -15,7 +15,7 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
 
 The browser package reads binary and Intel HEX images only: its WebAssembly modules do not have
-the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP and Nordic serial DFU are planned.
+the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the command only) and Nordic serial DFU are planned.
 
 ## Espressif
 
@@ -43,8 +43,7 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP and Nor
 - nanoflash writes and checks the images with CRC-16, then resets into the application.
 - The bootloader at the start of flash is never written. `writable_from` is `0x10000` on the Nano
   33 BLE and `0x2000` on the SAMD21 boards.
-- The SAMD21 bootloader erases from the lowest image to the end of flash before writing. nanoflash
-  warns about it (`erases-to-end`) and names the partitions that it took.
+- The SAMD21 bootloader erases more than it writes. [What `flash` erases](../explanation/checks-before-erase.md#sam-ba) describes it.
 - `--baud-rate` is ignored.
 
 ## AVR (Arduino Uno, Nano, Mega 2560, Leonardo)
@@ -53,8 +52,8 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP and Nor
 - **STK500v1** (Uno, Nano, Pro Mini): a pulse on DTR resets the board into Optiboot or the older
   ATmegaBOOT. nanoflash tries 115200 baud, then 57600 (the old Nano bootloader).
 - **STK500v2** (Mega 2560): the same pulse resets the board into the wiring bootloader, at 115200
-  baud only. Its images must start at `0x0` and follow each other, unless `--erase-all` erased
-  every page first. It never erases above `0x3BFFF`, so the application ends at `0x3C000`.
+  baud only. It never erases above `0x3BFFF`, so the application ends at `0x3C000`, and its erase
+  order limits the order of the images ([What `flash` erases](../explanation/checks-before-erase.md#avr)).
 - **AVR109** (Leonardo, Micro, Pro Micro): a 1200-baud touch starts Caterina, which shows up on its
   own port (`2341:8036` becomes `2341:0036` on a Leonardo). Caterina goes back to the sketch 8 s
   after the touch, so nanoflash waits 7 s for it natively and 5 s in the browser.

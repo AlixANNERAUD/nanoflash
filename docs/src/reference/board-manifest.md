@@ -62,7 +62,7 @@ A board needs at least one image or one erase entry to flash (`nothing-to-flash`
 | --- | --- | --- |
 | `vendor` | yes | The USB vendor identifier, such as `0x2341`. |
 | `product` | no | The USB product identifier. Without it, any product of the vendor matches. |
-| `serial-number` | no | The USB serial number. Without it, any device matches. |
+| `serial-number` | no | The USB serial number. Without it, any device matches. The browser package ignores it: Web Serial does not give the serial number. |
 
 The USB identity of the selected port picks the board among the boards of the manifest. The
 application and bootloader identities also let nanoflash find the board again after a reset that
@@ -144,7 +144,8 @@ size = "24 KiB"
 | `none` | No reset: the board is already in its bootloader. |
 | `{ custom = [...] }` | A list of steps, each `{ dtr = true, rts = false, wait = "100 ms" }`. `wait` is a number of milliseconds or text such as `"100 ms"` or `"2 s"`, at most 10 s. |
 
-Without `reset`, the backend chooses the usual sequence of its protocol: `touch-1200` on SAM-BA,
+Without `reset`, the backend chooses the usual sequence of its protocol: `touch-1200` on SAM-BA and
+AVR109,
 and on Espressif `espressif-usb-serial-jtag` for the USB identity `303a:1001`, else
 `espressif-classic`. The STK500 boards (Uno, Nano, Pro Mini,
 Mega 2560) are reset by a pulse on DTR. A sequence that does not apply to the protocol is refused

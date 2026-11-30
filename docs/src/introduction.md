@@ -26,7 +26,7 @@ Pro Micro) through their STK500v1, STK500v2 and AVR109 bootloaders.
 - **Monitors the board.** `nanoflash monitor` shows the serial output, sends what you type, follows
   the board through resets, and decodes defmt frames.
 - **Runs in the browser.** The npm package and the `<nanoflash-button>` web component use the same
-  Rust code, compiled to WebAssembly, over Web Serial. The [flasher page](flasher/) flashes a board
+  Rust code, compiled to WebAssembly, over Web Serial. The [flasher page](https://alixanneraud.github.io/nanoflash/flasher/) flashes a board
   from a manifest URL or from files on your computer, with nothing to install.
 - **Works in CI.** No prompts, `--json` output, clear exit codes.
 

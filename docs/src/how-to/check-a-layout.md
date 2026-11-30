@@ -34,7 +34,7 @@ Without a layout file, `--manifest` checks the layout of the board of the manife
 `[package.metadata.nanoflash]`, `nanoflash layout check` alone checks the layout of that board with
 its images.
 
-An ELF file is accepted as an image too. `mise run example` uses
+An ELF file or an Intel HEX file is accepted as an image too. `mise run example` uses
 `nanoflash layout check --image application=<ELF file>` to check that the firmware starts at the
 offset of its partition and fits its size.
 

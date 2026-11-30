@@ -9,6 +9,7 @@ its memory layout from nanoflash, and how Cargo flashes it. The tutorial [Flash 
 | `Cargo.toml` | Names the board in `[package.metadata.nanoflash]`, and depends on `cortex-m-rt` and `panic-halt`. |
 | `board/manifest.toml` | The board manifest. It lists no image: the runner supplies the ELF file. |
 | `board/layout.toml` | The layout of the flash: Arduino's bootloader in the first 64 KiB, the application after it, from `0x10000`. |
+| `deny.toml` | The `cargo-deny` configuration of the example. |
 | `build.rs` | `Build::package().memory("RAM", 0x2000_0000, 256 * 1024).generate()`: writes the constants of the layout and the whole `memory.x` that `cortex-m-rt` includes. |
 | `src/main.rs` | Includes the constants and loops forever. |
 | `.cargo/config.toml` | The target `thumbv7em-none-eabihf` and the runner `nanoflash run`. |

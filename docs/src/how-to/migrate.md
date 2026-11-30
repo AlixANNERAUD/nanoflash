@@ -40,6 +40,10 @@ esptool 5 writes its commands with hyphens (`write-flash`), and esptool 4 with u
 | `--baud` | `--baud-rate` (USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud, see [Espressif](../reference/supported-boards.md#espressif)) |
 | `--port` | `--port`, or nothing when only one port suits the board |
 
+These esptool commands have no equivalent: `read-flash`, `verify-flash`, `read-mac`, `image-info`
+and `elf2image`. nanoflash has no command that reads the flash. `erase-region` is an
+`[[board.erase]]` entry of the manifest.
+
 With a layout, nanoflash also generates the partition table, so the manifest does not list it. Do
 not list the image of the partition table with a layout whose partitions grow with the flash.
 
@@ -81,20 +85,10 @@ A firmware that Cargo flashes with a runner that calls `objcopy` and `bossac` ca
 
 1. Add a board manifest and a layout file (copy the ones of `examples/nano33ble/board`), and name
    the manifest in `[package.metadata.nanoflash]`.
-2. List the USB identities of the board. The application and the bootloader have different ones,
-   and the touch at 1200 baud moves the board from the first to the second:
-
-   ```toml
-   [[board]]
-   identifier = "arduino-nano-33-ble"
-   protocol = "samba"
-   chip = "nrf52840"
-   layout = "layout.toml"
-   reset = "touch-1200"
-   # The application of a firmware with its own USB identity, and the Arduino sketch.
-   application-devices = [{ vendor = 0x1209, product = 0x0001 }, { vendor = 0x2341, product = 0x805a }]
-   bootloader-devices = [{ vendor = 0x2341, product = 0x005a }]
-   ```
+2. List the USB identities of the board in `application-devices` and `bootloader-devices`. The
+   touch at 1200 baud moves the board from the first to the second. [An Arduino board with a
+   1200-baud touch](write-a-board-manifest.md#an-arduino-board-with-a-1200-baud-touch) shows the entries of the Nano 33 BLE. Add the identity of your
+   firmware to `application-devices` when it has its own.
 
 3. Replace the runner in `.cargo/config.toml` with `nanoflash run`. When the serial port of the
    application speaks a binary protocol and not text, use `nanoflash run --no-monitor`, which only

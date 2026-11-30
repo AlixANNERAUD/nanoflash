@@ -19,8 +19,9 @@ prints the version.
 ## Common behaviour
 
 - **No prompts.** `--port` is required when more than one candidate port exists.
-- **Errors** go to standard error with the cause chain and a hint. Every error message names the
-  partitions and the addresses involved, in `0x` hexadecimal.
+- **Errors** go to standard error: each line of the message is printed as `error: <line>`, and the
+  message has a hint when one helps. Every error message names the partitions and the addresses
+  involved, in `0x` hexadecimal.
 - **`--json`** prints one JSON document on standard output (one JSON object per line for
   `monitor` and `run`). A bad option with `--json` prints the bare error as JSON.
 - **`--progress human|json|quiet`** reports progress on standard error: one line per stage, one
@@ -57,9 +58,9 @@ Checks a layout and prints the offset, size and headroom of every partition.
 | Option | Meaning |
 | --- | --- |
 | `<layout>` | The layout file. By default the layout of the board of the Cargo package, or of `--manifest`. |
-| `--image <partition>=<file>` | An image written to a partition, to show its headroom. Repeatable. Conflicts with `--manifest`. |
+| `--image <partition>=<file>` | An image written to a partition (binary, Intel HEX or ELF), to show its headroom. Repeatable. Conflicts with `--manifest`. |
 | `--manifest <manifest>` | A board manifest: check the images that it writes. Without a layout file, check the layout of its board. `layout check` warns when a manifest image of the partition table differs from the generated table. |
-| `--board-identifier <identifier>` | The board of the manifest, when several boards use different layouts. |
+| `--board-identifier <identifier>` | The board of the manifest, when several boards use different layouts. With a layout file, it needs `--manifest`: without it, the command fails with an input error. |
 | `--flash-size <size>` | Resolve a `detect` layout for this flash size. Refused for a fixed layout and below the minimum. Images are still checked against the partition sizes on the minimum flash, as `flash` does, so this option changes only the offsets, sizes and headroom shown. |
 | `--json` | Print one JSON document instead of the table. |
 
@@ -158,6 +159,9 @@ usb 303a:1001
 secure download mode no
 ```
 
+On SAM-BA and AVR boards, the output also has the lines `writable from <offset>` and `writable to
+<offset>`, before the `usb` line. `detect` resets the board into its application at the end.
+
 ## `nanoflash image build`
 
 Merges the images of a board into one flash image, `0xFF` between them.
@@ -198,8 +202,9 @@ Behaviour:
 - In line mode (the default), each line of standard input goes to the board with `\n` at its end.
   When standard input ends, the monitor goes on showing the output.
 - Ctrl-C quits in both modes, and so does a signal, with exit code 0.
-- After it opens a port, the monitor clears DTR and RTS for an Espressif board and for a UART
-  bridge, and sets DTR for an Arduino board.
+- After it opens a port, the monitor clears DTR and RTS for an Espressif board and for a port
+  with an unknown USB identity (a UART bridge), and sets DTR for a board with a known AVR or SAM-BA
+  identity.
 - When the device leaves, the monitor waits up to 30 s for the same device and opens it again.
 
 ```console

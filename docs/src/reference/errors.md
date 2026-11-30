@@ -1,7 +1,7 @@
 # Errors and warnings
 
-Every failure of the library has a *kind* and a *class*. The command prints the message with its
-cause chain and a hint, and `--json` gives the kind and the fields. The browser package throws a
+Every failure of the library has a *kind* and a *class*. The command prints the message, with its hint when it
+has one, and `--json` gives the kind and the fields. The browser package throws a
 `NanoflashError` with the same `kind`, its `errorClass`, the `message` and the fields in
 `details`. Every message names the partitions and the addresses involved, in `0x` hexadecimal.
 

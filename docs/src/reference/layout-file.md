@@ -52,7 +52,7 @@ text with a binary unit: `B`, `KiB`, `MiB`, `GiB` (`"4 KiB"`, `"8 MiB"`, `"512 B
 | Key | Required | Value |
 | --- | --- | --- |
 | `size` | yes | The flash size, or `"detect"`: the size is read from the chip when flashing. |
-| `minimum` | with `size = "detect"` | The smallest flash that the layout supports. Offline tools (`layout check`, `layout write`, `build`, `image build` without `--flash-size`) resolve the layout for it. |
+| `minimum` | with `size = "detect"` | A fixed `size` with a `minimum` is refused. The smallest flash that the layout supports. Offline tools (`layout check`, `layout write`, `build`, `image build` without `--flash-size`) resolve the layout for it. |
 | `alignment` | no | The default alignment of every partition. Default `4 KiB` (`0x1000`). |
 | `base-address` | no | The address at which the flash is mapped, for the linker writer and for the addresses of Intel HEX and ELF images. Default `0x0`. |
 
