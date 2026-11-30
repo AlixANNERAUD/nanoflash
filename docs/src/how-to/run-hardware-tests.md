@@ -27,7 +27,7 @@ x86-64 or AArch64 Linux machine with libslirp (Debian: `libslirp0`). For each ch
 
 The `qemu` job of `.github/workflows/ci.yml` runs this and is allowed to fail: it is not a
 required check. If the emulated ROM cannot run a step (for example the flash identifier), record
-the step here; the backend then falls back as the design says.
+the step here.
 
 When Espressif publishes a new release, update `QEMU_RELEASE`, `QEMU_VERSION` and the four
 digests (from the `checksum.sha256` asset of the release) in the script, and check the flags against the `esp32` and `esp32c3` pages of
@@ -213,10 +213,8 @@ What a flash does:
   bootloader for only 8 seconds). Then the `S` identifier, signature (`s`), block writes,
   read-back, and `E` to leave.
 
-Limits of the Mega 2560: its bootloader never erases above `0x3BFFF` (`0x3C000..0x3FFFF`, of which
-`0x3E000..0x3FFFF` is the boot section itself), so the application ends at `0x3C000`
-(`hardware/mega2560/layout.toml`), and it erases pages in order, so images must start at
-`0x0` and be contiguous.
+The Mega 2560 limits its application to `0x0..0x3C000` and the order of its images
+(`hardware/mega2560/layout.toml`): see [What `flash` erases](../explanation/checks-before-erase.md#avr).
 
 When the bootloader does not answer, press the reset button just before flashing (the Uno's
 bootloader only listens for about a second after a reset). On the Leonardo, press reset once

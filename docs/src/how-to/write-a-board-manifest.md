@@ -75,6 +75,9 @@ partition = "application"
 path = "firmware/hello.ino.bin"
 ```
 
+A firmware with its own USB identity, for example the pid.codes identity `0x1209:0x0001`, adds
+it to `application-devices` next to the identity of the Arduino sketch.
+
 An AVR board takes the `.hex` file of the Arduino IDE as its image. `protocol` is `stk500v1` (Uno,
 Nano, Pro Mini), `stk500v2` (Mega 2560) or `avr109` (Leonardo, Micro, Pro Micro).
 

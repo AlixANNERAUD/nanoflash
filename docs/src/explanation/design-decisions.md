@@ -14,7 +14,7 @@ choices.
   transport trait.
 - Backends, in order: Espressif ROM loader, SAM-BA (with the Arduino dialect of bossac), the
   STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU, UF2, then CMSIS-DAP
-  and Nordic serial DFU.
+  (in the command only) and Nordic serial DFU.
 - Binary, Intel HEX and ELF images for every backend.
 - A `build` feature, so that the `build.rs` of a firmware reads the same layout file: one source of
   truth.
@@ -39,7 +39,6 @@ These would make nanoflash a failure even if it worked:
 ## Constraints
 
 - Stable Rust, edition 2024, minimum supported version 1.95. The library is `no_std` with `alloc`.
-  Every crate has `#![forbid(unsafe_code)]`.
 - Licence MIT OR Apache-2.0 for every crate. No code is ported from implementations under other
   licences. They serve as behaviour references only.
 - Identifiers, documentation and messages spell words out (`device`, `directory`,
@@ -50,12 +49,11 @@ These would make nanoflash a failure even if it worked:
 - Web Serial and WebUSB exist in Chromium-based browsers only.
 - Futures are not `Send`: browser APIs are single-threaded, so every trait is designed for a
   single-threaded executor.
-- No panic on any input or device answer: checked arithmetic for every offset and size (`u64`), no
-  indexing that can fail, fallible allocation for buffers sized by the input.
-- Every loop that waits on a device is bounded: attempt counts, inactivity timeouts, byte budgets.
-- Distribution channels: git tags and GitHub releases first (archives of the command for six
-  targets, with a checksum, a software bill of materials and a build provenance attestation per
-  target), then crates.io and npm. Nothing is published to crates.io or npm until the author
+- The library never panics on an input or a device answer, bounds every wait on a device, and
+  forbids `unsafe` code. [Invariants](../reference/library.md#invariants) lists these rules.
+- Distribution channels: git tags and GitHub releases first (archives of the command, with a
+  checksum, a software bill of materials and a build provenance attestation for each target, see
+  [Release archives](../reference/release-archives.md)), then crates.io and npm. Nothing is published to crates.io or npm until the author
   enables it after the hardware check. The archives hold every binary of `nanoflash-cli` and have
   no version in their names, so one URL always gives the latest command. `cargo binstall` reads
   `[package.metadata.binstall]` of `nanoflash-cli` and downloads the same archives once the crate
@@ -70,7 +68,7 @@ For the backends, the choice was between reusing existing tools and writing new 
 | **A. Reuse protocol libraries where they run asynchronously over our transport; write the missing loop** | One engine per protocol on both platforms; some code of our own (Espressif loop, SAM-BA, AVR) | **Chosen** |
 | B. Wrap the existing tool per platform (espflash natively, esptool-js in the browser; bossac natively) | Least code, but two engines per protocol, tests cover only one, no SAM-BA in the browser | Rejected (anti-goal) |
 | B'. For SAM-BA, BOSSA everywhere (`cxx` natively, BOSSA compiled to WebAssembly with Chromium's JSPI in the browser) | Reuses BOSSA, but needs a C++ toolchain, a second WebAssembly module with JavaScript glue, and makes the crate BSD-3-Clause | Rejected in favour of our own code |
-| C. Make the upstream tools asynchronous first (espflash, probe-rs), then build on them | Best for the ecosystem, but blocked on the major-version decisions of their maintainers | Deferred |
+| C. Make the upstream tools asynchronous first (espflash, probe-rs), then build on them | Best for the ecosystem, but blocked on the major-version decisions of their maintainers | Deferred for espflash. Closed for probe-rs, see below |
 
 For each backend, the choice favours the smallest codebase, simplicity and portability.
 Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`.
@@ -85,7 +83,7 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 | MBR | none | About 50 lines: four 16-byte entries and the signature. `mbrman` is a test-only dependency. |
 | USB DFU (later) | `dfu-core` (`no_std`, sans-I/O) | Glue to the USB transport, DfuSe. |
 | UF2 (later) | none (the format is a 32-byte header) | Encoder, family identifiers, drive handling. |
-| CMSIS-DAP (later) | `probe-rs` natively; in the browser, to be decided when scheduled | Glue. |
+| CMSIS-DAP (later) | `probe-rs` natively; none in the browser | Glue in the command. |
 
 `espflash` as a dependency was considered: it builds for WebAssembly without its serial feature.
 But it would bring `regex`, `deku`, `object` and `esp-idf-part` into the bundle for about 40 lines
@@ -100,9 +98,10 @@ the header of its bundled bootloader for the flash mode and frequency of the app
 The command line therefore links all the bundled bootloaders, about 750 KB. nanoflash never writes
 them to a device.
 
-CMSIS-DAP in the browser would today mean DAPjs next to probe-rs, which is two engines (an
-anti-goal). The choice between that exception and waiting for an asynchronous probe-rs is made
-when the backend is scheduled.
+CMSIS-DAP is planned for the command only, through the `probe-rs` crate. On 2026-11-30 the browser
+route through probe-rs was judged a dead end: its WebAssembly build is several MB, over the limit
+of 256000 bytes of a module, and upstream did not take the proposed changes. DAPjs in the browser
+would be a second engine next to probe-rs, which is an anti-goal.
 
 ## Transports
 

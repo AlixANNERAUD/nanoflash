@@ -63,19 +63,9 @@ lists no `application-devices`, the monitor waits for the bootloader identity, w
 back, and fails after 30 s. List the `application-devices` of the board.
 
 A firmware with its own USB identity (not the identity of the Arduino sketch) needs it in the list
-too:
-
-```toml
-[[board]]
-identifier = "arduino-nano-33-ble"
-protocol = "samba"
-chip = "nrf52840"
-layout = "layout.toml"
-reset = "touch-1200"
-# The application of a firmware with its own USB identity, and the Arduino sketch.
-application-devices = [{ vendor = 0x1209, product = 0x0001 }, { vendor = 0x2341, product = 0x805a }]
-bootloader-devices = [{ vendor = 0x2341, product = 0x005a }]
-```
+too. [An Arduino board with a 1200-baud
+touch](write-a-board-manifest.md#an-arduino-board-with-a-1200-baud-touch) shows the entries for the
+Nano 33 BLE and how to add that identity.
 
 ## Use `cargo nanoflash`
 

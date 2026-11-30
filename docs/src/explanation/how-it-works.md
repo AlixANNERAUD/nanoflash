@@ -83,12 +83,10 @@ explains why and what each bootloader erases.
   the vendor `0x2341` (Arduino, SAM-BA). Otherwise it requires `--protocol`. It never probes
   several protocols on the same port, because each probe resets the board differently.
 - Arduino's AVR boards share the vendors of its SAM-BA boards, so the table lists their products
-  before the vendor rule: the Uno (`2341:0043`, `2341:0001`, `2a03:0043`, `2341:0243`,
-  `2341:006a`) speaks STK500v1, the Mega 2560 (`2341:0010`, `2341:0042` and their `2a03` and
-  `02xx` variants) speaks STK500v2, and the Leonardo, Micro and other ATmega32U4 boards
-  (`2341:8036` with the sketch, `2341:0036` in Caterina, and their kin, with Adafruit's and
-  SparkFun's) speak AVR109. A Nano or a Pro Mini sits behind a serial bridge (FTDI, CH340) that
-  tells nothing: the board of the manifest without devices, or `--protocol`, decides.
+  before the vendor rule. A Nano or a Pro Mini sits behind a serial bridge (FTDI, CH340) that
+  tells nothing: the board of the manifest without devices, or `--protocol`, decides. [USB
+  identities that `detect`
+  knows](../reference/supported-boards.md#usb-identities-that-detect-knows) lists the identities.
 - In the browser, only the module of the chosen backend is loaded, for `detect` too.
 
 ## The crates

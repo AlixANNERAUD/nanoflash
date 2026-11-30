@@ -117,3 +117,7 @@ writes), `writable_to` (the end of the flash that the bootloader writes) and `er
 - Every loop that waits on a device is bounded: attempt counts, inactivity timeouts passed to
   `SerialPort::read`, byte budgets.
 - `#![forbid(unsafe_code)]` in every crate.
+- The library is `#![no_std]` with `extern crate alloc`. Only the `build`, `cargo` and `native`
+  features enable `std`.
+- Features only add code. `default = []`. A function that needs a missing feature returns an
+  error (for example `ProtocolNotEnabled`).

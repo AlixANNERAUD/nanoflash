@@ -13,9 +13,10 @@ and it must not reach the WebAssembly modules.
 
 After it opens a port, the monitor sets DTR and RTS:
 
-- both cleared for an Espressif board and for a port whose USB identity is not an Arduino one,
+- both cleared for an Espressif board and for a port whose USB identity is Espressif or unknown,
   because a UART bridge may drive the reset and boot pins of an ESP32;
-- DTR set for the others, because Arduino sketches wait for DTR before they print.
+- DTR set for the others (a known AVR or SAM-BA identity), because Arduino sketches wait for DTR
+  before they print.
 
 A port that refuses the lines (a pseudo-terminal) only gets a note.
 
@@ -55,11 +56,11 @@ section and the locations of the DWARF information.
 
 ### Limits of the decoder
 
-- A `ff 00` in plain text starts a frame, because the framing cannot tell it from a real one. The
-  bytes up to the next `00` are not text. A firmware that prints text only (no `00` byte) loses its
-  output after a stray `ff 00` until the next `00`.
-- A frame is at most 4096 bytes. A longer frame is malformed, and the decoder drops the bytes up to
-  the next `00`.
+The limits that change what the user sees (a `ff 00` in plain text, the frame size of 4096 bytes,
+the end of the process and the terminal in raw mode) are in [Decode defmt
+logs](../how-to/decode-defmt.md#limits). This section gives their causes.
+
+- The framing cannot tell a `ff 00` in plain text from the start of a real frame.
 - The limit of 4096 bytes bounds the nesting of the formats in a frame, which `defmt-decoder` decodes
   recursively without a depth limit. A frame of more than 64 bytes is decoded on a thread with a
   stack of 64 MiB (the system fills it only when it is used), because a frame of 4096 bytes can nest
@@ -68,10 +69,8 @@ section and the locations of the DWARF information.
 - `defmt-decoder` 1.2.0 can still end the process. It reads the count of a `{=[?]}` argument from
   the frame and allocates the memory for that count before it reads an element. A count of
   `0xffffffff` fails the allocation, and Rust ends the process: `catch_unwind` does not catch it. A
-  pre-parser of the frame would be needed to prevent it. It is tracked in
-  [issue 8](https://github.com/AlixANNERAUD/nanoflash/issues/8). When it happens, the terminal stays
-  in raw mode, because the end skips the `Drop` of the console that restores it. Run `reset` (or
-  `stty sane`) to restore the terminal.
+  pre-parser of the frame would be needed to prevent it. The end skips the `Drop` of the console
+  that restores the terminal.
 - The tests do not cover the `file`, `line` and `module` of a frame: they need DWARF information in
   the fixture, and a hand-written one is long. The conversion is a copy of the fields of
   `defmt-decoder`.

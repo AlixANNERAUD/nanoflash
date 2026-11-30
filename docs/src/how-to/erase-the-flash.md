@@ -47,7 +47,6 @@ In the browser, pass `eraseAll: true` to `prepared.flash`, or set the `erase-all
 
 ## Why the SAMD21 erases more
 
-The SAMD21 bootloader erases from the lowest written address to the end of the flash. Everything
-stored after the lowest image is gone, data partitions included. nanoflash adds an `erases-to-end`
-warning that names the partitions that it took. [Checks before the first
-erase](../explanation/checks-before-erase.md#what-flash-erases) describes each bootloader.
+The SAMD21 bootloader erases from the lowest written address to the end of the flash, data
+partitions included. [What `flash` erases](../explanation/checks-before-erase.md#what-flash-erases)
+describes this and the other bootloaders.

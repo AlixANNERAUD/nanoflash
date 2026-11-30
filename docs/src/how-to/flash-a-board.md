@@ -76,8 +76,7 @@ of the flash is never written.
 If the touch does not start the bootloader, press the reset button of the board twice (the orange
 LED pulses) and pass the port of the bootloader.
 
-The SAMD21 bootloader erases from the lowest image to the end of the flash before it writes: what
-was stored after it is gone. nanoflash warns about it and names the partitions that it took.
+The SAMD21 bootloader erases more than it writes. [What `flash` erases](../explanation/checks-before-erase.md#sam-ba) describes it.
 
 ## Flash an Arduino AVR board
 
@@ -97,8 +96,8 @@ verified
 - **Uno, Nano, Pro Mini** (`stk500v1`): a pulse on DTR resets them into Optiboot or the older
   ATmegaBOOT. nanoflash tries 115200 baud, then 57600. Pass `--baud-rate 57600` for a Nano with the
   old bootloader to skip the first try.
-- **Mega 2560** (`stk500v2`): its images must start at `0x0` and follow each other, unless
-  `--erase-all` erased every page first.
+- **Mega 2560** (`stk500v2`): its bootloader limits the order of the images. See [What `flash`
+  erases](../explanation/checks-before-erase.md#avr).
 - **Leonardo, Micro, Pro Micro** (`avr109`): a 1200-baud touch starts Caterina on its own port.
 
 When the bootloader does not answer, press the reset button just before flashing: the bootloader of
