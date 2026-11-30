@@ -1,9 +1,10 @@
-# Introduction
+# Flash ESP32 and Arduino boards from Rust and the browser
 
-nanoflash is a Rust toolkit that **lays out flash and writes firmware** to microcontroller boards
-of several vendors through one API: from the command line, as a Cargo runner, and in the browser
-over Web Serial. One layout file describes the partitions of a board, one manifest describes what
-to write, and nanoflash checks every image before it erases a byte.
+nanoflash is a Rust toolkit that **lays out flash and writes firmware** to ESP32 and Arduino
+boards, from the command line, as a Cargo runner and in the browser. One API serves the boards of
+several vendors. In the browser, it uses Web Serial. One layout file describes the partitions of a
+board, one manifest describes what to write, and nanoflash checks every image before it erases a
+byte.
 
 It flashes the ESP32 family (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C5, ESP32-C6,
 ESP32-H2, ESP32-P4) through the Espressif ROM loader, the Arduino Nano 33 BLE and the Arduino SAMD21

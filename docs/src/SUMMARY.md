@@ -1,6 +1,6 @@
 # Summary
 
-[Introduction](introduction.md)
+[Flash ESP32 and Arduino boards from Rust and the browser](introduction.md)
 
 # Tutorials
 
