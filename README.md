@@ -539,6 +539,10 @@ firmware has no `memory.x` of its own. Four rules apply:
   __nanoflash_memory_x`, and GNU ld reports the same symbol as unresolved in an expression.
   Remove the other `memory.x`. Cargo links again only when the package changes, so the failure
   can wait for your next edit.
+- Call `memory` only when the linker script of the runtime includes `memory.x`, as the `link.x` of
+  `cortex-m-rt` does. The guard goes to every binary of the package, so a binary that does not
+  link the generated `memory.x`, such as a binary for the host in the same package, fails with
+  the same `symbol not found: __nanoflash_memory_x`. Put such a binary in another package.
 - Another `memory.x` on the linker search path can win over the generated file. Some HAL crates
   write their own `memory.x` to their output directory when a feature is on, such as the
   `memory-x` feature of `embassy-stm32` and of `stm32-metapac`. Which file wins depends on the

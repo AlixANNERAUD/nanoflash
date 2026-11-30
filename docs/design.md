@@ -306,7 +306,11 @@ errors protect it:
   fails the next link, not the next `cargo build` without a change. `generate` prints
   `rerun-if-changed` for the `Cargo.toml` of the package too, so a change of `board =` reruns the
   script. A package that does not call `memory` gets neither the marker nor the guard, and
-  `generate` removes a guard of an earlier build.
+  `generate` removes a guard of an earlier build. `cargo:rustc-link-arg-bins` reaches every
+  binary of the package, so `memory` requires that every binary links the generated `memory.x`
+  (through the `link.x` of `cortex-m-rt` or a script that includes it). A binary for the host in
+  the same package, or a runtime whose script does not include `memory.x`, fails to link and
+  names the marker. Such a binary belongs in another package.
 - Another `memory.x` on the search path is not checked. HAL crates with a `memory-x` feature
   (`embassy-stm32`, `stm32-metapac`) write one to their own output directory, and the order of the
   search directories decides which file wins. The documentation says to turn that feature off.

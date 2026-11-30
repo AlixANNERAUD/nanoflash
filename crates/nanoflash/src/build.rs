@@ -201,6 +201,12 @@ impl Build {
     ///
     /// A build that does not call `memory` removes the `memory.x` that an earlier build left in
     /// `OUT_DIR`, so it cannot be linked by mistake.
+    ///
+    /// Call `memory` only when the linker script of the runtime includes `memory.x`, as the
+    /// `link.x` of `cortex-m-rt` does. The guard goes to every binary of the package
+    /// (`cargo:rustc-link-arg-bins`): a binary that does not link the generated `memory.x`, such
+    /// as a binary for the host in the same package, fails to link with
+    /// `symbol not found: __nanoflash_memory_x`. Put such a binary in another package.
     pub fn memory(mut self, name: &str, origin: u64, length: u64) -> Build {
         self.memory.push(MemoryRegion {
             name: name.into(),
@@ -235,7 +241,8 @@ impl Build {
         std::println!("cargo:rustc-link-search={}", output_directory.display());
         if let Some(guard) = &generated.memory_guard {
             // Only the binaries, as for the `-Tlink.x` of the firmware: a test of the host does
-            // not link `memory.x`.
+            // not link `memory.x`. Every binary of the package gets the guard, so a package that
+            // calls `memory` cannot also have a binary for the host (see `Build::memory`).
             std::println!("cargo:rustc-link-arg-bins=-T{}", guard.display());
         }
         Ok(generated)
