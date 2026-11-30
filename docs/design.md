@@ -288,6 +288,25 @@ errors protect it:
   module (`workspace_root`: a `[workspace]` table in the `Cargo.toml` itself, `package.workspace`,
   or the nearest ancestor with a `[workspace]` table), without a `cargo metadata` process. Without
   `memory`, a `memory.x` that includes `nanoflash_memory.x` works as before.
+- That check runs only when the build script runs. A build script that prints `rerun-if-changed`
+  is rerun only when a listed path changes. A path that does not exist counts as changed on every
+  build, and a directory is scanned with `target/` in it, so the script cannot list the two
+  `memory.x` paths or the directories without rebuilding the firmware on every build. Instead,
+  `generate` writes `nanoflash_memory_guard.x` to `OUT_DIR` when `memory` was called and prints
+  `cargo:rustc-link-arg-bins=-T<that file>`. The `memory.x` of nanoflash ends with
+  `__nanoflash_memory_x = 1;`, and the guard is `ASSERT(__nanoflash_memory_x == 1, "...")`. The
+  guard reads the marker and does not test `DEFINED(__nanoflash_memory_x)`: rust-lld evaluates
+  `DEFINED` in the order of the scripts on the command line, and the build script of a firmware
+  prints `-Tlink.x` after `generate`, so `DEFINED` fails a correct link. A read of the marker
+  gives the same result in every order, in rust-lld (measured with the `link.x` of `cortex-m-rt`
+  0.7, without `flip-link`) and in GNU ld (measured on test scripts). When another `memory.x` was
+  linked, the marker does not exist: both linkers then fail and name the symbol and the line of
+  the guard, not the message of the assertion. The message and a comment in the guard explain the
+  symbol. The link runs again only when the package changes, so a `memory.x` added after a build
+  fails the next link, not the next `cargo build` without a change. `generate` prints
+  `rerun-if-changed` for the `Cargo.toml` of the package too, so a change of `board =` reruns the
+  script. A package that does not call `memory` gets neither the marker nor the guard, and
+  `generate` removes a guard of an earlier build.
 - Another `memory.x` on the search path is not checked. HAL crates with a `memory-x` feature
   (`embassy-stm32`, `stm32-metapac`) write one to their own output directory, and the order of the
   search directories decides which file wins. The documentation says to turn that feature off.

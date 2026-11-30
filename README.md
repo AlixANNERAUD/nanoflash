@@ -521,7 +521,7 @@ fn main() {
 ```
 
 The text is one `MEMORY` block: the regions of `nanoflash_memory.x`, then the regions given. The
-firmware has no `memory.x` of its own. Three rules apply:
+firmware has no `memory.x` of its own. Four rules apply:
 
 - A `-Tnanoflash_memory.x` argument does not work. `link.x` includes a file named `memory.x`, so
   the regions must be in a file with that name on the linker search path.
@@ -530,6 +530,15 @@ firmware has no `memory.x` of its own. Three rules apply:
   `memory.x` in that directory would be linked instead of the generated file. `generate` fails
   with an error that names the file when `memory` was called and a `memory.x` is in the workspace
   root or in the package directory. Remove the file. Without `memory`, nothing changes.
+- Cargo reruns a build script only when a file that it names changes, and a `memory.x` that did not
+  exist at the last run cannot be named. A `memory.x` that you add after a build is therefore not
+  seen by `generate`. For this case, `generate` also prints a `cargo:rustc-link-arg-bins` argument
+  with the linker script `nanoflash_memory_guard.x`. The generated `memory.x` defines the symbol
+  `__nanoflash_memory_x`, and the guard reads it. At the next link, the link fails when another
+  `memory.x` was linked: rust-lld reports `nanoflash_memory_guard.x:5: symbol not found:
+  __nanoflash_memory_x`, and GNU ld reports the same symbol as unresolved in an expression.
+  Remove the other `memory.x`. Cargo links again only when the package changes, so the failure
+  can wait for your next edit.
 - Another `memory.x` on the linker search path can win over the generated file. Some HAL crates
   write their own `memory.x` to their output directory when a feature is on, such as the
   `memory-x` feature of `embassy-stm32` and of `stm32-metapac`. Which file wins depends on the
