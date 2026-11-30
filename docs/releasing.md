@@ -17,27 +17,10 @@ The sections "Publish to crates.io" and "Publish to npm" tell how to change that
 4. The crate `nanoflash-web` is not released (`release = false`). Its `publish = false` setting
    does not exclude it in git-only mode.
 5. The job `release-plz-release` outputs the list of releases (`releases`, a JSON array of
-   `package_name`, `prs`, `tag` and `version`). A later change adds the workflow `binaries.yml`.
-   That workflow attaches the archives of the command to the release `nanoflash-cli-vX.Y.Z`.
-   When one of its jobs fails, run it again by hand:
-   `gh workflow run binaries.yml -f tag=nanoflash-cli-vX.Y.Z`. A failed job leaves the latest
-   release without assets.
+   `package_name`, `prs`, `tag` and `version`).
 
-A tag and a release created with `GITHUB_TOKEN` start no other workflow. For this reason
-`release.yml` calls the other workflows itself.
-
-## Assets of a release
-
-After `binaries.yml` exists, the release `nanoflash-cli-vX.Y.Z` carries, for each of the six
-targets, an archive, a checksum file and a software bill of materials:
-
-- `nanoflash-<target>.tar.gz` (`nanoflash-<target>.zip` on Windows);
-- `nanoflash-<target>.sha256`;
-- `nanoflash-<target>.cdx.json` (CycloneDX 1.5).
-
-The archive name has no version. The address
-`https://github.com/AlixANNERAUD/nanoflash/releases/latest/download/nanoflash-<target>.tar.gz`
-always gives the newest command.
+A tag and a release created with `GITHUB_TOKEN` start no other workflow. A workflow that must
+run for a release is called by `release.yml` itself.
 
 ## Before the first registry release
 
