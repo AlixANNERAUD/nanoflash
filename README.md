@@ -763,6 +763,11 @@ The browser package flashes over Web Serial, which only Chromium-based browsers 
 protocols that will need it. Elsewhere, use the `nanoflash` command, which flashes the same
 manifests. See [`web/README.md`](web/README.md) for the package and its component.
 
+The flasher page <https://alixanneraud.github.io/nanoflash/> flashes a board from a manifest that
+you give as an `https:` URL or as files on your computer. A workflow deploys it after each push
+to `main` that changes the browser package. The page shows the version and the commit that it was
+built from.
+
 ## Licence
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or

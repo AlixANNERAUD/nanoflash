@@ -21,6 +21,10 @@ The browser package is the npm package `nanoflash` in `web/`: TypeScript (`stric
 no runtime dependency, the `<nanoflash-button>` component in `web/src/button.ts`, a demo in
 `web/demo`, the flasher page in `web/flasher` (outside the package), and Node tests over a mocked
 Web Serial port in `web/test`. `mise run web-wasm` builds the modules into `web/src/wasm`.
+`mise run pages` assembles the site of the flasher page in `target/pages` (`pages-serve` serves it
+at `http://localhost:8000/`), and `.github/workflows/pages.yml` deploys it to GitHub Pages after
+each push to `main` that changes the web package, the library or the WebAssembly crate. The
+repository must use "GitHub Actions" as the source of GitHub Pages; see `docs/releasing.md`.
 
 The example firmware `examples/nano33ble` is a standalone package (its own `[workspace]`,
 `Cargo.lock` and target) for `thumbv7em-none-eabihf`. It shows the board in
@@ -124,7 +128,8 @@ transcripts, and `hardware/README.md` describes the boards in the loop.
 Run `mise run check` (format, clippy, tests, cross builds) and `mise run deny`. After a change to
 the `build` or `cargo` features or to `examples/nano33ble`, also run `mise run example`. After a
 change to the browser package, the `web` feature or `nanoflash-web`, also run `mise run web`
-(builds the modules, checks their size, type-checks the package and runs its Node tests).
+(builds the modules, checks their size, type-checks the package and runs its Node tests). After a
+change to `web/flasher`, also run `mise run pages` (it assembles the site in `target/pages`).
 
 Releases run in git-only mode: they create tags and GitHub releases, and publish nothing to
 crates.io or npm. See `docs/releasing.md`. No workflow passes `CARGO_REGISTRY_TOKEN`.

@@ -732,6 +732,12 @@ nanoflash run <image> [--board <manifest>] [--port <port>] [--no-monitor] [--boa
   unsupported-browser states, styled through CSS custom properties and parts.
 - Budget: the core and one backend stay under 250 KiB of gzipped WebAssembly; CI measures each
   module and fails above the budget.
+- The flasher page `web/flasher` (outside the npm package) is a page around `<nanoflash-button>`.
+  The workflow `pages.yml` deploys it to GitHub Pages after each push to `main` that changes the
+  web package, the library or the WebAssembly crate, and when started by hand. `mise run pages`
+  assembles the site in `target/pages` after the size check of every module, so a module over the
+  budget stops the deployment. The site hosts no firmware: the user gives a manifest as an
+  `https:` URL (with a confirmation that names its origin) or as files on the computer.
 - UF2 in the browser writes through the File System Access API: the user picks the board's drive
   once.
 

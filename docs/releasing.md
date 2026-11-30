@@ -90,6 +90,41 @@ A dry run builds, tests and packs the six targets. It uploads nothing to a relea
 SBOM and attests nothing. It keeps each archive and its checksum as a workflow artifact for
 7 days.
 
+## Flasher page on GitHub Pages
+
+`.github/workflows/pages.yml` deploys the flasher page (`web/flasher`) to
+`https://alixanneraud.github.io/nanoflash/`. It runs:
+
+- after each push to `main` that changes `web/`, `crates/nanoflash/`, `crates/nanoflash-web/`,
+  `Cargo.lock`, `mise.toml` or the workflow;
+- when you start it by hand (`gh workflow run pages.yml --ref main`).
+
+The job `build` runs `mise run pages`. That task builds the four WebAssembly modules and runs
+`mise run web-size`: the job fails when a module is over 256000 bytes with `gzip -9`. The task
+then assembles the site in `target/pages`, and the job uploads it with
+`actions/upload-pages-artifact`. The job `deploy` publishes it with `actions/deploy-pages` in the
+environment `github-pages`. Runs of the workflow do not overlap, and a running deployment is not
+cancelled. Both jobs run only in the repository of the owner.
+
+The page shows the version of `web/package.json` and the short hash of the commit that the site
+was built from. The site hosts no firmware and no manifest. The version of the page does not
+change the npm package: this workflow publishes nothing to npm.
+
+Enable GitHub Pages once, before the first push that runs the workflow. Without it, the job
+`deploy` fails with a 404 error.
+
+1. Open Settings, Pages, and set "Source" to "GitHub Actions". Or run:
+
+   ```sh
+   gh api -X POST repos/AlixANNERAUD/nanoflash/pages -f build_type=workflow
+   ```
+
+2. Start the workflow: `gh workflow run pages.yml --ref main`.
+3. Check that the job `deploy` prints the URL of the page, then open the page in Chrome or Edge.
+   The footer shows the version and the commit.
+
+To check the site on the computer, run `mise run pages-serve` and open `http://localhost:8000/`.
+
 ## Before the first registry release
 
 Do not publish before the hardware check. A published version cannot be changed. Crates.io

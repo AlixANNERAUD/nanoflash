@@ -186,6 +186,40 @@ run = [
 description = "Build the WebAssembly modules, check their size and run the tests of the web package"
 depends = ["web-size", "web-test"]
 
+[tasks.pages]
+description = "Build the flasher site into target/pages (the WebAssembly modules, their size check, the package and the page)"
+depends = ["web-size"]
+tools = { node = "22" }
+run = [
+  "npm --prefix web ci",
+  "npm --prefix web run build",
+  "npm --prefix web run build:flasher",
+  # The page works only with flasher.css, flasher/ and nanoflash/ next to index.html, and every
+  # link is relative, because the site lives below /nanoflash/. The type declarations of the
+  # package are not needed in a browser. site.json is what the footer of the page shows.
+  '''
+  set -e
+  rm -rf target/pages
+  mkdir -p target/pages/flasher target/pages/nanoflash
+  cp web/flasher/index.html web/flasher/flasher.css target/pages/
+  cp web/flasher/dist/*.js target/pages/flasher/
+  cp -r web/dist/. target/pages/nanoflash/
+  find target/pages/nanoflash -name '*.d.ts' -delete
+  commit=$(git rev-parse --short HEAD)
+  version=$(node -p "require('./web/package.json').version")
+  printf '{ "commit": "%s", "version": "%s" }\n' "$commit" "$version" > target/pages/site.json
+  find target/pages -type f | sort
+  ''',
+]
+
+[tasks.pages-serve]
+description = "Build the flasher site and serve it at http://localhost:8000/ (open it in Chrome or Edge)"
+depends = ["pages"]
+run = [
+  "echo 'Open http://localhost:8000/ in Chrome or Edge'",
+  "python3 -m http.server 8000 --bind 127.0.0.1 --directory target/pages",
+]
+
 [tasks.check]
 description = "Everything to run before pushing"
 depends = ["fmt", "clippy", "test", "cross"]

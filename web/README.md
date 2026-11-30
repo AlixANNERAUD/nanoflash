@@ -228,6 +228,30 @@ field) or from files on the computer, and it needs a browser with Web Serial.
   of the import map, and `flasher.test.mjs` fails when the hash is wrong. Change the import map
   and the hash together.
 
+### Hosted flasher
+
+GitHub Pages serves the page at <https://alixanneraud.github.io/nanoflash/>. The workflow
+`.github/workflows/pages.yml` deploys it after each push to `main` that changes `web/`,
+`crates/nanoflash/`, `crates/nanoflash-web/`, `Cargo.lock` or `mise.toml`, and when you start it by
+hand. The footer of the page shows the version of `web/package.json` and the commit that the site
+was built from (`site.json`).
+
+- `https://alixanneraud.github.io/nanoflash/?manifest=<URL>` puts the URL in the manifest field
+  and loads it. The URL must use `https:`. The manifest is on another origin than the page in
+  most cases, so the page asks for the tick described above.
+- The server of the manifest and of the files that it names must allow cross-origin reads
+  (`Access-Control-Allow-Origin`). `raw.githubusercontent.com` and GitHub Pages send it. The
+  download URLs of GitHub releases do not.
+- Files on the computer need no cross-origin read: the page reads them with the file chooser.
+- The site hosts no firmware and no manifest.
+
+`mise run pages` builds the WebAssembly modules, checks their size, builds the package and the
+page, and assembles the site in `target/pages`: `index.html`, `flasher.css`, `flasher/` (the
+compiled page), `nanoflash/` (the compiled package without type declarations, with `wasm/`) and
+`site.json`. `mise run pages-serve` does the same and serves `target/pages` at
+`http://localhost:8000/`. Open the page through `pages-serve`: `web/flasher/index.html` alone does
+not work, because it needs `flasher.css`, `flasher/` and `nanoflash/` next to it.
+
 `npm run build:flasher` compiles the page to `web/flasher/dist` (git-ignored), after `npm run
 build`. The tests of `web/test/flasher.test.mjs` and `web/test/flasher-page.test.mjs` (the trust gate, in a
 simulated browser page) import that output, so run `mise run web-test`,

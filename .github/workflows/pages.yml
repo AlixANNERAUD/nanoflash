@@ -1,0 +1,58 @@
+name: Pages
+
+# Deploys the flasher page to GitHub Pages. The repository must use "GitHub Actions" as the
+# source of GitHub Pages (Settings, Pages, Build and deployment) before the first run: without it,
+# the deploy job fails. See docs/releasing.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "crates/nanoflash/**"
+      - "crates/nanoflash-web/**"
+      - "Cargo.lock"
+      - "mise.toml"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time. A deployment that runs is never cancelled, because a cancelled
+# deployment can leave the site on an older commit.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository_owner == 'AlixANNERAUD'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      # The shared build cache is acceptable here: the site is rebuilt on every push, and the size
+      # check of `mise run pages` runs on the result.
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: web
+      # Builds the WebAssembly modules, fails when one is over 256000 bytes with gzip -9, then
+      # assembles target/pages.
+      - run: mise run pages
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/pages
+
+  deploy:
+    needs: build
+    if: github.repository_owner == 'AlixANNERAUD'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
