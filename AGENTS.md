@@ -25,7 +25,7 @@ Web Serial port in `web/test`. `mise run web-wasm` builds the modules into `web/
 `mise run pages` assembles the site in `target/pages`: the mdBook guide of `docs/` (`mise run docs`)
 at the root, with `sitemap.xml` and `robots.txt`, and the flasher page in `flasher/`
 (`pages-serve` serves it at `http://localhost:8000/`, the page at `/flasher/`). `docs/theme/head.hbs`
-adds the search-engine tags of the guide and `docs/site.mjs` finishes them and writes the sitemap.
+adds the search-engine tags of the guide (the social preview image is `docs/src/images/social-preview.png`). `docs/site.mjs` writes the canonical address and the description of each page, the script that sends old flasher links from the root page to `flasher/`, and the sitemap.
 `.github/workflows/pages.yml` deploys the site to GitHub Pages after each push to `main` that
 changes the guide, the web package, the library or the WebAssembly crate. The
 repository must use "GitHub Actions" as the source of GitHub Pages; see
