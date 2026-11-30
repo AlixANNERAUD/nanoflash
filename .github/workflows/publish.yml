@@ -34,7 +34,8 @@ concurrency:
 
 jobs:
   crates:
-    if: github.repository_owner == 'AlixANNERAUD' && inputs.crates
+    # Only from `main`: the secrets must not reach a workflow file of another branch.
+    if: github.repository_owner == 'AlixANNERAUD' && github.ref == 'refs/heads/main' && inputs.crates
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -42,11 +43,26 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
+      - name: Check the tag against the version of the library
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::${TAG} is not a tag of the library (vX.Y.Z)."
+            exit 1
+          fi
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/nanoflash/Cargo.toml | head -n 1)
+          if [ "v${version}" != "${TAG}" ]; then
+            echo "::error::crates/nanoflash/Cargo.toml has the version ${version}, but the tag is ${TAG}."
+            exit 1
+          fi
       - uses: jdx/mise-action@v5
       # mise.toml routes Cargo through mbx, and this action sets mbx up.
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: publish
+      # The same package check as release.yml: every crate packs and builds from its package.
+      - run: mise run package
       # `cargo publish --workspace` publishes the library before the command, which depends on
       # it, and skips nanoflash-web (`publish = false`). It builds each crate from its package
       # before the upload.
@@ -56,7 +72,7 @@ jobs:
         run: cargo publish --workspace --locked
 
   npm:
-    if: github.repository_owner == 'AlixANNERAUD' && inputs.npm
+    if: github.repository_owner == 'AlixANNERAUD' && github.ref == 'refs/heads/main' && inputs.npm
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -68,21 +84,30 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
-      - uses: jdx/mise-action@v5
-      - uses: jdx/mr-boxington-action@v1
-        with:
-          cache-key-suffix: publish
-      # Builds the WebAssembly modules, checks their size and runs the tests of the package.
-      - run: mise run web
-      - name: Check the version of the package
+      - name: Check the tag against the version of the package
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          version=$(mise x node@22 -- node -p "require('./web/package.json').version")
+          version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' web/package.json | head -n 1)
           if [ "v${version}" != "${TAG}" ]; then
             echo "::error::web/package.json has the version ${version}, but the tag is ${TAG}."
             exit 1
           fi
+      - name: Check that the secret NPM_TOKEN exists
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN}" ]; then
+            echo "::error::The repository has no secret NPM_TOKEN."
+            exit 1
+          fi
+      - uses: jdx/mise-action@v5
+      - uses: jdx/mr-boxington-action@v1
+        with:
+          cache-key-suffix: publish
+      # Builds the WebAssembly modules, checks their size, builds the package (dist/) and runs
+      # its tests. This step has no token.
+      - run: mise run web
       - name: Publish to npm
         working-directory: web
         env:
@@ -91,5 +116,4 @@ jobs:
         # publishes.
         run: |
           mise x node@22 -- npm config set '//registry.npmjs.org/:_authToken' '${NODE_AUTH_TOKEN}'
-          mise x node@22 -- npm run build
-          mise x node@22 -- npm publish --access public --provenance
+          mise x node@22 -- npm publish --access public --provenance --ignore-scripts
