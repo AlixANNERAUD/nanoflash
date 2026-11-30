@@ -33,7 +33,7 @@ run = [
 ]
 
 [tasks.features]
-description = "Test the library with no feature, with each table writer alone, with the flashing interface and the Espressif, SAM-BA and AVR backends, with the manifest readers and with the Cargo package reader"
+description = "Test the library with no feature, with each table writer alone, with the flashing interface and the Espressif, SAM-BA and AVR backends, with the manifest readers with the Cargo package reader and with the helpers of build.rs"
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo test -p nanoflash --no-default-features",
@@ -50,6 +50,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features espressif,json,testing --test flash",
   "cargo test -p nanoflash --no-default-features --features toml,json",
   "cargo test -p nanoflash --no-default-features --features cargo",
+  "cargo test -p nanoflash --no-default-features --features build",
   "cargo test -p nanoflash --no-default-features --features web",
 ]
 
