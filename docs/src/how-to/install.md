@@ -1,14 +1,31 @@
 # Install nanoflash
 
-The command `nanoflash` and its twin `cargo-nanoflash` come in three forms: an archive from GitHub
-Releases, a build from the source, and (once the crates are published) a download through
-`cargo binstall`. The crates are not on crates.io yet, and the npm package is not on npm yet.
+The command `nanoflash` and its twin `cargo-nanoflash` come from crates.io: a download through
+`cargo binstall`, or a build with `cargo install`. They also come as an archive from GitHub
+Releases, or as a build from the repository. The crates `nanoflash` and `nanoflash-cli` are on
+crates.io. The npm package is not on npm yet.
+
+## From crates.io
+
+`cargo binstall` downloads the archive of the release of `nanoflash-cli` that matches the host,
+and installs both commands without a build. It reads `[package.metadata.binstall]` of
+`nanoflash-cli` (see [Release archives](../reference/release-archives.md)):
+
+```console
+$ cargo binstall nanoflash-cli
+```
+
+`cargo install` builds both commands for the host with Rust 1.95 or later. `--locked` uses the
+dependency versions of the release:
+
+```console
+$ cargo install --locked nanoflash-cli
+```
 
 ## From GitHub Releases
 
 Each release of the command has one archive per target. [Release
-archives](../reference/release-archives.md) lists the six targets and what each archive holds. No
-release of the command exists yet: the links in this section work after the first one.
+archives](../reference/release-archives.md) lists the six targets and what each archive holds.
 
 ### Linux and macOS
 
@@ -68,18 +85,14 @@ $ xattr -dr com.apple.quarantine nanoflash-x86_64-apple-darwin
 
 An archive that `curl` downloads has no quarantine attribute.
 
-## From the source
+## From the repository
 
-The command is not on crates.io yet. Until the first registry release, install it from the
-repository. This builds both commands for the host with Rust 1.95 or later:
+To install the state of the `main` branch, which can be newer than the last release, build the
+command from the repository with Rust 1.95 or later. This builds both commands for the host:
 
 ```console
 $ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
 ```
-
-After the first registry release, `cargo install --locked nanoflash-cli` does the same from
-crates.io, and `cargo binstall nanoflash-cli` downloads the archive of the release that matches
-the host instead of building. Neither command works before the crate is on crates.io.
 
 ## Linux: get access to serial ports
 

@@ -36,11 +36,10 @@ Nothing in the repository runs `cargo run` on a board.
 
 ## Flash
 
-Attach the board and install the command. Nothing is on crates.io yet, so install it from the
-repository until the first registry release:
+Attach the board and install the command from crates.io:
 
 ```console
-$ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
+$ cargo install --locked nanoflash-cli
 $ cargo run --release
 ```
 

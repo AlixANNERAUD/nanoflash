@@ -10,6 +10,8 @@
   <a href="https://github.com/AlixANNERAUD/nanoflash/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/AlixANNERAUD/nanoflash/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://codecov.io/github/AlixANNERAUD/nanoflash"><img alt="Coverage" src="https://codecov.io/github/AlixANNERAUD/nanoflash/graph/badge.svg"></a>
   <a href="https://vulnerabilites.anneraud.fr/public/f6b4cbfa68cfc88ebcb7f3b4b9457939"><img alt="Vulnerabilities" src="https://vulnerabilites.anneraud.fr/badges/864dab79c27abd0a2dea60dda6c2755f.svg"></a>
+  <a href="https://crates.io/crates/nanoflash-cli"><img alt="Crates.io" src="https://img.shields.io/crates/v/nanoflash-cli"></a>
+  <a href="https://docs.rs/nanoflash"><img alt="docs.rs" src="https://docs.rs/nanoflash/badge.svg"></a>
   <a href="https://alixanneraud.github.io/nanoflash/"><img alt="Documentation" src="https://img.shields.io/badge/docs-guide-blue"></a>
   <a href="#licence"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg"></a>
 </p>
@@ -48,14 +50,19 @@ and one format.
 
 ## Quick start
 
-Install the command from the Linux, macOS and Windows binaries of
-[GitHub Releases](https://github.com/AlixANNERAUD/nanoflash/releases) (the
-[install guide](https://alixanneraud.github.io/nanoflash/how-to/install.html) shows how to check
-them), or build it from the source with Rust 1.95 or later:
+Install the command from crates.io. `cargo binstall` downloads the binary of the release for
+your host. `cargo install` builds it with Rust 1.95 or later:
 
 ```console
-$ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
+$ cargo binstall nanoflash-cli
+$ cargo install --locked nanoflash-cli
 ```
+
+Alternatively, download the Linux, macOS or Windows binaries of
+[GitHub Releases](https://github.com/AlixANNERAUD/nanoflash/releases), or build the command from
+the repository with `cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli`.
+The [install guide](https://alixanneraud.github.io/nanoflash/how-to/install.html) shows how to
+check the archives.
 
 Describe the flash of the board in a layout file. It gives the flash size and the partitions.
 nanoflash checks their alignment, overlap and size, and places a partition without an `offset`
@@ -190,8 +197,8 @@ Its source is in [`docs/src`](docs/src/SUMMARY.md).
 Layout checks, the table writers and flashing work natively and in the browser. The monitor and
 the Cargo runner work in the command. Flashing is tested against recorded transcripts, Espressif's QEMU, arduino/BOSSA's
 emulated SAM-BA bootloader and the Arduino bootloaders emulated by simavr. The release workflow
-attaches the binaries of the command to its GitHub releases. The crates are not on crates.io yet,
-and the npm package is not on npm yet.
+attaches the binaries of the command to its GitHub releases. The crates `nanoflash` and
+`nanoflash-cli` are on crates.io. The npm package is not on npm yet.
 
 ## Contributing
 

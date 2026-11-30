@@ -13,10 +13,11 @@ bootloader and opens the serial monitor. You write no `memory.x` and call no `ob
   $ rustup target add thumbv7em-none-eabihf
   ```
 
-- The `nanoflash` command. Nothing is on crates.io yet, so install it from the repository:
+- The `nanoflash` command. Install it from crates.io (see [Install nanoflash](../how-to/install.md)
+  for the other ways):
 
   ```console
-  $ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
+  $ cargo install --locked nanoflash-cli
   ```
 
 - A clone of the repository:
