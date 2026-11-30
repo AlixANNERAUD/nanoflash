@@ -2,7 +2,7 @@ name: Pages
 
 # Deploys the flasher page to GitHub Pages. The repository must use "GitHub Actions" as the
 # source of GitHub Pages (Settings, Pages, Build and deployment) before the first run: without it,
-# the deploy job fails. See docs/releasing.md.
+# the deploy job fails. See docs/src/how-to/release-and-publish.md.
 on:
   push:
     branches: [main]

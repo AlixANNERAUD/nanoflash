@@ -8,8 +8,9 @@ nanoflash is a vendor-neutral Rust toolkit to lay out flash and write firmware t
 boards of any vendor, through one API: natively (library and `nanoflash` command) and in the
 browser (WebAssembly). One layout file (TOML) per board gives the flash size and the named
 partitions with a role; nanoflash computes offsets, checks alignment, overlap and size, reports
-the headroom of every partition, and writes the table each family needs. See `README.md` and
-`docs/design.md`.
+the headroom of every partition, and writes the table each family needs. See `README.md` and the
+guide in `docs/src` (`SUMMARY.md` lists its pages: tutorials, how-to guides, reference and
+explanation). The design is in `docs/src/explanation/design-decisions.md`.
 
 | Crate | Role |
 | --- | --- |
@@ -24,7 +25,8 @@ Web Serial port in `web/test`. `mise run web-wasm` builds the modules into `web/
 `mise run pages` assembles the site of the flasher page in `target/pages` (`pages-serve` serves it
 at `http://localhost:8000/`), and `.github/workflows/pages.yml` deploys it to GitHub Pages after
 each push to `main` that changes the web package, the library or the WebAssembly crate. The
-repository must use "GitHub Actions" as the source of GitHub Pages; see `docs/releasing.md`.
+repository must use "GitHub Actions" as the source of GitHub Pages; see
+`docs/src/how-to/release-and-publish.md`.
 
 The example firmware `examples/nano33ble` is a standalone package (its own `[workspace]`,
 `Cargo.lock` and target) for `thumbv7em-none-eabihf`. It shows the board in
@@ -61,7 +63,9 @@ Releases: release-plz (`release.yml`, git-only mode) creates the tags `vX.Y.Z` a
 a checksum and a build provenance attestation, and one SBOM per target. `binaries.yml` also runs
 by hand as a dry run. The metadata `[package.metadata.binstall]` in `crates/nanoflash-cli/Cargo.toml`
 names these archives, so its `pkg-url` and `bin-dir` must follow every change of their names or of
-their directory. `docs/releasing.md` describes the assets and how to publish to crates.io and npm.
+their directory. `docs/src/how-to/release-and-publish.md` describes the release, and
+`docs/src/reference/release-archives.md` the assets; the first also tells how to publish to
+crates.io and npm.
 
 Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
 transcripts of `nanoflash monitor` and `nanoflash run` are in `crates/nanoflash-cli/tests/transcripts`);
@@ -69,7 +73,8 @@ transcripts of `nanoflash monitor` and `nanoflash run` are in `crates/nanoflash-
 arduino/BOSSA's emulated SAM-BA bootloader with nanoflash and bossac, `hardware/simavr/run.sh`
 (`mise run test-simavr`) flashes Optiboot, ATmegaBOOT and the Mega 2560's bootloader running in
 simavr (GPL-3.0, fetched into `target/` at test time, never committed) and records their
-transcripts, and `hardware/README.md` describes the boards in the loop.
+transcripts, and `docs/src/how-to/run-hardware-tests.md` describes the emulators and the boards in
+the loop.
 
 ## Invariants
 
@@ -132,4 +137,5 @@ change to the browser package, the `web` feature or `nanoflash-web`, also run `m
 change to `web/flasher`, also run `mise run pages` (it assembles the site in `target/pages`).
 
 Releases run in git-only mode: they create tags and GitHub releases, and publish nothing to
-crates.io or npm. See `docs/releasing.md`. No workflow passes `CARGO_REGISTRY_TOKEN`.
+crates.io or npm. See `docs/src/how-to/release-and-publish.md`. No workflow passes
+`CARGO_REGISTRY_TOKEN`.

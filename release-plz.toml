@@ -1,7 +1,7 @@
 [workspace]
 release_always = false
 # Releases only create git tags and GitHub releases. Nothing is published to crates.io.
-# See docs/releasing.md for the change that enables publishing.
+# See docs/src/how-to/release-and-publish.md for the change that enables publishing.
 git_only = true
 semver_check = true
 dependencies_update = false
