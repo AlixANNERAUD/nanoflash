@@ -218,6 +218,10 @@ field) or from files on the computer, and it needs a browser with Web Serial.
   message that names both. The page revokes the `blob:` URLs when the user selects other files.
 - A manifest on the computer that names a URL needs the same tick as a manifest URL, and the
   label names every origin of those URLs.
+- Other sites can frame the page. GitHub Pages sends no `frame-ancestors` header, and a policy in
+  a `meta` element cannot set it. `start.ts` therefore checks `window.top` and refuses to start
+  inside a frame. This check is a second defence: the browser still asks the visitor to choose
+  the serial port.
 - `index.html` works only when `flasher/` (the compiled page), `flasher.css` and `nanoflash/` (the
   package) are served next to it, not from `web/flasher`.
 - `index.html` carries a Content Security Policy in a `meta` element. It contains the SHA-256 hash

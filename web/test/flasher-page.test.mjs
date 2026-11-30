@@ -92,13 +92,16 @@ function serve(url, body, { redirectedTo } = {}) {
 }
 
 /** Loads the page at `search` with a fresh copy of `index.html` and of `flasher.js`. */
-async function openPage(search = "") {
+async function openPage(search = "", { top, entry = "flasher" } = {}) {
   const html = repositoryFile("web/flasher/index.html");
   const body = /<body>([\s\S]*)<\/body>/.exec(html)[1];
   window.happyDOM.setURL(`${PAGE}${search}`);
   document.body.innerHTML = body;
+  if (top !== undefined) Object.defineProperty(window, "top", { value: top, configurable: true });
+  else Object.defineProperty(window, "top", { value: window, configurable: true });
   counter += 1;
-  await import(`../flasher/dist/flasher.js?case=${counter}`);
+  // start.js imports flasher.js once: a query string gives each test its own copy of the page.
+  await import(`../flasher/dist/${entry}.js?case=${counter}`);
   const find = (id) => document.getElementById(id);
   page = {
     find,
@@ -343,4 +346,20 @@ test("the log of an earlier manifest does not stay under the next one", async ()
   assert.match(page.find("log").textContent, /writing/);
   submitUrl(`${PAGE}second.json`);
   assert.equal(page.find("log").textContent, "");
+});
+
+test("the page starts when it is not in a frame", async () => {
+  serve(`${PAGE}m.json`, manifestText());
+  await openPage("?manifest=m.json", { entry: "start" });
+  await settled();
+  assert.match(page.manifest(), /^blob:/);
+});
+
+test("the page refuses to run inside a frame", async () => {
+  await openPage("?manifest=https%3A%2F%2Fevil.example%2Fm.json", { top: {}, entry: "start" });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(page.find("manifest-url"), null);
+  assert.equal(requests.length, 0);
+  assert.match(document.body.textContent, /cannot run inside a frame/);
+  assert.equal(document.querySelector("nanoflash-button"), null);
 });
