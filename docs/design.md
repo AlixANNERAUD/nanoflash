@@ -603,13 +603,18 @@ nanoflash run <image> --board <manifest> [--no-monitor] [--board-identifier <id>
   by its offset), added when there is none; without a layout, the only image of the board. The
   new image targets the partition by name, has the absolute path of the file and has no digest.
   Several boards need `--board-identifier`. A layout with no `firmware` partition or with
-  several, and a board without layout that lists several images, are input errors that name the
-  board, the partitions and the offsets. The device is the one that `flash` finds (the
-  application and bootloader devices of the board). `flash` resets the board into its
+  several, a manifest with several images for the `firmware` partition (`flash` refuses them
+  too, because they overlap), and a board without layout that lists no image or several images,
+  are input errors that name the board, the partitions and the offsets. The device is the one
+  that `flash` finds (the application and bootloader devices of the board). `flash` resets the board into its
   application, so the monitor does not reset it again: it opens the `application-devices` of
   the board, else the exact USB identity that the port had before flashing (not the identity of
-  the bootloader), and waits up to 30 s. The monitor starts after the flash, so the terminal is
-  in raw mode only then, and `--raw` without a terminal is refused before anything is
+  the bootloader), else the path of the port when it has no USB identity (a port that does
+  not leave and come back under another name), and waits up to 30 s. When `run` starts with
+  the board already in its bootloader and the board lists no `application-devices`, the
+  identity is the one of the bootloader, and the application never matches it: the monitor
+  waits 30 s and fails. List the `application-devices` of the board to avoid it. The monitor
+  starts after the flash, so the terminal is in raw mode only then, and `--raw` without a terminal is refused before anything is
   flashed. Progress goes to standard error as for `flash`. Without `--json`, the report of the
   flash is printed as `flash` prints it, then the monitor output follows. With `--json`, the
   first line is `{"timestamp":..,"event":"flashed","report":{..}}`, with the report of

@@ -333,13 +333,15 @@ hello from the sketch
 
 Cargo gives the ELF file to the runner. The path in `runner` is relative to the directory where
 `cargo run` is invoked, not to the directory of `.cargo/config.toml`: invoke it from the same
-directory every time, or write an absolute path. Cargo cannot name the board in `Cargo.toml`.
+directory every time, or write an absolute path. This holds until the board is named in
+`Cargo.toml`. The arguments after `--` in `cargo run -- ...` are options of `nanoflash run`.
 
 - The image replaces the application image of the board. With a layout, this is the image of
   the one partition with the role `firmware` (by name or by offset); the image is added when the
   manifest has none. Without a layout, it is the only image of the board. A layout with no
-  `firmware` partition or with several, and a board without layout that lists several images,
-  are refused with a message that says what to do. A manifest with several boards needs
+  `firmware` partition or with several, a manifest with several images for the `firmware`
+  partition, and a board without layout that lists no image or several images, are refused with
+  a message that says what to do. A manifest with several boards needs
   `--board-identifier`.
 - The image is an ELF file (found by its content), a binary or an Intel HEX file. Its digest is
   not checked: the file changes at every build.
