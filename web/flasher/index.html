@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-FpHQaoBOtOfqWTiaCAkvhY9TnGJJIQSlnhX8sZIO7Bo='; style-src 'self' 'unsafe-inline'; connect-src 'self' https: blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'" />
+    <title>nanoflash flasher</title>
+    <link rel="stylesheet" href="flasher.css" />
+    <script type="importmap">{"imports":{"nanoflash":"./nanoflash/index.js","nanoflash/button":"./nanoflash/button.js"}}</script>
+    <script type="module" src="flasher/flasher.js"></script>
+  </head>
+  <body>
+    <main>
+      <h1>nanoflash flasher</h1>
+      <p>
+        Write firmware to a microcontroller board from this page, over Web Serial. The firmware
+        and the layout come from a manifest that you choose below.
+      </p>
+
+      <p id="unsupported" class="notice" hidden>
+        This browser cannot reach serial ports. Use Chrome, Edge or Opera on a computer, or the
+        <code>nanoflash</code> command. See the
+        <a href="https://github.com/AlixANNERAUD/nanoflash#install">Install section</a> of the
+        README.
+      </p>
+
+      <section aria-labelledby="source-heading">
+        <h2 id="source-heading">1. Choose a manifest</h2>
+        <form id="url-form" autocomplete="off">
+          <label for="manifest-url">Manifest URL (<code>https:</code> only)</label>
+          <div class="row">
+            <input id="manifest-url" type="text" inputmode="url" spellcheck="false" placeholder="https://example.org/boards/manifest.json" />
+            <button type="submit">Load</button>
+          </div>
+        </form>
+        <p>
+          <label for="manifest-files">Or select files on this computer</label>
+          <input id="manifest-files" type="file" multiple />
+        </p>
+        <p class="hint">
+          Select one manifest (<code>.json</code>) and the files that it names. Each file is found
+          by its name. The files stay on this computer.
+        </p>
+      </section>
+
+      <section id="details" aria-labelledby="details-heading" hidden>
+        <h2 id="details-heading">2. Check the manifest</h2>
+        <p id="origin-line" hidden>Manifest origin: <code id="origin"></code></p>
+        <p id="other-origins-line" hidden>The manifest also loads files from: <code id="other-origins"></code></p>
+        <p>Boards in the manifest:</p>
+        <ul id="boards"></ul>
+        <label id="trust-line" hidden>
+          <input id="trust" type="checkbox" />
+          <span id="trust-label"></span>
+        </label>
+      </section>
+
+      <p id="status" role="status" aria-live="polite"></p>
+
+      <section id="flash" aria-labelledby="flash-heading" hidden>
+        <h2 id="flash-heading">3. Write the firmware</h2>
+        <nanoflash-button id="button"></nanoflash-button>
+        <pre id="log" aria-label="Log of the flash"></pre>
+      </section>
+    </main>
+
+    <footer>
+      <a href="https://github.com/AlixANNERAUD/nanoflash">nanoflash on GitHub</a>
+      <span id="version"></span>
+    </footer>
+  </body>
+</html>

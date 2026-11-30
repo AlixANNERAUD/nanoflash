@@ -4,3 +4,4 @@ node_modules/
 /hardware/boards.toml
 /hardware/*/firmware/
 /web/src/wasm/
+/web/flasher/dist/

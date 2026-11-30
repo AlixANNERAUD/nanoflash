@@ -165,6 +165,7 @@ tools = { node = "22" }
 run = [
   "npm --prefix web ci",
   "npm --prefix web run build",
+  "npm --prefix web run build:flasher",
   "npm --prefix web test",
 ]
 

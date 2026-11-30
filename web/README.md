@@ -196,6 +196,28 @@ report) and `nanoflash-error` (the error). Style it with `--nanoflash-button-bac
 `--nanoflash-button-color`, `--nanoflash-button-radius`, `--nanoflash-progress-color`,
 `--nanoflash-font`, and the parts `button`, `erase`, `progress`, `message` and `bootloader-button`.
 
+## Flasher page
+
+`web/flasher` is a page around `<nanoflash-button>`. It is not part of the npm package (`files`
+lists `dist` only). It reads a manifest from an `https:` URL (`?manifest=<URL>` or the text
+field) or from files on the computer, and it needs a browser with Web Serial.
+
+- A manifest URL of another origin than the page needs a tick in a checkbox that names the origin.
+  The page gives the manifest to the button only after the tick, and it shows the origin, the
+  boards, and the other origins that the manifest loads files from. The server must allow
+  cross-origin reads (`Access-Control-Allow-Origin`).
+- Files on the computer need no tick. Exactly one `.json` file is the manifest. The page replaces
+  each relative path of the manifest (`layout`, `image[].path`, `parts[].path`) by a `blob:` URL
+  of the selected file with the same name (the last segment of the path). The page revokes the
+  `blob:` URLs when the user selects other files.
+- `index.html` carries a Content Security Policy in a `meta` element. It contains the SHA-256 hash
+  of the import map, and `flasher.test.mjs` fails when the hash is wrong. Change the import map
+  and the hash together.
+
+`npm run build:flasher` compiles the page to `web/flasher/dist` (git-ignored), after `npm run
+build`. The tests of `web/test/flasher.test.mjs` import that output, so run `mise run web-test`,
+which builds it, and not `npm test` alone, on a fresh checkout.
+
 ## Bundlers
 
 The WebAssembly modules ship in `dist/wasm` and are loaded relative to the module that imports

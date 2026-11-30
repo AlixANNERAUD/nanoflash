@@ -19,8 +19,8 @@ the headroom of every partition, and writes the table each family needs. See `RE
 
 The browser package is the npm package `nanoflash` in `web/`: TypeScript (`strict`), ES modules,
 no runtime dependency, the `<nanoflash-button>` component in `web/src/button.ts`, a demo in
-`web/demo`, and Node tests over a mocked Web Serial port in `web/test`. `mise run web-wasm`
-builds the modules into `web/src/wasm`.
+`web/demo`, the flasher page in `web/flasher` (outside the package), and Node tests over a mocked
+Web Serial port in `web/test`. `mise run web-wasm` builds the modules into `web/src/wasm`.
 
 The example firmware `examples/nano33ble` is a standalone package (its own `[workspace]`,
 `Cargo.lock` and target) for `thumbv7em-none-eabihf`. It shows the board in

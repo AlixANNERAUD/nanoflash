@@ -30,6 +30,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && rm -rf dist/wasm && cp -r src/wasm dist/wasm",
+    "build:flasher": "tsc -p flasher/tsconfig.json",
     "test": "node --test \"test/*.test.mjs\""
   },
   "devDependencies": {
