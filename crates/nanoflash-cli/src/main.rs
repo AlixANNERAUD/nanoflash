@@ -406,7 +406,14 @@ fn argument_error(error: ArgumentError<'_>, raw: &[OsString]) -> ExitCode {
     }
     if raw.iter().any(|argument| argument == "--json") {
         let message = error.to_string().trim_end().to_string();
-        emit(&mut io::stdout().lock(), &Failure::Input(message).json(), 1)
+        let failure = Failure::Input(message);
+        // The output of `monitor --json` is JSON lines: a failure is its last line.
+        let text = if raw.get(1).is_some_and(|argument| argument == "monitor") {
+            json_line(SystemTime::now(), &Record::Error(&failure.objects()))
+        } else {
+            failure.json()
+        };
+        emit(&mut io::stdout().lock(), &text, 1)
     } else {
         // Subcommand errors carry the usage of the top-level command, the most specific one.
         let report = error.with_usage(Arguments::USAGE);

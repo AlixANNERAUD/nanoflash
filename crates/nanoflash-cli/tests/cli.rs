@@ -2055,6 +2055,23 @@ fn monitor_errors_are_json_lines() {
 }
 
 #[test]
+fn monitor_argument_errors_are_json_lines() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .args(["monitor", "--json", "--baud-rate", "fast"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let value: Value = serde_json::from_str(stdout.trim_end()).unwrap();
+    assert_eq!(value["event"], "error", "{stdout}");
+    assert!(value["timestamp"].as_str().unwrap().ends_with('Z'));
+    let message = value["errors"][0]["message"].as_str().unwrap();
+    assert!(message.contains("baud"), "{message}");
+}
+
+#[test]
 fn raw_needs_a_terminal() {
     let board = nano_33_ble();
     let transcript = monitor_transcript("monitor-nano33ble.transcript");
