@@ -334,6 +334,21 @@ fn intel_hex_image(
 #[cfg(feature = "elf")]
 const AVR_NON_PROGRAM_SPACE: u64 = 0x80_0000;
 
+/// The error of `path` for a failure of the ELF reader.
+#[cfg(feature = "elf")]
+fn elf_failure(path: &str, error: ElfError) -> Error {
+    match error {
+        ElfError::Invalid { message } => Error::Elf {
+            path: path.to_string(),
+            message,
+        },
+        ElfError::OutOfMemory { size } => Error::OutOfMemory {
+            what: format!("ELF image \"{path}\""),
+            size,
+        },
+    }
+}
+
 /// Decodes the ELF `bytes` read from `path` into its flat image, checks where it starts, and
 /// warns about the segments that are not written.
 ///
@@ -349,10 +364,6 @@ fn elf_image(
     partition: &Option<String>,
     warnings: &mut Vec<Warning>,
 ) -> Result<Vec<u8>, Error> {
-    let elf_error = |message: String| Error::Elf {
-        path: path.to_string(),
-        message,
-    };
     let base = layout
         .as_ref()
         .map_or(0, |layout| layout.flash.base_address);
@@ -370,13 +381,7 @@ fn elf_image(
         maximum_span,
         skip_from: avr.then_some(AVR_NON_PROGRAM_SPACE),
     };
-    let image = decode_elf(bytes, &window).map_err(|error| match error {
-        ElfError::Invalid { message } => elf_error(message),
-        ElfError::OutOfMemory { size } => Error::OutOfMemory {
-            what: format!("ELF image \"{path}\""),
-            size,
-        },
-    })?;
+    let image = decode_elf(bytes, &window).map_err(|error| elf_failure(path, error))?;
     let expected = base.saturating_add(offset);
     if image.start != expected {
         return Err(Error::MisplacedElf {
@@ -429,16 +434,7 @@ async fn application_image<S: ImageSource>(
     bytes: &[u8],
     placement: &Placement<'_>,
 ) -> Result<Vec<u8>, Error> {
-    validate_elf(bytes).map_err(|error| match error {
-        ElfError::Invalid { message } => Error::Elf {
-            path: path.to_string(),
-            message,
-        },
-        ElfError::OutOfMemory { size } => Error::OutOfMemory {
-            what: format!("ELF image \"{path}\""),
-            size,
-        },
-    })?;
+    validate_elf(bytes).map_err(|error| elf_failure(path, error))?;
     let partition = placement.partition.as_deref();
     if let Some(layout) = layout {
         let role = partition
