@@ -24,7 +24,8 @@ checks what it wrote, and resets the board into its application.
   `--port`.
 - **Board.** In a Cargo package with `[package.metadata.nanoflash]`, `--board` is optional. When
   the manifest has several boards and the device cannot tell, pass `--board-identifier`.
-- **Speed.** `--baud-rate` changes the speed (460800 through a UART bridge by default).
+- **Speed.** `--baud-rate` changes the speed (460800 through a UART bridge by default). USB-Serial-JTAG
+  boards and the ESP32-C2 stay at 115200 baud: see [Espressif](../reference/supported-boards.md#espressif).
 - **Verification.** `--no-verify` skips the MD5, CRC-16 or read-back checks.
 - **Scripts.** `--json` prints one JSON document. The exit code is 0 on success, 1 for an input
   error, 2 for a device or connection error and 3 when the flash does not read back as written.

@@ -44,7 +44,8 @@ of `nanoflash run`:
 - `-- --no-monitor` only flashes. Use it when the serial port of the application speaks a binary
   protocol, not text: the monitor would show garbage and keep the port open.
 - `-- --baud-rate 9600` sets the baud rate of the serial output. `--flash-baud-rate` sets the baud
-  rate of flashing.
+  rate of flashing, with the exceptions that [Espressif](../reference/supported-boards.md#espressif)
+  lists.
 - `-- --raw` sends each key as you type it. The command checks for a terminal before it flashes.
 - `-- --erase-all`, `-- --no-verify`, `-- --port <port>` and `-- --progress <format>` have the
   meaning that they have for `flash` and `monitor`.

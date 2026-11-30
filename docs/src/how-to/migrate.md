@@ -37,7 +37,7 @@ esptool 5 writes its commands with hyphens (`write-flash`), and esptool 4 with u
 | `chip-id`, `flash-id` | `nanoflash detect --port <port>` |
 | `merge-bin` | `nanoflash image build --board <manifest> --output <file>` |
 | An esp-web-tools manifest | Use it as it is: `nanoflash flash --board manifest.json` |
-| `--baud` | `--baud-rate` |
+| `--baud` | `--baud-rate` (USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud, see [Espressif](../reference/supported-boards.md#espressif)) |
 | `--port` | `--port`, or nothing when only one port suits the board |
 
 With a layout, nanoflash also generates the partition table, so the manifest does not list it. Do
@@ -109,7 +109,9 @@ $ nanoflash flash --board <manifest> --port <port> --json
 ```
 
 - `-D` (no chip erase) is the default behaviour: pages are erased as they are written.
-- The baud rate, the chip and the protocol come from the manifest. `-carduino` is
+- The chip and the protocol come from the manifest. `-b<speed>` is `--baud-rate`. Without it,
+  nanoflash tries the usual rates of the bootloader (see [Supported
+  boards](../reference/supported-boards.md#avr-arduino-uno-nano-mega-2560-leonardo)). `-carduino` is
   `protocol = "stk500v1"` (or `"arduino"`), `-cwiring` is `"stk500v2"` (or `"wiring"`), and
   `-cavr109` is `"avr109"`.
 - The image is the same `.hex` file.

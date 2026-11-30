@@ -22,7 +22,11 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP and Nor
 - The board resets into its ROM loader through DTR and RTS (`espressif-classic`, through a UART
   bridge) or through the USB-Serial-JTAG peripheral (`espressif-usb-serial-jtag`, USB identity
   `303a:1001`).
-- The default baud rate is 460800 through a UART bridge and 115200 on USB-Serial-JTAG.
+- The default baud rate is 460800 through a UART bridge. USB-Serial-JTAG and the ESP32-C2 stay at
+  115200 baud. When the caller asks for another rate on one of them, the flash goes on at 115200
+  baud and nanoflash reports a note with the reason. The USB-Serial-JTAG peripheral has no baud
+  rate. The ESP32-C2 ROM loader computes its rates for a 40 MHz crystal, which many boards replace
+  with a 26 MHz one. A request for 115200 baud gives no note.
 - Writes are compressed, except on the ESP32. No flasher stub is used: the ROM supports compressed
   writes and MD5.
 - In secure download mode, the ROM refuses `SPI_FLASH_MD5`, so what was written is not read back

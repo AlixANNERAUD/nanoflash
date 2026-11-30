@@ -110,7 +110,7 @@ Writes the images of a board to the device on a serial port.
 | `--board-identifier <identifier>` | The board of the manifest to flash, when the device cannot tell. By default the one that the Cargo package names. |
 | `--erase-all` | Erase the whole flash first, from the lowest offset that the bootloader writes to the end. A protected bootloader stays. On AVR, pages are programmed with `0xFF` up to where the bootloader starts. |
 | `--no-verify` | Do not check what was written (MD5, CRC-16 or read-back). |
-| `--baud-rate <rate>` | The baud rate to flash at. Default 460800 through a UART bridge and 115200 on USB-Serial-JTAG. On STK500 it is the rate of the bootloader: STK500v1 tries 115200, then 57600; STK500v2 uses 115200 only. SAM-BA and AVR109 ignore it. |
+| `--baud-rate <rate>` | The baud rate to flash at. Default 460800 through a UART bridge on an Espressif board. USB-Serial-JTAG and the ESP32-C2 stay at 115200 baud whatever the value ([Espressif](supported-boards.md#espressif)). On STK500 it is the rate of the bootloader: STK500v1 tries 115200, then 57600; STK500v2 uses 115200 only. SAM-BA and AVR109 ignore it. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
 
@@ -251,7 +251,7 @@ Flashes an application, then shows what it writes to its serial port: a runner f
 | `--erase-all` | As for `flash`. |
 | `--no-verify` | As for `flash`. |
 | `--baud-rate <rate>` | The baud rate of the serial output. Default 115200. |
-| `--flash-baud-rate <rate>` | The baud rate to flash at, as `--baud-rate` of `flash`. |
+| `--flash-baud-rate <rate>` | The baud rate to flash at, as `--baud-rate` of `flash`, with the same exceptions. |
 | `--no-monitor` | Only flash. The output is then the output of `flash`. |
 | `--raw` | As for `monitor`. Conflicts with `--no-monitor`. The command checks for a terminal before it flashes. |
 | `--progress <format>` | How to report the progress of flashing. |

@@ -39,7 +39,7 @@ protocols share the `avr` module.
 | `boardIdentifier` | The board of the manifest to flash. Without it, the board that the chip is. |
 | `eraseAll` | Erase the whole flash first. |
 | `verify` | Read back and check what was written. Default `true`. |
-| `baudRate` | The baud rate to flash at. |
+| `baudRate` | The baud rate to flash at. USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud ([Espressif](supported-boards.md#espressif)). |
 | `onProgress(event)` | Receives a `ProgressEvent`: `stage` (`connecting`, `erasing`, `writing`, `verifying`, `resetting`), `offset`, `done` and `total` in bytes. |
 | `onMessage(text)` | Receives the notes of the library, and the warnings about the flash size. |
 
