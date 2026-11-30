@@ -280,8 +280,13 @@ region that is not a partition (the RAM), and `generate` writes the whole `memor
 the layout, then the regions given) to `OUT_DIR`, which `generate` puts on the search path. Two
 errors protect it:
 
-- The linker looks in its working directory first, so a `memory.x` in the package directory would
-  win. `generate` refuses it when `memory` was called (`BuildError::MemoryScriptShadowed`). Without
+- The linker looks first in its working directory. Cargo runs `rustc`, and so the linker, from the
+  workspace root for a package under it (`path_args` in Cargo), and from the package directory
+  otherwise, so a `memory.x` in the workspace root would win over the generated file. `generate`
+  refuses a `memory.x` in the workspace root and in the package directory when `memory` was called
+  (`BuildError::MemoryScriptShadowed`). It finds the workspace root with the walk of the `cargo`
+  module (`workspace_root`: a `[workspace]` table in the `Cargo.toml` itself, `package.workspace`,
+  or the nearest ancestor with a `[workspace]` table), without a `cargo metadata` process. Without
   `memory`, a `memory.x` that includes `nanoflash_memory.x` works as before.
 - A region given to `memory` with the name of a region of the layout is refused
   (`TableError::DuplicateRegion`).

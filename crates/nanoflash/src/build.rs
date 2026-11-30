@@ -17,7 +17,7 @@
 //!     .unwrap();
 //! ```
 
-use crate::cargo::{PackageError, layout_of, read_board};
+use crate::cargo::{PackageError, layout_of, read_board, workspace_root};
 use crate::layout::{Layout, LayoutErrors, ParseError};
 use crate::manifest::Manifest;
 use crate::table::TableError;
@@ -87,9 +87,10 @@ pub enum BuildError {
         /// What is wrong.
         message: String,
     },
-    /// A `memory.x` in the package directory would be linked instead of the one nanoflash writes.
+    /// A `memory.x` in the package directory or in the workspace root would be linked instead of
+    /// the one nanoflash writes.
     MemoryScriptShadowed {
-        /// The `memory.x` in the package directory.
+        /// The `memory.x` in the package directory or in the workspace root.
         path: PathBuf,
     },
 }
@@ -122,7 +123,7 @@ impl fmt::Display for BuildError {
             ),
             BuildError::MemoryScriptShadowed { path } => write!(
                 formatter,
-                "{} would be linked instead of the memory.x nanoflash writes, since the linker looks in the package directory first: remove it, or keep it with INCLUDE nanoflash_memory.x and do not call Build::memory",
+                "{} would be linked instead of the memory.x nanoflash writes, since the linker looks first in its working directory, which is the workspace root of the package, or its package directory without a workspace: remove it, or keep it with INCLUDE nanoflash_memory.x and do not call Build::memory",
                 path.display()
             ),
         }
@@ -179,7 +180,8 @@ impl Build {
     /// given.
     ///
     /// `memory.x` goes to `OUT_DIR`, which is on the linker search path. The linker looks in its
-    /// working directory first, so a `memory.x` in the package directory is refused
+    /// working directory first. Cargo runs it from the workspace root, or from the package
+    /// directory when the package is in no workspace. A `memory.x` in either directory is refused
     /// ([`BuildError::MemoryScriptShadowed`]).
     pub fn memory(mut self, name: &str, origin: u64, length: u64) -> Build {
         self.memory.push(MemoryRegion {
@@ -239,9 +241,22 @@ impl Build {
         let memory = if self.memory.is_empty() {
             None
         } else {
-            let shadow = package_directory.join(MEMORY_FILE);
-            if shadow.exists() {
-                return Err(BuildError::MemoryScriptShadowed { path: shadow });
+            // The linker looks in its working directory first. Cargo runs it from the workspace
+            // root for a member of a workspace, and from the package directory otherwise. A
+            // `memory.x` in the package directory of a member is refused too: it is a leftover
+            // of a standalone package that no longer links, and a build tool that does not run
+            // from the workspace root would link it.
+            let mut directories = alloc::vec![package_directory.to_path_buf()];
+            if let Some(root) = workspace_root(&package_directory.join("Cargo.toml"))
+                && root != package_directory
+            {
+                directories.push(root);
+            }
+            for directory in directories {
+                let shadow = directory.join(MEMORY_FILE);
+                if shadow.exists() {
+                    return Err(BuildError::MemoryScriptShadowed { path: shadow });
+                }
             }
             Some(memory_script(&resolved, &self.memory).map_err(BuildError::Table)?)
         };
@@ -509,7 +524,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             std::format!(
-                "{} would be linked instead of the memory.x nanoflash writes, since the linker looks in the package directory first: remove it, or keep it with INCLUDE nanoflash_memory.x and do not call Build::memory",
+                "{} would be linked instead of the memory.x nanoflash writes, since the linker looks first in its working directory, which is the workspace root of the package, or its package directory without a workspace: remove it, or keep it with INCLUDE nanoflash_memory.x and do not call Build::memory",
                 shadow.display()
             )
         );
@@ -517,6 +532,70 @@ mod tests {
         let generated = Build::package().generate_into(&directory, &output).unwrap();
         assert_eq!(generated.memory_script, None);
         fs::remove_dir_all(&directory).unwrap();
+        fs::remove_dir_all(&output).unwrap();
+    }
+
+    /// A workspace root in a scratch directory, with the package `firmware` as its member.
+    fn workspace(name: &str) -> (PathBuf, PathBuf) {
+        let root = scratch(name);
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"firmware\"]\n",
+        )
+        .unwrap();
+        let member = root.join("firmware");
+        fs::create_dir_all(member.join("boards")).unwrap();
+        fs::create_dir_all(member.join("layouts")).unwrap();
+        fs::write(
+            member.join("Cargo.toml"),
+            std::format!("[package]\nname = \"firmware\"\n\n{BOARD}"),
+        )
+        .unwrap();
+        fs::write(
+            member.join("boards/b.toml"),
+            "[[board]]\nidentifier = \"b\"\nprotocol = \"espressif\"\nchip = \"esp32\"\nlayout = \"../layouts/a.toml\"\n",
+        )
+        .unwrap();
+        fs::copy(
+            fixture("nrf52840-arduino.toml"),
+            member.join("layouts/a.toml"),
+        )
+        .unwrap();
+        (root, member)
+    }
+
+    #[test]
+    fn memory_x_in_the_workspace_root_is_refused() {
+        let (root, member) = workspace("workspace-shadow");
+        let shadow = root.join("memory.x");
+        fs::write(&shadow, "MEMORY { FLASH : ORIGIN = 0, LENGTH = 1 }\n").unwrap();
+        let output = scratch("workspace-shadow-output");
+        let error = Build::package()
+            .memory("RAM", 0x2000_0000, 0x40000)
+            .generate_into(&member, &output)
+            .unwrap_err();
+        assert!(matches!(&error, BuildError::MemoryScriptShadowed { path } if *path == shadow));
+        assert!(!output.join("memory.x").exists());
+        // Without `memory`, nothing is written to the output that could be shadowed.
+        Build::package().generate_into(&member, &output).unwrap();
+        // The package directory of the member is refused too.
+        fs::remove_file(&shadow).unwrap();
+        let member_shadow = member.join("memory.x");
+        fs::write(&member_shadow, "INCLUDE nanoflash_memory.x\n").unwrap();
+        let error = Build::package()
+            .memory("RAM", 0x2000_0000, 0x40000)
+            .generate_into(&member, &output)
+            .unwrap_err();
+        assert!(
+            matches!(&error, BuildError::MemoryScriptShadowed { path } if *path == member_shadow)
+        );
+        fs::remove_file(&member_shadow).unwrap();
+        Build::package()
+            .memory("RAM", 0x2000_0000, 0x40000)
+            .generate_into(&member, &output)
+            .unwrap();
+        assert!(output.join("memory.x").exists());
+        fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&output).unwrap();
     }
 

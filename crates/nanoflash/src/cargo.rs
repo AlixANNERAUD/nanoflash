@@ -95,6 +95,46 @@ pub fn package_manifest(start: &Path) -> Option<PathBuf> {
     manifest_from_environment().or_else(|| find_manifest(start))
 }
 
+/// The directory of the workspace root of the package whose `Cargo.toml` is `cargo_toml`, found as
+/// Cargo finds it:
+///
+/// - the directory of `cargo_toml` itself when the file has a `[workspace]` table;
+/// - else the directory that `package.workspace` names, relative to `cargo_toml`;
+/// - else the nearest ancestor directory whose `Cargo.toml` has a `[workspace]` table.
+///
+/// Returns `None` when the package is in no workspace, and when `cargo_toml` cannot be read. An
+/// ancestor `Cargo.toml` that cannot be read or parsed is skipped. The members of the workspace
+/// are not checked: Cargo itself refuses a package that its workspace does not list.
+pub fn workspace_root(cargo_toml: &Path) -> Option<PathBuf> {
+    let directory = cargo_toml.parent().unwrap_or_else(|| Path::new(""));
+    let document = read_table(cargo_toml)?;
+    if document.contains_key("workspace") {
+        return Some(directory.to_path_buf());
+    }
+    let named = document
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .and_then(|package| package.get("workspace"))
+        .and_then(toml::Value::as_str);
+    if let Some(root) = named {
+        return Some(directory.join(root));
+    }
+    directory
+        .ancestors()
+        .skip(1)
+        .find(|candidate| {
+            read_table(&candidate.join(MANIFEST))
+                .is_some_and(|table| table.contains_key("workspace"))
+        })
+        .map(Path::to_path_buf)
+}
+
+/// The top level table of a `Cargo.toml`, or `None` when it cannot be read or parsed.
+fn read_table(cargo_toml: &Path) -> Option<toml::Table> {
+    let text = std::fs::read_to_string(cargo_toml).ok()?;
+    toml::from_str(&text).ok()
+}
+
 /// Read the board of the package whose `Cargo.toml` is `cargo_toml`.
 ///
 /// Returns `None` when the file has no `[package]` or no `[package.metadata.nanoflash]`.
@@ -286,6 +326,54 @@ mod tests {
             find_manifest(&inner.join("src")),
             Some(inner.join("Cargo.toml"))
         );
+    }
+
+    #[test]
+    fn the_workspace_root_is_found_from_a_member() {
+        let (root, _) = package("workspace", "[workspace]\nmembers = [\"crates/*\"]\n");
+        let member = root.join("crates/firmware");
+        fs::create_dir_all(&member).unwrap();
+        fs::write(
+            member.join("Cargo.toml"),
+            "[package]\nname = \"firmware\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            workspace_root(&member.join("Cargo.toml")),
+            Some(root.clone())
+        );
+        // The root itself, and an ancestor that is a package without a workspace is skipped.
+        assert_eq!(workspace_root(&root.join("Cargo.toml")), Some(root.clone()));
+        let middle = root.join("crates");
+        fs::write(middle.join("Cargo.toml"), "[package]\nname = \"middle\"\n").unwrap();
+        assert_eq!(workspace_root(&member.join("Cargo.toml")), Some(root));
+    }
+
+    #[test]
+    fn a_package_workspace_key_names_the_root() {
+        let (root, _) = package("workspace-key", "[workspace]\nmembers = [\"a/b\"]\n");
+        let member = root.join("a/b");
+        fs::create_dir_all(&member).unwrap();
+        fs::write(
+            member.join("Cargo.toml"),
+            "[package]\nname = \"firmware\"\nworkspace = \"../..\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            workspace_root(&member.join("Cargo.toml")),
+            Some(member.join("../.."))
+        );
+    }
+
+    #[test]
+    fn a_package_without_a_workspace_table_does_not_name_itself() {
+        // The scratch directory is inside the workspace of this repository, so an ancestor is
+        // found: only the directory of the package itself must not be the root.
+        let (directory, path) = package("no-workspace", "[package]\nname = \"alone\"\n");
+        assert_ne!(workspace_root(&path), Some(directory.clone()));
+        assert_eq!(workspace_root(&directory.join("missing/Cargo.toml")), None);
+        fs::write(&path, "not toml = [").unwrap();
+        assert_eq!(workspace_root(&path), None);
     }
 
     #[test]

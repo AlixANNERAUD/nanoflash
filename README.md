@@ -377,9 +377,11 @@ has no `memory.x` of its own. Two rules apply:
 
 - A `-Tnanoflash_memory.x` argument does not work. `link.x` includes a file named `memory.x`, so
   the regions must be in a file with that name on the linker search path.
-- The linker looks in its working directory first. A `memory.x` in the package directory would be
-  linked instead of the generated file, so `generate` fails with an error that names it when
-  `memory` was called. Remove the file. Without `memory`, nothing changes.
+- The linker looks in its working directory first. Cargo runs it from the workspace root for a
+  member of a workspace, and from the package directory for a package that is in no workspace. A
+  `memory.x` in that directory would be linked instead of the generated file. `generate` fails
+  with an error that names the file when `memory` was called and a `memory.x` is in the workspace
+  root or in the package directory. Remove the file. Without `memory`, nothing changes.
 
 A region given to `memory` must not have the name of a region of the layout (`FLASH` for the
 firmware partition, the name of any other partition in upper case, or its `linker` region): the
