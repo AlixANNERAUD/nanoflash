@@ -56,6 +56,14 @@ Anti-goals (would make this a failure even if it works):
 - Conventional commits; tooling as in the author's other crates: mise, mbx (mr-boxington),
   release-plz, cargo-deny, codecov, a PR title check and the nanobom SBOM upload.
 - Web Serial and WebUSB are Chromium-only.
+- Distribution channels: git tags and GitHub releases (archives of the command for six targets,
+  with a checksum, a software bill of materials and a build provenance attestation per target),
+  then crates.io and npm. Nothing is published to crates.io or npm until the author enables it
+  after the hardware check (`docs/releasing.md`). The archives hold every binary of
+  `nanoflash-cli` and have no version in their names, so one URL always gives the latest
+  command. `cargo binstall` reads `[package.metadata.binstall]` of `nanoflash-cli` and downloads
+  the same archives once the crate is on crates.io. The macOS binaries are not signed. There is
+  no container image.
 - Futures are not `Send`: browser APIs are single-threaded, so every trait is designed for a
   single-threaded executor.
 
@@ -774,6 +782,10 @@ One pull request each, stacked:
    whole `memory.x`, and the example firmware `examples/nano33ble`, which CI builds for
    `thumbv7em-none-eabihf` and checks against its layout. Tested against transcripts; flashing a
    board with `cargo run` needs a board attached.
+7. Release binaries: release-plz in git-only mode, the archives, checksums, SBOMs and
+   provenance of the command on its GitHub release, the install instructions in `README.md` and
+   the `[package.metadata.binstall]` metadata. Tested by dry runs of `binaries.yml`; the first
+   real release has not happened yet.
 
 Afterwards, in this order unless reprioritised: GPT writer and file system images, USB DFU, UF2,
 CMSIS-DAP, Nordic serial DFU.

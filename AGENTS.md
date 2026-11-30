@@ -51,6 +51,14 @@ Modules of the library:
 | `build` | Constants and linker regions for a firmware's `build.rs`, from a layout file or from the board of the package, and a whole `memory.x` (`build`, needs `std`). |
 | `cargo` | The board that `[package.metadata.nanoflash]` of a `Cargo.toml` names: finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest (`cargo`, needs `std`). |
 
+Releases: release-plz (`release.yml`, git-only mode) creates the tags `vX.Y.Z` and
+`nanoflash-cli-vX.Y.Z` and their GitHub releases. For the command, `release.yml` calls
+`binaries.yml`, which builds `nanoflash-<target>.tar.gz` (`.zip` on Windows) for six targets with
+a checksum and a build provenance attestation, and one SBOM per target. `binaries.yml` also runs
+by hand as a dry run. The metadata `[package.metadata.binstall]` in `crates/nanoflash-cli/Cargo.toml`
+names these archives, so its `pkg-url` and `bin-dir` must follow every change of their names or of
+their directory. `docs/releasing.md` describes the assets and how to publish to crates.io and npm.
+
 Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
 transcripts of `nanoflash monitor` and `nanoflash run` are in `crates/nanoflash-cli/tests/transcripts`);
 `hardware/qemu/run.sh` flashes Espressif's QEMU, `hardware/samba-emulator/run.sh` flashes

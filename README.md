@@ -39,8 +39,114 @@ and a drop-in web component).
 > `memory.x` from the layout in its `build.rs`. The browser
 > package ([`web/`](web/README.md)) flashes the same chips over Web Serial, through a TypeScript
 > API and a `<nanoflash-button>` web component, tested in Node against a mocked port; it is not
-> published on npm yet. The other protocols come next. See
+> published on npm yet. The release workflow attaches the binaries of the command to its GitHub
+> releases (see [Install](#install); no release of the command exists yet), and the crates are
+> not published on crates.io yet. The other protocols come next. See
 > [`docs/design.md`](docs/design.md) and [`docs/prior-art.md`](docs/prior-art.md).
+
+## Install
+
+The command `nanoflash` and its twin `cargo-nanoflash` come in three forms: an archive from
+GitHub Releases, a build from the source, and (once the crates are published) a download
+through `cargo binstall`. The crates are not on crates.io yet, and the npm package is not on
+npm yet.
+
+### Archives from GitHub Releases
+
+Each release of the command (the tag `nanoflash-cli-vX.Y.Z`) has one archive for each of six
+targets. No release of the command exists yet: the links in this section work after the first
+one.
+
+| Target | System | Archive |
+| --- | --- | --- |
+| `x86_64-unknown-linux-musl` | Linux, Intel or AMD 64-bit | `nanoflash-x86_64-unknown-linux-musl.tar.gz` |
+| `aarch64-unknown-linux-musl` | Linux, Arm 64-bit | `nanoflash-aarch64-unknown-linux-musl.tar.gz` |
+| `x86_64-apple-darwin` | macOS, Intel | `nanoflash-x86_64-apple-darwin.tar.gz` |
+| `aarch64-apple-darwin` | macOS, Apple silicon | `nanoflash-aarch64-apple-darwin.tar.gz` |
+| `x86_64-pc-windows-msvc` | Windows, Intel or AMD 64-bit | `nanoflash-x86_64-pc-windows-msvc.zip` |
+| `aarch64-pc-windows-msvc` | Windows, Arm 64-bit | `nanoflash-aarch64-pc-windows-msvc.zip` |
+
+The Linux binaries are static: they run on every distribution. The Windows binaries need no
+Visual C++ redistributable.
+
+The archive names have no version. This URL always gives the archive of the latest release of
+the command:
+
+```text
+https://github.com/AlixANNERAUD/nanoflash/releases/latest/download/nanoflash-<target>.tar.gz
+```
+
+For a given version, replace `latest/download` with `download/nanoflash-cli-vX.Y.Z`.
+
+Each archive holds one directory, `nanoflash-<target>`. The directory holds `nanoflash`,
+`cargo-nanoflash`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE`. Download, check and unpack
+the archive of a Linux host, then copy both commands to a directory of your `PATH`:
+
+```console
+$ base=https://github.com/AlixANNERAUD/nanoflash/releases/latest/download
+$ curl -fsSLO "$base/nanoflash-x86_64-unknown-linux-musl.tar.gz"
+$ curl -fsSLO "$base/nanoflash-x86_64-unknown-linux-musl.sha256"
+$ sha256sum -c nanoflash-x86_64-unknown-linux-musl.sha256
+nanoflash-x86_64-unknown-linux-musl.tar.gz: OK
+$ tar -xzf nanoflash-x86_64-unknown-linux-musl.tar.gz
+$ install -m 755 nanoflash-x86_64-unknown-linux-musl/nanoflash \
+    nanoflash-x86_64-unknown-linux-musl/cargo-nanoflash ~/.local/bin/
+$ nanoflash --version
+```
+
+Each archive has a checksum file with the same name and the extension `.sha256`. The command
+`sha256sum -c` (`shasum -a 256 -c` on macOS) reads it and needs the archive in the same
+directory. On Windows, compare the hash that this PowerShell command prints with the first
+field of the checksum file:
+
+```console
+> Get-FileHash nanoflash-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+> Expand-Archive nanoflash-x86_64-pc-windows-msvc.zip -DestinationPath .
+```
+
+The checksum file comes from the same release as the archive, so it detects a damaged
+download only. To check where an archive came from, verify its build provenance with the
+GitHub command line:
+
+```console
+$ gh attestation verify nanoflash-x86_64-unknown-linux-musl.tar.gz --repo AlixANNERAUD/nanoflash
+```
+
+Each release also has one software bill of materials per target, `nanoflash-<target>.cdx.json`
+(CycloneDX 1.5, JSON). It lists the crates that the command depends on for that target.
+
+**macOS.** The binaries are not signed and not notarised: that needs a paid Apple Developer
+account. A browser marks the downloaded archive with the quarantine attribute, and macOS then
+refuses to run the binaries. Remove the attribute after you unpack the archive of Apple silicon:
+
+```console
+$ xattr -dr com.apple.quarantine nanoflash-aarch64-apple-darwin
+```
+
+An archive that `curl` downloads has no quarantine attribute.
+
+**Linux.** A user needs the permission to open a serial port. On Debian, Ubuntu and Fedora the
+group `dialout` has it. On Arch Linux the group is `uucp`. Add yourself to the group, then log
+in again:
+
+```console
+$ sudo usermod -aG dialout "$USER"
+```
+
+### From the source
+
+The command is not on crates.io yet. Until the first registry release, install it from the
+repository. This builds both commands for the host:
+
+```console
+$ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
+```
+
+After the first registry release, `cargo install --locked nanoflash-cli` does the same from
+crates.io, and `cargo binstall nanoflash-cli` downloads the archive of the release that
+matches the host instead of building. The metadata for that is in
+[`crates/nanoflash-cli/Cargo.toml`](crates/nanoflash-cli/Cargo.toml). Neither command works
+before the crate is on crates.io.
 
 ## Layout file
 
@@ -440,15 +546,8 @@ $ nanoflash run firmware.elf --board boards/nano33ble.toml --json
 
 ### `cargo nanoflash`
 
-Nothing is on crates.io yet. Until the first registry release, install the command from the
-repository:
-
-```console
-$ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
-```
-
-This installs two commands: `nanoflash` and `cargo-nanoflash`. Cargo
-runs the second one as a subcommand, so `cargo nanoflash <arguments>` does the same as
+[Install](#install) the command. The archives and the installation from the source give two
+commands: `nanoflash` and `cargo-nanoflash`. Cargo runs the second one as a subcommand, so `cargo nanoflash <arguments>` does the same as
 `nanoflash <arguments>`, with the same output and the same exit code:
 
 ```console

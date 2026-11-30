@@ -45,3 +45,23 @@ toml = "1"
 
 [lints]
 workspace = true
+
+# cargo-binstall downloads the archives of the release `nanoflash-cli-vX.Y.Z` (see
+# .github/workflows/binaries.yml). It finds a package only after the crate is on crates.io.
+# `{ archive-suffix }` is ".tgz" for the format "tgz", but the archives end in ".tar.gz", so the
+# URLs spell out the suffix. Every archive holds the directory `nanoflash-<target>`, which holds
+# every binary: the URL has no `{ bin }`, so cargo-binstall downloads one archive for all of them.
+# The Windows targets have their own tables, because the tables for an exact target work in every
+# version of cargo-binstall.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/nanoflash-cli-v{ version }/nanoflash-{ target }.tar.gz"
+bin-dir = "nanoflash-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/nanoflash-cli-v{ version }/nanoflash-{ target }.zip"
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/nanoflash-cli-v{ version }/nanoflash-{ target }.zip"
+pkg-fmt = "zip"
