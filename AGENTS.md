@@ -25,8 +25,9 @@ builds the modules into `web/src/wasm`.
 The example firmware `examples/nano33ble` is a standalone package (its own `[workspace]`,
 `Cargo.lock` and target) for `thumbv7em-none-eabihf`. It shows the board in
 `[package.metadata.nanoflash]`, the `build` feature writing a whole `memory.x`, and `cargo run` with
-the runner `nanoflash run`. `mise run example` (and the CI job `example`) builds it with
-`--locked` and checks with `layout check --image` that its ELF file fits the `application`
+the runner `nanoflash run`. `mise run example` (and the CI job `example`) builds it without
+`--locked` (its lockfile records the version of the path dependency `nanoflash`, which a release
+raises) and checks with `layout check --image` that its ELF file fits the `application`
 partition. It has no `memory.x`: `Build::generate` refuses one when the build script runs, and
 the linker refuses one at every link (`nanoflash_memory_guard.x`). The `example` task checks the
 second refusal. It builds `nanoflash-cli` from the source, not from a release.
