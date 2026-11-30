@@ -34,6 +34,10 @@ const LINKER_FILE: &str = "nanoflash_memory.x";
 /// The whole linker script that `cortex-m-rt` includes, written when `memory` was called. The
 /// linker looks for it by this name.
 const MEMORY_FILE: &str = "memory.x";
+/// The linker script of the guard, written when `memory` was called.
+const GUARD_FILE: &str = "nanoflash_memory_guard.x";
+/// The symbol that the `memory.x` of nanoflash defines. The guard asserts that it is 1.
+const MEMORY_MARKER: &str = "__nanoflash_memory_x";
 
 /// The files written by [`Build::generate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,8 +51,11 @@ pub struct Generated {
     /// The whole `memory.x`, written when [`Build::memory`] was called: the regions of the layout
     /// and the regions given.
     pub memory_script: Option<PathBuf>,
-    /// The files that the output comes from: the layout and, for a package, its board manifest.
-    /// [`Build::generate`] prints `cargo:rerun-if-changed` for each of them.
+    /// The guard, written with the whole `memory.x`: a linker script that fails the link when
+    /// another `memory.x` was linked instead.
+    pub memory_guard: Option<PathBuf>,
+    /// The files that the output comes from: the layout and, for a package, its `Cargo.toml` and
+    /// its board manifest. [`Build::generate`] prints `cargo:rerun-if-changed` for each of them.
     pub inputs: Vec<PathBuf>,
 }
 
@@ -185,6 +192,13 @@ impl Build {
     /// directory when the package is in no workspace. A `memory.x` in either directory is refused
     /// ([`BuildError::MemoryScriptShadowed`]).
     ///
+    /// The check of the package directory and of the workspace root runs when the build script
+    /// runs. Cargo reruns the script when a file that it names changes, and the script cannot name
+    /// a file that does not exist, so a `memory.x` added later is not noticed by the script. A
+    /// second check does not depend on the script: when another `memory.x` was linked, the link
+    /// fails and the linker names the symbol `__nanoflash_memory_x` and the script
+    /// `nanoflash_memory_guard.x` that checks it.
+    ///
     /// A build that does not call `memory` removes the `memory.x` that an earlier build left in
     /// `OUT_DIR`, so it cannot be linked by mistake.
     pub fn memory(mut self, name: &str, origin: u64, length: u64) -> Build {
@@ -198,6 +212,10 @@ impl Build {
 
     /// Generate the files in `OUT_DIR` and tell Cargo to rebuild when an input changes and where
     /// to find the linker scripts.
+    ///
+    /// When [`Build::memory`] was called, this also prints `cargo:rustc-link-arg-bins` with a
+    /// linker script that fails the link unless the `memory.x` of nanoflash was linked. The
+    /// `memory.x` defines the symbol `__nanoflash_memory_x` as 1, and the script asserts that.
     ///
     /// Needs `OUT_DIR`, and `CARGO_MANIFEST_DIR` for [`Build::package`]. A relative layout path is
     /// relative to `CARGO_MANIFEST_DIR`, or to the working directory when it is not set.
@@ -215,6 +233,11 @@ impl Build {
             std::println!("cargo:rerun-if-changed={}", input.display());
         }
         std::println!("cargo:rustc-link-search={}", output_directory.display());
+        if let Some(guard) = &generated.memory_guard {
+            // Only the binaries, as for the `-Tlink.x` of the firmware: a test of the host does
+            // not link `memory.x`.
+            std::println!("cargo:rustc-link-arg-bins=-T{}", guard.display());
+        }
         Ok(generated)
     }
 
@@ -262,21 +285,29 @@ impl Build {
                     return Err(BuildError::MemoryScriptShadowed { path: shadow });
                 }
             }
-            Some(memory_script(&resolved, &self.memory).map_err(BuildError::Table)?)
+            let mut script = memory_script(&resolved, &self.memory).map_err(BuildError::Table)?;
+            // The guard of the link checks for this symbol.
+            script.push_str(&alloc::format!("{MEMORY_MARKER} = 1;\n"));
+            Some(script)
         };
 
         let generated = Generated {
             constants: output_directory.join(CONSTANTS_FILE),
             linker_script: output_directory.join(LINKER_FILE),
             memory_script: memory.as_ref().map(|_| output_directory.join(MEMORY_FILE)),
+            memory_guard: memory.as_ref().map(|_| output_directory.join(GUARD_FILE)),
             inputs,
         };
         let mut files = alloc::vec![
             (&generated.constants, constants),
             (&generated.linker_script, regions),
         ];
+        let guard = guard_script();
         if let (Some(path), Some(contents)) = (&generated.memory_script, memory) {
             files.push((path, contents));
+        }
+        if let Some(path) = &generated.memory_guard {
+            files.push((path, guard));
         }
         for (path, contents) in files {
             std::fs::write(path, contents).map_err(|error| BuildError::Io {
@@ -287,24 +318,50 @@ impl Build {
         if generated.memory_script.is_none() {
             // `OUT_DIR` persists between builds. A `memory.x` of an earlier build, made when
             // `memory` was called, would stay on the linker search path.
-            let stale = output_directory.join(MEMORY_FILE);
-            match std::fs::remove_file(&stale) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(BuildError::Io { path: stale, error }),
+            for name in [MEMORY_FILE, GUARD_FILE] {
+                let stale = output_directory.join(name);
+                match std::fs::remove_file(&stale) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(BuildError::Io { path: stale, error }),
+                }
             }
         }
         Ok(generated)
     }
 }
 
+/// The linker script that fails the link when the `memory.x` of nanoflash was not linked.
+///
+/// Cargo reruns a build script only when a file that it names changed. A `memory.x` that appears
+/// later in the package directory or in the workspace root does not rerun it, so the build-time
+/// check misses it. The linker checks this script on every link.
+///
+/// The assertion reads the marker. It does not test `DEFINED(marker)`: rust-lld evaluates
+/// `DEFINED` in the order of the scripts on the command line, so it reports a marker that a later
+/// script defines as not defined, and the build script of a firmware prints `-Tlink.x` after
+/// `generate`. A read of the marker is the same in every order. When another `memory.x` was
+/// linked, the marker does not exist, and both rust-lld and GNU ld report the symbol and the line
+/// of this script instead of the message of the assertion.
+fn guard_script() -> String {
+    alloc::format!(
+        "/* Generated by nanoflash. Do not edit.\n\
+        \x20  The memory.x that nanoflash writes defines the symbol {MEMORY_MARKER}. If the linker\n\
+        \x20  reports that this symbol is not found, it linked another memory.x: the one in the\n\
+        \x20  package directory or in the workspace root. Remove it. */\n\
+        ASSERT({MEMORY_MARKER} == 1, \"the memory.x that nanoflash writes was not linked, since another memory.x was found first: remove the memory.x in the package directory or in the workspace root, or keep it with INCLUDE nanoflash_memory.x and do not call Build::memory\");\n"
+    )
+}
+
 /// The layout file of the board of the package in `package_directory`, and the files read to find
-/// it: the board manifest.
+/// it: the `Cargo.toml`, which names the board, and the board manifest.
 fn board_layout(package_directory: &Path) -> Result<(PathBuf, Vec<PathBuf>), BuildError> {
     let cargo_toml = package_directory.join("Cargo.toml");
     let board = read_board(&cargo_toml)
         .map_err(BuildError::Package)?
-        .ok_or(BuildError::NoBoard { cargo_toml })?;
+        .ok_or_else(|| BuildError::NoBoard {
+            cargo_toml: cargo_toml.clone(),
+        })?;
     let manifest_error = |message: String| BuildError::Manifest {
         path: board.board.clone(),
         message,
@@ -318,7 +375,10 @@ fn board_layout(package_directory: &Path) -> Result<(PathBuf, Vec<PathBuf>), Bui
         Manifest::parse(&text).map_err(|error| manifest_error(alloc::format!("{error}")))?;
     let layout = layout_of(&manifest, board.board_identifier.as_deref()).map_err(manifest_error)?;
     let directory = board.board.parent().unwrap_or_else(|| Path::new(""));
-    Ok((directory.join(layout), alloc::vec![board.board.clone()]))
+    Ok((
+        directory.join(layout),
+        alloc::vec![cargo_toml, board.board.clone()],
+    ))
 }
 
 /// Generate the files in `OUT_DIR` and tell Cargo to rebuild when the layout changes and where
@@ -463,6 +523,7 @@ mod tests {
         assert_eq!(
             generated.inputs,
             [
+                directory.join("Cargo.toml"),
                 directory.join("boards/b.toml"),
                 directory.join("boards/../layouts/a.toml")
             ]
@@ -493,11 +554,64 @@ mod tests {
         let mut expected = nrf52840_regions();
         expected.truncate(expected.len() - 2);
         expected.push_str("\x20 RAM : ORIGIN = 0x20000000, LENGTH = 0x00040000\n}\n");
+        expected.push_str(&std::format!("{MEMORY_MARKER} = 1;\n"));
         assert_eq!(fs::read_to_string(path).unwrap(), expected);
         assert_eq!(
             fs::read_to_string(&generated.linker_script).unwrap(),
             nrf52840_regions()
         );
+        fs::remove_dir_all(&output).unwrap();
+    }
+
+    #[test]
+    fn memory_writes_a_guard_that_needs_the_marker() {
+        let output = scratch("guard");
+        let generated = Build::layout(fixture("nrf52840-arduino.toml"))
+            .memory("RAM", 0x2000_0000, 0x40000)
+            .generate_into(Path::new(""), &output)
+            .unwrap();
+        let path = output.join("nanoflash_memory_guard.x");
+        assert_eq!(generated.memory_guard, Some(path.clone()));
+        let guard = fs::read_to_string(path).unwrap();
+        assert!(
+            guard.contains(&std::format!("ASSERT({MEMORY_MARKER} == 1, \"")),
+            "{guard}"
+        );
+        // The linker reports a missing symbol with the file and the line, not the message of the
+        // assertion. The comment explains the symbol to the reader of the file.
+        assert!(guard.contains("not found"), "{guard}");
+        for name in ["memory.x", "package directory", "workspace root"] {
+            assert!(guard.contains(name), "{name}: {guard}");
+        }
+        // The message is a string of the linker script: it has no quote of its own.
+        assert_eq!(guard.matches('"').count(), 2, "{guard}");
+        // The guard does not use `DEFINED`: rust-lld evaluates it in the order of the scripts on
+        // the command line, so it fails when the guard comes before `link.x`.
+        assert!(!guard.contains("DEFINED"), "{guard}");
+        let memory = fs::read_to_string(output.join("memory.x")).unwrap();
+        assert!(
+            memory.contains(&std::format!("{MEMORY_MARKER} = 1;")),
+            "{memory}"
+        );
+        // The marker is not in the regions that a `memory.x` of the firmware includes.
+        let regions = fs::read_to_string(&generated.linker_script).unwrap();
+        assert!(!regions.contains(MEMORY_MARKER), "{regions}");
+        fs::remove_dir_all(&output).unwrap();
+    }
+
+    #[test]
+    fn no_guard_without_memory_and_a_stale_guard_is_removed() {
+        let output = scratch("guard-stale");
+        Build::layout(fixture("nrf52840-arduino.toml"))
+            .memory("RAM", 0x2000_0000, 0x40000)
+            .generate_into(Path::new(""), &output)
+            .unwrap();
+        assert!(output.join("nanoflash_memory_guard.x").exists());
+        let generated = Build::layout(fixture("nrf52840-arduino.toml"))
+            .generate_into(Path::new(""), &output)
+            .unwrap();
+        assert_eq!(generated.memory_guard, None);
+        assert!(!output.join("nanoflash_memory_guard.x").exists());
         fs::remove_dir_all(&output).unwrap();
     }
 
@@ -766,7 +880,9 @@ mod tests {
         );
         assert!(!text.contains("LOG :"), "{text}");
         assert!(
-            text.ends_with("\x20 RAM : ORIGIN = 0x20000000, LENGTH = 0x00040000\n}\n"),
+            text.ends_with(&std::format!(
+                "\x20 RAM : ORIGIN = 0x20000000, LENGTH = 0x00040000\n}}\n{MEMORY_MARKER} = 1;\n"
+            )),
             "{text}"
         );
         fs::remove_dir_all(&directory).unwrap();
