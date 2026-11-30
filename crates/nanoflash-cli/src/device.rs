@@ -1,16 +1,23 @@
 //! `nanoflash flash` and `nanoflash detect`: talking to a board, or replaying a transcript.
 
+use crate::monitor::console::{self, TerminalConsole};
+use crate::monitor::ports::{MonitorPorts, MonitorTarget};
+use crate::monitor::{self, Console, MonitorOptions};
 use crate::output::{self, Failure};
 use crate::source::{self, FileSource};
 use crate::{ProgressFormat, ProtocolArgument};
 use nanoflash::Error;
-use nanoflash::backend::{BackendOptions, ChipInformation, Progress, ProgressEvent, Stage};
-use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect, flash};
-use nanoflash::manifest::{Manifest, Protocol};
+use nanoflash::backend::{
+    Backend, BackendOptions, Backends, ChipInformation, Progress, ProgressEvent, Stage,
+};
+use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect, flash, protocol_for_identity};
+use nanoflash::manifest::{Board, Manifest, Protocol, ResetSequence};
 use nanoflash::native::{NativePortProvider, NativeSerialPort, PortInformation, list_ports};
 use nanoflash::quantity;
 use nanoflash::testing::{Transcript, record, replay};
-use nanoflash::transport::{DeviceFilter, PortProvider, TransportError};
+use nanoflash::transport::{
+    DeviceFilter, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
+};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -419,10 +426,260 @@ pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure
     ))
 }
 
+/// The state of DTR and RTS after the monitor opens a port.
+///
+/// An Espressif chip behind a UART bridge resets or enters its bootloader through DTR and RTS,
+/// so both stay cleared for a board of the Espressif protocol and, without a board, for a port
+/// that the built-in table maps to Espressif or to nothing (a UART bridge may drive an ESP32).
+/// Arduino sketches wait for DTR before they print: it is set for every other board.
+pub fn monitor_signals(board: Option<&Board>, identity: Option<&UsbIdentity>) -> Signals {
+    let espressif = match board {
+        Some(board) => {
+            board.protocol == Protocol::Espressif
+                || matches!(
+                    board.reset,
+                    Some(ResetSequence::EspressifClassic | ResetSequence::EspressifUsbSerialJtag)
+                )
+        }
+        None => identity.is_none_or(|identity| {
+            matches!(
+                protocol_for_identity(identity),
+                Some(Protocol::Espressif) | None
+            )
+        }),
+    };
+    Signals {
+        dtr: !espressif,
+        rts: false,
+    }
+}
+
+/// What to do once the monitor has a port.
+#[allow(async_fn_in_trait)]
+pub trait MonitorOperation {
+    type Output;
+
+    /// `port` is the port that is open, `path` its path when it is a real port. `provider`
+    /// opens it again.
+    async fn run<P: MonitorPorts>(
+        self,
+        port: P::Port,
+        path: Option<String>,
+        provider: &mut P,
+    ) -> Result<Self::Output, Failure>;
+}
+
+/// Like [`connect`], for the monitor: the operation also gets the path of the port, and the
+/// session is not recorded.
+pub fn connect_monitor<O: MonitorOperation>(
+    connection: &Connection<'_>,
+    operation: O,
+) -> Result<O::Output, Failure> {
+    if let Some(file) = connection.replay {
+        let text = fs::read_to_string(file)
+            .map_err(|error| input(format!("cannot read {}: {error}", file.display())))?;
+        let transcript = Transcript::parse(&text).map_err(|error| transcript_error(file, error))?;
+        let (port, mut provider) = replay(transcript);
+        let outcome = pollster::block_on(operation.run(port, None, &mut provider));
+        let session = provider.finish();
+        let value = outcome?;
+        session.map_err(|error| Failure::Error(error.into()))?;
+        return Ok(value);
+    }
+    let path = choose_port(connection.port, &connection.filters)?;
+    let port = NativeSerialPort::open(&path, OPEN_BAUD_RATE)
+        .map_err(|error| Failure::Error(error.into()))?;
+    pollster::block_on(operation.run(port, Some(path), &mut NativePortProvider))
+}
+
+pub struct MonitorArguments<'a> {
+    pub port: Option<&'a str>,
+    pub board: Option<&'a Path>,
+    pub board_identifier: Option<&'a str>,
+    pub baud_rate: u32,
+    pub raw: bool,
+    pub reset: bool,
+    pub json: bool,
+    pub progress: Option<ProgressFormat>,
+    pub replay: Option<&'a Path>,
+}
+
+/// Whether the board restarts into its bootloader when a port opens at 1200 baud.
+fn touches_at_1200_baud(board: &Board) -> bool {
+    matches!(
+        board.reset,
+        Some(ResetSequence::Touch1200 | ResetSequence::Uf2Touch1200)
+    )
+}
+
+/// The monitor over an open port.
+struct MonitorRun {
+    /// The board of the monitor, when the manifest names one.
+    board: Option<Board>,
+    /// The USB identities of the application of every board that may be the device.
+    application_devices: Vec<DeviceFilter>,
+    /// The USB identities of the bootloader of every board that may be the device.
+    bootloader_devices: Vec<DeviceFilter>,
+    baud_rate: u32,
+    raw: bool,
+    reset: bool,
+    json: bool,
+    progress: ProgressFormat,
+}
+
+impl MonitorRun {
+    /// Resets the board into its application through its bootloader.
+    async fn reset_to_application<P: MonitorPorts>(
+        &self,
+        port: P::Port,
+        identity: Option<&UsbIdentity>,
+        provider: &mut P,
+    ) -> Result<(), Failure> {
+        let protocol = self
+            .board
+            .as_ref()
+            .map(|board| board.protocol)
+            .or_else(|| identity.and_then(protocol_for_identity))
+            .ok_or_else(|| input("--reset needs the protocol of the board: pass --board".into()))?;
+        let reset = self.board.as_ref().and_then(|board| board.reset.clone());
+        let options = BackendOptions {
+            bootloader_devices: self.bootloader_devices.clone(),
+            ..BackendOptions::default()
+        };
+        let mut backend =
+            Backends::new(protocol, port, provider, reset, &options).map_err(Failure::Error)?;
+        let mut reporter = Reporter::new(self.progress);
+        backend
+            .identify(&mut reporter)
+            .await
+            .map_err(|error| Failure::Error(error.during(|| "connecting".into())))?;
+        backend.reset_to_application().await.map_err(Failure::Error)
+    }
+}
+
+impl MonitorOperation for MonitorRun {
+    type Output = ();
+
+    async fn run<P: MonitorPorts>(
+        self,
+        mut port: P::Port,
+        path: Option<String>,
+        provider: &mut P,
+    ) -> Result<(), Failure> {
+        let identity = port.identity();
+        let signals = monitor_signals(self.board.as_ref(), identity.as_ref());
+        let target = if !self.application_devices.is_empty() {
+            MonitorTarget::Devices(self.application_devices.clone())
+        } else if let Some(identity) = &identity {
+            MonitorTarget::Devices(vec![DeviceFilter::exact(identity)])
+        } else if let Some(path) = &path {
+            MonitorTarget::Path(path.clone())
+        } else {
+            MonitorTarget::Devices(Vec::new())
+        };
+        let open = if self.reset {
+            self.reset_to_application(port, identity.as_ref(), provider)
+                .await?;
+            None
+        } else {
+            if self.baud_rate != OPEN_BAUD_RATE {
+                port.set_baud_rate(self.baud_rate)
+                    .await
+                    .map_err(|error| Failure::Error(error.into()))?;
+            }
+            Some(port)
+        };
+        // The terminal changes only now: the progress of the reset is written on a normal one.
+        let mut console = TerminalConsole::new(self.raw)?;
+        if !self.json {
+            let name = path.unwrap_or_else(|| target.to_string());
+            console.note(&format!(
+                "monitoring {name} at {} baud; Ctrl-C quits",
+                self.baud_rate
+            ));
+        }
+        let options = MonitorOptions {
+            baud_rate: self.baud_rate,
+            json: self.json,
+            signals,
+            reconnect_timeout: monitor::RECONNECT_TIMEOUT,
+        };
+        monitor::monitor(provider, open, &target, &options, &mut console)
+            .await
+            .map_err(Failure::Error)
+    }
+}
+
+/// `nanoflash monitor`: shows what a board writes to its serial port until the user quits.
+pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failure> {
+    console::require_terminal(arguments.raw)?;
+    let manifest = match arguments.board {
+        Some(path) => Some(source::load_manifest(path)?.0),
+        None => None,
+    };
+    let boards: Vec<Board> = manifest
+        .map(|manifest| manifest.boards)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|board| {
+            arguments
+                .board_identifier
+                .is_none_or(|identifier| board.identifier == identifier)
+        })
+        .collect();
+    if let Some(identifier) = arguments.board_identifier
+        && boards.is_empty()
+    {
+        return Err(input(format!(
+            "the manifest has no board \"{identifier}\": check --board-identifier"
+        )));
+    }
+    if arguments.baud_rate == 1200 && boards.iter().any(touches_at_1200_baud) {
+        return Err(input(
+            "1200 baud asks the sketch to restart into its bootloader: choose another rate"
+                .to_string(),
+        ));
+    }
+    let application_devices: Vec<DeviceFilter> = boards
+        .iter()
+        .flat_map(|board| board.application_devices.iter())
+        .cloned()
+        .collect();
+    let bootloader_devices = boards
+        .iter()
+        .flat_map(|board| board.bootloader_devices.iter())
+        .cloned()
+        .collect();
+    let connection = Connection {
+        port: arguments.port,
+        replay: arguments.replay,
+        record: None,
+        filters: application_devices.clone(),
+    };
+    // One board is the board of the monitor; several share the search for the port.
+    let board = match <[Board; 1]>::try_from(boards) {
+        Ok([board]) => Some(board),
+        Err(_) => None,
+    };
+    connect_monitor(
+        &connection,
+        MonitorRun {
+            board,
+            application_devices,
+            bootloader_devices,
+            baud_rate: arguments.baud_rate,
+            raw: arguments.raw,
+            reset: arguments.reset,
+            json: arguments.json,
+            progress: progress_format(arguments.progress, arguments.json),
+        },
+    )?;
+    Ok(String::new())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nanoflash::transport::UsbIdentity;
 
     fn port(path: &str, usb: Option<(u16, u16)>) -> PortInformation {
         PortInformation {
@@ -449,6 +706,45 @@ mod tests {
             Err(Failure::Input(message)) => message,
             other => panic!("expected an input failure, got {other:?}"),
         }
+    }
+
+    fn board(protocol: &str, reset: Option<&str>) -> Board {
+        let reset = reset.map_or_else(String::new, |reset| format!("reset = \"{reset}\"\n"));
+        let text = format!(
+            "[[board]]\nidentifier = \"b\"\nprotocol = \"{protocol}\"\nchip = \"c\"\n{reset}"
+        );
+        Manifest::parse(&text).unwrap().boards.remove(0)
+    }
+
+    fn identity(vendor: u16, product: u16) -> UsbIdentity {
+        UsbIdentity {
+            vendor,
+            product,
+            serial_number: None,
+        }
+    }
+
+    fn lines(dtr: bool, rts: bool) -> Signals {
+        Signals { dtr, rts }
+    }
+
+    #[test]
+    fn signals_follow_the_board() {
+        let classic = board("espressif", Some("espressif-classic"));
+        assert_eq!(monitor_signals(Some(&classic), None), lines(false, false));
+        // The protocol decides, whatever the reset sequence is, or if there is none.
+        let bare = board("espressif", None);
+        assert_eq!(monitor_signals(Some(&bare), None), lines(false, false));
+        let touch = board("samba", Some("touch-1200"));
+        assert_eq!(monitor_signals(Some(&touch), None), lines(true, false));
+        // Without a board, the identity of the port decides.
+        let espressif = identity(0x303a, 0x1001);
+        assert_eq!(monitor_signals(None, Some(&espressif)), lines(false, false));
+        let arduino = identity(0x2341, 0x805a);
+        assert_eq!(monitor_signals(None, Some(&arduino)), lines(true, false));
+        let bridge = identity(0x10c4, 0xea60);
+        assert_eq!(monitor_signals(None, Some(&bridge)), lines(false, false));
+        assert_eq!(monitor_signals(None, None), lines(false, false));
     }
 
     #[test]

@@ -10,6 +10,24 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::fmt::Write;
 
+/// How a command prints its result and its failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Sentences: a failure goes to standard error.
+    Human,
+    /// One JSON document on standard output, also for a failure.
+    Json,
+    /// One JSON object per line on standard output; a failure is a last line.
+    JsonLines,
+}
+
+impl Mode {
+    /// The mode of a command that prints one document with `--json`.
+    pub fn document(json: bool) -> Mode {
+        if json { Mode::Json } else { Mode::Human }
+    }
+}
+
 /// Everything that makes a command fail.
 #[derive(Debug)]
 pub enum Failure {
@@ -47,7 +65,7 @@ impl Failure {
     }
 
     /// The errors as JSON objects, each with its `message`.
-    fn objects(&self) -> Vec<Value> {
+    pub(crate) fn objects(&self) -> Vec<Value> {
         match self {
             Failure::Input(message) => {
                 vec![json!({"kind": "input", "class": "input", "message": message})]

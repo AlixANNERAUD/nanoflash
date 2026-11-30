@@ -1,0 +1,10 @@
+# monitor of a Nano 33 BLE running a sketch: the sketch prints, answers a line, and the board re-enumerates
+! identity 2341:805a
+! signals dtr=1 rts=0
+< "boot\r\n"
+> "ping\n"
+< "pong\r\n"
+! disconnect
+! reopen 2341:805a
+! signals dtr=1 rts=0
+< "again\r\n"

@@ -271,6 +271,45 @@ minimum flash size (a merged image cannot follow the chip), and `--fill` pads to
 `--flash-size "16 MiB"` to build for another size: the partition table is generated for it, the
 images go where their partitions then are, and `--fill` pads to it.
 
+## Watch the serial output
+
+```console
+$ nanoflash monitor --board hardware/nano33ble/manifest.toml
+monitoring /dev/ttyACM0 at 115200 baud; Ctrl-C quits
+connected to /dev/ttyACM0
+boot
+```
+
+`nanoflash monitor` shows what the application of a board writes to its serial port. The port is
+`--port`, else the only one that suits the board (`--board` gives its USB identities), else the
+only USB serial port. The port opens at 115200 baud: `--baud-rate` changes it. The notes go to
+standard error and the output of the board goes to standard output, byte for byte.
+
+- **Line mode** (default): each line of standard input goes to the board with `\n` at its end.
+  When standard input ends, the monitor goes on showing the output.
+- **Raw mode** (`--raw`): standard input must be a terminal. Each key goes to the board as the
+  terminal encodes it, without waiting for the end of the line. The terminal goes back to its
+  state when the command ends.
+- Ctrl-C quits in both modes, and the exit code is 0.
+- `--reset` first resets the board into its application through its bootloader. It needs the
+  protocol of the board, so pass `--board`, or use a port with a known USB identity.
+- The monitor sets DTR and RTS after it opens a port: both cleared for an Espressif board and for
+  a UART bridge, and DTR set for an Arduino board, because its sketch waits for DTR.
+- `--baud-rate 1200` is refused for a board that restarts into its bootloader at that rate.
+- When the board leaves (a reset, or a sketch that restarts the USB device), the monitor waits up
+  to 30 s for the same device and opens it again. If the device does not come back, the exit code
+  is 2. Exit code 1 is an input error, such as `--raw` without a terminal.
+
+`--json` prints one JSON object per line of output, each with its time (RFC 3339, UTC), and
+`connected`, `disconnected` and `error` events. A failure is the last line.
+
+```console
+$ nanoflash monitor --port /dev/ttyACM0 --json
+{"timestamp":"2026-11-24T09:30:01.250Z","event":"connected","port":"/dev/ttyACM0"}
+{"timestamp":"2026-11-24T09:30:01.412Z","line":"boot"}
+{"timestamp":"2026-11-24T09:30:09.870Z","event":"disconnected"}
+```
+
 ## Use the layout in a firmware
 
 Enable the `build` feature in the build dependencies of the firmware:

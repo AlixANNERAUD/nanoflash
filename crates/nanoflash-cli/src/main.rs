@@ -6,18 +6,20 @@ mod device;
 mod espressif_image;
 mod image;
 mod layout;
-// The commands that use the monitor come with the next tasks.
+// `Record::Flashed` is used by the `run` command, which comes with the next task.
 #[allow(dead_code)]
 mod monitor;
 mod output;
 mod source;
 
 use getargs_derive::{Error as ArgumentError, GetArgs, Subcommand, ValueEnum};
-use output::Failure;
+use monitor::lines::{Record, json_line};
+use output::{Failure, Mode};
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 /// Lay out flash and write firmware to microcontroller boards of any vendor.
 #[derive(Debug, GetArgs)]
@@ -81,6 +83,35 @@ enum Command {
         json: bool,
         #[arg(long, hide)]
         record: Option<PathBuf>,
+        #[arg(long, hide)]
+        replay: Option<PathBuf>,
+    },
+    /// Show what a board writes to its serial port and send what you type.
+    Monitor {
+        /// The serial port; by default the only one that suits the board, else the only USB serial port.
+        #[arg(long, conflicts_with = "replay")]
+        port: Option<String>,
+        /// The board manifest (TOML or JSON): its USB identities find the port; --reset uses its protocol and reset sequence.
+        #[arg(long, value_name = "MANIFEST")]
+        board: Option<PathBuf>,
+        /// The board of the manifest, when it has several.
+        #[arg(long, requires = "board")]
+        board_identifier: Option<String>,
+        /// The baud rate of the serial output.
+        #[arg(long, default_value_t = 115_200)]
+        baud_rate: u32,
+        /// Send each key as it is typed instead of a line at a time; Ctrl-C quits.
+        #[arg(long)]
+        raw: bool,
+        /// Reset the board into its application first, through its bootloader.
+        #[arg(long)]
+        reset: bool,
+        /// Print one JSON object per line of output, with its time.
+        #[arg(long)]
+        json: bool,
+        /// How to report the progress of --reset on standard error; quiet with --json.
+        #[arg(long, value_enum)]
+        progress: Option<ProgressFormat>,
         #[arg(long, hide)]
         replay: Option<PathBuf>,
     },
@@ -219,16 +250,22 @@ fn main() -> ExitCode {
         Ok(arguments) => arguments,
         Err(error) => return argument_error(error, &raw),
     };
-    let (json, result) = run(arguments.command);
+    let (mode, result) = run(arguments.command);
     match result {
         Ok(text) => emit(&mut io::stdout().lock(), &text, 0),
-        Err(failure) if json => emit(&mut io::stdout().lock(), &failure.json(), failure.code()),
-        Err(failure) => emit(&mut io::stderr().lock(), &failure.human(), failure.code()),
+        Err(failure) => match mode {
+            Mode::Json => emit(&mut io::stdout().lock(), &failure.json(), failure.code()),
+            Mode::JsonLines => {
+                let line = json_line(SystemTime::now(), &Record::Error(&failure.objects()));
+                emit(&mut io::stdout().lock(), &line, failure.code())
+            }
+            Mode::Human => emit(&mut io::stderr().lock(), &failure.human(), failure.code()),
+        },
     }
 }
 
-/// Run a command: whether it was asked for JSON, and what it printed or why it failed.
-fn run(command: Command) -> (bool, Result<String, Failure>) {
+/// Run a command: how it prints, and what it printed or why it failed.
+fn run(command: Command) -> (Mode, Result<String, Failure>) {
     match command {
         Command::Layout { command } => match command {
             LayoutCommand::Check {
@@ -244,7 +281,7 @@ fn run(command: Command) -> (bool, Result<String, Failure>) {
                     board_identifier: board_identifier.as_deref(),
                 });
                 (
-                    json,
+                    Mode::document(json),
                     layout::check(&layout, &images, choice, json, flash_size.as_deref()),
                 )
             }
@@ -255,7 +292,7 @@ fn run(command: Command) -> (bool, Result<String, Failure>) {
                 flash_size,
                 json,
             } => (
-                json,
+                Mode::document(json),
                 layout::write(&layout, format, &output, json, flash_size.as_deref()),
             ),
         },
@@ -271,7 +308,7 @@ fn run(command: Command) -> (bool, Result<String, Failure>) {
             record,
             replay,
         } => (
-            json,
+            Mode::document(json),
             device::flash_command(&device::FlashArguments {
                 board: &board,
                 port: port.as_deref(),
@@ -293,13 +330,37 @@ fn run(command: Command) -> (bool, Result<String, Failure>) {
             record,
             replay,
         } => (
-            json,
+            Mode::document(json),
             device::detect_command(&device::DetectArguments {
                 port: port.as_deref(),
                 protocol,
                 progress,
                 json,
                 record: record.as_deref(),
+                replay: replay.as_deref(),
+            }),
+        ),
+        Command::Monitor {
+            port,
+            board,
+            board_identifier,
+            baud_rate,
+            raw,
+            reset,
+            json,
+            progress,
+            replay,
+        } => (
+            if json { Mode::JsonLines } else { Mode::Human },
+            device::monitor_command(&device::MonitorArguments {
+                port: port.as_deref(),
+                board: board.as_deref(),
+                board_identifier: board_identifier.as_deref(),
+                baud_rate,
+                raw,
+                reset,
+                json,
+                progress,
                 replay: replay.as_deref(),
             }),
         ),
@@ -312,7 +373,7 @@ fn run(command: Command) -> (bool, Result<String, Failure>) {
                 flash_size,
                 json,
             } => (
-                json,
+                Mode::document(json),
                 image::build(
                     &board,
                     board_identifier.as_deref(),

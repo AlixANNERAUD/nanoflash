@@ -1,0 +1,15 @@
+# monitor --reset of a Nano 33 BLE: 1200-baud touch, the bootloader, the reset into the sketch, then the sketch prints
+! identity 2341:805a
+! baud 1200
+! signals dtr=0 rts=0
+! reopen 2341:005a
+> "N#"
+< "\n\r"
+> "V#"
+< "Arduino Bootloader (SAM-BA extended) 2.0 [Arduino:IKXYZ]\n\r"
+> "I#"
+< "nRF52840-QIAA\n\r"
+> "K#"
+! reopen 2341:805a
+! signals dtr=1 rts=0
+< "started\r\n"

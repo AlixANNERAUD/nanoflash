@@ -1,6 +1,7 @@
 //! The serial monitor: shows what a board writes, sends what the user types and follows the
 //! board when it leaves and comes back.
 
+pub mod console;
 pub mod lines;
 pub mod ports;
 

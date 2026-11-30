@@ -35,7 +35,7 @@ Non-goals:
 
 - Building firmware, or vendor image formats beyond what flashing needs.
 - Signing, encryption, secure boot provisioning (verification is a caller hook).
-- A serial monitor or debugger.
+- A debugger.
 - Browsers without Web Serial or WebUSB (Firefox, Safari): the command line is the fallback.
 
 Anti-goals (would make this a failure even if it works):
@@ -476,8 +476,7 @@ sha256 = "9f86d0..."               # optional
   load: protocol `espressif`, chip from `chipFamily`, images from `parts` at their offsets, no
   layout (offsets only), reset chosen from `serialType` or the detected port. Only the fields
   that affect flashing are honoured; `new_install_prompt_erase` maps to the erase option of the
-  web component. Improv Wi-Fi provisioning and `home_assistant_domain` are ignored (no serial
-  console, see non-goals). `ESP8266` builds are rejected with a clear error: ESP8266 is not in
+  web component. Improv Wi-Fi provisioning and `home_assistant_domain` are ignored. `ESP8266` builds are rejected with a clear error: ESP8266 is not in
   scope and espflash no longer supports it.
 - Hooks supplied by the caller: `ImageSource` (fetch bytes; files natively, `fetch` in the
   browser), `ImageVerifier` (called after SHA-256, for signatures or anything else),
@@ -526,6 +525,7 @@ nanoflash layout write <layout> --format espressif|mbr|gpt|linker --output <file
 nanoflash image build --board <manifest> [--board-identifier <id>] [--flash-size <size>] --output image.bin
 nanoflash flash --board <manifest> [--port <port>] [--board-identifier <id>] [--no-verify] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--json]
+nanoflash monitor [--port <port>] [--board <manifest>] [--baud-rate <rate>] [--raw] [--reset] [--json]
 ```
 
 - `image build` merges the images into one flat file padded with `0xFF` (or the layout's disk
@@ -544,6 +544,28 @@ nanoflash detect --port <port> [--protocol <protocol>] [--json]
   error with `--progress json`).
 - No prompts; `--port` is required when more than one candidate port exists.
 - A hidden `--record <file>` flag records a transcript from real hardware for the test suite.
+- `monitor` shows what the application of a board writes to its serial port, and sends what the
+  user types. It is in `nanoflash-cli` and not in the library, because it needs a clock, a
+  terminal and threads, and it must not reach the WebAssembly modules. The port is `--port`,
+  else the only port that suits the board (its `application-devices`), else the only USB serial
+  port. The port opens at 115200 baud, then at `--baud-rate`. `--baud-rate 1200` is refused for a
+  board whose reset is a 1200-baud touch, because that rate makes the sketch restart into its
+  bootloader. After it opens a port, the monitor sets DTR and RTS: both cleared for an Espressif
+  board and for a port whose USB identity is not an Arduino one (a UART bridge may drive the
+  reset and boot pins of an ESP32), and DTR set for the others, because Arduino sketches wait for
+  DTR before they print. A port that refuses the lines (a pseudo-terminal) only gets a note.
+  Without `--raw`, the monitor sends each line of standard input with `\n` at its end, and end of
+  input stops only the input. With `--raw`, standard input must be a terminal: the monitor sends
+  each key as a terminal encodes it, and restores the terminal when it ends. Ctrl-C quits in both
+  modes (a signal quits too, also in raw mode). `--reset` first resets the board into its
+  application through its bootloader, with the protocol of the board (or of the USB identity of
+  the port), so that it works for every protocol. When the device leaves, the monitor waits up to
+  30 s for the same device (the `application-devices` of the board, else the exact USB identity of
+  the port, else the same path) and opens it again; if it does not return, the exit code is 2.
+  With `--json`, standard output has one compact JSON object per line, each with a `timestamp`
+  (RFC 3339, UTC, milliseconds): `{"timestamp":..,"line":".."}` (`"complete":false` is added for
+  output that ended without a line feed), and the events `connected` (with the `port`),
+  `disconnected` and, for a failure, `error` (with `errors`). Notes go to standard error.
 
 ### Web layer
 

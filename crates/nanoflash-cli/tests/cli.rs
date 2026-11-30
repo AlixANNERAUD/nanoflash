@@ -1919,3 +1919,326 @@ fn image_build_converts_an_espressif_elf() {
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }
+
+// The serial monitor.
+
+fn monitor_transcript(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/transcripts")
+        .join(name)
+}
+
+/// Runs `nanoflash monitor --replay <transcript> <extra>` with `stdin` as standard input.
+fn monitor_replaying(transcript: &Path, stdin: &[u8], extra: &[&str]) -> Output {
+    use std::io::Write;
+    let directory = scratch();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .env("TMPDIR", directory.path())
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("CARGO_MANIFEST_PATH")
+        .args(["monitor", "--replay", path_text(transcript)])
+        .args(extra)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the nanoflash binary runs");
+    let mut input = child.stdin.take().unwrap();
+    // The command may end before it reads everything.
+    let _ = input.write_all(stdin);
+    drop(input);
+    child.wait_with_output().unwrap()
+}
+
+fn nano_33_ble() -> PathBuf {
+    boards("nano33ble.toml")
+}
+
+#[test]
+fn monitor_passes_output_through() {
+    let board = nano_33_ble();
+    let transcript = monitor_transcript("monitor-nano33ble.transcript");
+    let output = monitor_replaying(&transcript, b"ping\n", &["--board", path_text(&board)]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "boot\r\npong\r\nagain\r\n");
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("waiting up to 30 s"), "{stderr}");
+    assert!(
+        stderr.contains("monitoring ") && stderr.contains(" at 115200 baud; Ctrl-C quits"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn monitor_json_lines() {
+    let board = nano_33_ble();
+    let transcript = monitor_transcript("monitor-nano33ble.transcript");
+    let output = monitor_replaying(
+        &transcript,
+        b"ping\n",
+        &["--board", path_text(&board), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let mut lines = Vec::new();
+    let mut events = Vec::new();
+    for line in text(&output.stdout).lines() {
+        let value: Value = serde_json::from_str(line).unwrap();
+        assert!(
+            value["timestamp"].as_str().unwrap().ends_with('Z'),
+            "{line}"
+        );
+        if let Some(event) = value["event"].as_str() {
+            events.push(event.to_string());
+        }
+        if let Some(text) = value["line"].as_str() {
+            lines.push(text.to_string());
+        }
+    }
+    assert_eq!(lines, ["boot", "pong", "again"]);
+    assert_eq!(events, ["connected", "disconnected", "connected"]);
+}
+
+#[test]
+fn monitor_resets_first() {
+    let board = nano_33_ble();
+    let transcript = monitor_transcript("monitor-reset-nano33ble.transcript");
+    let output = monitor_replaying(
+        &transcript,
+        b"",
+        &[
+            "--board",
+            path_text(&board),
+            "--reset",
+            "--progress",
+            "quiet",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "started\r\n");
+}
+
+#[test]
+fn monitor_errors_are_json_lines() {
+    let directory = scratch();
+    let transcript = directory.path().join("expects-input.transcript");
+    fs::write(
+        &transcript,
+        "! identity 2341:805a\n! signals dtr=1 rts=0\n< \"hi\\r\\n\"\n> \"x\"\n",
+    )
+    .unwrap();
+    let board = nano_33_ble();
+    let output = monitor_replaying(&transcript, b"", &["--board", path_text(&board), "--json"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let last = stdout.lines().last().unwrap();
+    let value: Value = serde_json::from_str(last).unwrap();
+    assert_eq!(value["event"], "error", "{last}");
+    assert!(value["errors"].as_array().is_some_and(|e| !e.is_empty()));
+    assert!(stdout.ends_with('\n'));
+}
+
+#[test]
+fn raw_needs_a_terminal() {
+    let board = nano_33_ble();
+    let transcript = monitor_transcript("monitor-nano33ble.transcript");
+    let output = monitor_replaying(&transcript, b"", &["--board", path_text(&board), "--raw"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("--raw needs a terminal on standard input"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn touch_rate_is_refused() {
+    let board = nano_33_ble();
+    let transcript = monitor_transcript("monitor-nano33ble.transcript");
+    let output = monitor_replaying(
+        &transcript,
+        b"",
+        &["--baud-rate", "1200", "--board", path_text(&board)],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("1200 baud asks the sketch to restart into its bootloader"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+mod pseudo_terminal {
+    use super::*;
+    use serialport::{SerialPort, TTYPort};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Child, Stdio};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// Kills the child when a test fails before it ended.
+    struct Guard(Child);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn wait_for_exit(guard: &mut Guard, seconds: u64) -> std::process::ExitStatus {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            if let Some(status) = guard.0.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the command did not end");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn monitor_on_a_pseudo_terminal() {
+        let (mut master, slave) = TTYPort::pair().unwrap();
+        let name = slave.name().unwrap();
+        drop(slave);
+        let mut guard = Guard(
+            Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+                .args(["monitor", "--port", &name, "--json"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let (sender, lines) = mpsc::channel();
+        let stdout = guard.0.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let stderr = guard.0.stderr.take().unwrap();
+        let notes = std::thread::spawn(move || {
+            let mut notes = String::new();
+            let _ = BufReader::new(stderr).read_to_string(&mut notes);
+            notes
+        });
+        let next = |lines: &mpsc::Receiver<String>| -> Value {
+            let line = lines
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a line of output within 5 s");
+            serde_json::from_str(&line).unwrap()
+        };
+
+        assert_eq!(next(&lines)["event"], "connected");
+        master.write_all(b"hello\n").unwrap();
+        assert_eq!(next(&lines)["line"], "hello");
+
+        guard
+            .0
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(b"ping\n")
+            .unwrap();
+        master.set_timeout(Duration::from_millis(100)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut received = Vec::new();
+        let mut buffer = [0u8; 64];
+        while !received.ends_with(b"ping\n") {
+            assert!(Instant::now() < deadline, "received {received:?}");
+            if let Ok(count) = master.read(&mut buffer) {
+                received.extend_from_slice(&buffer[..count]);
+            }
+        }
+
+        let status = Command::new("kill")
+            .args(["-INT", &guard.0.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let status = wait_for_exit(&mut guard, 5);
+        assert_eq!(status.code(), Some(0));
+        let notes = notes.join().unwrap();
+        // A pseudo-terminal may refuse the modem lines, which is only noted.
+        assert!(
+            !notes.contains("error:") || notes.contains("could not set DTR and RTS"),
+            "{notes}"
+        );
+    }
+
+    fn stty_state(name: &str) -> String {
+        let output = Command::new("stty")
+            .args(["-F", name, "-g"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        text(&output.stdout)
+    }
+
+    #[test]
+    fn raw_mode_is_restored_when_the_command_ends() {
+        let (master, slave) = TTYPort::pair().unwrap();
+        let name = slave.name().unwrap();
+        // Start from an ordinary terminal state, so that raw mode is a change.
+        let status = Command::new("stty")
+            .args(["-F", &name, "sane"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let before = stty_state(&name);
+
+        // The transcript expects a key that is never typed, so the command runs until a signal
+        // stops it; the transcript is then not used up and the command fails.
+        let directory = scratch();
+        let transcript = directory.path().join("expects-key.transcript");
+        fs::write(
+            &transcript,
+            "! identity 2341:805a\n! signals dtr=1 rts=0\n< \"hi\\r\\n\"\n> \"x\"\n",
+        )
+        .unwrap();
+        let board = nano_33_ble();
+        let terminal = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .unwrap();
+        let mut guard = Guard(
+            Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+                .args([
+                    "monitor",
+                    "--raw",
+                    "--board",
+                    path_text(&board),
+                    "--replay",
+                    path_text(&transcript),
+                ])
+                .stdin(Stdio::from(terminal))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        // Raw mode is on while the command runs.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stty_state(&name) == before {
+            assert!(Instant::now() < deadline, "raw mode was never enabled");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let status = Command::new("kill")
+            .args(["-INT", &guard.0.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let status = wait_for_exit(&mut guard, 10);
+        assert_eq!(status.code(), Some(2));
+        // A signal does not leave the terminal in raw mode.
+        assert_eq!(stty_state(&name), before);
+        drop(master);
+        drop(slave);
+    }
+}

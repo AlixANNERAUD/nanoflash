@@ -14,7 +14,7 @@ the headroom of every partition, and writes the table each family needs. See `RE
 | Crate | Role |
 | --- | --- |
 | `nanoflash` (`crates/nanoflash`) | The library, `no_std` with `alloc`. Features: `toml`, `json`, `table-espressif`, `table-mbr`, `table-linker`, `flash`, `espressif`, `samba`, `avr`, `elf`, `testing`, `native`, `build`, `web`. |
-| `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `detect`, `image build`. |
+| `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `detect`, `image build`, `monitor`. |
 | `nanoflash-web` (`crates/nanoflash-web`) | The WebAssembly modules of the browser package (`publish = false`): `core` (layouts), and one module per backend feature (`espressif`, `samba`, `avr`) that adds `flash` and `detect`. |
 
 The browser package is the npm package `nanoflash` in `web/`: TypeScript (`strict`), ES modules,
@@ -40,7 +40,8 @@ Modules of the library:
 | `testing` | Transcript replay and recording, `MemorySource` (`testing`). |
 | `build` | Constants and linker regions for a firmware's `build.rs` (`build`, needs `std`). |
 
-Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`);
+Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
+transcripts of `nanoflash monitor` are in `crates/nanoflash-cli/tests/transcripts`);
 `hardware/qemu/run.sh` flashes Espressif's QEMU, `hardware/samba-emulator/run.sh` flashes
 arduino/BOSSA's emulated SAM-BA bootloader with nanoflash and bossac, `hardware/simavr/run.sh`
 (`mise run test-simavr`) flashes Optiboot, ATmegaBOOT and the Mega 2560's bootloader running in

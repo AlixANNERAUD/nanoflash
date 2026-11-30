@@ -18,6 +18,8 @@ path = "src/main.rs"
 getargs = "0.5"
 getargs-derive = { version = "0.1.1", features = ["std"] }
 nanoflash = { path = "../nanoflash", version = "0.1.0", features = ["toml", "json", "table-espressif", "table-mbr", "table-linker", "espressif", "samba", "avr", "elf", "native", "testing"] }
+crossterm = "0.29"
+ctrlc = { version = "3", features = ["termination"] }
 esp-idf-part = "0.6"
 jiff = { version = "1", default-features = false, features = ["std"] }
 espflash = { version = "4.7", default-features = false }
@@ -28,6 +30,7 @@ tempfile = "3"
 
 [dev-dependencies]
 proptest = "1.12"
+serialport = { version = "4.10", default-features = false }
 sha2 = "0.11"
 toml = "1"
 
