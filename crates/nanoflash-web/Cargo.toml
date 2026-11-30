@@ -22,7 +22,7 @@ samba = ["nanoflash/samba"]
 avr = ["nanoflash/avr"]
 
 [dependencies]
-nanoflash = { path = "../nanoflash", version = "0.1.0", default-features = false, features = ["flash", "json", "table-espressif", "table-mbr", "table-linker", "web"] }
+nanoflash = { path = "../nanoflash", version = "0.1.1", default-features = false, features = ["flash", "json", "table-espressif", "table-mbr", "table-linker", "web"] }
 # Pinned: the wasm-bindgen command of mise.toml must be of this exact version.
 wasm-bindgen = { version = "=0.2.130", default-features = false }
 js-sys = { version = "0.3.107", default-features = false }
