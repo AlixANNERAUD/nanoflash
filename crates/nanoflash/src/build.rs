@@ -37,6 +37,7 @@ const MEMORY_FILE: &str = "memory.x";
 
 /// The files written by [`Build::generate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Generated {
     /// The Rust constants, to `include!` from the firmware.
     pub constants: PathBuf,
