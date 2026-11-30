@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// The longest line the console sends at once. A longer line is cut into pieces of this size.
 const MAXIMUM_LINE: u64 = 65536;
-/// How many lines of standard input wait for the device. The reader thread stops when it is full.
+/// How many lines of standard input wait for the device. The reader thread waits when it is full.
 const QUEUE_LENGTH: usize = 256;
 
 /// The bytes a terminal sends for `key`, or `None` for a key without bytes and for a key
