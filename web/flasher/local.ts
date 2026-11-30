@@ -91,10 +91,19 @@ export function rewriteManifest(
 ): Rewritten {
   const manifest = parse(text, name);
   const used = new Set<string>();
+  // The files are found by their last segment: two paths with one last segment need two files.
+  const paths = new Map<string, string>();
   forEachPath(manifest, (holder, key) => {
     const path = String(holder[key]);
     if (isAbsolute(path)) return;
     const file = lastSegment(path);
+    const other = paths.get(file);
+    if (other !== undefined && other !== path) {
+      throw new LocalFilesError(
+        `${name} names ${other} and ${path}: both need a file named ${file}. Select the files of one directory, or use the URL of the manifest.`,
+      );
+    }
+    paths.set(file, path);
     const url = urls.get(file);
     if (url === undefined) {
       throw new LocalFilesError(`The manifest names ${path}, but no selected file is named ${file}.`);

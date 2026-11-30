@@ -159,6 +159,28 @@ test("missing_and_unused_files", () => {
   assert.deepEqual(unused, ["notes.txt"]);
 });
 
+test("two_paths_with_one_file_name", () => {
+  const two = JSON.stringify({
+    builds: [
+      { chipFamily: "ESP32", parts: [{ path: "esp32/bootloader.bin", offset: 4096 }] },
+      { chipFamily: "ESP32-S3", parts: [{ path: "esp32s3/bootloader.bin", offset: 0 }] },
+    ],
+  });
+  const urls = new Map([["bootloader.bin", "blob:test/1"]]);
+  assert.equal(
+    refusal(() => rewriteManifest(two, urls, "manifest.json")),
+    "manifest.json names esp32/bootloader.bin and esp32s3/bootloader.bin: both need a file named bootloader.bin. Select the files of one directory, or use the URL of the manifest.",
+  );
+  // The same path twice is one file: it stays valid.
+  const same = JSON.stringify({
+    builds: [
+      { chipFamily: "ESP32", parts: [{ path: "esp32/bootloader.bin", offset: 4096 }] },
+      { chipFamily: "ESP32-S3", parts: [{ path: "esp32/bootloader.bin", offset: 0 }] },
+    ],
+  });
+  assert.deepEqual(JSON.parse(rewriteManifest(same, urls).manifest).builds[1].parts[0].path, "blob:test/1");
+});
+
 test("choose_manifest", () => {
   assert.equal(chooseManifest(["layout.toml", "manifest.json", "a.bin"]), "manifest.json");
   assert.equal(
