@@ -86,6 +86,11 @@ footer {
   font-size: 0.9rem;
 }
 
+footer a + a,
+footer a + span {
+  margin-left: 1rem;
+}
+
 .row {
   display: flex;
   gap: 0.5rem;

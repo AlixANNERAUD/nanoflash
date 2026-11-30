@@ -4,7 +4,17 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-FpHQaoBOtOfqWTiaCAkvhY9TnGJJIQSlnhX8sZIO7Bo='; style-src 'self' 'unsafe-inline'; connect-src 'self' https: blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'" />
-    <title>nanoflash flasher</title>
+    <title>nanoflash flasher: flash a board in the browser over Web Serial</title>
+    <meta name="description" content="Write firmware to an ESP32, Arduino or other microcontroller board from the browser over Web Serial, with no driver and no install. Free and open source, from the nanoflash toolkit." />
+    <link rel="canonical" href="https://alixanneraud.github.io/nanoflash/flasher/" />
+    <meta property="og:site_name" content="nanoflash" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="en" />
+    <meta property="og:title" content="nanoflash flasher: flash a board in the browser over Web Serial" />
+    <meta property="og:description" content="Write firmware to an ESP32, Arduino or other microcontroller board from the browser over Web Serial, with no driver and no install." />
+    <meta property="og:url" content="https://alixanneraud.github.io/nanoflash/flasher/" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="theme-color" content="#1f6feb" />
     <link rel="stylesheet" href="flasher.css" />
     <script type="importmap">{"imports":{"nanoflash":"./nanoflash/index.js","nanoflash/button":"./nanoflash/button.js"}}</script>
     <script type="module" src="flasher/start.js"></script>
@@ -14,7 +24,8 @@
       <h1>nanoflash flasher</h1>
       <p>
         Write firmware to a microcontroller board from this page, over Web Serial. The firmware
-        and the layout come from a manifest that you choose below.
+        and the layout come from a manifest that you choose below. The <a href="../">guide</a> explains
+        manifests, boards and the <code>nanoflash</code> command.
       </p>
 
       <p id="unsupported" class="notice" hidden>
@@ -66,6 +77,7 @@
     </main>
 
     <footer>
+      <a href="../">nanoflash guide</a>
       <a href="https://github.com/AlixANNERAUD/nanoflash">nanoflash on GitHub</a>
       <span id="version"></span>
     </footer>
