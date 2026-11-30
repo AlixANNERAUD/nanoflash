@@ -383,6 +383,9 @@ has no `memory.x` of its own. Two rules apply:
   with an error that names the file when `memory` was called and a `memory.x` is in the workspace
   root or in the package directory. Remove the file. Without `memory`, nothing changes.
 
+`OUT_DIR` persists between builds. When `memory` is not called, `generate` removes the `memory.x`
+that an earlier build left there, so a firmware that dropped the call does not link the old regions.
+
 A region given to `memory` must have a valid name (ASCII letters, digits and `_`, not starting with
 a digit), must be given once, and must not have the name of a region of the layout (`FLASH` for the
 firmware partition, the name of any other partition in upper case, or its `linker` region): the

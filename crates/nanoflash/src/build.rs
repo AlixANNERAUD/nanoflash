@@ -183,6 +183,9 @@ impl Build {
     /// working directory first. Cargo runs it from the workspace root, or from the package
     /// directory when the package is in no workspace. A `memory.x` in either directory is refused
     /// ([`BuildError::MemoryScriptShadowed`]).
+    ///
+    /// A build that does not call `memory` removes the `memory.x` that an earlier build left in
+    /// `OUT_DIR`, so it cannot be linked by mistake.
     pub fn memory(mut self, name: &str, origin: u64, length: u64) -> Build {
         self.memory.push(MemoryRegion {
             name: name.into(),
@@ -279,6 +282,16 @@ impl Build {
                 path: path.clone(),
                 error,
             })?;
+        }
+        if generated.memory_script.is_none() {
+            // `OUT_DIR` persists between builds. A `memory.x` of an earlier build, made when
+            // `memory` was called, would stay on the linker search path.
+            let stale = output_directory.join(MEMORY_FILE);
+            match std::fs::remove_file(&stale) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(BuildError::Io { path: stale, error }),
+            }
         }
         Ok(generated)
     }
@@ -596,6 +609,37 @@ mod tests {
             .unwrap();
         assert!(output.join("memory.x").exists());
         fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&output).unwrap();
+    }
+
+    #[test]
+    fn a_stale_memory_x_is_removed_when_memory_is_not_called() {
+        let output = scratch("stale");
+        Build::layout(fixture("nrf52840-arduino.toml"))
+            .memory("RAM", 0x2000_0000, 0x40000)
+            .generate_into(Path::new(""), &output)
+            .unwrap();
+        assert!(output.join("memory.x").exists());
+        let generated = Build::layout(fixture("nrf52840-arduino.toml"))
+            .generate_into(Path::new(""), &output)
+            .unwrap();
+        assert_eq!(generated.memory_script, None);
+        assert!(!output.join("memory.x").exists());
+        // Without a file to remove, nothing fails.
+        Build::layout(fixture("nrf52840-arduino.toml"))
+            .generate_into(Path::new(""), &output)
+            .unwrap();
+        // An error before the first write leaves the file as it was.
+        Build::layout(fixture("nrf52840-arduino.toml"))
+            .memory("RAM", 0x2000_0000, 0x40000)
+            .generate_into(Path::new(""), &output)
+            .unwrap();
+        let error = Build::layout(fixture("nrf52840-arduino.toml"))
+            .memory("FLASH", 0x2000_0000, 0x40000)
+            .generate_into(Path::new(""), &output)
+            .unwrap_err();
+        assert!(matches!(error, BuildError::Table(_)), "{error}");
+        assert!(output.join("memory.x").exists());
         fs::remove_dir_all(&output).unwrap();
     }
 
