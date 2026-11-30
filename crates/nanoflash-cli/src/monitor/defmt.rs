@@ -24,6 +24,12 @@ const SHORT_FRAME_LENGTH: usize = 64;
 /// The stack of the thread that decodes a long frame. One level of nested format needs several
 /// kibibytes in a build without optimisation, and a frame nests about 3000 levels at most. The
 /// longest frame needs between 16 and 32 MiB in that build.
+///
+/// Measured with a table of three statements: the statement 2 prints one nested format `{=?}`,
+/// the statement 3 prints one nested format `{=?}` again, so it nests in itself, and the statement
+/// 4 prints a `u8`. The frame is `02 00`, then `03 00` for each level, then `04 00 15`. Every group
+/// of 7 raw bytes has a zero byte, so rzcobs packs about 3 raw bytes for each encoded byte pair,
+/// and 4096 encoded bytes hold about 3150 levels. A real firmware nests far less.
 const LARGE_STACK_SIZE: usize = 64 * 1024 * 1024;
 
 /// The byte that starts the two bytes of the start of a frame.
@@ -585,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_of_the_maximum_length_is_decoded_not_dropped() {
+    fn a_frame_of_the_maximum_length_waits_for_its_end_then_is_malformed() {
         let mut bytes = vec![0xff, 0x00];
         bytes.resize(2 + 4096, 0x41);
         // The bytes are not a frame of the table, but the decoder tries.
@@ -595,7 +601,9 @@ mod tests {
         assert_eq!(pieces, vec![Piece::Malformed]);
     }
 
-    /// rzcobs for data where no group of 7 bytes is without a zero byte.
+    /// rzcobs writes each group of 7 raw bytes as its non-zero bytes and one byte that tells which
+    /// of the 7 bytes are zero. A group without a zero byte needs another form, which this function
+    /// does not write: every group of `raw` has a zero byte.
     fn rzcobs_encode(raw: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         for chunk in raw.chunks(7) {
@@ -631,28 +639,14 @@ mod tests {
 
     /// The raw frame of the statement 2 with `depth` levels of nested format, as rzcobs.
     ///
-    /// rzcobs writes each group of 7 raw bytes as its non-zero bytes and one byte for the zero
-    /// bytes. A group without a zero byte needs another form, which this function does not
-    /// write: the raw frame has a zero byte in every group.
+    /// The raw frame has a zero byte in every group of 7 bytes, as [`rzcobs_encode`] needs.
     fn nested_frame(depth: usize) -> Vec<u8> {
         let mut raw = vec![2, 0];
         for _ in 0..depth {
             raw.extend_from_slice(&[3, 0]);
         }
         raw.extend_from_slice(&[4, 0, 21]);
-        let mut encoded = Vec::new();
-        for group in raw.chunks(7) {
-            let mut zeros = 0u8;
-            for position in 0..7 {
-                // The decoder reads a group from its last byte. Missing bytes are zero.
-                if group.get(6 - position).copied().unwrap_or(0) == 0 {
-                    zeros |= 1 << (6 - position);
-                }
-            }
-            encoded.extend(group.iter().copied().filter(|byte| *byte != 0));
-            encoded.push(zeros);
-        }
-        encoded
+        rzcobs_encode(&raw)
     }
 
     #[test]
