@@ -242,6 +242,7 @@ mod tests {
         // The header takes 24 bytes. Every segment has an 8-byte header.
         let mut position = 24;
         let mut checksum = 0xEFu8;
+        let mut checked = 0;
         for _ in 0..count {
             let address = word(&image, position);
             let length = word(&image, position + 4) as usize;
@@ -255,12 +256,14 @@ mod tests {
                     address as usize % 0x10000,
                     "segment at 0x{address:x}"
                 );
+                checked += 1;
             }
             for byte in &image[data..data + length] {
                 checksum ^= byte;
             }
             position = data + length;
         }
+        assert!(checked >= 2, "only {checked} flash segments were checked");
         // The checksum is the last byte of the 16-byte block that follows the segments.
         let checksum_position = (position + 1).next_multiple_of(16) - 1;
         assert_eq!(image[checksum_position], checksum);
@@ -300,7 +303,8 @@ mod tests {
             &request(&elf, "esp32-s3", 0x1000, Some(0x80_0000)),
             &scratch.0,
         );
-        assert!(result.is_err(), "{result:?}");
+        let error = result.unwrap_err();
+        assert!(error.contains("too big"), "{error}");
     }
 
     #[test]
@@ -316,6 +320,72 @@ mod tests {
         let _ = build(
             &request(&elf, "esp32-s3", 0x1000, Some(0x80_0000)),
             &scratch.0,
+        );
+        assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
+    }
+
+    /// The fixture with its `.dram0.data` section renamed `.flash.appdesc`. The address of that
+    /// section is in no flash segment, and espflash panics on it.
+    fn fixture_with_a_misplaced_application_descriptor() -> Vec<u8> {
+        let file = fixture();
+        let u16_at = |at: usize| usize::from(u16::from_le_bytes([file[at], file[at + 1]]));
+        let u32_at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+        let table = u32_at(0x20) as usize;
+        let count = u16_at(0x30);
+        let names = u16_at(0x32);
+        let header = |index: usize| table + 40 * index;
+        assert_eq!(
+            table + 40 * count,
+            file.len(),
+            "the section table ends the file"
+        );
+        let name = b".flash.appdesc\0";
+        let names_offset = u32_at(header(names) + 16) as usize;
+        let names_size = u32_at(header(names) + 20);
+        assert_eq!(
+            names_offset + names_size as usize,
+            table,
+            "the names end the table's start"
+        );
+
+        // The new name goes after the section names; the table moves behind it.
+        let mut changed = file[..table].to_vec();
+        changed.extend_from_slice(name);
+        while !changed.len().is_multiple_of(4) {
+            changed.push(0);
+        }
+        let new_table = changed.len();
+        changed.extend_from_slice(&file[table..]);
+        changed[0x20..0x24].copy_from_slice(&(new_table as u32).to_le_bytes());
+        let grown = names_size + name.len() as u32;
+        let names_header = new_table + 40 * names;
+        changed[names_header + 20..names_header + 24].copy_from_slice(&grown.to_le_bytes());
+        // Section 4 is `.dram0.data`.
+        let renamed = new_table + 40 * 4;
+        changed[renamed..renamed + 4].copy_from_slice(&names_size.to_le_bytes());
+        changed
+    }
+
+    #[test]
+    fn guarded_turns_a_panic_into_none() {
+        assert_eq!(guarded(|| 1), Some(1));
+        assert_eq!(guarded(|| -> u8 { panic!("test") }), None);
+        // The flag is reset, so the next call still works.
+        assert_eq!(guarded(|| 2), Some(2));
+    }
+
+    #[test]
+    fn an_application_descriptor_outside_the_flash_is_refused_not_a_panic() {
+        let scratch = Scratch::new("descriptor");
+        let elf = fixture_with_a_misplaced_application_descriptor();
+        let error = build(
+            &request(&elf, "esp32-s3", 0x10_0000, Some(0x80_0000)),
+            &scratch.0,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("malformed or not an ESP-IDF application"),
+            "{error}"
         );
         assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
     }
