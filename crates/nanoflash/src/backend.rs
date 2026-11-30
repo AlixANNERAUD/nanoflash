@@ -112,7 +112,8 @@ pub struct ChipInformation {
 }
 
 /// A flashing backend.
-// Futures are not Send: browser APIs are single-threaded (docs/design.md, Constraints).
+// Futures are not Send: browser APIs are single-threaded
+// (docs/src/explanation/design-decisions.md, Constraints).
 #[allow(async_fn_in_trait)]
 pub trait Backend {
     /// Resets the board into its bootloader and detects the chip.

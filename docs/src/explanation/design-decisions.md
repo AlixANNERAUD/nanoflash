@@ -1,0 +1,165 @@
+# Design decisions
+
+This page records what nanoflash aims for, what it leaves out, and the approaches that were
+considered. [Prior art and licences](prior-art.md) has the survey of existing tools behind these
+choices.
+
+## Goals
+
+- One vendor-neutral TOML layout file per board: flash size and named partitions with a role.
+  nanoflash resolves offsets, checks them, reports headroom and writes the table of each family.
+- One vendor-neutral board manifest: protocol, chip, layout, images, reset sequence, digests. The
+  esp-web-tools manifest is accepted as it is.
+- One asynchronous code path for every backend, running natively and in WebAssembly over a
+  transport trait.
+- Backends, in order: Espressif ROM loader, SAM-BA (with the Arduino dialect of bossac), the
+  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU, UF2, then CMSIS-DAP
+  and Nordic serial DFU.
+- Binary, Intel HEX and ELF images for every backend.
+- A `build` feature, so that the `build.rs` of a firmware reads the same layout file: one source of
+  truth.
+- A command line for CI: clear errors, `--json`, no prompts.
+
+## Non-goals
+
+- Building firmware, or vendor image formats beyond what flashing needs.
+- Signing, encryption and secure boot provisioning. Verification is a hook of the caller.
+- A debugger.
+- Browsers without Web Serial or WebUSB (Firefox, Safari). The command line is the alternative.
+
+## Anti-goals
+
+These would make nanoflash a failure even if it worked:
+
+- Two engines per protocol (one native, one in the browser) that drift apart.
+- A WebAssembly bundle that ships every backend to flash one board.
+- Code ported from a copyleft implementation (esptool is GPL-2.0-or-later).
+- Interactive prompts or ambiguous output in CI.
+
+## Constraints
+
+- Stable Rust, edition 2024, minimum supported version 1.95. The library is `no_std` with `alloc`.
+  Every crate has `#![forbid(unsafe_code)]`.
+- Licence MIT OR Apache-2.0 for every crate. No code is ported from implementations under other
+  licences. They serve as behaviour references only.
+- Identifiers, documentation and messages spell words out (`device`, `directory`,
+  `configuration`) unless an external API forces otherwise.
+- Conventional commits. The tooling is the same as in the author's other crates: mise, mbx
+  (mr-boxington), release-plz, cargo-deny, codecov, a pull request title check and the nanobom SBOM
+  upload.
+- Web Serial and WebUSB exist in Chromium-based browsers only.
+- Futures are not `Send`: browser APIs are single-threaded, so every trait is designed for a
+  single-threaded executor.
+- No panic on any input or device answer: checked arithmetic for every offset and size (`u64`), no
+  indexing that can fail, fallible allocation for buffers sized by the input.
+- Every loop that waits on a device is bounded: attempt counts, inactivity timeouts, byte budgets.
+- Distribution channels: git tags and GitHub releases first (archives of the command for six
+  targets, with a checksum, a software bill of materials and a build provenance attestation per
+  target), then crates.io and npm. Nothing is published to crates.io or npm until the author
+  enables it after the hardware check. The archives hold every binary of `nanoflash-cli` and have
+  no version in their names, so one URL always gives the latest command. `cargo binstall` reads
+  `[package.metadata.binstall]` of `nanoflash-cli` and downloads the same archives once the crate
+  is on crates.io. The macOS binaries are not signed. There is no container image.
+
+## Approaches considered
+
+For the backends, the choice was between reusing existing tools and writing new code.
+
+| Approach | Trade-off | Outcome |
+| --- | --- | --- |
+| **A. Reuse protocol libraries where they run asynchronously over our transport; write the missing loop** | One engine per protocol on both platforms; some code of our own (Espressif loop, SAM-BA, AVR) | **Chosen** |
+| B. Wrap the existing tool per platform (espflash natively, esptool-js in the browser; bossac natively) | Least code, but two engines per protocol, tests cover only one, no SAM-BA in the browser | Rejected (anti-goal) |
+| B'. For SAM-BA, BOSSA everywhere (`cxx` natively, BOSSA compiled to WebAssembly with Chromium's JSPI in the browser) | Reuses BOSSA, but needs a C++ toolchain, a second WebAssembly module with JavaScript glue, and makes the crate BSD-3-Clause | Rejected in favour of our own code |
+| C. Make the upstream tools asynchronous first (espflash, probe-rs), then build on them | Best for the ecosystem, but blocked on the major-version decisions of their maintainers | Deferred |
+
+For each backend, the choice favours the smallest codebase, simplicity and portability.
+Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`.
+
+| Backend or writer | Reused | Ours |
+| --- | --- | --- |
+| Espressif ROM loader | `miniz_oxide` (compression), `md-5` | SLIP framing, commands, a chip table of about 40 lines copied from `espflash` (MIT OR Apache-2.0, attributed), the asynchronous loop, reset sequences, orchestration. No flasher stub: the ROM already supports compressed writes and MD5, and the stub is only a speed-up. The ESP32 is written uncompressed: its ROM programs a whole 32 KiB inflate window after every compressed image (seen in Espressif's QEMU). |
+| SAM-BA | none usable in the browser | Our own code, written from the protocol (Microchip's SAM-BA documentation, observed bootloader behaviour). BOSSA (BSD-3-Clause) is a behaviour reference only. No code is ported. |
+| STK500v1, STK500v2, AVR109 | none: no crate is `no_std`, asynchronous over our transport and permissively licensed | Our own code, written from Atmel's application notes AVR061, AVR068 and AVR109 and from observing the bootloaders. avrdude, Optiboot, ATmegaBOOT, the wiring bootloader and Caterina (GPL) are behaviour references only. No code is ported. |
+| Intel HEX | `ihex` as a test-only dependency, to read the fixture back | A decoder of about 300 lines: `ihex` needs `std`. |
+| Espressif partition table | `md-5` | About 100 lines: 32-byte entries and the MD5 row. `esp-idf-part` (needs `std`, `regex`, `deku`) is a test-only dependency that reads the output back. |
+| MBR | none | About 50 lines: four 16-byte entries and the signature. `mbrman` is a test-only dependency. |
+| USB DFU (later) | `dfu-core` (`no_std`, sans-I/O) | Glue to the USB transport, DfuSe. |
+| UF2 (later) | none (the format is a 32-byte header) | Encoder, family identifiers, drive handling. |
+| CMSIS-DAP (later) | `probe-rs` natively; in the browser, to be decided when scheduled | Glue. |
+
+`espflash` as a dependency was considered: it builds for WebAssembly without its serial feature.
+But it would bring `regex`, `deku`, `object` and `esp-idf-part` into the bundle for about 40 lines
+of constants, so the constants are copied instead.
+
+The command line is the exception, for one task only. It uses `image_format` of `espflash` 4.7
+(without its serial port code) to build the ESP-IDF application image of an ELF file
+(`crates/nanoflash-cli/src/espressif_image.rs`). The library and the WebAssembly modules do not
+depend on `espflash`. The command line writes a temporary partition table with `esp-idf-part` and
+passes its path to `espflash`, which takes it as a file. With no bootloader path, `espflash` reads
+the header of its bundled bootloader for the flash mode and frequency of the application header.
+The command line therefore links all the bundled bootloaders, about 750 KB. nanoflash never writes
+them to a device.
+
+CMSIS-DAP in the browser would today mean DAPjs next to probe-rs, which is two engines (an
+anti-goal). The choice between that exception and waiting for an asynchronous probe-rs is made
+when the backend is scheduled.
+
+## Transports
+
+The original brief asked for one transport trait with USB control requests too. USB devices get
+their own trait (control and bulk transfers, over `nusb` natively and in the browser) with the
+first USB backend, DFU. No device is both a serial port and a raw USB device. A `PortProvider` was
+added because the touch reset makes the bootloader appear as a new device. Timeouts are part of
+`read`, so `no_std` backends need no timer of their own.
+
+In the browser, a device that comes back under another USB identity is reachable without a user
+gesture only if permission was granted earlier. The web component asks for the application and
+bootloader identities of the board in one `requestPort` filter list. When the bootloader device was
+never granted, it shows a second button ("Select the board in bootloader mode") instead of failing.
+
+The facade dispatches over an enum of the enabled backends, because `async fn` in traits is not
+object-safe.
+
+## Roles and table writers
+
+The roles are `bootloader`, `partition-table`, `firmware`, `update`, `storage`, `crash-record` and
+`custom`. `partition-table` was added to the roles of the brief, because table writers need to know
+where their table goes. Per-family attributes live in a table named after the family and override
+what the role implies.
+
+A GPT writer (protective MBR, primary and backup GPT, with `gpt_disk_types`, type GUIDs from
+attributes and deterministic GUIDs from a seed for reproducible images) comes later. So does a
+`FileSystemImageWriter` trait that builds a FAT (`fatfs`) or LittleFS (`littlefs2`, native only)
+image of a given size from a list of files. Nothing depends on it: a manifest image may target a
+`storage` partition with an image that the caller supplies, which is checked to fit.
+
+## The monitor is not in the library
+
+`nanoflash monitor` is in `nanoflash-cli` and not in the library, because it needs a clock, a
+terminal and threads, and it must not reach the WebAssembly modules. [The serial monitor and
+defmt](monitor.md) explains how it works.
+
+## Roadmap
+
+The work came in stacked deliverables, one pull request each:
+
+1. The design, the prior art report, the licence files.
+2. Workspace and tooling; the layout model, resolution, checks, manifest model and traits; the
+   Espressif, MBR and `linker` writers; the `build` feature; `layout check` and `layout write`.
+3. Transports (native and web); the Espressif backend; `flash`, `detect` and `image build`; the npm
+   package and web component for Espressif.
+4. The SAM-BA backend for the Arduino Nano 33 BLE. Arduino's SAMD bootloaders speak the same
+   dialect (`X`, `Y`, `Z`), so their family data came along, tested against transcripts only.
+5. The AVR backend (STK500v1, STK500v2, AVR109) for the Arduino Uno, Nano, Mega 2560 and Leonardo,
+   with Intel HEX images for every protocol and an `avr` WebAssembly module, tested against
+   transcripts and simavr.
+6. The Rust toolchain: ELF images, `nanoflash monitor`, `nanoflash run`, the board in
+   `[package.metadata.nanoflash]`, `cargo nanoflash`, the `build` feature writing a whole
+   `memory.x`, and the example firmware `examples/nano33ble`.
+7. Release binaries: release-plz in git-only mode, and the archives, checksums, SBOMs and provenance
+   of the command on its GitHub release. Tested by dry runs of `binaries.yml`. The first real
+   release has not happened yet.
+
+Next, in this order unless the order changes: the GPT writer and file system images, USB DFU, UF2,
+CMSIS-DAP, Nordic serial DFU. UF2 in the browser will write through the File System Access API: the
+user picks the drive of the board once.

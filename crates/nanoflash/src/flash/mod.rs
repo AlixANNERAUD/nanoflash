@@ -41,7 +41,8 @@ pub fn is_elf(bytes: &[u8]) -> bool {
 /// Reads the files a manifest names.
 ///
 /// Paths are exactly as written in the manifest, relative to it or URLs; the source resolves them.
-// Futures are not Send: browser APIs are single-threaded (docs/design.md, Constraints).
+// Futures are not Send: browser APIs are single-threaded
+// (docs/src/explanation/design-decisions.md, Constraints).
 #[allow(async_fn_in_trait)]
 pub trait ImageSource {
     /// The bytes of the file at `path`, or what went wrong.

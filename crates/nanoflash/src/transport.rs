@@ -173,7 +173,8 @@ impl fmt::Display for TransportError {
 impl core::error::Error for TransportError {}
 
 /// One open serial port.
-// Futures are not Send: browser APIs are single-threaded (docs/design.md, Constraints).
+// Futures are not Send: browser APIs are single-threaded
+// (docs/src/explanation/design-decisions.md, Constraints).
 #[allow(async_fn_in_trait)]
 pub trait SerialPort {
     /// Waits up to `timeout` for data; returns 0 when nothing arrived.
@@ -197,7 +198,8 @@ pub trait SerialPort {
 }
 
 /// Finds or reopens a port, for resets that re-enumerate (1200-baud touch, USB-Serial-JTAG).
-// Futures are not Send: browser APIs are single-threaded (docs/design.md, Constraints).
+// Futures are not Send: browser APIs are single-threaded
+// (docs/src/explanation/design-decisions.md, Constraints).
 #[allow(async_fn_in_trait)]
 pub trait PortProvider {
     /// The kind of port this provider opens.

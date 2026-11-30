@@ -1,4 +1,4 @@
-# Prior art
+# Prior art and licences
 
 What already exists for flashing and partitioning microcontrollers, natively and in the browser,
 and what nanoflash reuses, contributes to or writes itself. Surveyed on 2026-11-22; versions and
@@ -14,7 +14,8 @@ licences come from crates.io, npm and the projects' repositories on that date.
   `esp-idf-part`, `uf2_block`.
 - Some protocols have no reusable Rust implementation: the Espressif ROM loader over an
   asynchronous transport, SAM-BA, and the STK500v1, STK500v2 and AVR109 bootloaders of Arduino's
-  AVR boards. nanoflash writes those, using `espflash`, BOSSA and avrdude as references.
+  AVR boards. nanoflash writes those, using `espflash`, BOSSA and avrdude as references. See
+  [Design decisions](design-decisions.md) for the choices that follow from this survey.
 
 ## Multi-protocol flashers
 
