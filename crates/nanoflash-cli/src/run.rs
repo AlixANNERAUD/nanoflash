@@ -129,12 +129,23 @@ fn firmware_partition(
     }
 }
 
+/// The image as an error message names it: its path and its target.
+fn describe_image(image: &Image) -> String {
+    match &image.target {
+        ImageTarget::Partition(name) => {
+            format!("\"{}\" for the partition \"{name}\"", image.path)
+        }
+        ImageTarget::Offset(offset) => format!("\"{}\" for the offset {offset:#x}", image.path),
+    }
+}
+
 /// Replaces the application image of the board of `manifest` with `image`.
 ///
 /// The manifest keeps only the board that `board_identifier` names, or its only board. With a
 /// layout, the application image is the one that targets the single `firmware` partition, by its
-/// name or by its offset; the image is added when the manifest has none, and the new image
-/// targets the partition by name. Without a layout, the application image is the only image of
+/// name or by its offset; the manifest is refused when it has several, because `flash` refuses
+/// them too. The image is added when the manifest has none, and the new image targets the
+/// partition by name. Without a layout, the application image is the only image of
 /// the board and it keeps its target. The new image is the absolute path of `image` and has no
 /// digest. `manifest_directory` is the directory that the layout path is relative to.
 pub fn with_application(
@@ -160,22 +171,27 @@ pub fn with_application(
                 path,
                 sha256: None,
             };
-            // The first image of the partition becomes the application. Another image of the
-            // same partition would overlap it: it goes.
-            let mut found = false;
-            board.images.retain_mut(|image| {
-                if !replaced(image) {
-                    return true;
+            let matching: Vec<String> = board
+                .images
+                .iter()
+                .filter(|image| replaced(image))
+                .map(describe_image)
+                .collect();
+            match matching.len() {
+                0 => board.images.push(application),
+                1 => {
+                    if let Some(old) = board.images.iter_mut().find(|image| replaced(image)) {
+                        *old = application;
+                    }
                 }
-                if found {
-                    return false;
+                _ => {
+                    // `flash` refuses such a manifest too: the images overlap.
+                    return Err(input(format!(
+                        "the board \"{}\" lists several images for the \"firmware\" partition \"{name}\" at {offset:#x} ({}): nanoflash run replaces one image; remove the others",
+                        board.identifier,
+                        matching.join(", ")
+                    )));
                 }
-                found = true;
-                *image = application.clone();
-                true
-            });
-            if !found {
-                board.images.push(application);
             }
         }
         None => match board.images.as_mut_slice() {
@@ -444,7 +460,10 @@ mod tests {
     }
 
     #[test]
-    fn a_second_image_of_the_partition_is_dropped() {
+    fn a_second_image_of_the_partition_is_refused() {
+        let elf = Path::new("firmware/application.elf");
+
+        // One image by name and one by offset: both are for the partition at 0x10000.
         let mut manifest = nano_33_ble();
         let board = &mut manifest.boards[0];
         board.images.push(partition("storage", "storage.bin"));
@@ -453,16 +472,22 @@ mod tests {
             path: "duplicate.bin".to_string(),
             sha256: None,
         });
-        let elf = Path::new("firmware/application.elf");
-        with_application(&mut manifest, None, &fixtures(), elf).unwrap();
-        let images = &manifest.boards[0].images;
-        assert_eq!(images.len(), 2);
+        let failure = with_application(&mut manifest, None, &fixtures(), elf);
         assert_eq!(
-            images[0].target,
-            ImageTarget::Partition("application".into())
+            message(failure),
+            "the board \"arduino-nano-33-ble\" lists several images for the \"firmware\" partition \"application\" at 0x10000 (\"../images/application.bin\" for the partition \"application\", \"duplicate.bin\" for the offset 0x10000): nanoflash run replaces one image; remove the others"
         );
-        assert!(images[0].path.ends_with("application.elf"));
-        assert_eq!(images[1].path, "storage.bin");
+
+        // Two images by name.
+        let mut manifest = nano_33_ble();
+        manifest.boards[0]
+            .images
+            .push(partition("application", "again.bin"));
+        let failure = with_application(&mut manifest, None, &fixtures(), elf);
+        assert_eq!(
+            message(failure),
+            "the board \"arduino-nano-33-ble\" lists several images for the \"firmware\" partition \"application\" at 0x10000 (\"../images/application.bin\" for the partition \"application\", \"again.bin\" for the partition \"application\"): nanoflash run replaces one image; remove the others"
+        );
     }
 
     fn without_layout(images: &[u64]) -> Manifest {
