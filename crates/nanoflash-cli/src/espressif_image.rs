@@ -39,8 +39,9 @@ static HOOK: Once = Once::new();
 /// Runs `body` and turns a panic into `None`, without a message on the standard error stream.
 ///
 /// The panic hook is global. It is installed once, and it hides only the panics of threads that
-/// are inside `guarded`. Other threads, such as parallel tests, keep the previous hook.
-fn guarded<T>(body: impl FnOnce() -> T) -> Option<T> {
+/// are inside `guarded`. Other threads, such as parallel tests, keep the previous hook. The
+/// defmt decoder of the monitor uses this function too.
+pub(crate) fn guarded<T>(body: impl FnOnce() -> T) -> Option<T> {
     HOOK.call_once(|| {
         let previous = panic::take_hook();
         panic::set_hook(Box::new(move |information| {

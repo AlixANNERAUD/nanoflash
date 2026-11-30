@@ -2,6 +2,9 @@
 //! board when it leaves and comes back.
 
 pub mod console;
+// The monitor does not use the decoder yet.
+#[allow(dead_code)]
+pub mod defmt;
 pub mod lines;
 pub mod ports;
 

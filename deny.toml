@@ -5,11 +5,18 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # chrono is unmaintained. It is a dependency of cbor-edn, which defmt-decoder requires. Only
+    # the defmt decoder of the monitor reaches it, and no feature of cbor-edn removes it.
+    { id = "RUSTSEC-2026-0543", reason = "chrono, through cbor-edn through defmt-decoder" },
+]
 
 [licenses]
 version = 2
 allow = [
     "Apache-2.0",
+    # encoding_rs, through defmt-decoder
+    "BSD-3-Clause",
     "MIT",
     # serialport, used as a dependency only (docs/prior-art.md)
     "MPL-2.0",
