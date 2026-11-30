@@ -3043,7 +3043,7 @@ fn layout_check_without_a_layout_and_without_a_board() {
     let output = run_in(&package_directory("plain"), &[], &["layout", "check"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        text(&output.stderr).starts_with("error: no board: pass --board <MANIFEST>"),
+        text(&output.stderr).starts_with("error: no board: pass --manifest <MANIFEST>"),
         "{}",
         text(&output.stderr)
     );

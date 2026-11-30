@@ -386,20 +386,22 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             replay,
         } => (
             Mode::document(json),
-            board::choose(board.as_deref(), board_identifier.as_deref()).and_then(|choice| {
-                device::flash_command(&device::FlashArguments {
-                    board: &choice.manifest,
-                    port: port.as_deref(),
-                    board_identifier: choice.board_identifier.as_deref(),
-                    erase_all,
-                    no_verify,
-                    baud_rate,
-                    progress,
-                    json,
-                    record: record.as_deref(),
-                    replay: replay.as_deref(),
-                })
-            }),
+            board::choose("--board", board.as_deref(), board_identifier.as_deref()).and_then(
+                |choice| {
+                    device::flash_command(&device::FlashArguments {
+                        board: &choice.manifest,
+                        port: port.as_deref(),
+                        board_identifier: choice.board_identifier.as_deref(),
+                        erase_all,
+                        no_verify,
+                        baud_rate,
+                        progress,
+                        json,
+                        record: record.as_deref(),
+                        replay: replay.as_deref(),
+                    })
+                },
+            ),
         ),
         Command::Detect {
             port,
@@ -432,8 +434,8 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             replay,
         } => (
             if json { Mode::JsonLines } else { Mode::Human },
-            board::choose_optional(board.as_deref(), board_identifier.as_deref()).and_then(
-                |choice| {
+            board::choose_optional("--board", board.as_deref(), board_identifier.as_deref())
+                .and_then(|choice| {
                     device::monitor_command(&device::MonitorArguments {
                         port: port.as_deref(),
                         board: choice.as_ref().map(|choice| choice.manifest.as_path()),
@@ -448,8 +450,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                         progress,
                         replay: replay.as_deref(),
                     })
-                },
-            ),
+                }),
         ),
         Command::Run {
             image,
@@ -471,23 +472,25 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             } else {
                 Mode::document(json)
             },
-            board::choose(board.as_deref(), board_identifier.as_deref()).and_then(|choice| {
-                run::run_command(&run::RunArguments {
-                    image: &image,
-                    board: &choice.manifest,
-                    board_identifier: choice.board_identifier.as_deref(),
-                    port: port.as_deref(),
-                    erase_all,
-                    no_verify,
-                    baud_rate,
-                    flash_baud_rate,
-                    no_monitor,
-                    raw,
-                    json,
-                    progress,
-                    replay: replay.as_deref(),
-                })
-            }),
+            board::choose("--board", board.as_deref(), board_identifier.as_deref()).and_then(
+                |choice| {
+                    run::run_command(&run::RunArguments {
+                        image: &image,
+                        board: &choice.manifest,
+                        board_identifier: choice.board_identifier.as_deref(),
+                        port: port.as_deref(),
+                        erase_all,
+                        no_verify,
+                        baud_rate,
+                        flash_baud_rate,
+                        no_monitor,
+                        raw,
+                        json,
+                        progress,
+                        replay: replay.as_deref(),
+                    })
+                },
+            ),
         ),
         Command::Image { command } => match command {
             ImageCommand::Build {
@@ -499,16 +502,18 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                 json,
             } => (
                 Mode::document(json),
-                board::choose(board.as_deref(), board_identifier.as_deref()).and_then(|choice| {
-                    image::build(
-                        &choice.manifest,
-                        choice.board_identifier.as_deref(),
-                        &output,
-                        fill,
-                        flash_size.as_deref(),
-                        json,
-                    )
-                }),
+                board::choose("--board", board.as_deref(), board_identifier.as_deref()).and_then(
+                    |choice| {
+                        image::build(
+                            &choice.manifest,
+                            choice.board_identifier.as_deref(),
+                            &output,
+                            fill,
+                            flash_size.as_deref(),
+                            json,
+                        )
+                    },
+                ),
             ),
         },
     }

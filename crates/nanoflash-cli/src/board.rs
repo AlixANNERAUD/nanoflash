@@ -1,4 +1,5 @@
-//! The board of a command: the `--board` argument, else the board of the Cargo package.
+//! The board of a command: the manifest argument (`--board`, or `--manifest` for `layout check`),
+//! else the board of the Cargo package.
 //!
 //! The package is the one that Cargo names in its variables (`cargo run` sets them for its
 //! runner), else the nearest `Cargo.toml` from the working directory upwards. The first
@@ -27,13 +28,14 @@ enum Missing {
 }
 
 impl Missing {
-    fn failure(&self) -> Failure {
+    /// `option` is the name of the option that gives the manifest to the command.
+    fn failure(&self, option: &str) -> Failure {
         let advice = match self {
             Missing::NoCargoToml => "name it in the Cargo.toml of the firmware".to_string(),
             Missing::NoMetadata(path) => format!("add to {}", path.display()),
         };
         Failure::Input(format!(
-            "no board: pass --board <MANIFEST>, or {advice}: [package.metadata.nanoflash] board = \"boards/board.toml\""
+            "no board: pass {option} <MANIFEST>, or {advice}: [package.metadata.nanoflash] board = \"boards/board.toml\""
         ))
     }
 }
@@ -45,26 +47,29 @@ enum Lookup {
 }
 
 /// The board of the command: `board`, else the board of the Cargo package. `board_identifier`
-/// replaces the one of the metadata.
+/// replaces the one of the metadata. `option` is the name of the option of the command that gives
+/// `board`; the message of a missing board names it.
 pub fn choose(
+    option: &str,
     board: Option<&Path>,
     board_identifier: Option<&str>,
 ) -> Result<BoardChoice, Failure> {
     match lookup(board, board_identifier)? {
         Lookup::Found(choice) => Ok(choice),
-        Lookup::Missing(missing) => Err(missing.failure()),
+        Lookup::Missing(missing) => Err(missing.failure(option)),
     }
 }
 
 /// As [`choose`], for a command that works without a board (`monitor`). Only a missing board is
 /// accepted: a `board_identifier` with no board to apply to is refused.
 pub fn choose_optional(
+    option: &str,
     board: Option<&Path>,
     board_identifier: Option<&str>,
 ) -> Result<Option<BoardChoice>, Failure> {
     match lookup(board, board_identifier)? {
         Lookup::Found(choice) => Ok(Some(choice)),
-        Lookup::Missing(missing) if board_identifier.is_some() => Err(missing.failure()),
+        Lookup::Missing(missing) if board_identifier.is_some() => Err(missing.failure(option)),
         Lookup::Missing(_) => Ok(None),
     }
 }
@@ -104,7 +109,7 @@ mod tests {
 
     fn failure_of(lookup: Result<Lookup, Failure>) -> String {
         match lookup {
-            Ok(Lookup::Missing(missing)) => missing.failure().human(),
+            Ok(Lookup::Missing(missing)) => missing.failure("--board").human(),
             _ => panic!("the lookup finds no board"),
         }
     }
@@ -119,7 +124,7 @@ mod tests {
 
     #[test]
     fn an_explicit_board_is_not_looked_up() {
-        let choice = choose(Some(Path::new("boards/b.toml")), Some("x")).unwrap();
+        let choice = choose("--board", Some(Path::new("boards/b.toml")), Some("x")).unwrap();
         assert_eq!(
             choice,
             BoardChoice {
@@ -127,7 +132,7 @@ mod tests {
                 board_identifier: Some("x".to_string()),
             }
         );
-        let choice = choose_optional(Some(Path::new("b.toml")), None).unwrap();
+        let choice = choose_optional("--board", Some(Path::new("b.toml")), None).unwrap();
         assert_eq!(choice.unwrap().board_identifier, None);
     }
 }

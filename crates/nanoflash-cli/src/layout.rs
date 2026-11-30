@@ -290,7 +290,7 @@ pub fn check_command(arguments: &CheckArguments<'_>) -> Result<String, Failure> 
             arguments.flash_size,
         );
     }
-    let board = board::choose(arguments.manifest, arguments.board_identifier)?;
+    let board = board::choose("--manifest", arguments.manifest, arguments.board_identifier)?;
     let layout = board_layout(&board)?;
     let choice = arguments.images.is_empty().then(|| ManifestChoice {
         manifest: &board.manifest,
