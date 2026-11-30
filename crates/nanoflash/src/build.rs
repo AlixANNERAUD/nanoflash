@@ -312,16 +312,9 @@ fn board_layout(package_directory: &Path) -> Result<(PathBuf, Vec<PathBuf>), Bui
         path: board.board.clone(),
         error,
     })?;
-    let json = board
-        .board
-        .extension()
-        .is_some_and(|extension| extension == "json");
-    let manifest = if json {
-        Manifest::from_json(&text)
-    } else {
-        Manifest::from_toml(&text)
-    }
-    .map_err(|error| manifest_error(alloc::format!("{error}")))?;
+    // The format comes from the content, as for the `nanoflash` command, not from the extension.
+    let manifest =
+        Manifest::parse(&text).map_err(|error| manifest_error(alloc::format!("{error}")))?;
     let layout = layout_of(&manifest, board.board_identifier.as_deref()).map_err(manifest_error)?;
     let directory = board.board.parent().unwrap_or_else(|| Path::new(""));
     Ok((directory.join(layout), alloc::vec![board.board.clone()]))
@@ -641,6 +634,25 @@ mod tests {
         assert!(matches!(error, BuildError::Table(_)), "{error}");
         assert!(output.join("memory.x").exists());
         fs::remove_dir_all(&output).unwrap();
+    }
+
+    #[test]
+    fn the_format_of_the_board_manifest_is_read_from_its_content() {
+        // The nanoflash command decides in the same way: JSON when the text starts with `{`.
+        let json = "{\"board\": [{\"identifier\": \"b\", \"protocol\": \"espressif\", \"chip\": \"esp32\", \"layout\": \"../layouts/a.toml\"}]}";
+        for name in ["b.JSON", "b.json", "b.manifest"] {
+            let directory = package(
+                "manifest-format",
+                &std::format!("[package.metadata.nanoflash]\nboard = \"boards/{name}\"\n"),
+                &[("b", "a.toml")],
+            );
+            fs::write(directory.join("boards").join(name), json).unwrap();
+            let output = scratch("manifest-format-output");
+            let generated = Build::package().generate_into(&directory, &output);
+            assert!(generated.is_ok(), "{name}: {generated:?}");
+            fs::remove_dir_all(&directory).unwrap();
+            fs::remove_dir_all(&output).unwrap();
+        }
     }
 
     #[test]

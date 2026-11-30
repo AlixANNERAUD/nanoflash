@@ -344,8 +344,9 @@ Name the board once, in the `Cargo.toml` of the firmware:
 board = "boards/board.toml"
 ```
 
-`board` is a board manifest, relative to the `Cargo.toml`. The `layout` of its board is the layout
-file, relative to the manifest. Without `board-identifier`, all boards of the manifest must use
+`board` is a board manifest (TOML or JSON, told apart by its content, as for the `nanoflash`
+command), relative to the `Cargo.toml`. The `layout` of its board is the layout file, relative to
+the manifest. Without `board-identifier`, all boards of the manifest must use
 the same layout. `Build::package()` reads that layout, so `build.rs` does not repeat the path.
 `generate` prints `cargo:rerun-if-changed` for the manifest and for the layout.
 
