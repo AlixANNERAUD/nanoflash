@@ -128,8 +128,9 @@ fn read_lines(
                 line.pop();
             }
             line.push(b'\n');
-        } else if (count as u64) < MAXIMUM_LINE {
-            // The last line of the input has no line ending.
+        } else if (count as u64) < MAXIMUM_LINE || source.fill_buf().is_ok_and(<[u8]>::is_empty) {
+            // The last line of the input has no line ending. A line of exactly the maximum
+            // length is the last one only when nothing follows it.
             line.push(b'\n');
         }
         shared.queued.fetch_add(1, Ordering::SeqCst);
@@ -349,6 +350,33 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].len(), MAXIMUM_LINE as usize);
         assert_eq!(lines[1], b"xxx\n");
+    }
+
+    #[test]
+    fn a_last_line_of_the_maximum_length_ends_with_a_line_feed() {
+        let (sender, receiver) = sync_channel(8);
+        let shared = Shared::default();
+        let input = vec![b'x'; MAXIMUM_LINE as usize];
+        read_lines(&input[..], &sender, &shared);
+        drop(sender);
+        let lines: Vec<Vec<u8>> = receiver.iter().collect();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].len(), MAXIMUM_LINE as usize + 1);
+        assert_eq!(lines[0].last(), Some(&b'\n'));
+    }
+
+    #[test]
+    fn a_line_that_is_cut_exactly_at_the_maximum_continues() {
+        let (sender, receiver) = sync_channel(8);
+        let shared = Shared::default();
+        let mut input = vec![b'x'; MAXIMUM_LINE as usize];
+        input.extend_from_slice(b"yy\n");
+        read_lines(&input[..], &sender, &shared);
+        drop(sender);
+        let lines: Vec<Vec<u8>> = receiver.iter().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].len(), MAXIMUM_LINE as usize);
+        assert_eq!(lines[1], b"yy\n");
     }
 
     #[test]
