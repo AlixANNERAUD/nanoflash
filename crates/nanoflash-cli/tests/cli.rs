@@ -2034,6 +2034,28 @@ fn monitor_without_a_device_identity_names_the_replay() {
 }
 
 #[test]
+fn monitor_resets_one_of_several_boards_with_the_touch() {
+    // Two boards and no --board-identifier: the board is not chosen, so the backend gets no
+    // reset sequence. The SAM-BA backend then touches the port at 1200 baud, and the
+    // transcript (which expects the touch) checks it.
+    let boards = boards("samba-pair.toml");
+    let transcript = monitor_transcript("monitor-reset-nano33ble.transcript");
+    let output = monitor_replaying(
+        &transcript,
+        b"",
+        &[
+            "--board",
+            path_text(&boards),
+            "--reset",
+            "--progress",
+            "quiet",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "started\r\n");
+}
+
+#[test]
 fn monitor_errors_are_json_lines() {
     let directory = scratch();
     let transcript = directory.path().join("expects-input.transcript");
