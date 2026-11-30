@@ -54,13 +54,16 @@ was built from.
 $ mise run pages-serve
 ```
 
-This builds the WebAssembly modules, checks their size, builds the package and the page, assembles
-the site in `target/pages`, and serves it at `http://localhost:8000/`. Open the page through
+This builds the WebAssembly modules, checks their size, builds the package, the page and the
+guide, assembles the site in `target/pages`, and serves it at `http://localhost:8000/`. The
+flasher page is at `http://localhost:8000/flasher/`. Open the page through
 `pages-serve`: `web/flasher/index.html` alone does not work, because it needs `flasher.css`,
 `flasher/` (the compiled page) and `nanoflash/` (the compiled package) next to it.
 
-`mise run pages` only assembles the site in `target/pages`: `index.html`, `flasher.css`, `flasher/`,
-`nanoflash/` (the compiled package without type declarations, with `wasm/`) and `site.json`.
+`mise run pages` only assembles the site in `target/pages`: the guide at the root with
+`sitemap.xml` and `robots.txt`, and the flasher page in `flasher/` with `index.html`,
+`flasher.css`, `flasher/` (the compiled page), `nanoflash/` (the compiled package without type
+declarations, with `wasm/`) and `site.json`.
 
 ## Change the flasher page
 
