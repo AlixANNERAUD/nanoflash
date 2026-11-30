@@ -1,12 +1,14 @@
 name: Pages
 
-# Deploys the flasher page to GitHub Pages. The repository must use "GitHub Actions" as the
-# source of GitHub Pages (Settings, Pages, Build and deployment) before the first run: without it,
-# the deploy job fails. See docs/src/how-to/release-and-publish.md.
+# Deploys the site to GitHub Pages: the guide (docs/) at the root and the flasher page
+# (web/flasher) in flasher/. The repository must use "GitHub Actions" as the source of GitHub Pages
+# (Settings, Pages, Build and deployment) before the first run: without it, the deploy job fails.
+# See docs/src/how-to/release-and-publish.md.
 on:
   push:
     branches: [main]
     paths:
+      - "docs/**"
       - "web/**"
       - "crates/nanoflash/**"
       - "crates/nanoflash-web/**"
@@ -34,6 +36,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Installs the tools of mise.toml, mdBook included.
       - uses: jdx/mise-action@v5
       # The shared build cache is acceptable here: only runs on `main` save cache entries, so a
       # branch cannot place an entry that this build reads.
@@ -41,7 +44,8 @@ jobs:
         with:
           cache-key-suffix: web
       # Builds the WebAssembly modules, fails when one is over 256000 bytes with gzip -9, runs the
-      # tests of the web package (the flasher page included), then assembles target/pages.
+      # tests of the web package (the flasher page included), builds the guide with mdBook, then
+      # assembles target/pages with the guide, the flasher page, sitemap.xml and robots.txt.
       - run: mise run pages
       - uses: actions/upload-pages-artifact@v5
         with:
