@@ -6,8 +6,6 @@ mod device;
 mod espressif_image;
 mod image;
 mod layout;
-// `Record::Flashed` is used by the `run` command, which comes with the next task.
-#[allow(dead_code)]
 mod monitor;
 mod output;
 mod source;

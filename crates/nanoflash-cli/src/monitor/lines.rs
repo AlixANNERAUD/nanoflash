@@ -72,6 +72,10 @@ pub enum Record<'a> {
     /// The device left.
     Disconnected,
     /// `run` flashed the board.
+    #[expect(
+        dead_code,
+        reason = "the `run` command constructs it, with the next task"
+    )]
     Flashed(&'a FlashReport),
     /// A failure, as the objects of the error document.
     Error(&'a [Value]),
