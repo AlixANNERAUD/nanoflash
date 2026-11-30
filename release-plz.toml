@@ -1,5 +1,8 @@
 [workspace]
 release_always = false
+# Releases only create git tags and GitHub releases. Nothing is published to crates.io.
+# See docs/releasing.md for the change that enables publishing.
+git_only = true
 semver_check = true
 dependencies_update = false
 pr_name = "{% if version %}chore: release v{{ version }}{% else %}chore: release{% endif %}"
@@ -31,7 +34,8 @@ commit_parsers = [
   { message = "^.*", group = "Other" },
 ]
 
-# The library: tagged vX.Y.Z with a GitHub release.
+# The library: tagged vX.Y.Z with a GitHub release. The release of the command is the latest
+# release, because it carries the binaries.
 [[package]]
 name = "nanoflash"
 changelog_path = "./CHANGELOG.md"
@@ -39,11 +43,21 @@ git_tag_enable = true
 git_tag_name = "v{{ version }}"
 git_release_enable = true
 git_release_name = "v{{ version }}"
+git_release_latest = false
 
-# The command: its own changelog and tag, no GitHub release.
+# The command: its own changelog, tag and GitHub release. The release is the latest release,
+# so that releases/latest/download/<archive> always gives the newest binaries.
 [[package]]
 name = "nanoflash-cli"
 changelog_path = "./crates/nanoflash-cli/CHANGELOG.md"
 git_tag_enable = true
 git_tag_name = "{{ package }}-v{{ version }}"
-git_release_enable = false
+git_release_enable = true
+git_release_name = "nanoflash-cli v{{ version }}"
+git_release_latest = true
+
+# The WebAssembly crate is not published (publish = false). In git-only mode release-plz would
+# tag and release it too, so it is excluded.
+[[package]]
+name = "nanoflash-web"
+release = false

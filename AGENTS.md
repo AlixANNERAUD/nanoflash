@@ -98,3 +98,6 @@ transcripts, and `hardware/README.md` describes the boards in the loop.
 Run `mise run check` (format, clippy, tests, cross builds) and `mise run deny`. After a change to
 the browser package, the `web` feature or `nanoflash-web`, also run `mise run web` (builds the
 modules, checks their size, type-checks the package and runs its Node tests).
+
+Releases run in git-only mode: they create tags and GitHub releases, and publish nothing to
+crates.io or npm. See `docs/releasing.md`. No workflow passes `CARGO_REGISTRY_TOKEN`.

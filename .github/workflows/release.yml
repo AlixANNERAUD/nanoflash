@@ -30,6 +30,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+    outputs:
+      releases: ${{ steps.release.outputs.releases }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,12 +39,12 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5
       - name: Release
+        id: release
         uses: release-plz/action@v0.5
         with:
           command: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   release-plz-pr:
     needs: validate
@@ -68,4 +70,3 @@ jobs:
           # A personal token lets the CI run on the release PR (GITHUB_TOKEN does not trigger
           # workflows).
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
