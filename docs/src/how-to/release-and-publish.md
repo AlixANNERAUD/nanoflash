@@ -85,24 +85,27 @@ A dry run builds, tests and packs the six targets. It uploads nothing to a relea
 SBOM and attests nothing. It keeps each archive and its checksum as a workflow artifact for
 7 days.
 
-## Flasher page on GitHub Pages
+## Site on GitHub Pages
 
-`.github/workflows/pages.yml` deploys the flasher page (`web/flasher`) to
-`https://alixanneraud.github.io/nanoflash/flasher/`. It runs:
+`.github/workflows/pages.yml` deploys the site to `https://alixanneraud.github.io/nanoflash/`.
+The guide (`docs/`, built with mdBook) is the root of the site. The flasher page (`web/flasher`)
+is at `https://alixanneraud.github.io/nanoflash/flasher/`. The site has a `sitemap.xml` and a
+`robots.txt` at its root. The workflow runs:
 
-- after each push to `main` that changes `web/`, `crates/nanoflash/`, `crates/nanoflash-web/`,
-  `Cargo.toml`, `Cargo.lock`, `mise.toml` or the workflow;
+- after each push to `main` that changes `docs/`, `web/`, `crates/nanoflash/`,
+  `crates/nanoflash-web/`, `Cargo.toml`, `Cargo.lock`, `mise.toml` or the workflow;
 - when you start it by hand (`gh workflow run pages.yml --ref main`).
 
 The job `build` runs `mise run pages`. That task builds the four WebAssembly modules and runs
 `mise run web-size`: the job fails when a module is over 256000 bytes with `gzip -9`. The task
-then assembles the site in `target/pages`, and the job uploads it with
+then builds the guide (`mise run docs`) and assembles the site in `target/pages`, and the job
+uploads it with
 `actions/upload-pages-artifact`. The job `deploy` publishes it with `actions/deploy-pages` in the
 environment `github-pages`. Runs of the workflow do not overlap, and a running deployment is not
 cancelled. Both jobs run only in the repository of the owner.
 
-The page shows the version of `web/package.json` and the short hash of the commit that the site
-was built from. The site hosts no firmware and no manifest. The version of the page does not
+The flasher page shows the version of `web/package.json` and the short hash of the commit that the
+site was built from (`flasher/site.json`). The site hosts no firmware and no manifest. The version of the page does not
 change the npm package: this workflow publishes nothing to npm.
 
 Enable GitHub Pages once, before the first push that runs the workflow. Without it, the job
@@ -115,10 +118,11 @@ Enable GitHub Pages once, before the first push that runs the workflow. Without 
    ```
 
 2. Start the workflow: `gh workflow run pages.yml --ref main`.
-3. Open the URL that the run page shows for the job `deploy` in Chrome or Edge.
-   The footer shows the version and the commit.
+3. Open the URL that the run page shows for the job `deploy`, then open its `flasher/` page in
+   Chrome or Edge. The footer of the flasher page shows the version and the commit.
 
-To check the site on the computer, run `mise run pages-serve` and open `http://localhost:8000/`.
+To check the site on the computer, run `mise run pages-serve`. It serves the guide at
+`http://localhost:8000/` and the flasher page at `http://localhost:8000/flasher/`.
 
 ## Before the first registry release
 

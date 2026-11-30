@@ -22,9 +22,12 @@ The browser package is the npm package `nanoflash` in `web/`: TypeScript (`stric
 no runtime dependency, the `<nanoflash-button>` component in `web/src/button.ts`, a demo in
 `web/demo`, the flasher page in `web/flasher` (outside the package), and Node tests over a mocked
 Web Serial port in `web/test`. `mise run web-wasm` builds the modules into `web/src/wasm`.
-`mise run pages` assembles the site of the flasher page in `target/pages` (`pages-serve` serves it
-at `http://localhost:8000/`), and `.github/workflows/pages.yml` deploys it to GitHub Pages after
-each push to `main` that changes the web package, the library or the WebAssembly crate. The
+`mise run pages` assembles the site in `target/pages`: the mdBook guide of `docs/` (`mise run docs`)
+at the root, with `sitemap.xml` and `robots.txt`, and the flasher page in `flasher/`
+(`pages-serve` serves it at `http://localhost:8000/`, the page at `/flasher/`). `docs/theme/head.hbs`
+adds the search-engine tags of the guide and `docs/site.mjs` finishes them and writes the sitemap.
+`.github/workflows/pages.yml` deploys the site to GitHub Pages after each push to `main` that
+changes the guide, the web package, the library or the WebAssembly crate. The
 repository must use "GitHub Actions" as the source of GitHub Pages; see
 `docs/src/how-to/release-and-publish.md`.
 
@@ -134,7 +137,8 @@ Run `mise run check` (format, clippy, tests, cross builds) and `mise run deny`. 
 the `build` or `cargo` features or to `examples/nano33ble`, also run `mise run example`. After a
 change to the browser package, the `web` feature or `nanoflash-web`, also run `mise run web`
 (builds the modules, checks their size, type-checks the package and runs its Node tests). After a
-change to `web/flasher`, also run `mise run pages` (it assembles the site in `target/pages`).
+change to `web/flasher` or `docs/`, also run `mise run pages` (it assembles the site in
+`target/pages`).
 
 Releases run in git-only mode: they create tags and GitHub releases, and publish nothing to
 crates.io or npm. See `docs/src/how-to/release-and-publish.md`. No workflow passes
