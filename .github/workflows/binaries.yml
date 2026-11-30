@@ -1,0 +1,213 @@
+name: Binaries
+
+# Builds the command for six targets and packs one archive per target with a SHA-256 checksum.
+# Every binary of the crate nanoflash-cli goes into each archive.
+#
+# release.yml calls this workflow with the tag of a release of the command. A tag that
+# release-plz creates with GITHUB_TOKEN starts no other workflow, so release.yml must call it.
+# The jobs then upload the archives to the release of that tag and attest their provenance.
+#
+# A run by hand without a tag is a dry run: it builds, tests and packs every target, uploads
+# nothing to a release and keeps the archives as workflow artifacts for 7 days.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        type: string
+        required: false
+        description: "Tag of an existing release to upload to; empty builds without uploading"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            runner: ubuntu-24.04
+            rustflags: ""
+          - target: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+            rustflags: ""
+          # Apple's toolchain on an AArch64 runner builds both macOS targets.
+          - target: x86_64-apple-darwin
+            runner: macos-15
+            rustflags: ""
+          - target: aarch64-apple-darwin
+            runner: macos-15
+            rustflags: ""
+          # The static C runtime removes the need for the Visual C++ redistributable.
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+            rustflags: "-C target-feature=+crt-static"
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            rustflags: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      # `stable` is a branch of the action that installs the stable toolchain. The stable
+      # toolchain is never older than the minimum supported version of the workspace (1.95).
+      # The jobs use no build cache, so that a cache entry cannot change a published binary.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: List the binaries of nanoflash-cli
+        id: binaries
+        shell: bash
+        run: |
+          list=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '[.packages[] | select(.name == "nanoflash-cli") | .targets[] | select(.kind | index("bin")) | .name] | join(",")')
+          if [[ -z "${list}" ]]; then
+            echo "::error::The crate nanoflash-cli has no binary."
+            exit 1
+          fi
+          echo "Binaries: ${list}"
+          echo "list=${list}" >> "${GITHUB_OUTPUT}"
+
+      # The Linux binaries are static only if no crate builds or links C code. A crate that
+      # needs `cc`, `cmake` or `pkg-config` for this target must fail the job here. The
+      # target must be given: `cc` is in Cargo.lock for a target that this workflow does not
+      # build (Haiku, through iana-time-zone-haiku), so a check of the lockfile gives a false alarm.
+      - name: Check that no crate builds C code for the target
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          for crate in cc cmake pkg-config; do
+            found=$(cargo tree --locked -p nanoflash-cli -e normal,build --target "${TARGET}" -i "${crate}" 2>/dev/null || true)
+            if [[ -n "${found}" ]]; then
+              echo "::error::The crate ${crate} is in the dependency graph of nanoflash-cli for ${TARGET}. A crate that builds or links C code can make a binary depend on a C library of the host."
+              echo "${found}"
+              exit 1
+            fi
+          done
+
+      - name: Build
+        shell: bash
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: cargo build --locked --profile distribution --target "${{ matrix.target }}" -p nanoflash-cli
+
+      - name: Smoke test
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BINARIES: ${{ steps.binaries.outputs.list }}
+        run: |
+          set -euo pipefail
+          directory="target/${TARGET}/distribution"
+          layout="crates/nanoflash/tests/layouts/esp32-s3-8mb.toml"
+          suffix=""
+          case "${TARGET}" in
+            *-windows-*) suffix=".exe" ;;
+          esac
+          # How to run a binary of this target on this runner. An empty prefix runs it directly.
+          prefix=()
+          run_binaries=1
+          case "${TARGET}" in
+            x86_64-apple-darwin)
+              # The runner is AArch64. Rosetta 2 runs the x86-64 binaries when it is installed.
+              if [[ "$(uname -m)" == "arm64" ]]; then
+                if arch -x86_64 /usr/bin/true 2> /dev/null; then
+                  prefix=(arch -x86_64)
+                else
+                  echo "Rosetta 2 is not installed: the binaries are checked with lipo and not run."
+                  run_binaries=0
+                fi
+              fi
+              ;;
+          esac
+          IFS=',' read -r -a names <<< "${BINARIES}"
+          for name in "${names[@]}"; do
+            binary="${directory}/${name}${suffix}"
+            test -f "${binary}"
+            case "${TARGET}" in
+              x86_64-apple-darwin) test "$(lipo -archs "${binary}")" = "x86_64" ;;
+              aarch64-apple-darwin) test "$(lipo -archs "${binary}")" = "arm64" ;;
+              *-linux-musl)
+                description=$(file "${binary}")
+                echo "${description}"
+                case "${description}" in
+                  *"statically linked"* | *"static-pie linked"*) ;;
+                  *)
+                    echo "::error::${binary} is not statically linked."
+                    exit 1
+                    ;;
+                esac
+                ;;
+            esac
+            if [[ "${run_binaries}" == "1" ]]; then
+              ${prefix[@]+"${prefix[@]}"} "${binary}" --version
+            fi
+          done
+          if [[ "${run_binaries}" == "1" ]]; then
+            output=$(${prefix[@]+"${prefix[@]}"} "${directory}/nanoflash${suffix}" layout check "${layout}")
+            echo "${output}"
+            grep -q "application" <<< "${output}"
+          fi
+
+      # The action builds again with the same flags, so Cargo finds the binaries up to date.
+      # `build-tool: cargo` stops the action from choosing `cross` (a container) when the
+      # target differs from the host triple, as for the musl targets.
+      - name: Pack and upload
+        id: upload
+        uses: taiki-e/upload-rust-binary-action@v1
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        with:
+          bin: ${{ steps.binaries.outputs.list }}
+          package: nanoflash-cli
+          target: ${{ matrix.target }}
+          profile: distribution
+          locked: true
+          build-tool: cargo
+          archive: nanoflash-$target
+          leading-dir: true
+          include: README.md,LICENSE-MIT,LICENSE-APACHE
+          checksum: sha256
+          tar: unix
+          zip: windows
+          ref: refs/tags/${{ inputs.tag }}
+          dry-run: ${{ inputs.tag == '' }}
+          dry-run-intended: ${{ inputs.tag == '' }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attest the provenance of the archive
+        if: inputs.tag != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ steps.upload.outputs.tar || steps.upload.outputs.zip }}
+
+      - name: Keep the archive of a dry run
+        if: inputs.tag == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: nanoflash-${{ matrix.target }}
+          path: |
+            ${{ steps.upload.outputs.tar || steps.upload.outputs.zip }}
+            ${{ steps.upload.outputs.sha256 }}
+          if-no-files-found: error
+          retention-days: 7

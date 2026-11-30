@@ -20,3 +20,11 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# The binaries of the release archives (`.github/workflows/binaries.yml`). Panics keep
+# unwinding: the command catches the panics of `espflash`.
+[profile.distribution]
+inherits = "release"
+lto = true
+codegen-units = 1
+strip = true
