@@ -40,8 +40,7 @@ and a drop-in web component).
 > package ([`web/`](web/README.md)) flashes the same chips over Web Serial, through a TypeScript
 > API and a `<nanoflash-button>` web component, tested in Node against a mocked port; it is not
 > published on npm yet. The release workflow attaches the binaries of the command to its GitHub
-> releases (see [Install](#install); no release of the command exists yet), and the crates are
-> not published on crates.io yet. The other protocols come next. See
+> releases (see [Install](#install)), and the crates are not published on crates.io yet. The other protocols come next. See
 > [`docs/design.md`](docs/design.md) and [`docs/prior-art.md`](docs/prior-art.md).
 
 ## Install
@@ -96,12 +95,18 @@ $ nanoflash --version
 
 Each archive has a checksum file with the same name and the extension `.sha256`. The command
 `sha256sum -c` (`shasum -a 256 -c` on macOS) reads it and needs the archive in the same
-directory. On Windows, compare the hash that this PowerShell command prints with the first
-field of the checksum file:
+directory. On Windows, download, check and unpack the archive with PowerShell. The checksum file
+holds the hash in lower case and `Get-FileHash` prints it in upper case, so the comparison
+ignores case (`-eq` does):
 
 ```console
-> Get-FileHash nanoflash-x86_64-pc-windows-msvc.zip -Algorithm SHA256
-> Expand-Archive nanoflash-x86_64-pc-windows-msvc.zip -DestinationPath .
+> $base = "https://github.com/AlixANNERAUD/nanoflash/releases/latest/download"
+> $name = "nanoflash-x86_64-pc-windows-msvc"
+> Invoke-WebRequest "$base/$name.zip" -OutFile "$name.zip"
+> Invoke-WebRequest "$base/$name.sha256" -OutFile "$name.sha256"
+> (Get-FileHash "$name.zip" -Algorithm SHA256).Hash -eq (Get-Content "$name.sha256").Split(" ")[0]
+True
+> Expand-Archive "$name.zip" -DestinationPath .
 ```
 
 The checksum file comes from the same release as the archive, so it detects a damaged
@@ -117,10 +122,12 @@ Each release also has one software bill of materials per target, `nanoflash-<tar
 
 **macOS.** The binaries are not signed and not notarised: that needs a paid Apple Developer
 account. A browser marks the downloaded archive with the quarantine attribute, and macOS then
-refuses to run the binaries. Remove the attribute after you unpack the archive of Apple silicon:
+refuses to run the binaries. Remove the attribute from the unpacked directory (Apple silicon,
+then Intel):
 
 ```console
 $ xattr -dr com.apple.quarantine nanoflash-aarch64-apple-darwin
+$ xattr -dr com.apple.quarantine nanoflash-x86_64-apple-darwin
 ```
 
 An archive that `curl` downloads has no quarantine attribute.
