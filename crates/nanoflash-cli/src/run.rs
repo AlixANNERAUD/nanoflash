@@ -199,6 +199,12 @@ pub fn with_application(
                 only.path = path;
                 only.sha256 = None;
             }
+            [] => {
+                return Err(input(format!(
+                    "the board \"{}\" has no layout and no image, so nanoflash run does not know where the image goes: give the board a layout with a \"firmware\" partition, or an image by offset",
+                    board.identifier
+                )));
+            }
             images => {
                 return Err(input(format!(
                     "the board \"{}\" has no layout and lists {} images, so nanoflash run does not know which one the image replaces: give the board a layout with a \"firmware\" partition",
@@ -549,6 +555,17 @@ mod tests {
         assert_eq!(
             message(failure),
             "the board \"web\" has no layout and lists 2 images, so nanoflash run does not know which one the image replaces: give the board a layout with a \"firmware\" partition"
+        );
+    }
+
+    #[test]
+    fn without_layout_and_without_image_nothing_says_where_to_write() {
+        let mut manifest = without_layout(&[]);
+        let elf = Path::new("firmware/application.elf");
+        let failure = with_application(&mut manifest, None, Path::new("."), elf);
+        assert_eq!(
+            message(failure),
+            "the board \"web\" has no layout and no image, so nanoflash run does not know where the image goes: give the board a layout with a \"firmware\" partition, or an image by offset"
         );
     }
 
