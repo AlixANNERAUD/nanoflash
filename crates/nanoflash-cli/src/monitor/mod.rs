@@ -376,6 +376,8 @@ pub async fn monitor<P: MonitorPorts>(
             // The kernel keeps the name of a device while a file is open on it: close the port
             // that left, or the device comes back under another name.
             drop(port);
+            // Input that waited for the old device is not for the new one.
+            pending.clear();
             port = match open_within(ports, target, options, console).await? {
                 Opened::Port(port) => port,
                 Opened::Quit => return Ok(()),
