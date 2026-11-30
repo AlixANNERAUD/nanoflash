@@ -396,22 +396,6 @@ fn elf_image(
     Ok(image.bytes)
 }
 
-/// Refuses the ELF image `path`: this build of nanoflash does not read ELF files.
-#[cfg(not(feature = "elf"))]
-fn elf_image(
-    path: &str,
-    _bytes: &[u8],
-    _protocol: Protocol,
-    _layout: &Option<ResolvedLayout>,
-    _offset: u64,
-    _partition: &Option<String>,
-    _warnings: &mut Vec<Warning>,
-) -> Result<Vec<u8>, Error> {
-    Err(Error::ElfNotEnabled {
-        path: path.to_string(),
-    })
-}
-
 /// The size of a page that the Espressif bootloader maps: an application image starts at a
 /// multiple of it, and not below the first one (the bootloader and the partition table are
 /// below it).
@@ -499,6 +483,7 @@ async fn application_image<S: ImageSource>(
 
 /// The bytes of the ELF image `path`, and what they were made from: the application image of the
 /// Espressif bootloader, or the flat segments of the file.
+#[cfg(feature = "elf")]
 async fn elf_content<S: ImageSource>(
     source: &mut S,
     board: &Board,
@@ -508,13 +493,10 @@ async fn elf_content<S: ImageSource>(
     placement: &Placement<'_>,
     warnings: &mut Vec<Warning>,
 ) -> Result<(Vec<u8>, SourceFormat), Error> {
-    #[cfg(feature = "elf")]
     if board.protocol == Protocol::Espressif {
         let image = application_image(source, board, layout, path, bytes, placement).await?;
         return Ok((image, SourceFormat::ElfApplication));
     }
-    #[cfg(not(feature = "elf"))]
-    let _ = &source;
     let image = elf_image(
         path,
         bytes,
@@ -525,6 +507,22 @@ async fn elf_content<S: ImageSource>(
         warnings,
     )?;
     Ok((image, SourceFormat::Elf))
+}
+
+/// Refuses the ELF image `path`: this build of nanoflash does not read ELF files.
+#[cfg(not(feature = "elf"))]
+async fn elf_content<S: ImageSource>(
+    _source: &mut S,
+    _board: &Board,
+    _layout: &Option<ResolvedLayout>,
+    path: &str,
+    _bytes: &[u8],
+    _placement: &Placement<'_>,
+    _warnings: &mut Vec<Warning>,
+) -> Result<(Vec<u8>, SourceFormat), Error> {
+    Err(Error::ElfNotEnabled {
+        path: path.to_string(),
+    })
 }
 
 /// Whether the file `path` with the content `bytes` is an ELF image: the content decides, and a
@@ -947,8 +945,8 @@ pub async fn prepare<S: ImageSource>(
                     });
                 }
                 if is_elf_image(path, &bytes) {
-                    // Addresses of an ELF file are the addresses of the memory map, as those of
-                    // an Intel HEX file.
+                    // The flat segments of an ELF file have the addresses of the memory map, as
+                    // those of an Intel HEX file. An Espressif board gets an application image.
                     elf_content(
                         source,
                         board,
@@ -1122,7 +1120,8 @@ pub(crate) fn place_for_flash(
         .iter()
         .filter(|image| image.format == SourceFormat::ElfApplication)
     {
-        let path = manifest_image(board, image).map_or(image.label.as_str(), |m| m.path.as_str());
+        let path = manifest_image(board, image)
+            .map_or(image.label.as_str(), |manifest| manifest.path.as_str());
         check_application_offset(path, image.partition.as_deref(), image.offset)?;
     }
     check_plan(board.protocol, &layout, &images, &sizes)?;
@@ -2554,6 +2553,8 @@ mod tests {
     struct BuildingSource {
         inner: MemorySource,
         requests: Vec<Asked>,
+        /// The application image the source answers.
+        image: Vec<u8>,
     }
 
     /// What one request asked for, owned.
@@ -2586,7 +2587,7 @@ mod tests {
                 flash_size: request.flash_size,
                 elf: request.elf.to_vec(),
             });
-            Ok(APPLICATION.to_vec())
+            Ok(self.image.clone())
         }
     }
 
@@ -2597,6 +2598,7 @@ mod tests {
         BuildingSource {
             inner,
             requests: Vec::new(),
+            image: APPLICATION.to_vec(),
         }
     }
 
@@ -2627,6 +2629,52 @@ mod tests {
         assert_eq!(image.format, SourceFormat::ElfApplication);
         assert_eq!(image.placement, ImagePlacement::Partition);
         assert_eq!(image.offset, 0x2_0000);
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn espressif_elf_by_offset_at_a_firmware_partition_is_an_application() {
+        let mut source = building_source("e.elf");
+        let by_offset = board("[[board.image]]\noffset = 0x20000\npath = \"e.elf\"\n");
+        let prepared = block_on(prepare(&by_offset, &mut source, &mut ())).unwrap();
+        let image = prepared
+            .images
+            .iter()
+            .find(|image| image.offset == 0x2_0000)
+            .unwrap();
+        assert_eq!(image.format, SourceFormat::ElfApplication);
+        assert_eq!(image.placement, ImagePlacement::Offset);
+        assert_eq!(image.partition.as_deref(), Some("application"));
+        assert_eq!(source.requests[0].partition.as_deref(), Some("application"));
+        assert_eq!(source.requests[0].partition_size, Some(0x10_0000));
+    }
+
+    #[cfg(feature = "elf")]
+    #[test]
+    fn an_empty_or_too_large_application_image_is_refused_before_connecting() {
+        let on_application =
+            board("[[board.image]]\npartition = \"application\"\npath = \"e.elf\"\n");
+        let mut empty = building_source("e.elf");
+        empty.image = Vec::new();
+        assert_eq!(
+            block_on(prepare(&on_application, &mut empty, &mut ())).unwrap_err(),
+            Error::ApplicationImage {
+                path: "e.elf".into(),
+                partition: Some("application".into()),
+                reason: "the image is empty".into(),
+            }
+        );
+        let mut large = building_source("e.elf");
+        large.image = alloc::vec![0; 0x10_0001];
+        assert_eq!(
+            block_on(prepare(&on_application, &mut large, &mut ())).unwrap_err(),
+            Error::ImageTooLarge {
+                label: "application".into(),
+                partition: "application".into(),
+                image_size: 0x10_0001,
+                partition_size: 0x10_0000,
+            }
+        );
     }
 
     #[cfg(feature = "elf")]
