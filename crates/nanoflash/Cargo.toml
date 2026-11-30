@@ -38,6 +38,8 @@ testing = []
 native = ["dep:serialport"]
 # Constants and linker scripts for the `build.rs` of a firmware (needs the standard library).
 build = ["toml", "table-linker"]
+# The board of a Cargo package, read from its `Cargo.toml` (needs the standard library).
+cargo = ["toml"]
 # The serial transport of the browser, over Web Serial (stays `no_std`).
 web = ["dep:wasm-bindgen", "dep:js-sys", "dep:wasm-bindgen-futures"]
 

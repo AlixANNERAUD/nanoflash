@@ -13,6 +13,8 @@ extern crate alloc;
 pub mod avr;
 #[cfg(feature = "flash")]
 pub mod backend;
+#[cfg(feature = "cargo")]
+pub mod cargo;
 #[cfg(feature = "flash")]
 pub mod error;
 #[cfg(feature = "espressif")]
@@ -46,5 +48,5 @@ pub use error::{Error, ErrorClass};
 #[cfg(feature = "build")]
 pub mod build;
 
-#[cfg(any(test, feature = "build", feature = "native"))]
+#[cfg(any(test, feature = "build", feature = "cargo", feature = "native"))]
 extern crate std;
