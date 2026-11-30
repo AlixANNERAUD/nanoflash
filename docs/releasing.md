@@ -43,12 +43,13 @@ For each target `<target>`, the release has three assets:
 | --- | --- |
 | `nanoflash-<target>.tar.gz` (`.zip` on Windows) | The directory `nanoflash-<target>` with every binary of `nanoflash-cli`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE`. |
 | `nanoflash-<target>.sha256` | The SHA-256 checksum of the archive. |
-| `nanoflash-<target>.cdx.json` | The CycloneDX 1.5 SBOM of `nanoflash-cli` for that target. It lists the crates that the target links, and not the crates that only build other crates. |
+| `nanoflash-<target>.cdx.json` | The CycloneDX 1.5 SBOM of `nanoflash-cli` for that target. It lists the crates of the dependency graph for that target, without the build dependencies of build scripts. The list is larger than what the binary links: Cargo merges the features of the whole workspace, so the crates of the `web` feature (`wasm-bindgen`, `js-sys`, `wasm-bindgen-futures`) and the procedural macro crates are in it too. |
 
 The job `build` attests the build provenance of each archive. Verify an archive with:
 
 ```sh
 gh attestation verify nanoflash-<target>.tar.gz --repo AlixANNERAUD/nanoflash
+gh attestation verify nanoflash-<target>.zip --repo AlixANNERAUD/nanoflash
 ```
 
 The job `sbom` runs after every `build` job succeeds. It runs `mise run release-sbom`, which
@@ -61,15 +62,21 @@ gives the archive of the latest release of the command.
 ### When the assets are missing
 
 When a job of `binaries.yml` fails, the release keeps the assets that were uploaded before the
-failure. Fix the cause, then start the workflow again on the tag of the release:
+failure. A run on the tag uses the workflow and the sources of the tag, so it cannot use a fix
+made after the tag.
 
-```sh
-gh workflow run binaries.yml --ref <tag> -f tag=<tag>
-```
+- When the cause is outside the repository (a runner, the network, an outage of GitHub), use
+  "Re-run failed jobs" on the run of `release.yml`, or start the workflow again on the tag:
 
-`<tag>` is the tag of the release, for example `nanoflash-cli-v0.1.0`. The command must name
-the tag in `--ref`. The provenance names the commit of the run, and the jobs fail when the tag
-is not that commit. Uploads replace the assets that exist.
+  ```sh
+  gh workflow run binaries.yml --ref <tag> -f tag=<tag>
+  ```
+
+  `<tag>` is the tag of the release, for example `nanoflash-cli-v0.1.0`. The command must name
+  the tag in `--ref`. The provenance names the commit of the run, and the jobs fail when the tag
+  is not that commit. Uploads replace the assets that exist.
+- When the cause is in the workflow or in the sources, fix it on `main` and release the next
+  version.
 
 ### Dry run
 

@@ -230,9 +230,10 @@ description = "Write one CycloneDX SBOM of nanoflash-cli per release target into
 tools = { "cargo:cargo-cyclonedx" = "0.5.10" }
 # `cargo cyclonedx` writes one file next to the Cargo.toml of every workspace member, also with
 # --manifest-path. This task keeps the file of nanoflash-cli and deletes the files of the other
-# members, which it created itself. `--no-build-deps` leaves out the crates that only build
-# other crates (build dependencies of a build script), because the binary does not contain them.
-# `--target` lists only the crates that this target links. The extension `.cdx.json` is the
+# members, which it created itself. `--no-build-deps` leaves out the build dependencies of build
+# scripts. `--target` leaves out the crates of other targets. The list is still larger than what
+# the binary links, because Cargo merges the features of the workspace (the `web` feature of
+# nanoflash-web) and procedural macro crates stay in it. The extension `.cdx.json` is the
 # CycloneDX convention.
 run = '''
 set -eu
