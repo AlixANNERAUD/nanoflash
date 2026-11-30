@@ -1,6 +1,6 @@
-# Releasing
+# Release and publish
 
-Releases create git tags and GitHub releases. Releases publish nothing to crates.io or npm.
+This page is for maintainers. Releases create git tags and GitHub releases. Releases publish nothing to crates.io or npm.
 The sections "Publish to crates.io" and "Publish to npm" tell how to change that.
 
 ## How a release happens
@@ -37,13 +37,8 @@ build and upload them. `binaries.yml` builds the command for six targets on nati
 `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`,
 `aarch64-apple-darwin`, `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
 
-For each target `<target>`, the release has three assets:
-
-| Asset | Content |
-| --- | --- |
-| `nanoflash-<target>.tar.gz` (`.zip` on Windows) | The directory `nanoflash-<target>` with every binary of `nanoflash-cli`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE`. |
-| `nanoflash-<target>.sha256` | The SHA-256 checksum of the archive. |
-| `nanoflash-<target>.cdx.json` | The CycloneDX 1.5 SBOM of `nanoflash-cli` for that target. It lists the crates of the dependency graph for that target, without the build dependencies of build scripts. The list is larger than what the binary links: Cargo merges the features of the whole workspace, so the crates of the `web` feature (`wasm-bindgen`, `js-sys`, `wasm-bindgen-futures`) and the procedural macro crates are in it too. |
+For each target, the release has three assets: the archive, its checksum and its SBOM.
+[Release archives](../reference/release-archives.md) describes them.
 
 The job `build` attests the build provenance of each archive. Verify an archive with:
 
@@ -55,9 +50,9 @@ gh attestation verify nanoflash-<target>.zip --repo AlixANNERAUD/nanoflash
 The job `sbom` runs after every `build` job succeeds. It runs `mise run release-sbom`, which
 writes the six SBOMs into `target/sbom/`, and uploads them to the release.
 
-The archive names have no version. The URL
-`https://github.com/AlixANNERAUD/nanoflash/releases/latest/download/nanoflash-<target>.tar.gz`
-gives the archive of the latest release of the command.
+The archive names have no version, so the URL of the latest release does not change. The metadata
+`[package.metadata.binstall]` in `crates/nanoflash-cli/Cargo.toml` names these archives: its
+`pkg-url` and `bin-dir` must follow every change of their names or of their directory.
 
 ### When the assets are missing
 
@@ -93,7 +88,7 @@ SBOM and attests nothing. It keeps each archive and its checksum as a workflow a
 ## Flasher page on GitHub Pages
 
 `.github/workflows/pages.yml` deploys the flasher page (`web/flasher`) to
-`https://alixanneraud.github.io/nanoflash/`. It runs:
+`https://alixanneraud.github.io/nanoflash/flasher/`. It runs:
 
 - after each push to `main` that changes `web/`, `crates/nanoflash/`, `crates/nanoflash-web/`,
   `Cargo.toml`, `Cargo.lock`, `mise.toml` or the workflow;
@@ -130,7 +125,8 @@ To check the site on the computer, run `mise run pages-serve` and open `http://l
 Do not publish before the hardware check. A published version cannot be changed. Crates.io
 accepts a yank, but not a replacement of the files.
 
-1. Run the hardware check of `hardware/README.md` with the boards of the loop.
+1. Run the hardware checks of [Run the hardware tests](run-hardware-tests.md) with the boards of
+   the loop, including the monitor and run check and the browser check.
 2. Fix every failure on `main` and let release-plz propose the next version.
 3. Do not merge the release pull request before the check passes.
 
