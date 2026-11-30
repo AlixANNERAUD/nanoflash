@@ -15,14 +15,16 @@ ignore = [
 version = 2
 allow = [
     "Apache-2.0",
-    # encoding_rs, through defmt-decoder
-    "BSD-3-Clause",
     "MIT",
     # serialport, used as a dependency only (docs/prior-art.md)
     "MPL-2.0",
     "Unicode-3.0",
 ]
 confidence-threshold = 0.9
+exceptions = [
+    # encoding_rs ((Apache-2.0 OR MIT) AND BSD-3-Clause), through defmt-decoder
+    { name = "encoding_rs", allow = ["BSD-3-Clause"] },
+]
 
 [bans]
 multiple-versions = "warn"
