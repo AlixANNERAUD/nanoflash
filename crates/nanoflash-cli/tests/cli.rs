@@ -2018,6 +2018,22 @@ fn monitor_resets_first() {
 }
 
 #[test]
+fn monitor_without_a_device_identity_names_the_replay() {
+    let directory = scratch();
+    let transcript = directory.path().join("no-identity.transcript");
+    fs::write(&transcript, "! signals dtr=0 rts=0\n< \"hi\\r\\n\"\n").unwrap();
+    let output = monitor_replaying(&transcript, b"", &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "hi\r\n");
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("monitoring replay at 115200 baud"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("any device"), "{stderr}");
+}
+
+#[test]
 fn monitor_errors_are_json_lines() {
     let directory = scratch();
     let transcript = directory.path().join("expects-input.transcript");

@@ -572,10 +572,10 @@ impl MonitorOperation for MonitorRun {
             MonitorTarget::Devices(self.application_devices.clone())
         } else if let Some(identity) = &identity {
             MonitorTarget::Devices(vec![DeviceFilter::exact(identity)])
-        } else if let Some(path) = &path {
-            MonitorTarget::Path(path.clone())
         } else {
-            MonitorTarget::Devices(Vec::new())
+            // A real port always has a path. A replayed one has none, and the replay opens any
+            // port again. The target is never an empty list of devices, which matches nothing.
+            MonitorTarget::Path(path.clone().unwrap_or_else(|| "replay".to_string()))
         };
         let open = if self.reset {
             self.reset_to_application(port, identity.as_ref(), provider)

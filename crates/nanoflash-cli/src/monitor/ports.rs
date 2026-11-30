@@ -18,7 +18,7 @@ impl std::fmt::Display for MonitorTarget {
         match self {
             MonitorTarget::Path(path) => formatter.write_str(path),
             MonitorTarget::Devices(filters) if filters.is_empty() => {
-                formatter.write_str("any device")
+                formatter.write_str("no device")
             }
             MonitorTarget::Devices(filters) => {
                 for (index, filter) in filters.iter().enumerate() {
