@@ -185,6 +185,9 @@ pub async fn monitor<P: MonitorPorts>(
     let mut buffer = [0u8; BUFFER_SIZE];
     let mut empty_reads: u32 = 0;
     let mut last_input = Instant::now();
+    // Input that waits for an empty read, in a replayed session: a replay must not depend on
+    // how fast the reads come.
+    let mut pending: Vec<u8> = Vec::new();
     loop {
         let mut lost = false;
         match port.read(&mut buffer, READ_TIMEOUT).await {
@@ -203,7 +206,11 @@ pub async fn monitor<P: MonitorPorts>(
                 if last_input.elapsed() >= READ_TIMEOUT {
                     last_input = Instant::now();
                     match console.input() {
-                        Input::Send(bytes) => lost = send(&mut port, &bytes).await?,
+                        // A real device that never pauses still gets the input.
+                        Input::Send(bytes) if ports.replay().is_none() => {
+                            lost = send(&mut port, &bytes).await?;
+                        }
+                        Input::Send(bytes) => pending.extend_from_slice(&bytes),
                         Input::Quit => {
                             flush(&mut splitter, console, options)?;
                             return Ok(());
@@ -219,7 +226,12 @@ pub async fn monitor<P: MonitorPorts>(
                 }
                 empty_reads = empty_reads.saturating_add(1);
                 last_input = Instant::now();
-                match console.input() {
+                let input = if pending.is_empty() {
+                    console.input()
+                } else {
+                    Input::Send(std::mem::take(&mut pending))
+                };
+                match input {
                     Input::Send(bytes) => {
                         empty_reads = 0;
                         lost = send(&mut port, &bytes).await?;
@@ -253,6 +265,9 @@ pub async fn monitor<P: MonitorPorts>(
                 "the device left; waiting up to {} s for {target}",
                 options.reconnect_timeout.as_secs()
             ));
+            // The kernel keeps the name of a device while a file is open on it: close the port
+            // that left, or the device comes back under another name.
+            drop(port);
             port = match open_within(ports, target, options, console).await? {
                 Opened::Port(port) => port,
                 Opened::Quit => return Ok(()),
@@ -269,7 +284,9 @@ mod tests {
     use nanoflash::testing::{Transcript, replay};
     use nanoflash::transport::{DeviceFilter, PortProvider, UsbIdentity};
     use pollster::block_on;
+    use std::cell::Cell;
     use std::collections::VecDeque;
+    use std::rc::Rc;
 
     struct ScriptedConsole {
         inputs: VecDeque<Input>,
@@ -527,5 +544,213 @@ mod tests {
             console.notes
         );
         assert_eq!(console.text(), "hello\n");
+    }
+
+    /// A console whose output is slow, like a loaded terminal.
+    struct SlowConsole {
+        inner: ScriptedConsole,
+    }
+
+    impl Console for SlowConsole {
+        fn input(&mut self) -> Input {
+            self.inner.input()
+        }
+        fn input_closed(&self) -> bool {
+            self.inner.input_closed()
+        }
+        fn output(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+            std::thread::sleep(Duration::from_millis(25));
+            self.inner.output(bytes)
+        }
+        fn note(&mut self, text: &str) {
+            self.inner.note(text);
+        }
+    }
+
+    #[test]
+    fn replayed_input_waits_for_an_empty_read_whatever_the_speed() {
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"a\"\n< \"b\"\n> \"x\"",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = SlowConsole {
+            inner: ScriptedConsole::new(vec![Input::Send(b"x".to_vec())]),
+        };
+        block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &options(false, false, false),
+            &mut console,
+        ))
+        .unwrap();
+        assert_eq!(console.inner.text(), "ab");
+    }
+
+    #[test]
+    fn a_transcript_that_diverges_stops_the_reconnection_at_once() {
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"a\\n\"\n! disconnect\n! reopen 303a:1001",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![]);
+        let mut settings = options(false, false, false);
+        settings.reconnect_timeout = Duration::from_secs(30);
+        let start = Instant::now();
+        let error = block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("transcript line 5"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn quit_ends_the_wait_for_the_device() {
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"a\\n\"\n! disconnect\n! open-fails not-found",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![Input::Quit]);
+        let mut settings = options(true, false, false);
+        settings.reconnect_timeout = Duration::from_secs(30);
+        block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+        ))
+        .unwrap();
+        assert!(console.text().contains("\"event\":\"disconnected\""));
+    }
+
+    /// A port that counts its drops and fails a read or a write with `Disconnected`.
+    struct LeavingPort {
+        dropped: Rc<Cell<bool>>,
+        fail_read: bool,
+    }
+
+    impl Drop for LeavingPort {
+        fn drop(&mut self) {
+            self.dropped.set(true);
+        }
+    }
+
+    impl SerialPort for LeavingPort {
+        async fn read(
+            &mut self,
+            _buffer: &mut [u8],
+            _timeout: Duration,
+        ) -> Result<usize, TransportError> {
+            if self.fail_read {
+                Err(TransportError::Disconnected)
+            } else {
+                Ok(0)
+            }
+        }
+        async fn write(&mut self, _data: &[u8]) -> Result<(), TransportError> {
+            Err(TransportError::Disconnected)
+        }
+        async fn set_baud_rate(&mut self, _baud_rate: u32) -> Result<(), TransportError> {
+            Ok(())
+        }
+        async fn set_signals(&mut self, _signals: Signals) -> Result<(), TransportError> {
+            Ok(())
+        }
+        async fn sleep(&mut self, _duration: Duration) {}
+        fn identity(&self) -> Option<UsbIdentity> {
+            None
+        }
+    }
+
+    /// Provider that notes whether the old port was dropped when the monitor opens again.
+    struct LeavingPorts {
+        dropped: Rc<Cell<bool>>,
+        old_port_was_open: Rc<Cell<Option<bool>>>,
+    }
+
+    impl PortProvider for LeavingPorts {
+        type Port = LeavingPort;
+        async fn open(
+            &mut self,
+            filter: &DeviceFilter,
+            _baud_rate: u32,
+            _timeout: Duration,
+        ) -> Result<LeavingPort, TransportError> {
+            Err(TransportError::NotFound {
+                filter: filter.to_string(),
+            })
+        }
+    }
+
+    impl MonitorPorts for LeavingPorts {
+        async fn open_target(
+            &mut self,
+            target: &MonitorTarget,
+            _baud_rate: u32,
+        ) -> Result<LeavingPort, TransportError> {
+            self.old_port_was_open.set(Some(!self.dropped.get()));
+            Err(TransportError::NotFound {
+                filter: target.to_string(),
+            })
+        }
+        fn name(&self, _port: &LeavingPort, _target: &MonitorTarget) -> String {
+            "leaving".into()
+        }
+    }
+
+    fn leaving(fail_read: bool) -> (LeavingPorts, LeavingPort, Rc<Cell<Option<bool>>>) {
+        let dropped = Rc::new(Cell::new(false));
+        let seen = Rc::new(Cell::new(None));
+        (
+            LeavingPorts {
+                dropped: Rc::clone(&dropped),
+                old_port_was_open: Rc::clone(&seen),
+            },
+            LeavingPort { dropped, fail_read },
+            seen,
+        )
+    }
+
+    #[test]
+    fn the_old_port_is_closed_before_waiting_for_the_device() {
+        // The kernel keeps the name of a device while a file is open on it.
+        let (mut ports, port, seen) = leaving(true);
+        let mut console = ScriptedConsole::new(vec![]);
+        let error = block_on(monitor(
+            &mut ports,
+            Some(port),
+            &arduino(),
+            &options(false, false, false),
+            &mut console,
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("2341:805a"), "{error}");
+        assert_eq!(seen.get(), Some(false), "the old port was still open");
+    }
+
+    #[test]
+    fn a_write_to_a_device_that_left_starts_the_reconnection() {
+        let (mut ports, port, seen) = leaving(false);
+        let mut console = ScriptedConsole::new(vec![Input::Send(b"x".to_vec())]);
+        let error = block_on(monitor(
+            &mut ports,
+            Some(port),
+            &arduino(),
+            &options(true, false, false),
+            &mut console,
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("2341:805a"), "{error}");
+        assert_eq!(seen.get(), Some(false));
+        assert!(console.text().contains("\"event\":\"disconnected\""));
     }
 }
