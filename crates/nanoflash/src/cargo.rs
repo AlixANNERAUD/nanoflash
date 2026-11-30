@@ -260,7 +260,24 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn scratch(name: &str) -> PathBuf {
+    /// A directory for one test, removed when the test ends.
+    struct Scratch(PathBuf);
+
+    impl core::ops::Deref for Scratch {
+        type Target = PathBuf;
+
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Scratch {
         let directory = Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../target/test-scratch"
@@ -268,10 +285,10 @@ mod tests {
         .join(std::format!("cargo-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&directory);
         fs::create_dir_all(&directory).unwrap();
-        directory
+        Scratch(directory)
     }
 
-    fn package(name: &str, cargo_toml: &str) -> (PathBuf, PathBuf) {
+    fn package(name: &str, cargo_toml: &str) -> (Scratch, PathBuf) {
         let directory = scratch(name);
         let path = directory.join("Cargo.toml");
         fs::write(&path, cargo_toml).unwrap();
@@ -279,7 +296,7 @@ mod tests {
     }
 
     fn read_error(cargo_toml: &str) -> String {
-        let (_, path) = package("error", cargo_toml);
+        let (_directory, path) = package("error", cargo_toml);
         let error = read_board(&path).unwrap_err();
         let text = error.to_string();
         assert!(
@@ -369,7 +386,7 @@ mod tests {
 
     #[test]
     fn the_workspace_root_is_found_from_a_member() {
-        let (root, _) = package("workspace", "[workspace]\nmembers = [\"crates/*\"]\n");
+        let (root, _manifest) = package("workspace", "[workspace]\nmembers = [\"crates/*\"]\n");
         let member = root.join("crates/firmware");
         fs::create_dir_all(&member).unwrap();
         fs::write(
@@ -385,12 +402,15 @@ mod tests {
         assert_eq!(workspace_root(&root.join("Cargo.toml")), Some(root.clone()));
         let middle = root.join("crates");
         fs::write(middle.join("Cargo.toml"), "[package]\nname = \"middle\"\n").unwrap();
-        assert_eq!(workspace_root(&member.join("Cargo.toml")), Some(root));
+        assert_eq!(
+            workspace_root(&member.join("Cargo.toml")),
+            Some(root.to_path_buf())
+        );
     }
 
     #[test]
     fn a_package_workspace_key_names_the_root() {
-        let (root, _) = package("workspace-key", "[workspace]\nmembers = [\"a/b\"]\n");
+        let (root, _manifest) = package("workspace-key", "[workspace]\nmembers = [\"a/b\"]\n");
         let member = root.join("a/b");
         fs::create_dir_all(&member).unwrap();
         fs::write(
@@ -419,8 +439,15 @@ mod tests {
     fn a_directory_named_cargo_toml_is_not_a_manifest() {
         let directory = scratch("directory");
         fs::create_dir_all(directory.join("Cargo.toml")).unwrap();
-        let found = find_manifest(&directory);
-        assert_ne!(found, Some(directory.join("Cargo.toml")));
+        // The nearest file is the Cargo.toml above the scratch directory: the one of this crate's
+        // workspace, which `target/test-scratch` sits in.
+        let found = find_manifest(&directory).unwrap();
+        assert_ne!(found, directory.join("Cargo.toml"));
+        let above = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
+        assert_eq!(
+            fs::canonicalize(found).unwrap(),
+            fs::canonicalize(above).unwrap()
+        );
     }
 
     #[test]
@@ -466,7 +493,7 @@ mod tests {
                 "[workspace]\nmembers = [\"a\"]\n\n[workspace.metadata.nanoflash]\nboard = \"b.toml\"\n",
             ),
         ] {
-            let (_, path) = package(name, text);
+            let (_directory, path) = package(name, text);
             assert_eq!(read_board(&path).unwrap(), None, "{name}");
         }
     }
@@ -487,9 +514,25 @@ mod tests {
             read_error(&std::format!(
                 "{table}board = \"b.toml\"\nboard-identifier = 3\n"
             ))
-            .contains("\"board-identifier\"")
+            .ends_with("[package.metadata.nanoflash] has a \"board-identifier\" that is not text")
         );
-        assert!(read_error("[package\n").len() > 3);
+        assert!(
+            read_error("[package]\nname = \"x\"\n\n[package.metadata]\nnanoflash = \"b.toml\"\n")
+                .ends_with("[package.metadata.nanoflash] must be a table with the key \"board\""),
+        );
+    }
+
+    #[test]
+    fn text_that_is_not_toml_is_a_parse_error() {
+        let (_directory, path) = package("not-toml", "[package\n");
+        let error = read_board(&path).unwrap_err();
+        assert!(matches!(&error, PackageError::Parse { path: named, .. } if *named == path));
+        let text = error.to_string();
+        assert!(
+            text.starts_with(&std::format!("{}: ", path.display())),
+            "{text}"
+        );
+        assert!(text.len() > path.display().to_string().len() + 2, "{text}");
     }
 
     #[test]
@@ -562,6 +605,12 @@ mod tests {
             layout_of(&partial, None)
                 .unwrap_err()
                 .contains("different layouts")
+        );
+
+        let none = manifest(&[("a", None), ("b", None)]);
+        assert_eq!(
+            layout_of(&none, None).unwrap_err(),
+            "the boards of the manifest (\"a\", \"b\") have no layout"
         );
     }
 }

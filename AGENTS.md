@@ -53,8 +53,8 @@ transcripts, and `hardware/README.md` describes the boards in the loop.
 
 - Licence `MIT OR Apache-2.0` on every crate; authors `Alix ANNERAUD <alix@anneraud.fr>`.
 - `crates/nanoflash` is `#![no_std]` with `extern crate alloc`; only the `build`, `cargo` and `native`
-  features enable `std`. It must build for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown` with every no_std
-  feature.
+  features enable `std`. It must build for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`
+  with every no_std feature.
 - `#![forbid(unsafe_code)]` in every crate.
 - No panics on any input or device answer: checked arithmetic for every offset and size
   (`u64`), no indexing that can fail, no `unwrap` outside tests, fallible allocation for buffers
