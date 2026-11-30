@@ -346,8 +346,9 @@ and resets into the application.
   partition to where it now is, generates the partition table again for that size, and runs the
   checks of the plan again. Then come the checks against the chip (`writable_from`,
   `writable_to`, erases to the end of flash) and the backend's `check_plan`, on the new places.
-- *Inputs tied to an offset* (R9). An image or an erase entry given by offset, and an Intel HEX
-  or ELF image (its addresses are in the file, even when the manifest names its partition), may not
+- *Inputs tied to an offset* (R9). An image or an erase entry given by offset, an Intel HEX
+  image, and an ELF image decoded into flat segments (the addresses of the last two are in the
+  file, even when the manifest names its partition) may not
   overlap a partition that moves with the flash (`fixed-offset-on-moving-partition`): it would
   stay where the partition was on the minimum. This is checked before connecting against the
   minimum, and again after resolving for the chip, since a partition that moves by a whole step
@@ -489,8 +490,16 @@ sha256 = "9f86d0..."               # optional
   lowest address must equal the offset of the image plus the `base-address`, as for Intel HEX
   (`misplaced-elf`). The segments of an AVR file from `0x800000` (the data, EEPROM, fuse and
   lock spaces of avr-gcc) are not written and are named in an `elf-segments-not-written`
-  warning; this applies to the three AVR protocols and to any file whose machine is AVR. On the
-  Espressif protocol an ELF image is refused until its application images exist.
+  warning; this applies to the three AVR protocols and to any file whose machine is AVR.
+
+  On the Espressif protocol the bootloader boots application images, not flat segments. The
+  ELF file is checked, then the image source builds its application image through
+  `ImageSource::application_image`; the default refuses (`application-image`). The file may go
+  only to a `firmware` or `update` partition, or by offset to a board without layout, or to an
+  offset that starts such a partition (`elf-not-an-application`), at a multiple of `0x10000`
+  and not below it (`misaligned-application-image`). The check runs again after the layout is
+  resolved for the chip. The image is placed by its partition, not by its addresses: it
+  follows a `detect` layout like a binary image, and R9 does not apply to it.
 
 ### Command line
 
