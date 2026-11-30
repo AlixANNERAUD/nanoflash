@@ -3,9 +3,14 @@ name: Binaries
 # Builds the command for six targets and packs one archive per target with a SHA-256 checksum.
 # Every binary of the crate nanoflash-cli goes into each archive.
 #
-# release.yml calls this workflow with the tag of a release of the command. A tag that
-# release-plz creates with GITHUB_TOKEN starts no other workflow, so release.yml must call it.
-# The jobs then upload the archives to the release of that tag and attest their provenance.
+# A workflow that releases the command calls this workflow (workflow_call) with the tag of the
+# release. A tag that release-plz creates with GITHUB_TOKEN starts no other workflow, so the
+# release workflow must call it. The jobs then upload the archives to the release of that tag
+# and attest their provenance.
+#
+# To build the archives of an existing release by hand, start the run on the tag itself:
+# `gh workflow run binaries.yml --ref <tag> -f tag=<tag>`. The jobs refuse a run whose commit is
+# not the commit of the tag, because the provenance names the commit of the run.
 #
 # A run by hand without a tag is a dry run: it builds, tests and packs every target, uploads
 # nothing to a release and keeps the archives as workflow artifacts for 7 days.
@@ -67,6 +72,20 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
+      # The provenance names the commit of the run (GITHUB_SHA). The archives must come from
+      # that commit, so the tag must point to it.
+      - name: Check that the tag is the commit of the run
+        if: inputs.tag != ''
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [[ "${head}" != "${GITHUB_SHA}" ]]; then
+            echo "::error::The tag ${TAG} is the commit ${head}, but this run is for the commit ${GITHUB_SHA}. Start the run on the tag: gh workflow run binaries.yml --ref ${TAG} -f tag=${TAG}"
+            exit 1
+          fi
+
       # `stable` is a branch of the action that installs the stable toolchain. The stable
       # toolchain is never older than the minimum supported version of the workspace (1.95).
       # The jobs use no build cache, so that a cache entry cannot change a published binary.
@@ -97,7 +116,12 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           for crate in cc cmake pkg-config; do
-            found=$(cargo tree --locked -p nanoflash-cli -e normal,build --target "${TARGET}" -i "${crate}" 2>/dev/null || true)
+            # cargo tree refuses a crate that is not in Cargo.lock: such a crate is not used.
+            if ! grep -qx "name = \"${crate}\"" Cargo.lock; then
+              continue
+            fi
+            # Any other failure of cargo tree fails the step.
+            found=$(cargo tree --locked -p nanoflash-cli -e normal,build --target "${TARGET}" -i "${crate}")
             if [[ -n "${found}" ]]; then
               echo "::error::The crate ${crate} is in the dependency graph of nanoflash-cli for ${TARGET}. A crate that builds or links C code can make a binary depend on a C library of the host."
               echo "${found}"
@@ -109,7 +133,8 @@ jobs:
         shell: bash
         env:
           RUSTFLAGS: ${{ matrix.rustflags }}
-        run: cargo build --locked --profile distribution --target "${{ matrix.target }}" -p nanoflash-cli
+          TARGET: ${{ matrix.target }}
+        run: cargo build --locked --profile distribution --target "${TARGET}" -p nanoflash-cli
 
       - name: Smoke test
         shell: bash
