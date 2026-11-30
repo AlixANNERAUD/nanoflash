@@ -1,0 +1,140 @@
+# Errors and warnings
+
+Every failure of the library has a *kind* and a *class*. The command prints the message with its
+cause chain and a hint, and `--json` gives the kind and the fields. The browser package throws a
+`NanoflashError` with the same `kind`, its `errorClass`, the `message` and the fields in
+`details`. Every message names the partitions and the addresses involved, in `0x` hexadecimal.
+
+## Classes
+
+The class tells who can fix the error. It also gives the exit code of the command.
+
+| Class | Who acts | Exit code |
+| --- | --- | --- |
+| `input` | Fix the options, the manifest, the layout or the images. | 1 |
+| `device` | Check the device, its connection or its bootloader. | 2 |
+| `verification` | The flash does not hold what was written. | 3 |
+
+## Error kinds
+
+### Input
+
+| Kind | Meaning |
+| --- | --- |
+| `unsupported-reset` | The reset sequence does not apply to the protocol. |
+| `out-of-range` | A value does not fit what the protocol can carry. |
+| `manifest` | The manifest could not be read. |
+| `layout` | The layout of a board has errors. |
+| `layout-file` | The layout file of a board could not be read or parsed. |
+| `table` | The partition table cannot be written for the layout. |
+| `image-source` | An image file could not be read. |
+| `checksum-mismatch` | An image does not have the SHA-256 digest that the manifest gives. |
+| `image-rejected` | The verifier of the caller refused an image. |
+| `intel-hex` | An Intel HEX image is invalid. |
+| `misplaced-intel-hex` | A valid Intel HEX image does not start where it is written. Its addresses are those of the memory map: the base address of the flash plus the offset that it is written at. |
+| `elf-not-enabled` | An image is an ELF file, and this build of nanoflash does not read ELF files (the `elf` feature). |
+| `elf` | An ELF image cannot be flashed. |
+| `misplaced-elf` | A valid ELF image does not start where it is written. |
+| `application-image` | The image source could not build the Espressif application image of an ELF file. |
+| `elf-not-an-application` | An ELF image is written where the Espressif bootloader does not boot an application from: a partition that is not a `firmware` or `update` partition, or an offset that starts no partition of the layout. |
+| `misaligned-application-image` | The Espressif application image of an ELF file is written at an offset that is not a multiple of `0x10000`, or below `0x10000`. |
+| `image-needs-layout` | An image goes to a partition and the board has no layout. |
+| `unknown-partition` | An image or an erase entry names a partition that the layout does not define. |
+| `misaligned-image` | An image starts at an offset that the flash cannot erase from. |
+| `overlapping-images` | Two images share flash sectors. |
+| `image-too-large` | An image does not fit in its partition. |
+| `partition-table-image-for-detected-flash` | An image replaces the partition table of a layout whose partitions grow or move with the flash of the chip. The table that nanoflash generates for the chip would be lost. |
+| `fixed-offset-on-moving-partition` | An input tied to flash offsets (an image or an erase entry given by offset, an Intel HEX image, an ELF image decoded into flat segments) overlaps a partition that moves with the flash of the chip. |
+| `image-outside-flash` | An image ends after the end of the flash. |
+| `misaligned-erase` | An erase entry does not start and end on the erase unit of the flash. |
+| `erase-outside-flash` | An erase entry ends after the end of the flash of the layout. |
+| `outside-address-range` | An image or an erase entry ends beyond what the protocol can address. |
+| `outside-detected-flash` | An image or an erase entry ends after the end of the flash that the chip reports. |
+| `nothing-to-flash` | The board of the manifest lists no image and no erase entry. |
+| `empty-image` | An image file has no byte. |
+| `out-of-memory` | There is not enough memory for a buffer. |
+| `unknown-board` | The requested board is not in the manifest. |
+| `no-matching-board` | No board of the manifest suits the device. |
+| `several-protocols` | The candidate boards speak several protocols. Give the board identifier. |
+| `several-boards` | Several boards have the detected chip. |
+| `board-required` | The manifest has several boards and none was chosen. |
+| `protocol-required` | The protocol of the device cannot be told from its USB identity and none was given. |
+| `protocol-not-enabled` | The protocol was not compiled in. |
+| `unknown-flash-size` | The size of the flash is needed, and neither the layout nor the chip gave it. |
+| `flash-size-needs-detect-layout` | A flash size was given for a board whose layout does not have `size = "detect"`. |
+| `flash-too-small` | The flash of the chip is smaller than the layout. |
+| `unknown-bootloader-device` | The USB identity that the bootloader of a device shows is unknown, so the device cannot be opened again after the reset. |
+| `below-writable-flash` | An image or an erase entry starts in the flash that the bootloader protects. |
+| `above-writable-flash` | An image or an erase entry ends in the flash that the bootloader occupies at the top of the flash. |
+| `erase-short-of-flash-end` | An erase region stops before the end of flash, and the bootloader only erases from an offset to the end of flash (SAMD21). |
+| `image-below-written` | An image comes after an image written above it, and the bootloader erases from the start of an image to the end of flash before it writes it (SAMD21). |
+| `page-out-of-erase-order` | A page would be programmed where the bootloader does not erase it first. The wiring bootloader of the Mega 2560 erases one page per page programmed, in order from `0x0`, wherever the programmed page goes. |
+| `not-connected` | A backend was asked to erase, write, verify or reset before a successful `connect`. |
+
+### Device
+
+| Kind | Meaning |
+| --- | --- |
+| `transport` | The serial port failed. |
+| `no-response` | The board did not answer a command. |
+| `no-sync` | The board answered no SYNC after any reset. |
+| `not-in-download-mode` | The boot log shows that the chip started in another mode than download mode. |
+| `rom` | The ROM loader refused a command. |
+| `invalid-response` | The board answered a command with something that cannot be its answer. |
+| `unknown-chip` | The chip could not be identified. |
+| `unsupported-chip` | The chip was identified, and nanoflash does not support it. |
+| `wrong-chip` | The chip found is not the one of the selected board. |
+| `no-bootloader` | No bootloader answered: none appeared after the reset, or the port is not one. |
+| `unsupported-bootloader` | The bootloader lacks the commands that nanoflash needs. |
+
+### Verification
+
+| Kind | Meaning |
+| --- | --- |
+| `verification-failed` | The flash does not hold what was written (MD5 or CRC-16). |
+| `read-back-differs` | The flash read back differs from what was written (AVR). |
+
+### Transport errors
+
+A `transport` error (class `device`) carries the error of the serial port in its `error` field:
+
+| Kind | Meaning |
+| --- | --- |
+| `io` | The operating system or the browser reported an error. |
+| `disconnected` | The device went away. |
+| `not-found` | No device matches the filter. |
+| `not-granted` | The browser has no permission for a device that matches the filter. |
+| `replay` | A replayed transcript diverged from what the host did (tests only). |
+
+The browser package gives a `transport` error the kind of the transport error inside it, such as
+`not-granted` or `disconnected`.
+
+### Browser package only
+
+| Kind | Class | Meaning |
+| --- | --- | --- |
+| `no-port-chosen` | input | The user closed the port chooser. |
+| `port-request-refused` | input | The browser did not show the port chooser. A page in an iframe needs `allow="serial"`, and a permissions policy may block Web Serial. |
+| `module-broken` | device | A WebAssembly module trapped. Every later call that needs the module fails with the same error. Reload the page. |
+| `invalid-argument` | input | An argument of a layout function does not parse, such as a `flashSize` text. |
+| `internal` | device | The module threw something that is not an error of the library. |
+
+## Warnings
+
+A warning does not stop the flash. The report lists the warnings of the image preparation, then
+the warnings of a `detect` layout, then `erases-to-end`, then
+`not-verified-in-secure-download-mode`.
+
+| Kind | Meaning |
+| --- | --- |
+| `partition-table-differs` | An image of the manifest replaces the partition table that nanoflash generates from the layout, and differs from it. |
+| `partition-table-not-checked` | An image of the manifest replaces the partition table, and the table could not be generated from the layout to compare with. |
+| `not-verified-in-secure-download-mode` | The chip is in secure download mode, whose ROM loader refuses `SPI_FLASH_MD5`: what was written was not read back. |
+| `erases-to-end` | The bootloader (SAMD21) erased from the lowest image, `from`, to the end of flash, `to`. `partitions` are those of the layout in that range that no image is written to. |
+| `partitions-grew` | The chip has more flash than the minimum of a `detect` layout, and the partitions that grow with the flash are larger than on the minimum. On Espressif, the bootloader image must be built for this flash size or with flash size detection. |
+| `partitions-moved` | The chip has more flash than the minimum of a `detect` layout, and the partitions that move with the flash start elsewhere than on the minimum. |
+| `flash-size-not-detected` | The chip did not report its flash size: a `detect` layout stays resolved for its minimum. |
+| `elf-segments-not-written` | An ELF image has loadable segments that are not part of the program memory of the chip (on AVR, the data, EEPROM, fuse and lock spaces from `0x800000`). They are not written. |
+
+`layout check` also warns when a manifest image of the partition table differs from the generated
+table.
