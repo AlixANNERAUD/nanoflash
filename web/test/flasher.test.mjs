@@ -44,7 +44,7 @@ test("manifest_from_query", () => {
 
   const same = manifestFromQuery("?manifest=m.json", PAGE);
   assert.equal(same.kind, "url");
-  assert.equal(same.url.href, "https://alixanneraud.github.io/nanoflash/m.json");
+  assert.equal(same.url.href, "https://alixanneraud.github.io/nanoflash/flasher/m.json");
   assert.equal(same.trusted, true);
 
   const encoded = manifestFromQuery(`?manifest=${encodeURIComponent("https://example.org/a b.json")}`, PAGE);
@@ -319,7 +319,7 @@ test("trust_label", () => {
 
 test("manifest_from_query_refuses_look_alike_origins", () => {
   // The same host with another scheme is another origin: refused on an https: page.
-  assert.equal(manifestFromQuery("?manifest=http://alixanneraud.github.io/nanoflash/m.json", PAGE).kind, "error");
+  assert.equal(manifestFromQuery("?manifest=http://alixanneraud.github.io/nanoflash/flasher/m.json", PAGE).kind, "error");
   for (const text of ["//example.org/m.json", "/\\example.org/m.json"]) {
     const source = manifestFromQuery(`?manifest=${encodeURIComponent(text)}`, PAGE);
     assert.equal(source.kind, "url", text);
