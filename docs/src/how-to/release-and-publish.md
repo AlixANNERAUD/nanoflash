@@ -226,5 +226,5 @@ The job:
    statement with it, so the job has the permission `id-token: write`.
 
 Then approve the version. On npmjs.com, open Staged Packages, check the version and its files, and
-approve it. The command `npm stage approve <stage-id>` does the same. The version gets the
-dist-tag `latest` when it is approved.
+approve it. The command `npm stage approve <stage-id>` (npm 11.15.0 or later) does the same. The
+version gets the dist-tag that `npm stage publish` names, `latest` by default.

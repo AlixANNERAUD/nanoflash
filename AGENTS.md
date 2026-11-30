@@ -152,5 +152,5 @@ change to `web/flasher` or `docs/`, also run `mise run pages` (it assembles the 
 Releases run in git-only mode: they create tags and GitHub releases, and publish nothing to
 crates.io or npm. Only `publish.yml` publishes, by hand, and only from `main`. See
 `docs/src/how-to/release-and-publish.md`. No other workflow passes `CARGO_REGISTRY_TOKEN`, and
-`publish.yml` passes it to the steps of one job only. Only the job `npm` of `publish.yml` has
-`id-token: write`, which trusted publishing on npm needs.
+`publish.yml` passes it to the steps of one job only. The job `npm` of `publish.yml` has
+`id-token: write`, which trusted publishing on npm needs, and no secret.
