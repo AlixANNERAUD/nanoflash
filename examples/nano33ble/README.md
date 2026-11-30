@@ -17,6 +17,10 @@ its memory layout from nanoflash, and how Cargo flashes it.
   builds for a microcontroller and has its own `Cargo.lock` and its own target directory.
 - `.cargo/config.toml` sets the target `thumbv7em-none-eabihf` and the runner `nanoflash run`.
 
+The `Cargo.lock` of the package records the version of the path dependency `nanoflash`. A release
+of the library changes that version, and the next build of the example updates the lockfile.
+`mise run example` does not pass `--locked` for this reason.
+
 ## Build
 
 ```console
