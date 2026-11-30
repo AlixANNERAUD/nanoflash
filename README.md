@@ -57,8 +57,9 @@ them), or build it from the source with Rust 1.95 or later:
 $ cargo install --locked --git https://github.com/AlixANNERAUD/nanoflash nanoflash-cli
 ```
 
-Describe the flash of the board in a layout file. It gives the flash size and the partitions, and
-nanoflash computes the offsets that you do not give:
+Describe the flash of the board in a layout file. It gives the flash size and the partitions.
+nanoflash checks their alignment, overlap and size, and places a partition without an `offset`
+after the one before it:
 
 ```toml
 # layouts/esp32-s3-8mb.toml
@@ -80,7 +81,7 @@ size = "4 KiB"
 [[partition]]
 name = "application"
 role = "firmware"
-offset = 0x10000
+alignment = "64 KiB"   # no offset: the first 64 KiB boundary after the table, 0x10000
 size = "3 MiB"
 ```
 

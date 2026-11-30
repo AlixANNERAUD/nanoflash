@@ -86,9 +86,10 @@ A firmware that Cargo flashes with a runner that calls `objcopy` and `bossac` ca
 1. Add a board manifest and a layout file (copy the ones of `examples/nano33ble/board`), and name
    the manifest in `[package.metadata.nanoflash]`.
 2. List the USB identities of the board in `application-devices` and `bootloader-devices`. The
-   touch at 1200 baud moves the board from the first to the second. [An Arduino board with a
-   1200-baud touch](write-a-board-manifest.md#an-arduino-board-with-a-1200-baud-touch) shows the entries of the Nano 33 BLE. Add the identity of your
-   firmware to `application-devices` when it has its own.
+   touch at 1200 baud moves the board from the first to the second.
+   [An Arduino board with a 1200-baud touch](write-a-board-manifest.md#an-arduino-board-with-a-1200-baud-touch)
+   shows the entries of the Nano 33 BLE. Add the identity of your firmware to
+   `application-devices` when it has its own.
 
 3. Replace the runner in `.cargo/config.toml` with `nanoflash run`. When the serial port of the
    application speaks a binary protocol and not text, use `nanoflash run --no-monitor`, which only
