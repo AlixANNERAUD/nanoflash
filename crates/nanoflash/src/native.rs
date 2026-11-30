@@ -251,6 +251,41 @@ impl SerialPort for NativeSerialPort {
     }
 }
 
+/// Remembers `error` in `failure`, unless it only says that the device is not there (yet) or
+/// left: the next try may find it, and the user needs the error that does not go away.
+fn keep(failure: &mut Option<TransportError>, error: TransportError) {
+    if !matches!(
+        error,
+        TransportError::NotFound { .. } | TransportError::Disconnected
+    ) {
+        *failure = Some(error);
+    }
+}
+
+/// Opens the first of `ports` that `filter` selects and `open` accepts. The error of a port that
+/// matches but does not open (no permission, for example) goes to `failure`.
+fn open_matching<T>(
+    ports: &[PortInformation],
+    filter: &DeviceFilter,
+    failure: &mut Option<TransportError>,
+    mut open: impl FnMut(&PortInformation) -> Result<T, TransportError>,
+) -> Option<T> {
+    for port in ports {
+        let selected = port
+            .identity
+            .as_ref()
+            .is_some_and(|identity| filter.matches(identity));
+        if !selected {
+            continue;
+        }
+        match open(port) {
+            Ok(opened) => return Some(opened),
+            Err(error) => keep(failure, error),
+        }
+    }
+    None
+}
+
 /// Finds ports of the host by their USB identity.
 #[derive(Default)]
 pub struct NativePortProvider;
@@ -266,33 +301,32 @@ impl PortProvider for NativePortProvider {
     ) -> Result<NativeSerialPort, TransportError> {
         // A timeout too large for the clock means no deadline.
         let deadline = Instant::now().checked_add(timeout);
+        // The last error that is not a missing or a vanished device.
+        let mut failure = None;
         loop {
             // Listing and opening errors are retried: the device may still be appearing.
-            if let Ok(ports) = list_ports() {
-                for port in ports {
-                    let selected = port
-                        .identity
-                        .as_ref()
-                        .is_some_and(|identity| filter.matches(identity));
-                    if !selected {
-                        continue;
-                    }
-                    if let Ok(opened) = NativeSerialPort::open_with_identity(
-                        &port.path,
-                        baud_rate,
-                        port.identity.clone(),
-                    ) {
+            match list_ports() {
+                Ok(ports) => {
+                    let opened = open_matching(&ports, filter, &mut failure, |port| {
+                        NativeSerialPort::open_with_identity(
+                            &port.path,
+                            baud_rate,
+                            port.identity.clone(),
+                        )
+                    });
+                    if let Some(opened) = opened {
                         return Ok(opened);
                     }
                 }
+                Err(error) => keep(&mut failure, error),
             }
             let pause = match deadline {
                 Some(deadline) => {
                     let now = Instant::now();
                     if now >= deadline {
-                        return Err(TransportError::NotFound {
+                        return Err(failure.unwrap_or_else(|| TransportError::NotFound {
                             filter: filter.to_string(),
-                        });
+                        }));
                     }
                     POLL_INTERVAL.min(deadline - now)
                 }
@@ -324,6 +358,64 @@ mod tests {
                 serial_number: Some("ab".into())
             }
         );
+    }
+
+    fn usb_port(path: &str, vendor: u16, product: u16) -> PortInformation {
+        PortInformation {
+            path: path.to_string(),
+            identity: Some(UsbIdentity {
+                vendor,
+                product,
+                serial_number: None,
+            }),
+            product: None,
+        }
+    }
+
+    #[test]
+    fn a_port_that_does_not_open_keeps_its_error() {
+        let filter = DeviceFilter {
+            vendor: 0x2341,
+            product: Some(0x805a),
+            serial_number: None,
+        };
+        let ports = [
+            usb_port("/dev/ttyUSB0", 0x10c4, 0xea60),
+            usb_port("/dev/ttyACM0", 0x2341, 0x805a),
+        ];
+        let mut failure = None;
+        let mut tried = Vec::new();
+        let opened = open_matching(&ports, &filter, &mut failure, |port| {
+            tried.push(port.path.clone());
+            Err::<(), _>(TransportError::Io {
+                message: "/dev/ttyACM0: Permission denied".to_string(),
+            })
+        });
+        assert_eq!(opened, None);
+        // A port that the filter does not select is not opened.
+        assert_eq!(tried, ["/dev/ttyACM0"]);
+        assert_eq!(
+            failure,
+            Some(TransportError::Io {
+                message: "/dev/ttyACM0: Permission denied".to_string()
+            })
+        );
+    }
+
+    #[test]
+    fn a_vanished_port_is_not_an_error_to_report() {
+        let filter = DeviceFilter {
+            vendor: 0x2341,
+            product: None,
+            serial_number: None,
+        };
+        let ports = [usb_port("/dev/ttyACM0", 0x2341, 0x805a)];
+        let mut failure = None;
+        let opened = open_matching(&ports, &filter, &mut failure, |_| {
+            Err::<(), _>(TransportError::Disconnected)
+        });
+        assert_eq!(opened, None);
+        assert_eq!(failure, None);
     }
 
     #[test]

@@ -105,6 +105,9 @@ fn flush(
 
 /// Opens the port of `target`. Tries once at least, then until `options.reconnect_timeout`
 /// has passed. Looks at the input between two tries.
+///
+/// When the time has passed, the error is the last one that is not "not found" or "gone": a
+/// device that is there but cannot be opened (no permission) must not look like a missing one.
 async fn open_within<P: MonitorPorts>(
     ports: &mut P,
     target: &MonitorTarget,
@@ -112,18 +115,21 @@ async fn open_within<P: MonitorPorts>(
     console: &mut dyn Console,
 ) -> Result<Opened<P::Port>, Error> {
     let start = Instant::now();
+    let mut cause = None;
     loop {
         match ports.open_target(target, options.baud_rate).await {
             Ok(port) => return Ok(Opened::Port(port)),
             // A transcript that diverged cannot recover.
             Err(error @ TransportError::Replay { .. }) => return Err(error.into()),
-            Err(_) => {}
+            Err(TransportError::NotFound { .. } | TransportError::Disconnected) => {}
+            Err(error) => cause = Some(error),
         }
         if start.elapsed() >= options.reconnect_timeout {
-            return Err(TransportError::NotFound {
-                filter: target.to_string(),
-            }
-            .into());
+            return Err(cause
+                .unwrap_or_else(|| TransportError::NotFound {
+                    filter: target.to_string(),
+                })
+                .into());
         }
         if console.input() == Input::Quit {
             return Ok(Opened::Quit);
@@ -453,6 +459,83 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("2341:805a"), "{error}");
         assert!(console.text().contains("\"event\":\"disconnected\""));
+    }
+
+    /// A provider whose every open fails with `error`.
+    struct FailingPorts {
+        error: TransportError,
+        tries: u32,
+    }
+
+    impl PortProvider for FailingPorts {
+        type Port = StubbornPort;
+
+        async fn open(
+            &mut self,
+            _filter: &DeviceFilter,
+            _baud_rate: u32,
+            _timeout: Duration,
+        ) -> Result<StubbornPort, TransportError> {
+            Err(self.error.clone())
+        }
+    }
+
+    impl MonitorPorts for FailingPorts {
+        async fn open_target(
+            &mut self,
+            _target: &MonitorTarget,
+            _baud_rate: u32,
+        ) -> Result<StubbornPort, TransportError> {
+            self.tries += 1;
+            Err(self.error.clone())
+        }
+
+        fn name(&self, _port: &StubbornPort, target: &MonitorTarget) -> String {
+            target.to_string()
+        }
+    }
+
+    #[test]
+    fn the_cause_of_a_failed_open_is_reported() {
+        let denied = TransportError::Io {
+            message: "/dev/ttyACM0: Permission denied".to_string(),
+        };
+        let mut ports = FailingPorts {
+            error: denied.clone(),
+            tries: 0,
+        };
+        let mut console = ScriptedConsole::new(vec![]);
+        let error = block_on(monitor(
+            &mut ports,
+            None,
+            &arduino(),
+            &options(false, false, false),
+            &mut console,
+        ))
+        .unwrap_err();
+        assert_eq!(error, Error::from(denied));
+        assert!(error.to_string().contains("Permission denied"), "{error}");
+    }
+
+    #[test]
+    fn a_device_that_is_not_there_is_named_by_its_filter() {
+        let mut ports = FailingPorts {
+            error: TransportError::NotFound {
+                filter: "any".to_string(),
+            },
+            tries: 0,
+        };
+        let mut console = ScriptedConsole::new(vec![]);
+        let error = block_on(monitor(
+            &mut ports,
+            None,
+            &arduino(),
+            &options(false, false, false),
+            &mut console,
+        ))
+        .unwrap_err();
+        assert_eq!(ports.tries, 1);
+        assert!(error.to_string().contains("2341:805a"), "{error}");
     }
 
     /// A port that sends one chunk and refuses to set the signals.
