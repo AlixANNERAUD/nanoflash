@@ -1,7 +1,14 @@
 import { isSupported, NanoflashError } from "nanoflash";
 import "nanoflash/button";
-import { boardNames, chooseManifest, LocalFilesError, otherOrigins, rewriteManifest } from "./local.js";
-import { manifestFromQuery, manifestFromText } from "./source.js";
+import {
+  boardNames,
+  chooseManifest,
+  LocalFilesError,
+  otherOrigins,
+  resolveManifest,
+  rewriteManifest,
+} from "./local.js";
+import { manifestFromQuery, manifestFromText, trustLabel as trustLabelText } from "./source.js";
 import type { ManifestSource } from "./source.js";
 
 /** The page is a script on `index.html`: every element it needs has an `id` there. */
@@ -17,6 +24,7 @@ const urlInput = find<HTMLInputElement>("manifest-url");
 const filesInput = find<HTMLInputElement>("manifest-files");
 const details = find<HTMLElement>("details");
 const originLine = find<HTMLElement>("origin-line");
+const manifestAddress = find<HTMLElement>("manifest-address");
 const origin = find<HTMLElement>("origin");
 const otherOriginsLine = find<HTMLElement>("other-origins-line");
 const otherOriginsList = find<HTMLElement>("other-origins");
@@ -36,8 +44,14 @@ const WORKING = ["connecting", "erasing", "writing", "verifying", "resetting"];
 let blobUrls: string[] = [];
 /** Counts the choices of a manifest, so a late answer for an old choice is dropped. */
 let generation = 0;
-/** The manifest URL of another origin that waits for the trust checkbox, or is trusted. */
+/** The manifest URL that the page fetched, for the messages. */
 let remote: URL | undefined;
+/** Whether a file of the manifest comes from an origin other than the origin of the page. */
+let crossOrigin = false;
+/** The URL that the button receives once the visitor ticks the checkbox. */
+let ready: string | undefined;
+/** The last stage that the button reported, so the log shows each stage once. */
+let stage = "";
 
 function revokeBlobUrls(): void {
   for (const url of blobUrls) URL.revokeObjectURL(url);
@@ -56,6 +70,10 @@ function note(text: string): void {
 /** Hides everything that belongs to the previous manifest, and takes the manifest from the button. */
 function reset(): void {
   button.removeAttribute("manifest");
+  log.textContent = "";
+  stage = "";
+  ready = undefined;
+  crossOrigin = false;
   flashSection.hidden = true;
   details.hidden = true;
   originLine.hidden = true;
@@ -88,30 +106,42 @@ function useManifest(url: string): void {
   flashSection.hidden = false;
 }
 
-function loadFailure(url: URL): string {
-  if (url.origin === page.origin) return `This page did not load ${url.href}.`;
-  return `This page did not load ${url.href}: the server must allow cross-origin reads (GitHub Pages and raw.githubusercontent.com do, GitHub release downloads do not), or download the files and select them below.`;
+/**
+ * Keeps `url` for the button. A manifest that loads files from the site of the page goes to the
+ * button at once. Any other manifest waits for the checkbox, because the button loads a manifest
+ * as soon as it has the attribute.
+ */
+function offer(url: string, trusted: boolean, manifest: URL | undefined, origins: readonly string[]): void {
+  ready = url;
+  if (trusted) {
+    useManifest(url);
+    return;
+  }
+  trustLabel.textContent = trustLabelText(manifest, origins);
+  trustLine.hidden = false;
 }
 
-/** Reads the manifest at `url` as text, or tells why the page could not. */
-async function fetchManifest(url: URL): Promise<string | undefined> {
-  let response: Response;
+const CROSS_ORIGIN_RULE =
+  "The server of a file must allow cross-origin reads (GitHub Pages and raw.githubusercontent.com do, GitHub release downloads do not), or download the files and select them below.";
+
+function loadFailure(url: URL): string {
+  if (url.origin === page.origin) return `This page did not load ${url.href}.`;
+  return `This page did not load ${url.href}: ${CROSS_ORIGIN_RULE}`;
+}
+
+/** The text of the manifest at `url`, or the message that tells why the page could not read it. */
+async function fetchManifest(url: URL): Promise<{ text: string } | { message: string }> {
   try {
-    response = await fetch(url.href, { credentials: "omit" });
+    const response = await fetch(url.href, { credentials: "omit" });
+    if (!response.ok) return { message: `${url.href} answered with the status ${response.status}.` };
+    // The origin that the page shows must be the origin that sends the manifest.
+    if (response.redirected && new URL(response.url).origin !== url.origin) {
+      return { message: `${url.href} redirects to ${response.url}: enter that URL instead.` };
+    }
+    return { text: await response.text() };
   } catch {
-    say(loadFailure(url), "error");
-    return undefined;
+    return { message: loadFailure(url) };
   }
-  if (!response.ok) {
-    say(`${url.href} answered with the status ${response.status}.`, "error");
-    return undefined;
-  }
-  // The origin that the page shows must be the origin that sends the manifest.
-  if (response.redirected && new URL(response.url).origin !== url.origin) {
-    say(`${url.href} redirects to ${response.url}: enter that URL instead.`, "error");
-    return undefined;
-  }
-  return response.text();
 }
 
 async function chooseUrl(source: Extract<ManifestSource, { kind: "url" }>): Promise<void> {
@@ -119,30 +149,32 @@ async function chooseUrl(source: Extract<ManifestSource, { kind: "url" }>): Prom
   reset();
   filesInput.value = "";
   urlInput.value = source.url.href;
-  const text = await fetchManifest(source.url);
-  if (text === undefined || mine !== generation) return;
-  let boards: string[];
-  let others: string[];
+  const fetched = await fetchManifest(source.url);
+  // A later choice owns the page: an earlier answer changes neither the message nor the state.
+  if (mine !== generation) return;
+  if ("message" in fetched) {
+    say(fetched.message, "error");
+    return;
+  }
   try {
-    boards = boardNames(text, source.url.href);
-    others = otherOrigins(text, source.url, source.url.href);
+    const boards = boardNames(fetched.text, source.url.href);
+    // The button reads the text that the page showed, not a second download of the URL.
+    const manifest = resolveManifest(fetched.text, source.url, source.url.href);
+    const others = otherOrigins(manifest, source.url, source.url.href);
+    const manifestUrl = URL.createObjectURL(new Blob([manifest], { type: "application/json" }));
+    blobUrls.push(manifestUrl);
+    remote = source.url;
+    crossOrigin = others.length > 0 || source.url.origin !== page.origin;
+    listBoards(boards);
+    manifestAddress.textContent = source.url.href;
+    origin.textContent = source.url.origin;
+    originLine.hidden = false;
+    otherOriginsList.textContent = others.join(", ");
+    otherOriginsLine.hidden = others.length === 0;
+    offer(manifestUrl, source.trusted, source.url, others);
   } catch (error) {
     if (error instanceof LocalFilesError) say(error.message, "error");
     else throw error;
-    return;
-  }
-  remote = source.url;
-  listBoards(boards);
-  origin.textContent = source.url.origin;
-  originLine.hidden = false;
-  otherOriginsList.textContent = others.join(", ");
-  otherOriginsLine.hidden = others.length === 0;
-  if (source.trusted) {
-    useManifest(source.url.href);
-  } else {
-    // The button loads a manifest as soon as it has the attribute: wait for the checkbox.
-    trustLabel.textContent = `I trust the firmware of ${source.url.origin}`;
-    trustLine.hidden = false;
   }
 }
 
@@ -168,9 +200,14 @@ async function chooseFiles(files: readonly File[]): Promise<void> {
     const boards = boardNames(text, manifestName);
     const manifestUrl = URL.createObjectURL(new Blob([manifest], { type: "application/json" }));
     blobUrls.push(manifestUrl);
+    // A file on the computer is the visitor's own. A URL in the manifest is not: it needs the tick.
+    const others = otherOrigins(manifest, page);
+    crossOrigin = others.length > 0;
     listBoards(boards);
+    otherOriginsList.textContent = others.join(", ");
+    otherOriginsLine.hidden = others.length === 0;
     if (unused.length > 0) say(`Selected but not named by the manifest: ${unused.join(", ")}.`, "note");
-    useManifest(manifestUrl);
+    offer(manifestUrl, others.length === 0, undefined, others);
   } catch (error) {
     revokeBlobUrls();
     if (error instanceof LocalFilesError) say(error.message, "error");
@@ -201,9 +238,9 @@ filesInput.addEventListener("change", () => {
 });
 
 trust.addEventListener("change", () => {
-  if (remote === undefined) return;
+  if (ready === undefined) return;
   if (trust.checked) {
-    useManifest(remote.href);
+    useManifest(ready);
   } else {
     button.removeAttribute("manifest");
     flashSection.hidden = true;
@@ -221,7 +258,6 @@ new MutationObserver(() => {
   });
 }).observe(button, { attributes: true, attributeFilter: ["data-state"] });
 
-let stage = "";
 button.addEventListener("nanoflash-progress", (event) => {
   const detail = (event as CustomEvent<{ stage: string }>).detail;
   if (detail.stage !== stage) {
@@ -237,9 +273,11 @@ button.addEventListener("nanoflash-done", (event) => {
 button.addEventListener("nanoflash-error", (event) => {
   const error = (event as CustomEvent<unknown>).detail;
   stage = "";
-  if (error instanceof NanoflashError && error.kind === "image-source" && remote !== undefined && remote.origin !== page.origin) {
-    say(loadFailure(remote), "error");
-    note(loadFailure(remote));
+  if (error instanceof NanoflashError && error.kind === "image-source") {
+    // The page loaded the manifest itself: this error is a file of the manifest, so keep its message.
+    const text = crossOrigin ? `${error.message}. ${CROSS_ORIGIN_RULE}` : `${error.message}.`;
+    say(text, "error");
+    note(text);
   } else {
     note(`error: ${error instanceof Error ? error.message : String(error)}`);
   }

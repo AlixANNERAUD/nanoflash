@@ -202,20 +202,31 @@ report) and `nanoflash-error` (the error). Style it with `--nanoflash-button-bac
 lists `dist` only). It reads a manifest from an `https:` URL (`?manifest=<URL>` or the text
 field) or from files on the computer, and it needs a browser with Web Serial.
 
-- A manifest URL of another origin than the page needs a tick in a checkbox that names the origin.
-  The page gives the manifest to the button only after the tick, and it shows the origin, the
-  boards, and the other origins that the manifest loads files from. The server must allow
-  cross-origin reads (`Access-Control-Allow-Origin`).
-- Files on the computer need no tick. Exactly one `.json` file is the manifest. The page replaces
-  each relative path of the manifest (`layout`, `image[].path`, `parts[].path`) by a `blob:` URL
-  of the selected file with the same name (the last segment of the path). The page revokes the
-  `blob:` URLs when the user selects other files.
+- A manifest URL of another origin than the page needs a tick in a checkbox. The label shows the
+  whole manifest URL, not only its origin: one origin, such as `raw.githubusercontent.com`,
+  serves the files of many publishers. The page also shows the boards, and the other origins that
+  the manifest loads files from, and the label names them. The page gives the manifest to the
+  button only after the tick. The server must allow cross-origin reads
+  (`Access-Control-Allow-Origin`), and a redirect to another origin is refused.
+- The button receives the manifest that the page fetched, as a `blob:` URL with every path
+  resolved against the manifest URL. The manifest is downloaded once, and the button writes the
+  text that the page showed.
+- Files on the computer need no tick when every path of the manifest names a selected file.
+  Exactly one `.json` file is the manifest. The page replaces each relative path of the manifest
+  (`layout`, `image[].path`, `parts[].path`) by a `blob:` URL of the selected file with the same
+  name (the last segment of the path). Two different paths with one file name are refused with a
+  message that names both. The page revokes the `blob:` URLs when the user selects other files.
+- A manifest on the computer that names a URL needs the same tick as a manifest URL, and the
+  label names every origin of those URLs.
+- `index.html` works only when `flasher/` (the compiled page), `flasher.css` and `nanoflash/` (the
+  package) are served next to it, not from `web/flasher`.
 - `index.html` carries a Content Security Policy in a `meta` element. It contains the SHA-256 hash
   of the import map, and `flasher.test.mjs` fails when the hash is wrong. Change the import map
   and the hash together.
 
 `npm run build:flasher` compiles the page to `web/flasher/dist` (git-ignored), after `npm run
-build`. The tests of `web/test/flasher.test.mjs` import that output, so run `mise run web-test`,
+build`. The tests of `web/test/flasher.test.mjs` and `web/test/flasher-page.test.mjs` (the trust gate, in a
+simulated browser page) import that output, so run `mise run web-test`,
 which builds it, and not `npm test` alone, on a fresh checkout.
 
 ## Bundlers

@@ -37,15 +37,16 @@
           <label for="manifest-files">Or select files on this computer</label>
           <input id="manifest-files" type="file" multiple />
         </p>
-        <p class="hint">
+        <p id="files-hint" class="hint">
           Select one manifest (<code>.json</code>) and the files that it names. Each file is found
-          by its name. The files stay on this computer.
+          by its name. The selected files stay on this computer, unless the manifest names a URL:
+          the page then asks you to trust the origin of that URL.
         </p>
       </section>
 
       <section id="details" aria-labelledby="details-heading" hidden>
         <h2 id="details-heading">2. Check the manifest</h2>
-        <p id="origin-line" hidden>Manifest origin: <code id="origin"></code></p>
+        <p id="origin-line" hidden>Manifest: <code id="manifest-address"></code> (origin <code id="origin"></code>)</p>
         <p id="other-origins-line" hidden>The manifest also loads files from: <code id="other-origins"></code></p>
         <p>Boards in the manifest:</p>
         <ul id="boards"></ul>
