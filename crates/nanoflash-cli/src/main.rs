@@ -8,6 +8,7 @@ mod image;
 mod layout;
 mod monitor;
 mod output;
+mod run;
 mod source;
 
 use getargs_derive::{Error as ArgumentError, GetArgs, Subcommand, ValueEnum};
@@ -108,6 +109,46 @@ enum Command {
         #[arg(long)]
         json: bool,
         /// How to report the progress of --reset on standard error; quiet with --json.
+        #[arg(long, value_enum)]
+        progress: Option<ProgressFormat>,
+        #[arg(long, hide)]
+        replay: Option<PathBuf>,
+    },
+    /// Flash an application, then show what it writes to its serial port: a runner for Cargo.
+    Run {
+        /// The firmware to flash: the ELF file Cargo builds, or a binary or Intel HEX image.
+        image: PathBuf,
+        /// The board manifest (TOML or JSON): the image replaces the one of its "firmware" partition.
+        #[arg(long, value_name = "MANIFEST")]
+        board: PathBuf,
+        /// The board of the manifest, when it has several.
+        #[arg(long)]
+        board_identifier: Option<String>,
+        /// The serial port; by default the only one that suits the board.
+        #[arg(long, conflicts_with = "replay")]
+        port: Option<String>,
+        /// Erase the whole flash of the chip before writing; on SAM-BA, all of it after the bootloader; on AVR, the flash below the bootloader.
+        #[arg(long)]
+        erase_all: bool,
+        /// Do not check what was written.
+        #[arg(long)]
+        no_verify: bool,
+        /// The baud rate of the serial output.
+        #[arg(long, default_value_t = 115_200)]
+        baud_rate: u32,
+        /// The baud rate to flash at, as --baud-rate of flash.
+        #[arg(long)]
+        flash_baud_rate: Option<u32>,
+        /// Only flash: do not watch the serial output afterwards.
+        #[arg(long)]
+        no_monitor: bool,
+        /// Send each key as it is typed instead of a line at a time; Ctrl-C quits.
+        #[arg(long, conflicts_with = "no_monitor")]
+        raw: bool,
+        /// Print one JSON document with --no-monitor, else one JSON object per line, with its time.
+        #[arg(long)]
+        json: bool,
+        /// How to report the progress of flashing on standard error; quiet with --json.
         #[arg(long, value_enum)]
         progress: Option<ProgressFormat>,
         #[arg(long, hide)]
@@ -357,6 +398,42 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                 baud_rate,
                 raw,
                 reset,
+                json,
+                progress,
+                replay: replay.as_deref(),
+            }),
+        ),
+        Command::Run {
+            image,
+            board,
+            board_identifier,
+            port,
+            erase_all,
+            no_verify,
+            baud_rate,
+            flash_baud_rate,
+            no_monitor,
+            raw,
+            json,
+            progress,
+            replay,
+        } => (
+            if json && !no_monitor {
+                Mode::JsonLines
+            } else {
+                Mode::document(json)
+            },
+            run::run_command(&run::RunArguments {
+                image: &image,
+                board: &board,
+                board_identifier: board_identifier.as_deref(),
+                port: port.as_deref(),
+                erase_all,
+                no_verify,
+                baud_rate,
+                flash_baud_rate,
+                no_monitor,
+                raw,
                 json,
                 progress,
                 replay: replay.as_deref(),

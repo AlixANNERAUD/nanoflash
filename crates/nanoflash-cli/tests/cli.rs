@@ -2123,6 +2123,314 @@ fn touch_rate_is_refused() {
     );
 }
 
+// `nanoflash run`, the Cargo runner.
+
+/// Runs `nanoflash <arguments>` with `stdin` as standard input.
+fn run_replaying(arguments: &[&str], stdin: &[u8]) -> Output {
+    use std::io::Write;
+    let directory = scratch();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .env("TMPDIR", directory.path())
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("CARGO_MANIFEST_PATH")
+        .args(arguments)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the nanoflash binary runs");
+    let mut input = child.stdin.take().unwrap();
+    // The command may end before it reads everything.
+    let _ = input.write_all(stdin);
+    drop(input);
+    child.wait_with_output().unwrap()
+}
+
+fn run_transcript() -> PathBuf {
+    monitor_transcript("run-nano33ble.transcript")
+}
+
+#[test]
+fn run_flashes_then_monitors() {
+    let board = nano_33_ble();
+    let transcript = run_transcript();
+    let application = images("application.elf");
+    let output = run_replaying(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.starts_with("flashed arduino-nano-33-ble (nrf52840, 1 MiB)\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("  0x10000  application  8 KiB\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("verified\n"), "{stdout}");
+    assert!(stdout.ends_with("hello from the sketch\r\n"), "{stdout}");
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("writing at 0x10000"), "{stderr}");
+    assert!(stderr.contains("monitoring "), "{stderr}");
+}
+
+#[test]
+fn run_json_lines() {
+    let board = nano_33_ble();
+    let transcript = run_transcript();
+    let application = images("application.elf");
+    let output = run_replaying(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let values: Vec<Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(values[0]["event"], "flashed", "{stdout}");
+    assert_eq!(values[0]["report"]["images"][0]["offset"], 65536);
+    assert_eq!(values[0]["report"]["board"], "arduino-nano-33-ble");
+    assert_eq!(values[1]["event"], "connected", "{stdout}");
+    assert_eq!(values[2]["line"], "hello from the sketch", "{stdout}");
+    assert_eq!(values.len(), 3, "{stdout}");
+}
+
+#[test]
+fn run_without_monitor_is_flash() {
+    let board = nano_33_ble();
+    let transcript = samba_transcript("flash-nano33ble.transcript");
+    let application = images("application.elf");
+    let run = run_replaying(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--no-monitor",
+            "--json",
+        ],
+        b"",
+    );
+    let flash = run_replaying(
+        &[
+            "flash",
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert_eq!(flash.status.code(), Some(0), "{}", text(&flash.stderr));
+    assert_eq!(text(&run.stdout), text(&flash.stdout));
+    assert!(run.stderr.is_empty(), "{}", text(&run.stderr));
+}
+
+#[test]
+fn run_without_monitor_prints_the_sentences_of_flash() {
+    let board = nano_33_ble();
+    let transcript = samba_transcript("flash-nano33ble.transcript");
+    let application = images("application.elf");
+    let run = run_replaying(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--no-monitor",
+        ],
+        b"",
+    );
+    let flash = run_replaying(
+        &[
+            "flash",
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+        ],
+        b"",
+    );
+    assert_eq!(run.status.code(), Some(0), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), text(&flash.stdout));
+    assert_eq!(text(&run.stderr), text(&flash.stderr));
+}
+
+#[test]
+fn options_after_the_image() {
+    // Cargo runs `runner <options of the runner> <executable> <arguments after --, if any>`.
+    let board = nano_33_ble();
+    let transcript = samba_transcript("flash-nano33ble.transcript");
+    let application = images("application.elf");
+    let output = run_replaying(
+        &[
+            "run",
+            "--board",
+            path_text(&board),
+            path_text(&application),
+            "--replay",
+            path_text(&transcript),
+            "--no-monitor",
+            "--progress",
+            "quiet",
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).starts_with("flashed "));
+}
+
+#[test]
+fn run_refuses_an_ambiguous_board() {
+    let directory = scratch();
+    let manifest = directory.path().join("two.toml");
+    fs::write(
+        &manifest,
+        "[[board]]\nidentifier = \"a\"\nprotocol = \"samba\"\nchip = \"c\"\n\n\
+         [[board]]\nidentifier = \"b\"\nprotocol = \"samba\"\nchip = \"c\"\n",
+    )
+    .unwrap();
+    let transcript = run_transcript();
+    let application = images("application.elf");
+    let output = run_replaying(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&manifest),
+            "--replay",
+            path_text(&transcript),
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(output.stdout.is_empty(), "{}", text(&output.stdout));
+    assert!(
+        text(&output.stderr).contains(
+            "error: the manifest lists several boards (\"a\", \"b\"): pass --board-identifier to say which one the image is for"
+        ),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn run_errors_are_json_lines() {
+    let directory = scratch();
+    let manifest = directory.path().join("two.toml");
+    fs::write(
+        &manifest,
+        "[[board]]\nidentifier = \"a\"\nprotocol = \"samba\"\nchip = \"c\"\n\n\
+         [[board]]\nidentifier = \"b\"\nprotocol = \"samba\"\nchip = \"c\"\n",
+    )
+    .unwrap();
+    let transcript = run_transcript();
+    let application = images("application.elf");
+    let arguments = [
+        "run",
+        path_text(&application),
+        "--board",
+        path_text(&manifest),
+        "--replay",
+        path_text(&transcript),
+    ];
+    let lines = run_replaying(&[&arguments[..], &["--json"]].concat(), b"");
+    assert_eq!(lines.status.code(), Some(1), "{}", text(&lines.stderr));
+    let stdout = text(&lines.stdout);
+    let value: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(value["event"], "error", "{stdout}");
+    // Without the monitor, a failure is one document, as for `flash`.
+    let document = run_replaying(&[&arguments[..], &["--json", "--no-monitor"]].concat(), b"");
+    assert_eq!(
+        document.status.code(),
+        Some(1),
+        "{}",
+        text(&document.stderr)
+    );
+    let value: Value = serde_json::from_slice(&document.stdout).unwrap();
+    assert_eq!(value["ok"], false);
+}
+
+#[test]
+fn run_touch_rate_is_refused() {
+    let board = nano_33_ble();
+    let transcript = run_transcript();
+    let application = images("application.elf");
+    let output = run_replaying(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--baud-rate",
+            "1200",
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("1200 baud asks the sketch to restart into its bootloader"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("connecting"), "{stderr}");
+}
+
+#[test]
+fn run_raw_needs_a_terminal_before_flashing() {
+    let board = nano_33_ble();
+    let transcript = run_transcript();
+    let application = images("application.elf");
+    let output = run_replaying(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--raw",
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("--raw needs a terminal on standard input"),
+        "{stderr}"
+    );
+    // Nothing was flashed: no progress line.
+    assert!(!stderr.contains("connecting"), "{stderr}");
+}
+
 #[cfg(unix)]
 mod pseudo_terminal {
     use super::*;

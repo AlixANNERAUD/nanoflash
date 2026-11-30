@@ -554,6 +554,7 @@ nanoflash image build --board <manifest> [--board-identifier <id>] [--flash-size
 nanoflash flash --board <manifest> [--port <port>] [--board-identifier <id>] [--no-verify] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--json]
 nanoflash monitor [--port <port>] [--board <manifest>] [--baud-rate <rate>] [--raw] [--reset] [--json]
+nanoflash run <image> --board <manifest> [--no-monitor] [--board-identifier <id>] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--json]
 ```
 
 - `image build` merges the images into one flat file padded with `0xFF` (or the layout's disk
@@ -594,6 +595,27 @@ nanoflash monitor [--port <port>] [--board <manifest>] [--baud-rate <rate>] [--r
   (RFC 3339, UTC, milliseconds): `{"timestamp":..,"line":".."}` (`"complete":false` is added for
   output that ended without a line feed), and the events `connected` (with the `port`),
   `disconnected` and, for a failure, `error` (with `errors`). Notes go to standard error.
+- `run` is a runner for Cargo: `runner = "nanoflash run --board boards/nano33ble.toml"` in
+  `.cargo/config.toml`. Cargo appends the executable it built, then the arguments after `--`,
+  so the image is a positional argument and the options may come before or after it. It flashes
+  the image, then runs the monitor. The image replaces the application image of the board: with
+  a layout, the image that targets the single partition with the role `firmware` (by its name or
+  by its offset), added when there is none; without a layout, the only image of the board. The
+  new image targets the partition by name, has the absolute path of the file and has no digest.
+  Several boards need `--board-identifier`. A layout with no `firmware` partition or with
+  several, and a board without layout that lists several images, are input errors that name the
+  board, the partitions and the offsets. The device is the one that `flash` finds (the
+  application and bootloader devices of the board). `flash` resets the board into its
+  application, so the monitor does not reset it again: it opens the `application-devices` of
+  the board, else the exact USB identity that the port had before flashing (not the identity of
+  the bootloader), and waits up to 30 s. The monitor starts after the flash, so the terminal is
+  in raw mode only then, and `--raw` without a terminal is refused before anything is
+  flashed. Progress goes to standard error as for `flash`. Without `--json`, the report of the
+  flash is printed as `flash` prints it, then the monitor output follows. With `--json`, the
+  first line is `{"timestamp":..,"event":"flashed","report":{..}}`, with the report of
+  `flash --json`. With `--no-monitor`, the output is exactly that of `flash`, one document
+  with `--json`. `--baud-rate` is the baud rate of the monitor and `--flash-baud-rate` the one
+  of flashing.
 
 ### Web layer
 

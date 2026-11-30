@@ -310,6 +310,58 @@ $ nanoflash monitor --port /dev/ttyACM0 --json
 {"timestamp":"2026-11-24T09:30:09.870Z","event":"disconnected"}
 ```
 
+## Flash and monitor with cargo run
+
+`nanoflash run` is a runner for Cargo. It writes the firmware that Cargo built to the board,
+then shows what the firmware writes to its serial port, as `nanoflash monitor` does. Add the
+runner to `.cargo/config.toml` of the firmware:
+
+```toml
+[target.thumbv7em-none-eabihf]
+runner = "nanoflash run --board boards/nano33ble.toml"
+```
+
+Then `cargo run --release` builds, flashes and monitors:
+
+```console
+$ cargo run --release
+flashed arduino-nano-33-ble (nrf52840, 1 MiB)
+  0x10000  application  64 KiB
+verified
+hello from the sketch
+```
+
+Cargo gives the ELF file to the runner. The path in `runner` is relative to the directory where
+`cargo run` is invoked, not to the directory of `.cargo/config.toml`: invoke it from the same
+directory every time, or write an absolute path. Cargo cannot name the board in `Cargo.toml`.
+
+- The image replaces the application image of the board. With a layout, this is the image of
+  the one partition with the role `firmware` (by name or by offset); the image is added when the
+  manifest has none. Without a layout, it is the only image of the board. A layout with no
+  `firmware` partition or with several, and a board without layout that lists several images,
+  are refused with a message that says what to do. A manifest with several boards needs
+  `--board-identifier`.
+- The image is an ELF file (found by its content), a binary or an Intel HEX file. Its digest is
+  not checked: the file changes at every build.
+- The board is not reset a second time. `flash` resets it into the application, and the
+  monitor opens the device of the application, `application-devices` of the board, and waits up
+  to 30 s for it. `--baud-rate` is the baud rate of the serial output and `--flash-baud-rate`
+  is the baud rate of flashing (`--baud-rate` of `nanoflash flash`).
+- `--no-monitor` only flashes. The output is then the output of `nanoflash flash`.
+- `--erase-all`, `--no-verify`, `--port`, `--raw` and `--progress` have the meaning they have
+  for `flash` and `monitor`. `--raw` needs a terminal on standard input, and the command checks
+  that before it flashes.
+- `--json` prints the monitor as JSON lines, and the first line is the event `flashed` with the
+  report of the flash (the same report as `flash --json`). With `--no-monitor`, it prints the
+  one document of `flash --json`.
+
+```console
+$ nanoflash run firmware.elf --board boards/nano33ble.toml --json
+{"timestamp":"2026-11-30T09:30:01.250Z","event":"flashed","report":{"board":"arduino-nano-33-ble",...}}
+{"timestamp":"2026-11-30T09:30:03.011Z","event":"connected","port":"/dev/ttyACM0"}
+{"timestamp":"2026-11-30T09:30:03.412Z","line":"hello from the sketch"}
+```
+
 ## Use the layout in a firmware
 
 Enable the `build` feature in the build dependencies of the firmware:

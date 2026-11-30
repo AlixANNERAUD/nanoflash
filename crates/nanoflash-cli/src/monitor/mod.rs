@@ -65,7 +65,7 @@ enum Opened<Port> {
     Quit,
 }
 
-fn output_error(error: std::io::Error) -> Error {
+pub(crate) fn output_error(error: std::io::Error) -> Error {
     TransportError::Io {
         message: format!("standard output: {error}"),
     }

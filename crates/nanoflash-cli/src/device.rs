@@ -50,13 +50,13 @@ trait Operation {
 }
 
 /// Reports progress on standard error.
-struct Reporter {
+pub struct Reporter {
     format: ProgressFormat,
     last: Option<(Stage, u64)>,
 }
 
 impl Reporter {
-    fn new(format: ProgressFormat) -> Reporter {
+    pub fn new(format: ProgressFormat) -> Reporter {
         Reporter { format, last: None }
     }
 }
@@ -275,7 +275,7 @@ impl Operation for DetectOperation {
 }
 
 /// The progress format: the one asked for, else none with `--json` and human otherwise.
-fn progress_format(asked: Option<ProgressFormat>, json: bool) -> ProgressFormat {
+pub fn progress_format(asked: Option<ProgressFormat>, json: bool) -> ProgressFormat {
     asked.unwrap_or(if json {
         ProgressFormat::Quiet
     } else {
@@ -296,16 +296,13 @@ pub struct FlashArguments<'a> {
     pub replay: Option<&'a Path>,
 }
 
-pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> {
-    let (manifest, source) = source::load_manifest(arguments.board)?;
-    let filters = manifest
+/// The USB identities, in the application and in the bootloader, of the boards of `manifest`
+/// that `board_identifier` allows: the devices a port is looked up by.
+pub fn board_filters(manifest: &Manifest, board_identifier: Option<&str>) -> Vec<DeviceFilter> {
+    manifest
         .boards
         .iter()
-        .filter(|board| {
-            arguments
-                .board_identifier
-                .is_none_or(|identifier| board.identifier == identifier)
-        })
+        .filter(|board| board_identifier.is_none_or(|identifier| board.identifier == identifier))
         .flat_map(|board| {
             board
                 .application_devices
@@ -313,7 +310,30 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
                 .chain(&board.bootloader_devices)
         })
         .cloned()
-        .collect();
+        .collect()
+}
+
+/// The options of `flash` for the arguments that `flash` and `run` share.
+pub fn flash_options(
+    board_identifier: Option<&str>,
+    erase_all: bool,
+    no_verify: bool,
+    baud_rate: Option<u32>,
+) -> FlashOptions {
+    FlashOptions {
+        board_identifier: board_identifier.map(String::from),
+        erase_all,
+        verify: !no_verify,
+        backend: BackendOptions {
+            baud_rate,
+            ..BackendOptions::default()
+        },
+    }
+}
+
+pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> {
+    let (manifest, source) = source::load_manifest(arguments.board)?;
+    let filters = board_filters(&manifest, arguments.board_identifier);
     let connection = Connection {
         port: arguments.port,
         replay: arguments.replay,
@@ -325,15 +345,12 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
         FlashOperation {
             manifest,
             source,
-            options: FlashOptions {
-                board_identifier: arguments.board_identifier.map(String::from),
-                erase_all: arguments.erase_all,
-                verify: !arguments.no_verify,
-                backend: BackendOptions {
-                    baud_rate: arguments.baud_rate,
-                    ..BackendOptions::default()
-                },
-            },
+            options: flash_options(
+                arguments.board_identifier,
+                arguments.erase_all,
+                arguments.no_verify,
+                arguments.baud_rate,
+            ),
             progress: progress_format(arguments.progress, arguments.json),
         },
     )?;
@@ -344,7 +361,8 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
     Ok(flash_text(&report))
 }
 
-fn flash_text(report: &FlashReport) -> String {
+/// The sentences `flash` prints for a report.
+pub fn flash_text(report: &FlashReport) -> String {
     let size = report
         .chip
         .flash_size
@@ -454,6 +472,24 @@ pub fn monitor_signals(board: Option<&Board>, identity: Option<&UsbIdentity>) ->
     }
 }
 
+/// The port the monitor follows: a device of the board in its application, else the device of
+/// the port that is open, else its path.
+pub fn monitor_target(
+    application_devices: &[DeviceFilter],
+    identity: Option<&UsbIdentity>,
+    path: Option<&str>,
+) -> MonitorTarget {
+    if !application_devices.is_empty() {
+        MonitorTarget::Devices(application_devices.to_vec())
+    } else if let Some(identity) = identity {
+        MonitorTarget::Devices(vec![DeviceFilter::exact(identity)])
+    } else {
+        // A real port always has a path. A replayed one has none, and the replay opens any port
+        // again. The target is never an empty list of devices, which matches nothing.
+        MonitorTarget::Path(path.unwrap_or("replay").to_string())
+    }
+}
+
 /// What to do once the monitor has a port.
 #[allow(async_fn_in_trait)]
 pub trait MonitorOperation {
@@ -505,7 +541,7 @@ pub struct MonitorArguments<'a> {
 }
 
 /// Whether the board restarts into its bootloader when a port opens at 1200 baud.
-fn touches_at_1200_baud(board: &Board) -> bool {
+pub fn touches_at_1200_baud(board: &Board) -> bool {
     matches!(
         board.reset,
         Some(ResetSequence::Touch1200 | ResetSequence::Uf2Touch1200)
@@ -568,15 +604,11 @@ impl MonitorOperation for MonitorRun {
     ) -> Result<(), Failure> {
         let identity = port.identity();
         let signals = monitor_signals(self.board.as_ref(), identity.as_ref());
-        let target = if !self.application_devices.is_empty() {
-            MonitorTarget::Devices(self.application_devices.clone())
-        } else if let Some(identity) = &identity {
-            MonitorTarget::Devices(vec![DeviceFilter::exact(identity)])
-        } else {
-            // A real port always has a path. A replayed one has none, and the replay opens any
-            // port again. The target is never an empty list of devices, which matches nothing.
-            MonitorTarget::Path(path.clone().unwrap_or_else(|| "replay".to_string()))
-        };
+        let target = monitor_target(
+            &self.application_devices,
+            identity.as_ref(),
+            path.as_deref(),
+        );
         let open = if self.reset {
             self.reset_to_application(port, identity.as_ref(), provider)
                 .await?;
