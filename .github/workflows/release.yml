@@ -46,6 +46,37 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # A tag and a release that release-plz creates with GITHUB_TOKEN start no other workflow.
+  # The job plan reads the list of releases and finds the tag of the release of nanoflash-cli.
+  # The tag is empty when this run did not release the command.
+  plan:
+    needs: release-plz-release
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Find the tag of the release of nanoflash-cli
+        id: tag
+        env:
+          RELEASES: ${{ needs.release-plz-release.outputs.releases }}
+        run: |
+          tag=$(jq -r 'first(.[] | select(.package_name == "nanoflash-cli") | .tag)' <<< "${RELEASES:-[]}")
+          echo "Tag of the release of nanoflash-cli: '${tag}'"
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+
+  # The release exists for the minutes that this job needs to attach the assets.
+  binaries:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/binaries.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
   release-plz-pr:
     needs: validate
     if: github.repository_owner == 'AlixANNERAUD'

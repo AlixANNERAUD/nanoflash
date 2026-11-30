@@ -18,6 +18,9 @@ The sections "Publish to crates.io" and "Publish to npm" tell how to change that
    does not exclude it in git-only mode.
 5. The job `release-plz-release` outputs the list of releases (`releases`, a JSON array of
    `package_name`, `prs`, `tag` and `version`).
+6. The job `plan` reads that list. When it contains `nanoflash-cli`, the job `binaries` calls
+   `.github/workflows/binaries.yml` with the tag of that release. Otherwise `binaries` does not
+   run.
 
 The lockfile of the example firmware (`examples/nano33ble/Cargo.lock`) records the version of
 the path dependency `nanoflash`. release-plz does not update it. `mise run example` builds the
@@ -26,6 +29,59 @@ next change of the example.
 
 A tag and a release created with `GITHUB_TOKEN` start no other workflow. A workflow that must
 run for a release is called by `release.yml` itself.
+
+## Assets of the release of the command
+
+The release `nanoflash-cli-vX.Y.Z` has no assets for the minutes that `binaries.yml` needs to
+build and upload them. `binaries.yml` builds the command for six targets on native runners:
+`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `x86_64-apple-darwin`,
+`aarch64-apple-darwin`, `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
+
+For each target `<target>`, the release has three assets:
+
+| Asset | Content |
+| --- | --- |
+| `nanoflash-<target>.tar.gz` (`.zip` on Windows) | The directory `nanoflash-<target>` with every binary of `nanoflash-cli`, `README.md`, `LICENSE-MIT` and `LICENSE-APACHE`. |
+| `nanoflash-<target>.sha256` | The SHA-256 checksum of the archive. |
+| `nanoflash-<target>.cdx.json` | The CycloneDX 1.5 SBOM of `nanoflash-cli` for that target. It lists the crates that the target links, and not the crates that only build other crates. |
+
+The job `build` attests the build provenance of each archive. Verify an archive with:
+
+```sh
+gh attestation verify nanoflash-<target>.tar.gz --repo AlixANNERAUD/nanoflash
+```
+
+The job `sbom` runs after every `build` job succeeds. It runs `mise run release-sbom`, which
+writes the six SBOMs into `target/sbom/`, and uploads them to the release.
+
+The archive names have no version. The URL
+`https://github.com/AlixANNERAUD/nanoflash/releases/latest/download/nanoflash-<target>.tar.gz`
+gives the archive of the latest release of the command.
+
+### When the assets are missing
+
+When a job of `binaries.yml` fails, the release keeps the assets that were uploaded before the
+failure. Fix the cause, then start the workflow again on the tag of the release:
+
+```sh
+gh workflow run binaries.yml --ref <tag> -f tag=<tag>
+```
+
+`<tag>` is the tag of the release, for example `nanoflash-cli-v0.1.0`. The command must name
+the tag in `--ref`. The provenance names the commit of the run, and the jobs fail when the tag
+is not that commit. Uploads replace the assets that exist.
+
+### Dry run
+
+To build the archives without a release, start the workflow by hand without a tag:
+
+```sh
+gh workflow run binaries.yml
+```
+
+A dry run builds, tests and packs the six targets. It uploads nothing to a release, writes no
+SBOM and attests nothing. It keeps each archive and its checksum as a workflow artifact for
+7 days.
 
 ## Before the first registry release
 

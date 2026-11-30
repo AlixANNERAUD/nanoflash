@@ -5,15 +5,17 @@ name: Binaries
 #
 # A workflow that releases the command calls this workflow (workflow_call) with the tag of the
 # release. A tag that release-plz creates with GITHUB_TOKEN starts no other workflow, so the
-# release workflow must call it. The jobs then upload the archives to the release of that tag
-# and attest their provenance.
+# release workflow must call it. The job build uploads the archives and their checksums to the
+# release of that tag and attests their provenance. The job sbom then uploads one CycloneDX
+# SBOM per target to the same release.
 #
 # To build the archives of an existing release by hand, start the run on the tag itself:
 # `gh workflow run binaries.yml --ref <tag> -f tag=<tag>`. The jobs refuse a run whose commit is
 # not the commit of the tag, because the provenance names the commit of the run.
 #
 # A run by hand without a tag is a dry run: it builds, tests and packs every target, uploads
-# nothing to a release and keeps the archives as workflow artifacts for 7 days.
+# nothing to a release and keeps the archives as workflow artifacts for 7 days. A dry run does
+# not write the SBOMs, and it does not attest the archives.
 on:
   workflow_call:
     inputs:
@@ -236,3 +238,27 @@ jobs:
             ${{ steps.upload.outputs.sha256 }}
           if-no-files-found: error
           retention-days: 7
+
+  # One SBOM per target, named nanoflash-<target>.cdx.json. The task release-sbom of mise.toml
+  # writes them. The job runs only when every archive was built, so that a release has either
+  # all its assets or a failed run that points to the missing ones.
+  sbom:
+    name: SBOMs
+    needs: build
+    if: inputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: jdx/mise-action@v5
+      - run: mise run release-sbom
+      - name: Attach the SBOMs to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "${TAG}" target/sbom/*.cdx.json --clobber --repo "${GITHUB_REPOSITORY}"

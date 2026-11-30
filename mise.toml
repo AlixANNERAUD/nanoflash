@@ -224,3 +224,28 @@ run = "hardware/samba-emulator/run.sh"
 [tasks.test-simavr]
 description = "Flash Optiboot, ATmegaBOOT and the Mega 2560 bootloader emulated by simavr (Linux; needs a C compiler and libsimavr-dev, or apt-get download)"
 run = "hardware/simavr/run.sh"
+
+[tasks.release-sbom]
+description = "Write one CycloneDX SBOM of nanoflash-cli per release target into target/sbom"
+tools = { "cargo:cargo-cyclonedx" = "0.5.10" }
+# `cargo cyclonedx` writes one file next to the Cargo.toml of every workspace member, also with
+# --manifest-path. This task keeps the file of nanoflash-cli and deletes the files of the other
+# members, which it created itself. `--no-build-deps` leaves out the crates that only build
+# other crates (build dependencies of a build script), because the binary does not contain them.
+# `--target` lists only the crates that this target links. The extension `.cdx.json` is the
+# CycloneDX convention.
+run = '''
+set -eu
+targets="x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc"
+rm -rf target/sbom
+mkdir -p target/sbom
+for target in $targets; do
+  name="nanoflash-${target}.cdx.json"
+  rm -f crates/*/"${name}"
+  cargo cyclonedx --manifest-path crates/nanoflash-cli/Cargo.toml --format json --spec-version 1.5 \
+    --no-build-deps --target "${target}" --override-filename "nanoflash-${target}.cdx"
+  mv "crates/nanoflash-cli/${name}" "target/sbom/${name}"
+  rm -f crates/*/"${name}"
+done
+ls target/sbom
+'''
