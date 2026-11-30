@@ -178,8 +178,7 @@ impl DefmtDecoder {
     /// finished, as malformed.
     pub fn finish(&mut self) -> Vec<Piece> {
         let state = std::mem::replace(&mut self.state, State::Text);
-        let frame = std::mem::take(&mut self.frame);
-        drop(frame);
+        self.frame.clear();
         match state {
             State::Marker => vec![Piece::Text(vec![MARKER])],
             State::Frame => vec![Piece::Malformed],
@@ -553,6 +552,14 @@ mod tests {
         assert_eq!(decoder.push(b"x\xff"), vec![text(b"x")]);
         assert_eq!(decoder.finish(), vec![text(b"\xff")]);
         assert_eq!(decoder.push(b"y"), vec![text(b"y")]);
+    }
+
+    #[test]
+    fn a_frame_that_is_not_finished_does_not_leak_into_the_next_stream() {
+        let mut decoder = decoder();
+        assert_eq!(decoder.push(&[0xff, 0x00, 0x01, 0x15]), Vec::new());
+        assert_eq!(decoder.finish(), vec![Piece::Malformed]);
+        assert_eq!(decoder.push(&framed(&FRAME)), vec![temperature()]);
     }
 
     #[test]
