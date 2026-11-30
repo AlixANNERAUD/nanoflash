@@ -2607,4 +2607,88 @@ mod pseudo_terminal {
         drop(master);
         drop(slave);
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn run_raw_flashes_on_a_normal_terminal_and_restores_it() {
+        let (master, slave) = TTYPort::pair().unwrap();
+        let name = slave.name().unwrap();
+        let status = Command::new("stty")
+            .args(["-F", &name, "sane"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let before = stty_state(&name);
+
+        // The transcript of `run`, then a key that is never typed: the monitor runs until a
+        // signal stops it.
+        let directory = scratch();
+        let transcript = directory.path().join("run-expects-key.transcript");
+        let mut text = fs::read_to_string(run_transcript()).unwrap();
+        text.push_str("> \"x\"\n");
+        fs::write(&transcript, text).unwrap();
+        let board = nano_33_ble();
+        let application = images("application.elf");
+        let terminal = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .unwrap();
+        let mut guard = Guard(
+            Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+                .args([
+                    "run",
+                    path_text(&application),
+                    "--board",
+                    path_text(&board),
+                    "--raw",
+                    "--replay",
+                    path_text(&transcript),
+                ])
+                .stdin(Stdio::from(terminal))
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut stdout = guard.0.stdout.take().unwrap();
+        let output = std::thread::spawn(move || {
+            let mut output = String::new();
+            let _ = stdout.read_to_string(&mut output);
+            output
+        });
+        let mut stderr = guard.0.stderr.take().unwrap();
+        let notes = std::thread::spawn(move || {
+            let mut notes = String::new();
+            let _ = stderr.read_to_string(&mut notes);
+            notes
+        });
+        // Raw mode comes on only after the flash, and it stays on while the monitor runs.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while stty_state(&name) == before {
+            assert!(Instant::now() < deadline, "raw mode was never enabled");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let status = Command::new("kill")
+            .args(["-INT", &guard.0.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let status = wait_for_exit(&mut guard, 10);
+        assert_eq!(status.code(), Some(2));
+        // The progress was written while the terminal was still normal, and the report and the
+        // output of the board came after the flash.
+        let notes = notes.join().unwrap();
+        assert!(notes.contains("writing at 0x10000"), "{notes}");
+        let output = output.join().unwrap();
+        assert!(
+            output.starts_with("flashed arduino-nano-33-ble (nrf52840, 1 MiB)\n"),
+            "{output}"
+        );
+        assert!(output.contains("hello from the sketch"), "{output}");
+        // A signal does not leave the terminal in raw mode.
+        assert_eq!(stty_state(&name), before);
+        drop(master);
+        drop(slave);
+    }
 }
