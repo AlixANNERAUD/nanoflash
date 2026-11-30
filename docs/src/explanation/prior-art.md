@@ -21,7 +21,7 @@ licences come from crates.io, npm and the projects' repositories on that date.
 
 | Project | Scope | Licence | Notes |
 | --- | --- | --- | --- |
-| [probe-rs](https://github.com/probe-rs/probe-rs) 0.32.0 | Debug probes: CMSIS-DAP, ST-Link, J-Link, ESP USB-JTAG, WCH-Link | MIT OR Apache-2.0 | No ROM serial loaders, SAM-BA, DFU or UF2. Synchronous; the draft [async/WebUSB PR #2958](https://github.com/probe-rs/probe-rs/pull/2958) has been stale since 2025-05. The CMSIS-DAP layer is not a separate crate. |
+| [probe-rs](https://github.com/probe-rs/probe-rs) 0.32.0 | Debug probes: CMSIS-DAP, ST-Link, J-Link, ESP USB-JTAG, WCH-Link | MIT OR Apache-2.0 | No ROM serial loaders, SAM-BA, DFU or UF2. Synchronous. Its WebAssembly build is several MB, far above the limit of 256000 bytes of a nanoflash module, and the proposed changes for asynchronous probes ([pull request #2958](https://github.com/probe-rs/probe-rs/pull/2958)) were not taken upstream. The CMSIS-DAP layer is not a separate crate. |
 | [esptool-js](https://github.com/espressif/esptool-js) 0.7.1 | Espressif ROM loader over Web Serial (and WebUSB for CH34x bridges) | Apache-2.0 | Espressif only. |
 | [esp-web-tools](https://github.com/esphome/esp-web-tools) 10.5.2 | Install button and manifest on top of esptool-js | Apache-2.0 | Espressif only. Its manifest format is accepted by nanoflash. |
 | [Adafruit WebSerial ESPTool](https://github.com/adafruit/Adafruit_WebSerial_ESPTool) | Espressif over Web Serial | MIT | Espressif only. |
@@ -162,8 +162,10 @@ API (a directory picker on the board's drive).
 
 ### CMSIS-DAP and Nordic serial DFU (later)
 
-- probe-rs natively. In the browser, DAPjs (MIT) through JavaScript until probe-rs becomes
-  asynchronous; contributing to probe-rs #2958 is the long-term route.
+- The `probe-rs` crate, in the command only. There is no CMSIS-DAP route in the browser: on
+  2026-11-30 the browser route through probe-rs was judged a dead end, because its WebAssembly
+  build is several MB, over the limit of 256000 bytes of a module, and upstream did not take the
+  proposed changes. DAPjs (MIT, JavaScript) would be a second engine, which is an anti-goal.
 - Nordic serial DFU: no Rust implementation surveyed in depth; to be revisited when the backend
   is scheduled.
 
@@ -227,7 +229,7 @@ in [`src/const.ts`](https://github.com/esphome/esp-web-tools/blob/main/src/const
 | microsoft/uf2 | MIT | specification and family identifiers |
 | pico-sdk | BSD-3-Clause | family identifiers (cross-check) |
 | probe-rs | MIT OR Apache-2.0 | dependency (later) |
-| DAPjs | MIT | browser dependency (later) |
+| DAPjs | MIT | **not used** |
 | serialport | MPL-2.0 | dependency only |
 | Arduino Cloud Agent | AGPL-3.0 | **not used** |
 
@@ -237,5 +239,5 @@ nanoflash itself is licensed MIT OR Apache-2.0.
 
 - **espflash:** an asynchronous transport trait (issue #1091), once nanoflash's loop has run on
   hardware. This would let espflash itself run in the browser.
-- **probe-rs:** async probes for WebUSB (#2958), when the CMSIS-DAP backend is scheduled.
+- **probe-rs:** nothing. The route through asynchronous probes for WebUSB (#2958) is closed.
 - **esp-idf-part:** `no_std` support, so the Espressif writer can move next to the others.
