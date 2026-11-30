@@ -19,7 +19,10 @@ cd "$root"
 directory=${SAMBA_EMULATOR_DIRECTORY:-target/samba-emulator}
 mkdir -p "$directory"
 
-if [ ! -d "$directory/BOSSA" ]; then
+# A build cache can restore the directory without its .git directory. Git would then read the
+# repository around it (nanoflash) and report the wrong commit: fetch BOSSA again.
+if [ ! -d "$directory/BOSSA/.git" ]; then
+    rm -rf "$directory/BOSSA"
     mkdir "$directory/BOSSA"
     git -C "$directory/BOSSA" init -q
     git -C "$directory/BOSSA" fetch -q --depth 1 https://github.com/arduino/BOSSA "$BOSSA_COMMIT"
