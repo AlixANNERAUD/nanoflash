@@ -19,16 +19,24 @@ cd "$root"
 directory=${SAMBA_EMULATOR_DIRECTORY:-target/samba-emulator}
 mkdir -p "$directory"
 
-# A build cache can restore the directory without its .git directory. Git would then read the
-# repository around it (nanoflash) and report the wrong commit: fetch BOSSA again.
-if [ ! -d "$directory/BOSSA/.git" ]; then
+# The commit of the BOSSA checkout, or nothing. --git-dir reads BOSSA's own repository only: a
+# build cache can restore the directory with an incomplete .git, and git -C would then read the
+# repository around it (nanoflash) and report its commit.
+bossa_head() {
+    # HEAD^{commit} also needs the commit object, not only the name of the commit in HEAD.
+    git --git-dir="$directory/BOSSA/.git" rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null || true
+}
+
+# Fetch BOSSA again when the checkout is missing, incomplete or at another commit, or when its
+# files are missing.
+if [ "$(bossa_head)" != "$BOSSA_COMMIT" ] || [ ! -f "$directory/BOSSA/src/WordCopyArm.cpp" ]; then
     rm -rf "$directory/BOSSA"
     mkdir "$directory/BOSSA"
     git -C "$directory/BOSSA" init -q
     git -C "$directory/BOSSA" fetch -q --depth 1 https://github.com/arduino/BOSSA "$BOSSA_COMMIT"
     git -C "$directory/BOSSA" checkout -q FETCH_HEAD
 fi
-head=$(git -C "$directory/BOSSA" rev-parse HEAD)
+head=$(bossa_head)
 if [ "$head" != "$BOSSA_COMMIT" ]; then
     echo "$directory/BOSSA is at $head, not at $BOSSA_COMMIT: remove it and run again" >&2
     exit 1
