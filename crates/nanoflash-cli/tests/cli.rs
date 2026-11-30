@@ -2204,6 +2204,8 @@ mod pseudo_terminal {
         );
     }
 
+    // `stty -F` is the form of GNU `stty`; the restore test runs on Linux only.
+    #[cfg(target_os = "linux")]
     fn stty_state(name: &str) -> String {
         let output = Command::new("stty")
             .args(["-F", name, "-g"])
@@ -2213,6 +2215,7 @@ mod pseudo_terminal {
         text(&output.stdout)
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn raw_mode_is_restored_when_the_command_ends() {
         let (master, slave) = TTYPort::pair().unwrap();
