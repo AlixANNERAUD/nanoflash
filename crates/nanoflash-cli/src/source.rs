@@ -1,8 +1,9 @@
 //! Reading a manifest and the files it names from disk.
 
+use crate::espressif_image;
 use crate::output::Failure;
 use nanoflash::Error;
-use nanoflash::flash::ImageSource;
+use nanoflash::flash::{ApplicationImageRequest, ImageSource};
 use nanoflash::manifest::Manifest;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,8 @@ use std::path::{Path, PathBuf};
 pub struct FileSource {
     /// The directory paths are relative to.
     pub directory: PathBuf,
+    /// The directory for the temporary files of application images.
+    pub scratch: PathBuf,
 }
 
 impl ImageSource for FileSource {
@@ -22,6 +25,13 @@ impl ImageSource for FileSource {
         }
         let full = self.directory.join(path);
         fs::read(&full).map_err(|error| format!("cannot read {}: {error}", full.display()))
+    }
+
+    async fn application_image(
+        &mut self,
+        request: &ApplicationImageRequest<'_>,
+    ) -> Result<Vec<u8>, String> {
+        espressif_image::build(request, &self.scratch)
     }
 }
 
@@ -38,5 +48,11 @@ pub fn load_manifest(path: &Path) -> Result<(Manifest, FileSource), Failure> {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    Ok((manifest, FileSource { directory }))
+    Ok((
+        manifest,
+        FileSource {
+            directory,
+            scratch: std::env::temp_dir(),
+        },
+    ))
 }

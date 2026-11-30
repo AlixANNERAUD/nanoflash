@@ -1878,3 +1878,44 @@ fn image_build_for_a_flash_size() {
     ]);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
 }
+
+#[test]
+fn image_build_converts_an_espressif_elf() {
+    let directory = scratch();
+    let elf_image = directory.path().join("elf.bin");
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .env("TMPDIR", directory.path())
+        .args([
+            "image",
+            "build",
+            "--board",
+            path_text(&boards("esp32-s3-elf.json")),
+            "--output",
+            path_text(&elf_image),
+        ])
+        .output()
+        .expect("the nanoflash binary runs");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let bytes = fs::read(&elf_image).unwrap();
+    assert_eq!(bytes[0x20000], 0xE9);
+
+    let reference = directory.path().join("reference.bin");
+    let output = run(&[
+        "image",
+        "build",
+        "--board",
+        path_text(&boards(USB_BOARD)),
+        "--output",
+        path_text(&reference),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let reference = fs::read(&reference).unwrap();
+    assert_eq!(bytes[0x8000..0x9000], reference[0x8000..0x9000]);
+    // The command leaves no temporary file behind.
+    let leftovers: Vec<_> = fs::read_dir(directory.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with("nanoflash-partitions"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}

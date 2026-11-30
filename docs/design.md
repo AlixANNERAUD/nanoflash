@@ -9,8 +9,9 @@ natively (Rust library and command line) and in the browser (WebAssembly, an npm
 drop-in web component).
 
 It is project-agnostic: it knows nothing about any operating system or signing scheme. It reads
-the image formats that flashing needs (binary, Intel HEX and ELF) and nothing else. Callers
-bring signing and other formats through documented hooks.
+the image formats that flashing needs (binary, Intel HEX and ELF) and nothing else. For an
+Espressif chip, the command line also builds the application image of an ELF file with `espflash`
+(see Approaches considered). Callers bring signing and other formats through documented hooks.
 
 ## Goals, non-goals, anti-goals
 
@@ -88,6 +89,15 @@ as code: they weigh on the WebAssembly bundle and on `no_std`):
 `espflash` as a dependency was considered (it builds for WebAssembly without its serial feature),
 but it would bring `regex`, `deku`, `object` and `esp-idf-part` into the bundle for about 40 lines
 of constants, so the constants are copied instead.
+
+The command line is the exception, and only for one task: it uses `image_format` of `espflash`
+4.7 (without its serial port code) to build the ESP-IDF application image of an ELF file
+(`crates/nanoflash-cli/src/espressif_image.rs`). The library and the WebAssembly modules do not
+depend on `espflash`. The command line writes a temporary partition table with `esp-idf-part`
+and passes its path to `espflash`, which takes it as a file. With no bootloader path,
+`espflash` reads the header of its bundled bootloader for the flash mode and frequency of the
+application header. The command line therefore links all the bundled bootloaders, about 264 KB.
+nanoflash never writes them to a device.
 
 CMSIS-DAP in the browser would today mean DAPjs next to probe-rs, which is two engines (an
 anti-goal). The choice between that exception and waiting for an asynchronous probe-rs (or
@@ -500,6 +510,13 @@ sha256 = "9f86d0..."               # optional
   and not below it (`misaligned-application-image`). The check runs again after the layout is
   resolved for the chip. The image is placed by its partition, not by its addresses: it
   follows a `detect` layout like a binary image, and R9 does not apply to it.
+
+  The `nanoflash` command builds the image with `espflash` 4.7. It writes a partition table with
+  one `factory` application partition, at the offset and with the size of the partition of the
+  layout, to a temporary file in the temporary directory of the system (`TMPDIR`), and removes
+  the file afterward. A panic of `espflash` on a malformed ELF file becomes an error. The
+  library, the web package and other programs that use the library refuse, because they provide
+  no `application_image`.
 
 ### Command line
 

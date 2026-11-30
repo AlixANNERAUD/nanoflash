@@ -64,6 +64,11 @@ its dependency tree would dominate the WebAssembly bundle for those few lines. U
 without a flasher stub at first (the ROM supports compressed writes and MD5); the stub is a later
 speed-up. Offer the transport design upstream on #1091 once it has proven itself.
 
+The `nanoflash` command uses one more part of `espflash` 4.7: `image_format`, to turn an ELF file
+into an ESP-IDF application image. That code is large and changes with each chip, and it needs no
+transport, so it is reused natively and not rewritten. The library and the browser package do not
+use it.
+
 ### SAM-BA and the bossac dialect
 
 - [BOSSA](https://github.com/shumatech/BOSSA) 1.9.1 and the active

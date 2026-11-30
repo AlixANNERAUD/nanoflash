@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod device;
+mod espressif_image;
 mod image;
 mod layout;
 mod output;
