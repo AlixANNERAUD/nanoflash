@@ -1,6 +1,7 @@
 # Command line
 
-The `nanoflash` command has these subcommands:
+The `nanoflash` command checks and writes layouts, flashes boards, builds flash images and shows
+the serial output of a board. It has these subcommands:
 
 ```text
 nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <manifest>] [--board-identifier <identifier>] [--flash-size <size>] [--json]

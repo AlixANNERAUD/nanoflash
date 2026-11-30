@@ -1,6 +1,6 @@
 [book]
 title = "nanoflash"
-description = "Flash firmware to ESP32, Arduino (AVR, SAMD, nRF52) and other microcontroller boards from one Rust tool, on the command line or in the browser over Web Serial. An alternative to esptool, bossac and avrdude, with partition tables, a Cargo runner and a serial monitor with defmt."
+description = "Flash ESP32 and Arduino boards from one Rust tool, on the command line or in the browser over Web Serial. An alternative to esptool, bossac and avrdude."
 authors = ["Alix ANNERAUD"]
 language = "en"
 src = "src"
