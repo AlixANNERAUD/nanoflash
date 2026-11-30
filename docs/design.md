@@ -113,7 +113,7 @@ page leaves out.
 
 | Crate | Role |
 | --- | --- |
-| `nanoflash` (`crates/nanoflash`) | The library, `no_std` + `alloc` by default. Modules: `layout` (model, resolution, checks, report), `manifest` (board manifest, esp-web-tools conversion), `transport` (traits), `table` (writers), `flash` (orchestration, Intel HEX, ELF), `espressif`, `samba`, `avr`, `touch` (the 1200-baud touch SAM-BA and AVR109 share), `build` (constants and `memory.x` for `build.rs`), `native` and `web` (transports), `testing` (transcript replay and recording). |
+| `nanoflash` (`crates/nanoflash`) | The library, `no_std` + `alloc` by default. Modules: `layout` (model, resolution, checks, report), `manifest` (board manifest, esp-web-tools conversion), `transport` (traits), `table` (writers), `flash` (orchestration, Intel HEX, ELF), `espressif`, `samba`, `avr`, `touch` (the 1200-baud touch SAM-BA and AVR109 share), `build` (constants and `memory.x` for `build.rs`), `cargo` (the board that `[package.metadata.nanoflash]` names), `native` and `web` (transports), `testing` (transcript replay and recording). |
 | `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command and its twin `cargo-nanoflash` (`cargo nanoflash`). Both binaries call `main_with` of the library of the crate, which holds all the code (`#[doc(hidden)]`: the command is the interface). |
 | `nanoflash-web` (`crates/nanoflash-web`) | `wasm-bindgen` bindings, built once per backend into separate WebAssembly modules. |
 
@@ -124,7 +124,10 @@ Features of `nanoflash` (every one only adds):
 | `toml`, `json` | parsing layouts and manifests | no |
 | `espressif`, `samba`, `avr` (STK500v1, STK500v2 and AVR109) | backends | no |
 | `table-espressif`, `table-mbr`, `table-linker` | writers | no |
+| `flash` | the backend interface, image preparation and checks, shared by every protocol (implies `toml`, `table-espressif`) | no |
+| `elf` | reading ELF images (implies `flash`) | no |
 | `build` | helpers for `build.rs` (implies `toml`, `json`, `table-linker`, `cargo`) | yes |
+| `cargo` | the board of a Cargo package, read from its `Cargo.toml` (implies `toml`) | yes |
 | `native` | `serialport` transport, port listing | yes |
 | `web` | Web Serial transport over hand-written `wasm-bindgen` bindings (no `web_sys_unstable_apis` flag needed downstream) | no |
 | `testing` | transcript replay and recording transports | no |
@@ -251,10 +254,7 @@ which is padded to the partition and checked to fit.
 ```rust
 // build.rs of a firmware
 fn main() {
-    nanoflash::build::Layout::read("layouts/board.toml")
-        .unwrap()
-        .write_constants("layout.rs")   // into OUT_DIR
-        .unwrap();
+    nanoflash::build::generate("layouts/board.toml").unwrap();   // into OUT_DIR
 }
 ```
 
@@ -277,8 +277,8 @@ The `linker` writer produces `nanoflash_memory.x`, the `MEMORY` block of the lay
 `-Tnanoflash_memory.x` argument cannot replace the `memory.x` of the firmware: the file must be
 named `memory.x` and be on the linker search path. `Build::memory(name, origin, length)` adds a
 region that is not a partition (the RAM), and `generate` writes the whole `memory.x` (the regions of
-the layout, then the regions given) to `OUT_DIR`, which `generate` puts on the search path. Two
-errors protect it:
+the layout, then the regions given) to `OUT_DIR`, which `generate` puts on the search path.
+Three checks protect it, and one limit is not checked:
 
 - The linker looks first in its working directory. Cargo runs `rustc`, and so the linker, from the
   workspace root for a package under it (`path_args` in Cargo), and from the package directory
@@ -303,9 +303,9 @@ errors protect it:
   linked, the marker does not exist: both linkers then fail and name the symbol and the line of
   the guard, not the message of the assertion. The message and a comment in the guard explain the
   symbol. The link runs again only when the package changes, so a `memory.x` added after a build
-  fails the next link, not the next `cargo build` without a change. `generate` prints
-  `rerun-if-changed` for the `Cargo.toml` of the package too, so a change of `board =` reruns the
-  script. A package that does not call `memory` gets neither the marker nor the guard, and
+  fails the next link, not the next `cargo build` without a change. `Build::package()`
+  prints `rerun-if-changed` for the `Cargo.toml` of the package too, so a change of `board =`
+  reruns the script. `Build::layout(path)` lists only the layout file. A package that does not call `memory` gets neither the marker nor the guard, and
   `generate` removes a guard of an earlier build. `cargo:rustc-link-arg-bins` reaches every
   binary of the package, so `memory` requires that every binary links the generated `memory.x`
   (through the `link.x` of `cortex-m-rt` or a script that includes it). A binary for the host in
@@ -563,8 +563,8 @@ sha256 = "9f86d0..."               # optional
 
   The `nanoflash` command builds the image with `espflash` 4.7. It writes a partition table with
   one `factory` application partition, at the offset and with the size of the partition of the
-  layout, to a temporary file in the temporary directory of the system (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows), and removes
-  the file afterward. A panic of `espflash` on a malformed ELF file becomes an error. The
+  layout, to a temporary file in the temporary directory of the system (`TMPDIR` on Unix, `TMP`
+  or `TEMP` on Windows), and removes the file afterward. A panic of `espflash` on a malformed ELF file becomes an error. The
   library, the web package and other programs that use the library refuse, because they provide
   no `application_image`.
 
@@ -577,7 +577,7 @@ nanoflash image build [--board <manifest>] [--board-identifier <id>] [--flash-si
 nanoflash flash [--board <manifest>] [--port <port>] [--board-identifier <id>] [--no-verify] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--json]
 nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <id>] [--baud-rate <rate>] [--raw] [--reset] [--elf <file>] [--json]
-nanoflash run <image> [--board <manifest>] [--no-monitor] [--board-identifier <id>] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--json]
+nanoflash run <image> [--board <manifest>] [--port <port>] [--no-monitor] [--board-identifier <id>] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--erase-all] [--no-verify] [--raw] [--progress <format>] [--json]
 ```
 
 - `--board` is optional on `flash`, `image build`, `monitor` and `run`. Without it, the board is
@@ -678,13 +678,15 @@ nanoflash run <image> [--board <manifest>] [--no-monitor] [--board-identifier <i
     from the frame and allocates the memory for that count before it reads an element. A count
     of `0xffffffff` fails the allocation, and Rust ends the process: `catch_unwind` does not
     catch it. A pre-parser of the frame would be needed to prevent it. It is tracked in
-    https://github.com/AlixANNERAUD/nanoflash/issues/8.
+    https://github.com/AlixANNERAUD/nanoflash/issues/8. When it happens, the terminal stays in raw
+    mode, because the end skips the `Drop` of the console that restores it.
   - The tests do not cover the `file`, `line` and `module` of a frame: they need DWARF
     information in the fixture, and a hand-written one is long. The conversion is a copy of the
     fields of `defmt-decoder`.
 - `run` is a runner for Cargo: `runner = "nanoflash run"` in `.cargo/config.toml`, with the board
   in `[package.metadata.nanoflash]` (`runner = "nanoflash run --board boards/nano33ble.toml"` also
-  works, with a path relative to the directory of `cargo run`). Cargo appends the executable it built, then the arguments after `--`,
+  works, with a path relative to the directory of `cargo run`). Cargo appends the executable it
+  built, then the arguments after `--`,
   so the image is a positional argument and the options may come before or after it. It flashes
   the image, then runs the monitor. The image replaces the application image of the board: with
   a layout, the image that targets the single partition with the role `firmware` (by its name or

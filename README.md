@@ -33,7 +33,10 @@ and a drop-in web component).
 > bootloaders Arduino's AVR boards: the Uno, Nano and Pro Mini (ATmega328P, STK500v1), the Mega
 > 2560 (STK500v2) and the Leonardo, Micro and Pro Micro (ATmega32U4, AVR109). The flashing is
 > verified against recorded transcripts, Espressif's QEMU (ESP32 and ESP32-C3), arduino/BOSSA's
-> emulated SAM-BA bootloader and the Arduino STK500 bootloaders emulated by simavr. The browser
+> emulated SAM-BA bootloader and the Arduino STK500 bootloaders emulated by simavr. The command
+> also shows the serial output of a board (`monitor`, with defmt decoding), flashes and then
+> monitors a firmware as a Cargo runner (`run`, `cargo nanoflash`), and a firmware gets its
+> `memory.x` from the layout in its `build.rs`. The browser
 > package ([`web/`](web/README.md)) flashes the same chips over Web Serial, through a TypeScript
 > API and a `<nanoflash-button>` web component, tested in Node against a mocked port; it is not
 > published on npm yet. The other protocols come next. See
@@ -183,7 +186,8 @@ verified
 An Espressif board can take an ELF file as the image of its application partition. The
 `nanoflash` command turns it into an application image with espflash 4.7 (`image build` does the
 same). The partition must have the role `firmware` or `update`, and the image goes at a multiple
-of 0x10000, not below 0x10000. The command writes a temporary file in the temporary directory of the system (`TMPDIR` on Unix) and removes it.
+of 0x10000, not below 0x10000. The command writes a temporary file in the temporary directory
+of the system (`TMPDIR` on Unix) and removes it.
 Other programs that use the library must provide the conversion themselves.
 
 A board behind Arduino's SAM-BA bootloader flashes the same way: nanoflash touches the sketch's
@@ -252,10 +256,10 @@ A board whose layout has `size = "detect"` is checked against the minimum of the
 connecting, image sizes included, then placed again for the flash the chip reports: images and
 erase entries that name a partition follow it, the partition table is generated for that size,
 and nanoflash warns about what grew or moved. Images and erase entries given by offset, Intel HEX
-and ELF images and a manifest image of the partition table cannot follow the chip, and are refused when
-they touch a partition that moves or, for the table, when any partition grows or moves. On an
-Espressif board, build the bootloader for this flash size or with flash size detection (one bootloader per
-flash size): the chip refuses a bootloader header that names more flash than it has.
+and ELF images and a manifest image of the partition table cannot follow the chip, and are
+refused when they touch a partition that moves or, for the table, when any partition grows or
+moves. On an Espressif board, build the bootloader for this flash size or with flash size
+detection (one bootloader per flash size): the chip refuses a bootloader header that names more flash than it has.
 
 ```console
 $ nanoflash flash --board boards/esp32-s3-detect.toml
@@ -318,7 +322,7 @@ frames each defmt frame as `esp-println` does: the two bytes `ff 00`, the frame,
 `00`. The frame uses the `rzcobs` encoding, the default of defmt, which never contains a `00` byte.
 
 ```console
-$ nanoflash monitor --board boards/esp32s3.toml --elf target/xtensa-esp32s3-none-elf/release/firmware
+$ nanoflash monitor --board boards/esp32-s3.toml --elf target/xtensa-esp32s3-none-elf/release/firmware
 boot
 [INFO ] temperature 21 (src/main.rs:12)
 ```
@@ -349,7 +353,9 @@ Limits:
 - `defmt-decoder` 1.2.0, the crate that decodes the frames, can end the process on bytes that
   claim a very long slice of `Format` values (`{=[?]}`): it asks for the memory of the whole count
   before it reads any element, and the monitor cannot catch that. See
-  [issue 8](https://github.com/AlixANNERAUD/nanoflash/issues/8).
+  [issue 8](https://github.com/AlixANNERAUD/nanoflash/issues/8). When the process ends this way,
+  the terminal stays in raw mode, because the end skips the code that restores it. Run `reset`
+  (or `stty sane`) to restore the terminal.
 
 ## Flash and monitor with cargo run
 
@@ -532,7 +538,7 @@ fn main() {
 ```
 
 The text is one `MEMORY` block: the regions of `nanoflash_memory.x`, then the regions given. The
-firmware has no `memory.x` of its own. Four rules apply:
+firmware has no `memory.x` of its own. Five rules apply:
 
 - A `-Tnanoflash_memory.x` argument does not work. `link.x` includes a file named `memory.x`, so
   the regions must be in a file with that name on the linker search path.
