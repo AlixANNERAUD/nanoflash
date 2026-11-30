@@ -288,6 +288,9 @@ errors protect it:
   module (`workspace_root`: a `[workspace]` table in the `Cargo.toml` itself, `package.workspace`,
   or the nearest ancestor with a `[workspace]` table), without a `cargo metadata` process. Without
   `memory`, a `memory.x` that includes `nanoflash_memory.x` works as before.
+- Another `memory.x` on the search path is not checked. HAL crates with a `memory-x` feature
+  (`embassy-stm32`, `stm32-metapac`) write one to their own output directory, and the order of the
+  search directories decides which file wins. The documentation says to turn that feature off.
 - A region given to `memory` is refused when its name is not valid (`TableError::InvalidRegionName`,
   the rule of the `linker.region` attribute), when an earlier region given has the same name
   (`TableError::RepeatedRegion`), or when it has the name of a region of the layout

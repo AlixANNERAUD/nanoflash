@@ -373,8 +373,8 @@ fn main() {
 }
 ```
 
-The text is the `MEMORY` block of `nanoflash_memory.x`, then the regions given, so the firmware
-has no `memory.x` of its own. Two rules apply:
+The text is one `MEMORY` block: the regions of `nanoflash_memory.x`, then the regions given. The
+firmware has no `memory.x` of its own. Three rules apply:
 
 - A `-Tnanoflash_memory.x` argument does not work. `link.x` includes a file named `memory.x`, so
   the regions must be in a file with that name on the linker search path.
@@ -383,6 +383,11 @@ has no `memory.x` of its own. Two rules apply:
   `memory.x` in that directory would be linked instead of the generated file. `generate` fails
   with an error that names the file when `memory` was called and a `memory.x` is in the workspace
   root or in the package directory. Remove the file. Without `memory`, nothing changes.
+- Another `memory.x` on the linker search path can win over the generated file. Some HAL crates
+  write their own `memory.x` to their output directory when a feature is on, such as the
+  `memory-x` feature of `embassy-stm32` and of `stm32-metapac`. Which file wins depends on the
+  order of the search directories, and nanoflash cannot check it. Turn the feature off when you
+  call `memory`.
 
 `OUT_DIR` persists between builds. When `memory` is not called, `generate` removes the `memory.x`
 that an earlier build left there, so a firmware that dropped the call does not link the old regions.
@@ -393,7 +398,8 @@ firmware partition, the name of any other partition in upper case, or its `linke
 build fails and names the region.
 
 The old way still works when the layout holds every region that the firmware needs. Keep a
-`memory.x` in the package directory that includes the generated regions, and do not call `memory`:
+`memory.x` in the directory where the linker runs (the workspace root, or the package directory
+without a workspace) that includes the generated regions, and do not call `memory`:
 
 ```
 INCLUDE nanoflash_memory.x
