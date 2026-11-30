@@ -18,7 +18,7 @@ import { manifestFromQuery, manifestFromText, trustLabel } from "../flasher/dist
 import { installFetch, installNavigator, repositoryFile } from "./environment.mjs";
 import { mockPort } from "./mock-serial.mjs";
 
-const PAGE = new URL("https://alixanneraud.github.io/nanoflash/");
+const PAGE = new URL("https://alixanneraud.github.io/nanoflash/flasher/");
 const HARDWARE = "hardware/esp32-s3/manifest.json";
 
 /** The error that `callback` throws, which must be a `LocalFilesError`. */

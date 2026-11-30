@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-FpHQaoBOtOfqWTiaCAkvhY9TnGJJIQSlnhX8sZIO7Bo='; style-src 'self' 'unsafe-inline'; connect-src 'self' https: blob:; img-src 'self' data:; base-uri 'none'; form-action 'none'" />
     <title>nanoflash flasher: flash a board in the browser over Web Serial</title>
-    <meta name="description" content="Write firmware to an ESP32, Arduino or other microcontroller board from the browser over Web Serial, with no driver and no install. Free and open source, from the nanoflash toolkit." />
+    <meta name="description" content="Write firmware to an ESP32, Arduino or other microcontroller board from the browser over Web Serial, with no driver and no install." />
     <link rel="canonical" href="https://alixanneraud.github.io/nanoflash/flasher/" />
     <meta property="og:site_name" content="nanoflash" />
     <meta property="og:type" content="website" />
@@ -13,7 +13,11 @@
     <meta property="og:title" content="nanoflash flasher: flash a board in the browser over Web Serial" />
     <meta property="og:description" content="Write firmware to an ESP32, Arduino or other microcontroller board from the browser over Web Serial, with no driver and no install." />
     <meta property="og:url" content="https://alixanneraud.github.io/nanoflash/flasher/" />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content="https://alixanneraud.github.io/nanoflash/images/social-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="nanoflash: flash ESP32 and Arduino boards from Rust and the browser" />
+    <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#1f6feb" />
     <link rel="stylesheet" href="flasher.css" />
     <script type="importmap">{"imports":{"nanoflash":"./nanoflash/index.js","nanoflash/button":"./nanoflash/button.js"}}</script>
@@ -31,8 +35,7 @@
       <p id="unsupported" class="notice" hidden>
         This browser cannot reach serial ports. Use Chrome, Edge or Opera on a computer, or the
         <code>nanoflash</code> command. See the
-        <a href="https://github.com/AlixANNERAUD/nanoflash#install">Install section</a> of the
-        README.
+        <a href="../how-to/install.html">install guide</a>.
       </p>
 
       <section aria-labelledby="source-heading">

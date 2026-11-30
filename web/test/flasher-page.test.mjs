@@ -9,7 +9,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { NanoflashError } from "../dist/index.js";
 import { installFetch, repositoryFile } from "./environment.mjs";
 
-const PAGE = "https://alixanneraud.github.io/nanoflash/";
+const PAGE = "https://alixanneraud.github.io/nanoflash/flasher/";
 const NODE_GLOBALS = [
   "ReadableStream",
   "WritableStream",
