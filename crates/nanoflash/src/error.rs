@@ -272,7 +272,7 @@ pub enum Error {
         /// The flash size the layout was resolved for.
         flash_size: u64,
         /// Whether its addresses are in its file (Intel HEX or ELF).
-        intel_hex: bool,
+        addresses_in_file: bool,
     },
     /// An image ends after the end of the flash.
     ImageOutsideFlash {
@@ -889,13 +889,13 @@ impl fmt::Display for Error {
                 partition,
                 partition_offset,
                 flash_size,
-                intel_hex,
+                addresses_in_file,
             } => {
                 write!(
                     formatter,
                     "the {what} covers 0x{start:x}..0x{end:x}, which overlaps the partition \"{partition}\" at 0x{partition_offset:x} on 0x{flash_size:x} bytes of flash, but \"{partition}\" moves with the flash of the chip: "
                 )?;
-                formatter.write_str(if *intel_hex {
+                formatter.write_str(if *addresses_in_file {
                     "give the partition a binary image (.bin), targeted by name"
                 } else {
                     "target the partition by name in the manifest"

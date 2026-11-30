@@ -308,8 +308,8 @@ struct Placement<'a> {
 }
 
 /// The span of the largest flash of the chips nanoflash supports (32 MiB), the bound of an Intel
-/// HEX image when the board has no layout.
-const MAXIMUM_HEX_SPAN: u64 = 0x200_0000;
+/// HEX or ELF image when the board has no layout.
+const MAXIMUM_IMAGE_SPAN: u64 = 0x200_0000;
 
 /// Decodes the Intel HEX `text` read from `path`.
 fn intel_hex_image(
@@ -368,7 +368,7 @@ fn elf_image(
         .as_ref()
         .map_or(0, |layout| layout.flash.base_address);
     let (size, maximum_span) = layout.as_ref().map_or_else(
-        || (address_limit(protocol), MAXIMUM_HEX_SPAN),
+        || (address_limit(protocol), MAXIMUM_IMAGE_SPAN),
         |layout| (layout.flash.size, layout.flash.size),
     );
     let avr = matches!(
@@ -669,7 +669,7 @@ struct FixedSpan {
     start: u64,
     end: u64,
     /// Whether the addresses of the input are in its file (Intel HEX or ELF).
-    intel_hex: bool,
+    addresses_in_file: bool,
 }
 
 /// The image of the manifest of `board` that `image` was read from, found by its target: no two
@@ -712,7 +712,7 @@ fn fixed_spans(board: &Board, images: &[PreparedImage], erase: &[PreparedErase])
             what,
             start: image.offset,
             end: image.offset.saturating_add(size),
-            intel_hex: tied,
+            addresses_in_file: tied,
         });
     }
     for entry in erase.iter().filter(|entry| entry.partition.is_none()) {
@@ -720,7 +720,7 @@ fn fixed_spans(board: &Board, images: &[PreparedImage], erase: &[PreparedErase])
             what: format!("erase entry \"{}\"", entry.label),
             start: entry.region.offset,
             end: entry.region.offset.saturating_add(entry.region.size),
-            intel_hex: false,
+            addresses_in_file: false,
         });
     }
     spans
@@ -743,7 +743,7 @@ fn check_fixed_spans(layout: &ResolvedLayout, spans: &[FixedSpan]) -> Result<(),
                 partition: partition.definition.name.clone(),
                 partition_offset: partition.offset,
                 flash_size: layout.flash.size,
-                intel_hex: span.intel_hex,
+                addresses_in_file: span.addresses_in_file,
             });
         }
     }
@@ -962,7 +962,7 @@ pub async fn prepare<S: ImageSource>(
                     let expected = base.saturating_add(placement.offset);
                     let maximum = layout
                         .as_ref()
-                        .map_or(MAXIMUM_HEX_SPAN, |layout| layout.flash.size);
+                        .map_or(MAXIMUM_IMAGE_SPAN, |layout| layout.flash.size);
                     let image = intel_hex_image(path, &bytes, maximum)?;
                     if image.start != expected {
                         return Err(Error::MisplacedIntelHex {
@@ -2184,7 +2184,7 @@ mod tests {
                 partition: "coredump".into(),
                 partition_offset: 0x3F_0000,
                 flash_size: 0x40_0000,
-                intel_hex: false,
+                addresses_in_file: false,
             }
         );
         assert_eq!(error.class(), crate::ErrorClass::Input);
@@ -2205,7 +2205,7 @@ mod tests {
                 partition: "coredump".into(),
                 partition_offset: 0x3F_0000,
                 flash_size: 0x40_0000,
-                intel_hex: false,
+                addresses_in_file: false,
             }
         );
         assert!(matches!(
@@ -2235,7 +2235,7 @@ mod tests {
                 partition: "coredump".into(),
                 partition_offset: 0x3F_0000,
                 flash_size: 0x40_0000,
-                intel_hex: true,
+                addresses_in_file: true,
             }
         );
         assert!(
@@ -2497,12 +2497,12 @@ mod tests {
         match prepare_with(&board, &mut source).unwrap_err() {
             Error::FixedOffsetOnMovingPartition {
                 what,
-                intel_hex,
+                addresses_in_file,
                 partition,
                 ..
             } => {
                 assert!(what.starts_with("ELF image"), "{what}");
-                assert!(intel_hex);
+                assert!(addresses_in_file);
                 assert_eq!(partition, "coredump");
             }
             other => panic!("{other:?}"),
