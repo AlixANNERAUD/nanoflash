@@ -10,7 +10,8 @@ compiled to WebAssembly, behind a TypeScript API with no runtime dependency. Eve
   (`https:` or `localhost`). `isSupported()` tells whether the browser has it.
 - The browser reads JSON manifests: nanoflash's (the keys of the TOML manifest, with `board` as an
   array) or an esp-web-tools manifest.
-- The package is not published on npm yet. Build it from the repository with `mise run web`.
+- Install the package with `npm install nanoflash`, or build it from the repository with
+  `mise run web`.
 
 ## Add a button with no code
 

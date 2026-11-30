@@ -74,9 +74,10 @@ Release-plz publishes nothing to a registry. The workflow `publish.yml` publishe
 hand: `gh workflow run publish.yml --ref main -f tag=vX.Y.Z` (inputs `tag`, `crates`, `npm`). It
 runs only from `main` in the repository of the owner and checks the tag against the version. The
 job `crates` runs `cargo publish --workspace --locked` with the secret `CARGO_REGISTRY_TOKEN`. The
-job `npm` publishes `web/` with provenance and needs the secret `NPM_TOKEN`. The crates
-`nanoflash` and `nanoflash-cli` are on crates.io since version 0.1.0. The npm package is not
-published yet.
+job `npm` has no token: npm trusted publishing lets `publish.yml` stage `web/` (with provenance)
+and nothing else, and a maintainer approves the staged version on npmjs.com. release-plz does not
+change `web/package.json`: its version is set by hand in the release pull request. The crates
+`nanoflash` and `nanoflash-cli` and the npm package `nanoflash` are published since version 0.1.0.
 
 Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
 transcripts of `nanoflash monitor` and `nanoflash run` are in `crates/nanoflash-cli/tests/transcripts`);
@@ -150,5 +151,6 @@ change to `web/flasher` or `docs/`, also run `mise run pages` (it assembles the 
 
 Releases run in git-only mode: they create tags and GitHub releases, and publish nothing to
 crates.io or npm. Only `publish.yml` publishes, by hand, and only from `main`. See
-`docs/src/how-to/release-and-publish.md`. No other workflow passes `CARGO_REGISTRY_TOKEN` or
-`NPM_TOKEN`. `publish.yml` passes each secret to the steps of one job only.
+`docs/src/how-to/release-and-publish.md`. No other workflow passes `CARGO_REGISTRY_TOKEN`, and
+`publish.yml` passes it to the steps of one job only. Only the job `npm` of `publish.yml` has
+`id-token: write`, which trusted publishing on npm needs.

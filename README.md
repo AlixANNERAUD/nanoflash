@@ -198,7 +198,7 @@ Layout checks, the table writers and flashing work natively and in the browser. 
 the Cargo runner work in the command. Flashing is tested against recorded transcripts, Espressif's QEMU, arduino/BOSSA's
 emulated SAM-BA bootloader and the Arduino bootloaders emulated by simavr. The release workflow
 attaches the binaries of the command to its GitHub releases. The crates `nanoflash` and
-`nanoflash-cli` are on crates.io. The npm package is not on npm yet.
+`nanoflash-cli` are on crates.io, and the browser package `nanoflash` is on npm.
 
 ## Contributing
 

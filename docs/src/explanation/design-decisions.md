@@ -54,9 +54,10 @@ These would make nanoflash a failure even if it worked:
 - Distribution channels: git tags and GitHub releases first (archives of the command, with a
   checksum, a software bill of materials and a build provenance attestation for each target, see
   [Release archives](../reference/release-archives.md)), then crates.io and npm. release-plz publishes nothing to a registry. The workflow `publish.yml`
-  publishes a release to crates.io by hand, after the hardware check, and to npm when the secret
-  `NPM_TOKEN` exists. The crates are on crates.io since version 0.1.0. The npm package is not
-  published yet. The archives hold every binary of `nanoflash-cli` and have
+  publishes a release to crates.io by hand, after the hardware check. It only stages the npm
+  package, through npm trusted publishing with no token, and a maintainer approves the staged
+  version with two-factor authentication. The crates and the npm package are published since
+  version 0.1.0. The archives hold every binary of `nanoflash-cli` and have
   no version in their names, so one URL always gives the latest command. `cargo binstall` reads
   `[package.metadata.binstall]` of `nanoflash-cli` and downloads the same archives. The macOS binaries are not signed. There is no container image.
 

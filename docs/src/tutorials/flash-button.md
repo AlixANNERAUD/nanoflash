@@ -9,8 +9,9 @@ ESP32-S3](flash-esp32-s3.md) and the JSON manifest of the repository.
 - The ESP32-S3 board and the two images of the first tutorial (`bootloader.bin` and
   `hello_world.bin`).
 - Chrome, Edge or Opera. Firefox and Safari do not implement Web Serial.
-- [mise](https://mise.jdx.dev) and Python 3. The npm package is not published yet, so you build it
-  from the repository.
+- [mise](https://mise.jdx.dev) and Python 3. The tutorial builds the package from the repository,
+  next to the example manifest. In your own project, `npm install nanoflash` gives the same
+  package.
 
 ## 1. Build the browser package
 

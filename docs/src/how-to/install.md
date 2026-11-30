@@ -3,7 +3,7 @@
 The command `nanoflash` and its twin `cargo-nanoflash` come from crates.io: a download through
 `cargo binstall`, or a build with `cargo install`. They also come as an archive from GitHub
 Releases, or as a build from the repository. The crates `nanoflash` and `nanoflash-cli` are on
-crates.io. The npm package is not on npm yet.
+crates.io. The browser package `nanoflash` is on npm.
 
 ## From crates.io
 
@@ -104,8 +104,6 @@ $ sudo usermod -aG dialout "$USER"
 ```
 
 ## The browser package
-
-The npm package is not published yet. Once it is:
 
 ```sh
 npm install nanoflash

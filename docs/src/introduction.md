@@ -70,7 +70,7 @@ Layout checks, the table writers and flashing work natively and in the browser. 
 against recorded transcripts, Espressif's QEMU (ESP32 and ESP32-C3), arduino/BOSSA's emulated SAM-BA
 bootloader and the Arduino STK500 bootloaders emulated by simavr. The release workflow attaches the
 binaries of the command to its GitHub releases. The crates `nanoflash` and `nanoflash-cli` are on
-crates.io. The npm package is not on npm yet. USB DFU, UF2, CMSIS-DAP and Nordic serial DFU come next.
+crates.io, and the browser package `nanoflash` is on npm. USB DFU, UF2, CMSIS-DAP and Nordic serial DFU come next.
 
 nanoflash is free software under the MIT or Apache-2.0 licence, at your option. The source, issues
 and releases are on [GitHub](https://github.com/AlixANNERAUD/nanoflash).
