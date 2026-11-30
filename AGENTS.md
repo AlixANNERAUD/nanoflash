@@ -104,7 +104,8 @@ transcripts, and `hardware/README.md` describes the boards in the loop.
   minimum (image sizes included). After `connect`, and before any check against the chip or any
   erase, the layout is resolved again for the reported flash, partition-named images and erase
   entries are placed again, the table is regenerated and every plan check runs again. Anything
-  tied to an offset (offset images and erases, Intel HEX, ELF, a manifest table image) never sits on
+  tied to an offset (offset images and erases, Intel HEX, ELF decoded into flat segments, a manifest
+  table image) never sits on
   a partition that moves.
 - Every error message names the partitions and addresses involved; addresses print as `0x`
   hexadecimal.
