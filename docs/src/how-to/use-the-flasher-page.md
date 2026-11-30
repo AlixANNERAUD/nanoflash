@@ -48,34 +48,6 @@ The page refuses to run inside a frame. Open it in its own tab.
 The footer shows the version of `web/package.json` and the short hash of the commit that the site
 was built from.
 
-## Run the flasher page on your computer
+## Work on the flasher page
 
-```console
-$ mise run pages-serve
-```
-
-This builds the WebAssembly modules, checks their size, builds the package, the page and the
-guide, assembles the site in `target/pages`, and serves it at `http://localhost:8000/`. The
-flasher page is at `http://localhost:8000/flasher/`. Open the page through
-`pages-serve`: `web/flasher/index.html` alone does not work, because it needs `flasher.css`,
-`flasher/` (the compiled page) and `nanoflash/` (the compiled package) next to it.
-
-`mise run pages` only assembles the site in `target/pages`: the guide at the root with
-`sitemap.xml` and `robots.txt`, and the flasher page in `flasher/` with `index.html`,
-`flasher.css`, `flasher/` (the compiled page), `nanoflash/` (the compiled package without type
-declarations, with `wasm/`) and `site.json`.
-
-## Change the flasher page
-
-The page is in `web/flasher`, outside the npm package (`files` lists `dist` only).
-
-- `npm run build:flasher` compiles the page to `web/flasher/dist` (ignored by git), after
-  `npm run build`. The tests `web/test/flasher.test.mjs` and `web/test/flasher-page.test.mjs` (the
-  trust gate, in a simulated browser page) import that output. On a fresh checkout, run
-  `mise run web-test`, which builds it, and not `npm test` alone.
-- `index.html` carries a Content Security Policy in a `meta` element. It contains the SHA-256 hash
-  of the import map, and `flasher.test.mjs` fails when the hash is wrong. Change the import map and
-  the hash together.
-- After a change to `web/flasher`, run `mise run pages`.
-
-[Release and publish](release-and-publish.md#flasher-page-on-github-pages) describes the deployment.
+To run or change the page itself, see [Work on the flasher page](develop.md#work-on-the-flasher-page).
