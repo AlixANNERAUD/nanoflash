@@ -155,10 +155,12 @@ a change of the files. Before you publish a version:
 1. Run the hardware checks of [Run the hardware tests](run-hardware-tests.md) with the boards of
    the loop, including the monitor and run check and the browser check.
 2. Fix every failure on `main` and let release-plz propose the next version.
-3. release-plz does not change `web/package.json`. Push a commit to the branch of the release pull
-   request that sets the version of the npm package to the new version, in `web/`:
-   `npm version --no-git-tag-version X.Y.Z`. Do this last: release-plz writes the branch again
-   after each push to `main`.
+3. Check that `web/package.json` in the release pull request has the new version of the
+   library. release-plz does not change `web/package.json`. After release-plz writes the branch,
+   `release.yml` sets the version of `crates/nanoflash` in `web/package.json` and
+   `web/package-lock.json` and pushes a commit when the version changes. When the repository has
+   no secret `RELEASE_PLZ_TOKEN`, a push with the default `GITHUB_TOKEN` starts no other
+   workflow, so `release.yml` also starts the CI on the head of the branch.
 4. Merge the release pull request only after the checks pass.
 5. Wait for `release.yml` to create the release and for `binaries.yml` to upload the archives.
    The command `cargo binstall nanoflash-cli` needs the archives of the release.

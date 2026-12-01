@@ -76,7 +76,9 @@ runs only from `main` in the repository of the owner and checks the tag against 
 job `crates` runs `cargo publish --workspace --locked` with the secret `CARGO_REGISTRY_TOKEN`. The
 job `npm` has no token: npm trusted publishing lets `publish.yml` stage `web/` (with provenance)
 and nothing else, and a maintainer approves the staged version on npmjs.com. release-plz does not
-change `web/package.json`: its version is set by hand in the release pull request. The crates
+change `web/package.json`: after release-plz writes the release pull request, a step of
+`release.yml` sets the version of the library in it (and, without the secret
+`RELEASE_PLZ_TOKEN`, starts the CI on the branch). The crates
 `nanoflash` and `nanoflash-cli` and the npm package `nanoflash` are published since version 0.1.0.
 
 Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
