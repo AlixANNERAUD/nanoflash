@@ -84,6 +84,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      # Starts the CI on the commit that sets the version of the npm package.
+      actions: write
     concurrency:
       group: release-plz-${{ github.ref }}
       cancel-in-progress: false
@@ -94,6 +96,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@v5
       - name: Release PR
+        id: release-pr
         uses: release-plz/action@v0.5
         with:
           command: release-pr
@@ -101,3 +104,37 @@ jobs:
           # A personal token lets the CI run on the release PR (GITHUB_TOKEN does not trigger
           # workflows).
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+      # release-plz does not change web/package.json. The npm package has the version of the
+      # library, and publish.yml refuses a tag that web/package.json does not match. This step
+      # sets that version on the branch of the release PR each time release-plz writes the branch.
+      # Remove it when release-plz can update other files (release-plz issue 1024).
+      - name: Set the version of the npm package on the release PR
+        if: steps.release-pr.outputs.prs_created == 'true'
+        env:
+          PR: ${{ steps.release-pr.outputs.pr }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+          PERSONAL_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN != '' }}
+        run: |
+          branch=$(jq -r .head_branch <<< "${PR}")
+          gh auth setup-git --hostname github.com
+          git fetch --quiet origin "refs/heads/${branch}"
+          git switch --quiet --detach FETCH_HEAD
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/nanoflash/Cargo.toml | head -n 1)
+          if [ -z "${version}" ]; then
+            echo "::error::crates/nanoflash/Cargo.toml has no line 'version = \"X.Y.Z\"'."
+            exit 1
+          fi
+          (cd web && mise x node@22 -- npm version --no-git-tag-version --allow-same-version "${version}")
+          if git diff --quiet; then
+            echo "web/package.json already has the version ${version}."
+          else
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit --quiet --all --message "chore: set the version of the npm package to ${version}"
+            git push --quiet origin "HEAD:refs/heads/${branch}"
+          fi
+          # release-plz writes the branch with GITHUB_TOKEN, and a push with GITHUB_TOKEN starts no
+          # workflow, but a workflow_dispatch event does: run the CI on the head of the release PR.
+          if [ "${PERSONAL_TOKEN}" != "true" ]; then
+            gh workflow run ci.yml --ref "${branch}"
+          fi
