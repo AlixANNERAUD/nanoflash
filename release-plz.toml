@@ -36,15 +36,114 @@ commit_parsers = [
 ]
 
 # The library: tagged vX.Y.Z with a GitHub release. The release of the command is the latest
-# release, because it carries the binaries.
+# release, because it carries the binaries. The library is the facade nanoflash and the crates
+# behind it: they all have one version (version_group), and the changelog of nanoflash includes
+# their changes.
 [[package]]
 name = "nanoflash"
+version_group = "nanoflash"
+# The facade only re-exports the modules of the crates behind it. cargo-semver-checks does not
+# follow re-exports from other crates: against a version before the split it reports every item
+# as removed, and after it the facade has no item to check. The crates behind it are checked.
+semver_check = false
 changelog_path = "./CHANGELOG.md"
+changelog_include = [
+  "nanoflash-avr",
+  "nanoflash-backend",
+  "nanoflash-build",
+  "nanoflash-espressif",
+  "nanoflash-flash",
+  "nanoflash-layout",
+  "nanoflash-native",
+  "nanoflash-samba",
+  "nanoflash-testing",
+  "nanoflash-web-serial",
+]
 git_tag_enable = true
 git_tag_name = "v{{ version }}"
 git_release_enable = true
 git_release_name = "v{{ version }}"
 git_release_latest = false
+
+# The crates behind the facade nanoflash: the version of nanoflash, no tag, no GitHub release and
+# no changelog of their own.
+#
+# In git-only mode, release-plz finds the last release of a package from its tag. These crates
+# have no tag, so release-plz treats them as new packages on each run. After the first release
+# that contains them (the first tag vX.Y.Z after the split), add `git_tag_name = "v{{ version }}"`
+# to each of them: release-plz then finds their last release from the tag of nanoflash, which
+# marks the release of the whole library. Before that release, this setting stops release-plz:
+# the older tags do not contain these crates. Without it after that release, every release of the
+# command also releases the library. See docs/src/how-to/release-and-publish.md.
+[[package]]
+name = "nanoflash-avr"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-backend"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-build"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-espressif"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-flash"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-layout"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-native"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-samba"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-testing"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-web-serial"
+version_group = "nanoflash"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
 
 # The command: its own changelog, tag and GitHub release. The release is the latest release,
 # so that releases/latest/download/<archive> always gives the newest binaries.

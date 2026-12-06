@@ -1,7 +1,8 @@
 name: Publish
 
-# Publishes a release to the registries, by hand: the crates `nanoflash` and `nanoflash-cli` to
-# crates.io, and, when asked, the npm package `nanoflash`. The release (its tag and GitHub
+# Publishes a release to the registries, by hand: the crates of the library (`nanoflash` and the
+# crates behind it) and `nanoflash-cli` to crates.io, and, when asked, the npm package
+# `nanoflash`. The release (its tag and GitHub
 # release) must exist first: release.yml creates it. Start the run on the default branch and
 # name the tag of the library release:
 #
@@ -19,7 +20,7 @@ on:
         type: string
         required: true
       crates:
-        description: "Publish nanoflash and nanoflash-cli to crates.io"
+        description: "Publish the crates of the library and nanoflash-cli to crates.io"
         type: boolean
         default: true
       npm:
@@ -65,9 +66,9 @@ jobs:
           cache-key-suffix: publish
       # The same package check as release.yml: every crate packs and builds from its package.
       - run: mise run package
-      # `cargo publish --workspace` publishes the library before the command, which depends on
-      # it, and skips nanoflash-web (`publish = false`). It builds each crate from its package
-      # before the upload.
+      # `cargo publish --workspace` publishes the crates in the order of their dependencies: the
+      # crates behind the facade, then nanoflash, then the command. It skips nanoflash-web
+      # (`publish = false`). It builds each crate from its package before the upload.
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
