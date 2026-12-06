@@ -2,7 +2,8 @@
 
 The crate `nanoflash` is the library behind the command and the browser package. It is `no_std`
 with `alloc`, and it builds for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown` with every
-`no_std` feature. The API documentation is on [docs.rs](https://docs.rs/nanoflash). Add the crate
+`no_std` feature. It is a facade over the crates of the library (see "Crates" below): depend on
+`nanoflash` only. The API documentation is on [docs.rs](https://docs.rs/nanoflash). Add the crate
 from crates.io:
 
 ```toml
@@ -38,24 +39,36 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 
 ## Modules
 
-| Module | Feature | Role |
-| --- | --- | --- |
-| `layout` | | Layout files, their resolution and report. |
-| `table` | `table-*` | The table writers. |
-| `quantity` | | Sizes and offsets as integers, hexadecimal or numbers with a binary unit. |
-| `manifest` | | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
-| `transport` | | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
-| `backend`, `error` | `flash` | The `Backend` trait, progress events, the errors and their class. |
-| `flash` | `flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash and detect orchestration, `image_build`. |
-| `espressif` | `espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes. |
-| `touch` | `samba` or `avr` | The 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it. |
-| `samba` | `samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
-| `avr` | `avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
-| `native` | `native` | The host serial port over `serialport`. |
-| `web` | `web` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |
-| `testing` | `testing` | Transcript replay and recording, `MemorySource`. |
-| `build` | `build` | Constants and linker regions for a `build.rs`, from a layout file or from the board of the package, and a whole `memory.x`. See [Build and cargo features](build-and-cargo.md). |
-| `cargo` | `cargo` | Finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest. |
+| Module | Feature | Crate | Role |
+| --- | --- | --- | --- |
+| `layout` | | `nanoflash-layout` | Layout files, their resolution and report. |
+| `table` | `table-*` | `nanoflash-layout` | The table writers. |
+| `quantity` | | `nanoflash-layout` | Sizes and offsets as integers, hexadecimal or numbers with a binary unit. |
+| `manifest` | | `nanoflash-layout` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
+| `transport` | | `nanoflash-layout` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
+| `backend`, `error` | `flash` | `nanoflash-backend`, `nanoflash-flash` | The `Backend` trait, progress events, the errors and their class. `Backends` is in `nanoflash-flash`. |
+| `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash and detect orchestration, `image_build`. |
+| `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes. |
+| `samba` | `samba` | `nanoflash-samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
+| `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
+| `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
+| `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |
+| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording, `MemorySource` (with `flash`). |
+| `build` | `build` | `nanoflash-build` | Constants and linker regions for a `build.rs`, from a layout file or from the board of the package, and a whole `memory.x`. See [Build and cargo features](build-and-cargo.md). |
+| `cargo` | `cargo` | `nanoflash-build` | Finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest. |
+
+## Crates
+
+The facade `nanoflash` re-exports each module at its path. Each feature of `nanoflash` adds the
+crates it needs and the same feature of each crate. The crates have the version of `nanoflash`.
+[How it works](../explanation/how-it-works.md#the-crates) gives the reason for each boundary.
+
+Two parts of the crates are not re-exported:
+
+- The module `touch` of `nanoflash-backend` (its feature `touch`, which `samba` and `avr` enable):
+  the 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it.
+- The module `protocol` of `nanoflash-backend`: the erase unit and the address limit of each
+  protocol, which the flash checks and the AVR backend share.
 
 ## Transport traits
 
@@ -118,6 +131,7 @@ writes), `writable_to` (the end of the flash that the bootloader writes) and `er
   `SerialPort::read`, byte budgets.
 - `#![forbid(unsafe_code)]` in every crate.
 - The library is `#![no_std]` with `extern crate alloc`. Only the `build`, `cargo` and `native`
-  features enable `std`.
+  features enable `std`: they add `nanoflash-build` and `nanoflash-native`, the only crates of the
+  library that need it.
 - Features only add code. `default = []`. A function that needs a missing feature returns an
   error (for example `ProtocolNotEnabled`).

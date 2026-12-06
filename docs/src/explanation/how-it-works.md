@@ -91,15 +91,42 @@ explains why and what each bootloader erases.
 
 ## The crates
 
-Three crates in one workspace, plus the npm package. Fewer crates means one version to release, no
-glue between crates, and features instead of crate boundaries for what a firmware or a web page
-leaves out.
+The workspace holds the library, the command and the WebAssembly modules, plus the npm package.
 
 | Crate | Role |
 | --- | --- |
 | `nanoflash` (`crates/nanoflash`) | The library, `no_std` with `alloc`. Every feature only adds code. See [Library](../reference/library.md). |
 | `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command and its twin `cargo-nanoflash`. Both binaries call `main_with` of the library of the crate, which holds all the code. It is `#[doc(hidden)]`: the command is the interface. |
 | `nanoflash-web` (`crates/nanoflash-web`) | The `wasm-bindgen` bindings, built once per backend into separate WebAssembly modules. It is not published. |
+
+The crate `nanoflash` is a facade: it holds only re-exports. Its modules are in ten crates
+behind it, which follow the dependencies between the modules:
+
+| Crate | Modules | Depends on |
+| --- | --- | --- |
+| `nanoflash-layout` | `layout`, `quantity`, `table`, `transport`, `manifest` | |
+| `nanoflash-backend` | `backend` (without `Backends`), `error`, and the 1200-baud touch | `nanoflash-layout` |
+| `nanoflash-espressif` | `espressif` | `nanoflash-backend` |
+| `nanoflash-samba` | `samba` | `nanoflash-backend` |
+| `nanoflash-avr` | `avr` | `nanoflash-backend` |
+| `nanoflash-flash` | `flash`, `backend` (with `Backends`), `MemorySource` | the backend crates of its features |
+| `nanoflash-native` | `native` | `nanoflash-layout` |
+| `nanoflash-web-serial` | `web` | `nanoflash-layout` |
+| `nanoflash-testing` | `testing` (without `MemorySource`) | `nanoflash-layout` |
+| `nanoflash-build` | `build`, `cargo` | `nanoflash-layout` |
+
+- The transport is in `nanoflash-layout` because a board manifest holds its types: the USB device
+  filters and the durations of a reset sequence.
+- `Backends` chooses a backend by protocol, so it is in `nanoflash-flash`, above the backend
+  crates. The module `backend` of that crate adds it to the module `backend` of
+  `nanoflash-backend`.
+- `MemorySource` implements `ImageSource` of the module `flash`, and the unit tests of `flash` use
+  it, so it is in `nanoflash-flash`. `nanoflash::testing` adds it to the module of
+  `nanoflash-testing`.
+
+Every feature of `nanoflash` adds the crates it needs, and every module keeps its path
+(`nanoflash::layout`, `nanoflash::espressif`, ...). All the crates of the library have one version.
+Depend on `nanoflash` only.
 
 The npm package (`web/`) holds the TypeScript API, the backend loader and the `<nanoflash-button>`
 web component. See [Browser API](../reference/browser-api.md).

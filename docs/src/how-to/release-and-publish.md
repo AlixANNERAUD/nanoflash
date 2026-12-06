@@ -12,11 +12,13 @@ registries by hand (see "Publish to crates.io and npm").
 2. Merge the release pull request after the checks pass.
 3. The push to `main` runs the job `release-plz-release`. release-plz runs in git-only mode
    (`git_only = true` in `release-plz.toml`). It creates two tags and two GitHub releases:
-   - `vX.Y.Z` for the library `nanoflash`;
+   - `vX.Y.Z` for the library: the facade `nanoflash` and the crates behind it (see "The crates
+     of the library");
    - `nanoflash-cli-vX.Y.Z` for the command `nanoflash-cli`. This release is marked as the
      latest release.
 4. The crate `nanoflash-web` is not released (`release = false`). Its `publish = false` setting
-   does not exclude it in git-only mode.
+   does not exclude it in git-only mode. The crates behind the facade get no tag and no GitHub
+   release.
 5. The job `release-plz-release` outputs the list of releases (`releases`, a JSON array of
    `package_name`, `prs`, `tag` and `version`).
 6. The job `plan` reads that list. When it contains `nanoflash-cli`, the job `binaries` calls
@@ -32,6 +34,36 @@ next change of the example.
 
 A tag and a release created with `GITHUB_TOKEN` start no other workflow. A workflow that must
 run for a release is called by `release.yml` itself.
+
+## The crates of the library
+
+The library is the facade `nanoflash` and ten crates behind it (`nanoflash-layout`,
+`nanoflash-backend`, `nanoflash-espressif`, `nanoflash-samba`, `nanoflash-avr`,
+`nanoflash-flash`, `nanoflash-native`, `nanoflash-web-serial`, `nanoflash-testing`,
+`nanoflash-build`). In `release-plz.toml`:
+
+- They are in the version group `nanoflash` (`version_group`): a change in one of them gives a
+  new version to all of them, with the same number.
+- The crates behind the facade have no tag, no GitHub release and no changelog of their own
+  (`git_tag_enable = false`, `git_release_enable = false`, `changelog_update = false`). The
+  changelog of `nanoflash` (`CHANGELOG.md`) includes their changes (`changelog_include`).
+- The facade has no semver check (`semver_check = false`). It only re-exports the modules of the
+  crates behind it, and `cargo-semver-checks` does not follow re-exports from other crates.
+  Against version 0.1.2, the last version before the split, it reports every item as removed,
+  and release-plz would then propose 0.2.0. The crates behind the facade keep the semver check.
+
+In git-only mode, release-plz finds the last release of a package from its tag. Until a tag
+`vX.Y.Z` contains the crates behind the facade, release-plz finds no tag for them and treats them
+as new packages, which is correct for the first release after the split. After that release,
+add this line to each of the ten `[[package]]` entries of these crates in `release-plz.toml`:
+
+```toml
+git_tag_name = "v{{ version }}"
+```
+
+release-plz then finds their last release from the tag of `nanoflash`. Without this line, every
+release of the command also releases the library. Do not add it before that release: release-plz
+stops with `cannot find package` when the tag that it finds does not contain the crate.
 
 ## Assets of the release of the command
 
@@ -92,8 +124,9 @@ The guide (`docs/`, built with mdBook) is the root of the site. The flasher page
 is at `https://alixanneraud.github.io/nanoflash/flasher/`. The site has a `sitemap.xml` and a
 `robots.txt` at its root (see "Make the sitemap known to search engines"). The workflow runs:
 
-- after each push to `main` that changes `docs/`, `web/`, `crates/nanoflash/`,
-  `crates/nanoflash-web/`, `Cargo.toml`, `Cargo.lock`, `mise.toml` or the workflow;
+- after each push to `main` that changes `docs/`, `web/`, a crate of the library or
+  `crates/nanoflash-web/` (every directory `crates/nanoflash*/` except `crates/nanoflash-cli/`),
+  `Cargo.toml`, `Cargo.lock`, `mise.toml` or the workflow;
 - when you start it by hand (`gh workflow run pages.yml --ref main`).
 
 The job `build` runs `mise run pages`. That task builds the four WebAssembly modules and runs
@@ -178,7 +211,7 @@ The workflow has three inputs:
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `tag` | none | The tag of the library release, `vX.Y.Z`. The jobs check out this tag and publish its sources. |
-| `crates` | `true` | Run the job `crates`: publish `nanoflash` and `nanoflash-cli` to crates.io. |
+| `crates` | `true` | Run the job `crates`: publish the crates of the library and `nanoflash-cli` to crates.io. |
 | `npm` | `false` | Run the job `npm`: stage the npm package `nanoflash`. |
 
 Both jobs run only in the repository of the owner, and only when the run starts on `main`. A run
@@ -192,11 +225,23 @@ workflow file of another branch. Runs of the workflow do not overlap, and a runn
 2. Runs `mise run package`, the same package check as `release.yml`: every crate is packed and
    built from its package.
 3. Runs `cargo publish --workspace --locked` with the secret `CARGO_REGISTRY_TOKEN`. Cargo
-   publishes `nanoflash` before `nanoflash-cli`, because the command depends on the library. It
-   skips `nanoflash-web` (`publish = false`).
+   publishes the crates in the order of their dependencies: `nanoflash-layout`, then
+   `nanoflash-build`, `nanoflash-native`, `nanoflash-testing`, `nanoflash-web-serial` and
+   `nanoflash-backend`, then the backend crates, `nanoflash-flash`, `nanoflash` and last
+   `nanoflash-cli`. It skips `nanoflash-web` (`publish = false`).
 
 The repository secret `CARGO_REGISTRY_TOKEN` must exist. A version that is already on crates.io
 makes the publication fail. Start the next release instead.
+
+The first publication after the split creates ten crate names on crates.io:
+
+- The token must have the scope `publish-new` as well as `publish-update`, and its crate name
+  patterns (if it has any) must match the new names.
+- crates.io limits the rate of new crate names more than the rate of new versions. Before that
+  publication, check the current limit on crates.io or ask `help@crates.io` for a higher one. A
+  run that stops part-way has published some crates: a second run fails on the first crate that
+  is already there, so publish the remaining crates by hand, in the order above, with
+  `cargo publish -p <crate> --locked`.
 
 ### The job `npm`
 

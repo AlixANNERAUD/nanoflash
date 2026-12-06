@@ -14,7 +14,14 @@ explanation). The design is in `docs/src/explanation/design-decisions.md`.
 
 | Crate | Role |
 | --- | --- |
-| `nanoflash` (`crates/nanoflash`) | The library, `no_std` with `alloc`. Features: `toml`, `json`, `table-espressif`, `table-mbr`, `table-linker`, `flash`, `espressif`, `samba`, `avr`, `elf`, `testing`, `native`, `build`, `cargo`, `web`. |
+| `nanoflash` (`crates/nanoflash`) | The library, `no_std` with `alloc`: a facade that only re-exports the modules of the crates of the library below, each at its path (`nanoflash::layout`, `nanoflash::espressif`, ...). Features: `toml`, `json`, `table-espressif`, `table-mbr`, `table-linker`, `flash`, `espressif`, `samba`, `avr`, `elf`, `testing`, `native`, `build`, `cargo`, `web`; each adds the crates it needs. |
+| `nanoflash-layout` (`crates/nanoflash-layout`) | `layout`, `quantity`, `table`, `transport`, `manifest` (`no_std`; features `toml`, `json`, `table-espressif`, `table-mbr`, `table-linker`). The transport is here because a manifest holds its types. |
+| `nanoflash-backend` (`crates/nanoflash-backend`) | `backend` (without `Backends`), `error`, `touch` (feature `touch`), `protocol` (erase unit and address limit of each protocol) (`no_std`; feature `elf`). The facade re-exports neither `touch` nor `protocol`. |
+| `nanoflash-espressif`, `nanoflash-samba`, `nanoflash-avr` (`crates/nanoflash-<backend>`) | One backend each, re-exported as `nanoflash::espressif`, `nanoflash::samba`, `nanoflash::avr` (`no_std`). |
+| `nanoflash-flash` (`crates/nanoflash-flash`) | `flash`, `backend` (the module of `nanoflash-backend` plus `Backends`, which needs every backend), `MemorySource` (`no_std`; features `espressif`, `samba`, `avr`, `elf`). |
+| `nanoflash-native`, `nanoflash-web-serial` (`crates/nanoflash-native`, `crates/nanoflash-web-serial`) | The transports, re-exported as `nanoflash::native` (`std`) and `nanoflash::web` (`no_std`). |
+| `nanoflash-testing` (`crates/nanoflash-testing`) | Transcripts, re-exported in `nanoflash::testing`, which adds `MemorySource` with `flash` (`no_std`). |
+| `nanoflash-build` (`crates/nanoflash-build`) | `build` (feature `build`) and `cargo` (`std`). |
 | `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `detect`, `image build`, `monitor`, `run`. Its code is the library of the crate (`src/lib.rs`, `main_with`); the binaries `nanoflash` (`src/main.rs`) and `cargo-nanoflash` (`src/bin/cargo-nanoflash.rs`, the Cargo subcommand: it drops a leading `nanoflash` argument) only call it. |
 | `nanoflash-web` (`crates/nanoflash-web`) | The WebAssembly modules of the browser package (`publish = false`): `core` (layouts), and one module per backend feature (`espressif`, `samba`, `avr`) that adds `flash` and `detect`. |
 
@@ -41,7 +48,7 @@ partition. It has no `memory.x`: `Build::generate` refuses one when the build sc
 the linker refuses one at every link (`nanoflash_memory_guard.x`). The `example` task checks the
 second refusal. It builds `nanoflash-cli` from the source, not from a release.
 
-Modules of the library:
+Modules of the library (the crate of each one is in the table above):
 
 | Module | Role |
 | --- | --- |
@@ -51,7 +58,7 @@ Modules of the library:
 | `backend`, `error` | The `Backend` trait, progress events, the errors and their class (`flash`). |
 | `flash` | Board selection, image preparation and checks (Intel HEX images decoded for every protocol, ELF images decoded into flat segments, or built into Espressif application images by the image source (`elf`)), the flash and detect orchestration, `image_build` (`flash`). |
 | `espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes (`espressif`). |
-| `touch` | The 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it (`samba` or `avr`). |
+| `touch` | The 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it (`samba` or `avr`; in `nanoflash-backend`, not re-exported). |
 | `samba` | The SAM-BA backend of Arduino's bootloaders (Nano 33 BLE, SAMD21 boards): the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks (`samba`). |
 | `avr` | The AVR backend of Arduino's boards: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the Mega 2560's erase order (`avr`). |
 | `native` | The host serial port over `serialport` (`native`, needs `std`). |
@@ -61,7 +68,12 @@ Modules of the library:
 | `cargo` | The board that `[package.metadata.nanoflash]` of a `Cargo.toml` names: finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest (`cargo`, needs `std`). |
 
 Releases: release-plz (`release.yml`, git-only mode) creates the tags `vX.Y.Z` and
-`nanoflash-cli-vX.Y.Z` and their GitHub releases. For the command, `release.yml` calls
+`nanoflash-cli-vX.Y.Z` and their GitHub releases. The crates of the library have one version
+(`version_group = "nanoflash"` in `release-plz.toml`); the crates behind the facade get no tag, no
+GitHub release and no changelog of their own, and the facade has no semver check
+(`cargo-semver-checks` does not follow re-exports from other crates). After the first release
+after the split, these crates need `git_tag_name = "v{{ version }}"` (see
+`docs/src/how-to/release-and-publish.md`, "The crates of the library"). For the command, `release.yml` calls
 `binaries.yml`, which builds `nanoflash-<target>.tar.gz` (`.zip` on Windows) for six targets with
 a checksum and a build provenance attestation, and one SBOM per target. `binaries.yml` also runs
 by hand as a dry run. The metadata `[package.metadata.binstall]` in `crates/nanoflash-cli/Cargo.toml`
@@ -93,9 +105,16 @@ the loop.
 ## Invariants
 
 - Licence `MIT OR Apache-2.0` on every crate; authors `Alix ANNERAUD <alix@anneraud.fr>`.
-- `crates/nanoflash` is `#![no_std]` with `extern crate alloc`; only the `build`, `cargo` and `native`
-  features enable `std`. It must build for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown`
-  with every no_std feature.
+- `crates/nanoflash` and every crate of the library except `nanoflash-native` and
+  `nanoflash-build` are `#![no_std]` with `extern crate alloc`; only the `build`, `cargo` and
+  `native` features enable `std`. The library must build for `thumbv7em-none-eabihf` and
+  `wasm32-unknown-unknown` with every no_std feature.
+- The facade only re-exports: no public path or feature of `nanoflash` changes when code moves
+  between the crates behind it. Each crate behind it has the version of `nanoflash`, the
+  `[workspace.package]` fields, `[lints] workspace = true`, a README and docs.rs metadata, and
+  depends on the other crates with `path` and `version`. When another crate of the library needs
+  a private item of a module that the facade re-exports, the item becomes public with
+  `#[doc(hidden)]`, so that the interface of `nanoflash` does not grow.
 - `#![forbid(unsafe_code)]` in every crate, the example firmware `examples/nano33ble` included.
   The `unsafe` that `#[cortex_m_rt::entry]` expands to does not count: the lint ignores code
   that a macro of another crate writes.
@@ -115,7 +134,7 @@ the loop.
 - On AVR, "erased" means "programmed with `0xFF`": the bootloaders have no usable chip erase.
 - No code from BOSSA, avrdude, Optiboot, Caterina, the Arduino bootloaders or simavr is copied:
   they are a behaviour reference or a test tool only (facts, values and command sequences), and
-  every file of `src/avr/` that states such facts says so in its first comment. Bootloader images
+  every file of `crates/nanoflash-avr/src/` that states such facts says so in its first comment. Bootloader images
   and simavr are fetched into `target/` at test time, never committed.
 - Public traits with `async fn` carry `#[allow(async_fn_in_trait)]`; no `Send` bound (browser
   APIs are single-threaded).
@@ -144,9 +163,11 @@ the loop.
 
 ## Before pushing
 
-Run `mise run check` (format, clippy, tests, cross builds) and `mise run deny`. After a change to
-the `build` or `cargo` features or to `examples/nano33ble`, also run `mise run example`. After a
-change to the browser package, the `web` feature or `nanoflash-web`, also run `mise run web`
+Run `mise run check` (format, clippy, tests, cross builds) and `mise run deny`. `mise run features`
+tests each crate of the library alone. After a change to
+the `build` or `cargo` features, to `nanoflash-build` or to `examples/nano33ble`, also run
+`mise run example`. After a change to the browser package, the `web` feature, a no_std crate of
+the library (each one is in a WebAssembly module) or `nanoflash-web`, also run `mise run web`
 (builds the modules, checks their size, type-checks the package and runs its Node tests). After a
 change to `web/flasher` or `docs/`, also run `mise run pages` (it assembles the site in
 `target/pages`).

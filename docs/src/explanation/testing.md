@@ -20,6 +20,10 @@ transport behind the hidden `--record <file>` flag of the command. The transcrip
 are in `crates/nanoflash/tests/transcripts`. The transcripts of `nanoflash monitor` and
 `nanoflash run` are in `crates/nanoflash-cli/tests/transcripts`.
 
+The unit tests are in the crate of each module. The integration tests of the library stay in the
+facade (`crates/nanoflash/tests`), with the transcripts, boards, layouts and images that the unit
+tests of the other crates also read.
+
 ## Sources of transcripts
 
 - **Espressif's QEMU** (ESP32 and ESP32-C3 in download mode), in CI.

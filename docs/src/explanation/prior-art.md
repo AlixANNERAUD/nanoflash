@@ -130,7 +130,7 @@ Leonardo, Micro and other ATmega32U4 boards, after a 1200-baud touch).
 **Decision:** write the three protocols in Rust from Atmel's application notes and from
 observing the bootloaders (and avrdude) on simavr and on boards, sharing the 1200-baud touch
 with SAM-BA: no code is ported from avrdude, Optiboot, ATmegaBOOT, the wiring bootloader,
-Caterina or simavr, and each file of `src/avr/` says so in its first comment.
+Caterina or simavr, and each file of `crates/nanoflash-avr/src/` says so in its first comment.
 
 ### USB DFU
 
