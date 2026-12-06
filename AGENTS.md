@@ -106,7 +106,8 @@ the loop.
 
 - Licence `MIT OR Apache-2.0` on every crate; authors `Alix ANNERAUD <alix@anneraud.fr>`.
 - `crates/nanoflash` and every crate of the library except `nanoflash-native` and
-  `nanoflash-build` are `#![no_std]` with `extern crate alloc`; only the `build`, `cargo` and
+  `nanoflash-build` are `#![no_std]`. Each of these crates except the facade, which only
+  re-exports, has `extern crate alloc`. Only the `build`, `cargo` and
   `native` features enable `std`. The library must build for `thumbv7em-none-eabihf` and
   `wasm32-unknown-unknown` with every no_std feature.
 - The facade only re-exports: no public path or feature of `nanoflash` changes when code moves
