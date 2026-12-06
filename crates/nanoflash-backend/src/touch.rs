@@ -6,8 +6,8 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use crate::error::Error;
-use crate::manifest::{Protocol, ResetSequence, ResetStep};
-use crate::transport::{
+use nanoflash_layout::manifest::{Protocol, ResetSequence, ResetStep};
+use nanoflash_layout::transport::{
     DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
 };
 
@@ -33,7 +33,7 @@ const SAMBA_REOPEN_TIMEOUT: Duration = Duration::from_secs(15);
 /// Caterina's (AVR109) enumerates a second or two after the touch and goes back to the sketch 8 s
 /// after it started, so a longer wait would only find it gone: the provider chooses (see
 /// [`PortProvider::caterina_reopen_timeout`]).
-pub(crate) fn reopen_timeout<P: PortProvider>(provider: &P, protocol: Protocol) -> Duration {
+pub fn reopen_timeout<P: PortProvider>(provider: &P, protocol: Protocol) -> Duration {
     match protocol {
         Protocol::Avr109 => provider.caterina_reopen_timeout(),
         _ => SAMBA_REOPEN_TIMEOUT,
@@ -65,7 +65,7 @@ fn built_in_bootloader(identity: &UsbIdentity, protocol: Protocol) -> Option<u16
 /// listed filter of its vendor and of the bootloader product the built-in rules of `protocol`
 /// give (else its product with bit 15 cleared), else the first listed filter, else the built-in
 /// rules.
-pub(crate) fn bootloader_filter(
+pub fn bootloader_filter(
     identity: &UsbIdentity,
     devices: &[DeviceFilter],
     protocol: Protocol,
@@ -93,7 +93,7 @@ pub(crate) fn bootloader_filter(
 /// Whether the port of `identity` is the bootloader's already: `none` reset, no USB identity (an
 /// emulator), a listed bootloader identity with a product (a vendor alone also matches the
 /// sketch), an Arduino product without bit 15, or, for AVR109, a SparkFun bootloader product.
-pub(crate) fn in_bootloader(
+pub fn in_bootloader(
     identity: Option<&UsbIdentity>,
     reset: &ResetSequence,
     devices: &[DeviceFilter],
@@ -117,7 +117,7 @@ pub(crate) fn in_bootloader(
 /// Touches the sketch on `port` and opens the bootloader's port at `baud_rate` in its place,
 /// unless [`in_bootloader`] holds. The port stays in place on an error before the touch, and is
 /// `None` once it was closed for a bootloader that did not appear.
-pub(crate) async fn enter_bootloader<P: PortProvider>(
+pub async fn enter_bootloader<P: PortProvider>(
     port: &mut Option<P::Port>,
     provider: &mut P,
     reset: &ResetSequence,
@@ -205,10 +205,7 @@ async fn touch<S: SerialPort>(
 }
 
 /// Runs the steps of a custom reset: each sets DTR and RTS, then waits.
-pub(crate) async fn run_steps<S: SerialPort>(
-    port: &mut S,
-    steps: &[ResetStep],
-) -> Result<(), Error> {
+pub async fn run_steps<S: SerialPort>(port: &mut S, steps: &[ResetStep]) -> Result<(), Error> {
     for step in steps {
         port.set_signals(Signals {
             dtr: step.dtr,
@@ -407,12 +404,11 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "testing")]
     mod replayed {
         use super::*;
-        use crate::testing::{ReplayProvider, Transcript, replay};
         use alloc::string::ToString;
         use alloc::vec;
+        use nanoflash_testing::{ReplayProvider, Transcript, replay};
         use pollster::block_on;
 
         fn enter(
@@ -420,7 +416,7 @@ mod tests {
             reset: &ResetSequence,
         ) -> (
             Result<(), Error>,
-            Option<crate::testing::ReplayPort>,
+            Option<nanoflash_testing::ReplayPort>,
             ReplayProvider,
         ) {
             let (port, mut provider) = replay(Transcript::parse(text).unwrap());
@@ -492,10 +488,10 @@ mod tests {
 
         #[test]
         fn custom_steps_replace_the_touch() {
-            let steps = ResetSequence::Custom(vec![crate::manifest::ResetStep {
+            let steps = ResetSequence::Custom(vec![nanoflash_layout::manifest::ResetStep {
                 dtr: true,
                 rts: false,
-                wait: crate::transport::Duration::from_millis(50),
+                wait: nanoflash_layout::transport::Duration::from_millis(50),
             }]);
             let (result, _, provider) = enter(
                 "! identity 2341:8036\n! signals dtr=1 rts=0\n! sleep 50\n! reopen 2341:0036",

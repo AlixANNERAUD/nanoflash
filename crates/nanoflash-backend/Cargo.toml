@@ -1,0 +1,37 @@
+[package]
+name = "nanoflash-backend"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The backend interface of nanoflash: the Backend trait, progress events, errors, and the 1200-baud touch of Arduino's bootloaders."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["flash", "bootloader", "esp32", "arduino", "embedded"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[features]
+default = []
+# The errors of ELF images.
+elf = []
+# The 1200-baud touch that the SAM-BA and AVR109 backends share.
+touch = []
+
+# docs.rs builds the default features only, which are none: document every feature.
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+# The errors hold the errors of the table writers: the table module needs one writer, and every
+# flash writes the Espressif table.
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2", features = ["table-espressif"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.1.2" }
+pollster = "1"

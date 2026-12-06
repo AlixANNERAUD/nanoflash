@@ -1131,6 +1131,7 @@ dependencies = [
  "mbrman",
  "md-5 0.11.0",
  "miniz_oxide",
+ "nanoflash-backend",
  "nanoflash-build",
  "nanoflash-layout",
  "nanoflash-native",
@@ -1142,6 +1143,16 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "nanoflash-backend"
+version = "0.1.2"
+dependencies = [
+ "nanoflash-layout",
+ "nanoflash-testing",
+ "pollster",
+ "serde",
 ]
 
 [[package]]

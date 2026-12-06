@@ -1,173 +1,19 @@
 //! What every flashing backend offers: connect, erase, write, verify and reset, with progress.
 
-use alloc::string::String;
-use alloc::vec::Vec;
 use core::convert::Infallible;
 use core::marker::PhantomData;
 
-use serde::Serialize;
-
 #[cfg(feature = "avr")]
 use crate::avr::{AvrBackend, AvrOptions};
-use crate::error::Error;
 #[cfg(feature = "espressif")]
 use crate::espressif::{EspressifBackend, EspressifOptions};
 use crate::manifest::{Protocol, ResetSequence};
 #[cfg(feature = "samba")]
 use crate::samba::{SambaBackend, SambaOptions};
-use crate::transport::{DeviceFilter, PortProvider, UsbIdentity};
-
-/// One image to write: its name for messages, where it goes and its bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Segment<'a> {
-    /// The name of the image, for messages and progress.
-    pub label: &'a str,
-    /// The flash offset of its first byte.
-    pub offset: u64,
-    /// Its bytes.
-    pub data: &'a [u8],
-}
-
-/// A range of flash.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Region {
-    /// The flash offset of the first byte.
-    pub offset: u64,
-    /// The number of bytes.
-    pub size: u64,
-}
-
-/// What a backend is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Stage {
-    /// Resetting into the bootloader and detecting the chip.
-    Connecting,
-    /// Erasing flash.
-    Erasing,
-    /// Writing images.
-    Writing,
-    /// Checking what was written.
-    Verifying,
-    /// Resetting into the application.
-    Resetting,
-}
-
-/// How far a stage has gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct ProgressEvent {
-    /// The stage.
-    pub stage: Stage,
-    /// The flash offset the stage works on.
-    pub offset: u64,
-    /// The bytes done so far.
-    pub done: u64,
-    /// The bytes the stage handles in all.
-    pub total: u64,
-}
-
-/// Receives progress events and messages from a backend.
-pub trait Progress {
-    /// A stage moved on.
-    fn report(&mut self, event: ProgressEvent);
-
-    /// Something the user may want to know, such as a setting the backend could not apply.
-    fn message(&mut self, text: &str) {
-        let _ = text;
-    }
-}
-
-impl Progress for () {
-    fn report(&mut self, _event: ProgressEvent) {}
-}
-
-impl<F: FnMut(ProgressEvent)> Progress for F {
-    fn report(&mut self, event: ProgressEvent) {
-        self(event);
-    }
-}
-
-/// What `connect` found out about the board.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ChipInformation {
-    /// The protocol the backend speaks.
-    pub protocol: Protocol,
-    /// The chip, such as `esp32-s3`.
-    pub chip: String,
-    /// The size of the flash in bytes, when the backend could read it.
-    pub flash_size: Option<u64>,
-    /// Whether the chip only accepts the commands of the secure download mode.
-    pub secure_download_mode: bool,
-    /// The USB identity of the port, when it has one.
-    pub usb: Option<UsbIdentity>,
-    /// The lowest flash offset the bootloader writes, when it protects the flash below it
-    /// (SAM-BA bootloaders protect themselves); `None` when the whole flash is writable.
-    pub writable_from: Option<u64>,
-    /// The end of the flash the bootloader writes, when it sits at the top of the flash (AVR
-    /// bootloaders); `None` when the flash up to `flash_size` is writable.
-    pub writable_to: Option<u64>,
-    /// Whether the bootloader erases from an offset to the end of flash, never a region alone
-    /// (the SAMD21's SAM-BA bootloader): every erase must then end at the end of flash.
-    pub erases_to_end: bool,
-}
-
-/// A flashing backend.
-// Futures are not Send: browser APIs are single-threaded
-// (docs/src/explanation/design-decisions.md, Constraints).
-#[allow(async_fn_in_trait)]
-pub trait Backend {
-    /// Resets the board into its bootloader and detects the chip.
-    async fn connect(&mut self) -> Result<ChipInformation, Error>;
-
-    /// Erases `region`, reporting through `progress` how far it went when the backend can tell.
-    async fn erase(&mut self, region: Region, progress: &mut dyn Progress) -> Result<(), Error>;
-
-    /// Writes `segments`, in order.
-    async fn write(
-        &mut self,
-        segments: &[Segment<'_>],
-        progress: &mut dyn Progress,
-    ) -> Result<(), Error>;
-
-    /// Checks that the flash holds `segments`.
-    async fn verify(
-        &mut self,
-        segments: &[Segment<'_>],
-        progress: &mut dyn Progress,
-    ) -> Result<(), Error>;
-
-    /// Leaves the bootloader and starts the application.
-    async fn reset_to_application(&mut self) -> Result<(), Error>;
-
-    /// Checks, after `connect` and before anything is erased or written, a whole flash as
-    /// [`flash`](crate::flash::flash) sends it: `erase_all` (`--erase-all`), then `erases` in
-    /// order, then `segments` in order, one `write` each. A backend whose bootloader only takes
-    /// erases and writes in some order (the Mega 2560's) refuses here a flash it would refuse
-    /// part-way; the others accept any, and check each call again.
-    fn check_plan(
-        &self,
-        erase_all: Option<Region>,
-        erases: &[Region],
-        segments: &[Segment<'_>],
-    ) -> Result<(), Error> {
-        let _ = (erase_all, erases, segments);
-        Ok(())
-    }
-}
-
-/// How every backend connects.
-#[derive(Debug, Clone, Default)]
-pub struct BackendOptions {
-    /// The baud rate to switch to after connecting; `None` lets the backend choose. The
-    /// Espressif backend then uses 460800 through a USB-to-UART bridge, and 115200 on
-    /// USB-Serial-JTAG and the ESP32-C2, which keep 115200 whatever is requested. On STK500v1
-    /// and STK500v2, the rate of the bootloader (by default 115200, then 57600 on STK500v1);
-    /// ignored on AVR109.
-    pub baud_rate: Option<u32>,
-    /// The USB identities the board shows in its bootloader, for resets that re-enumerate;
-    /// `flash` fills it from the manifest when empty.
-    pub bootloader_devices: Vec<DeviceFilter>,
-}
+use crate::transport::PortProvider;
+#[doc(inline)]
+pub use nanoflash_backend::backend::*;
+use nanoflash_backend::error::Error;
 
 /// The backends compiled in, chosen by protocol.
 pub enum Backends<'p, P: PortProvider> {

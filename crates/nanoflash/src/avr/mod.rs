@@ -26,8 +26,8 @@ use core::fmt::Write as _;
 use crate::backend::{ChipInformation, Progress};
 use crate::error::Error;
 use crate::manifest::{Protocol, ResetSequence};
-use crate::touch;
 use crate::transport::{DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError};
+use nanoflash_backend::touch;
 
 /// The baud rates STK500v1 tries when none is requested: Optiboot's, then ATmegaBOOT's (the old
 /// bootloader of the Nano and the Pro Mini).

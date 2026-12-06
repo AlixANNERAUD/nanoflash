@@ -1,7 +1,6 @@
 use super::Chip;
 use super::command::*;
 use super::slip;
-use crate::error::rom_error;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
@@ -142,10 +141,8 @@ fn parses_md5() {
 }
 
 #[test]
-fn names_and_errors() {
+fn names() {
     assert_eq!(name(opcode::SPI_FLASH_MD5), "SPI_FLASH_MD5");
-    assert_eq!(rom_error(0x07), "bad checksum");
-    assert_eq!(rom_error(0x01), "unknown error");
 }
 
 #[test]

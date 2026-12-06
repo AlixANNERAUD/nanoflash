@@ -6,10 +6,10 @@ use core::fmt;
 
 use serde::Serialize;
 
-use crate::layout::LayoutError;
-use crate::manifest::{ManifestError, Protocol};
-use crate::table::TableError;
-use crate::transport::{TransportError, UsbIdentity};
+use nanoflash_layout::layout::LayoutError;
+use nanoflash_layout::manifest::{ManifestError, Protocol};
+use nanoflash_layout::table::TableError;
+use nanoflash_layout::transport::{TransportError, UsbIdentity};
 
 /// What can go wrong while connecting to a board and writing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1213,6 +1213,12 @@ pub(crate) fn rom_error(code: u8) -> &'static str {
 mod tests {
     use super::*;
     use alloc::string::ToString;
+
+    #[test]
+    fn rom_errors_have_names() {
+        assert_eq!(rom_error(0x07), "bad checksum");
+        assert_eq!(rom_error(0x01), "unknown error");
+    }
 
     #[test]
     fn bootloader_errors_have_their_class_and_hint() {

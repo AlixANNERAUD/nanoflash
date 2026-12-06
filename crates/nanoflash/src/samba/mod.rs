@@ -14,10 +14,10 @@ use alloc::vec::Vec;
 use crate::backend::{ChipInformation, Progress};
 use crate::error::Error;
 use crate::manifest::{Protocol, ResetSequence};
-use crate::touch;
 use crate::transport::{DeviceFilter, Duration, PortProvider, SerialPort, TransportError};
 use command::Capabilities;
 use family::Family;
+use nanoflash_backend::touch;
 
 /// The baud rate the bootloader's port is opened at; USB ignores it.
 const BOOTLOADER_BAUD_RATE: u32 = 115_200;
