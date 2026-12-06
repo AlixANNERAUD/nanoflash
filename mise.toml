@@ -35,7 +35,7 @@ run = [
 ]
 
 [tasks.features]
-description = "Test the library with no feature, with each table writer alone, with the flashing interface and the Espressif, SAM-BA and AVR backends, with the manifest readers with the Cargo package reader and with the helpers of build.rs"
+description = "Test the library with no feature, with each table writer alone, with the flashing interface and the Espressif, SAM-BA and AVR backends, with the manifest readers with the Cargo package reader and with the helpers of build.rs; then each crate of the library with each of its features alone"
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo test -p nanoflash --no-default-features",
@@ -54,6 +54,31 @@ run = [
   "cargo test -p nanoflash --no-default-features --features cargo",
   "cargo test -p nanoflash --no-default-features --features build",
   "cargo test -p nanoflash --no-default-features --features web",
+  # The unit tests are in the crates behind the facade: each crate alone, so that the features
+  # of the other crates of the workspace do not hide a missing one.
+  "cargo test -p nanoflash-layout --no-default-features",
+  "cargo test -p nanoflash-layout --no-default-features --features toml",
+  "cargo test -p nanoflash-layout --no-default-features --features json",
+  "cargo test -p nanoflash-layout --no-default-features --features table-mbr",
+  "cargo test -p nanoflash-layout --no-default-features --features table-espressif",
+  "cargo test -p nanoflash-layout --no-default-features --features table-linker",
+  "cargo test -p nanoflash-layout --no-default-features --features toml,json",
+  "cargo test -p nanoflash-backend --no-default-features",
+  "cargo test -p nanoflash-backend --no-default-features --features elf",
+  "cargo test -p nanoflash-backend --no-default-features --features touch",
+  "cargo test -p nanoflash-espressif",
+  "cargo test -p nanoflash-samba",
+  "cargo test -p nanoflash-avr",
+  "cargo test -p nanoflash-flash --no-default-features",
+  "cargo test -p nanoflash-flash --no-default-features --features espressif",
+  "cargo test -p nanoflash-flash --no-default-features --features samba",
+  "cargo test -p nanoflash-flash --no-default-features --features avr",
+  "cargo test -p nanoflash-flash --no-default-features --features elf",
+  "cargo test -p nanoflash-testing",
+  "cargo test -p nanoflash-native",
+  "cargo test -p nanoflash-web-serial",
+  "cargo test -p nanoflash-build --no-default-features",
+  "cargo test -p nanoflash-build --no-default-features --features build",
 ]
 
 [tasks.msrv]
@@ -65,7 +90,7 @@ run = [
 ]
 
 [tasks.cross]
-description = "Build the library for Cortex-M4F and WebAssembly with every no_std feature"
+description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature"
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,samba,avr,elf",

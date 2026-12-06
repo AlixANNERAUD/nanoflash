@@ -10,8 +10,11 @@ on:
     paths:
       - "docs/**"
       - "web/**"
+      # The library (the facade and the crates behind it) and the WebAssembly modules; not the
+      # command.
       - "crates/nanoflash/**"
-      - "crates/nanoflash-web/**"
+      - "crates/nanoflash-*/**"
+      - "!crates/nanoflash-cli/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "mise.toml"
