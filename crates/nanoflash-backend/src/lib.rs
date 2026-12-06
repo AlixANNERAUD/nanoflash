@@ -12,6 +12,7 @@ extern crate alloc;
 
 pub mod backend;
 pub mod error;
+pub mod protocol;
 #[cfg(feature = "touch")]
 pub mod touch;
 

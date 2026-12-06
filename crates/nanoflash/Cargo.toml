@@ -30,7 +30,7 @@ espressif = ["table-espressif", "flash", "dep:nanoflash-espressif"]
 samba = ["flash", "dep:nanoflash-samba"]
 # The AVR bootloaders of Arduino's boards: STK500v1 (Optiboot), STK500v2 (the Mega 2560) and
 # AVR109 (Caterina).
-avr = ["flash", "nanoflash-backend/touch"]
+avr = ["flash", "dep:nanoflash-avr"]
 # Reading the loadable segments of ELF images, over the `object` crate.
 elf = ["flash", "nanoflash-backend/elf", "dep:object"]
 # Replay and record serial sessions from transcripts.
@@ -50,6 +50,7 @@ all-features = true
 
 [dependencies]
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+nanoflash-avr = { path = "../nanoflash-avr", version = "0.1.2", optional = true }
 nanoflash-backend = { path = "../nanoflash-backend", version = "0.1.2", optional = true }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.1.2", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.1.2", optional = true }

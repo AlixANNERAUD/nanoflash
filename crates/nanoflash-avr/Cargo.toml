@@ -1,0 +1,23 @@
+[package]
+name = "nanoflash-avr"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The AVR backend of nanoflash: flash Arduino's AVR boards through their STK500v1, STK500v2 and AVR109 bootloaders."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["avr", "arduino", "stk500", "bootloader", "flash"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.1.2", features = ["touch"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+
+[lints]
+workspace = true

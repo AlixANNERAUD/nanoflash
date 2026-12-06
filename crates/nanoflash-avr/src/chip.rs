@@ -4,7 +4,7 @@
 
 //! The AVR chips the bootloaders flash: what their signature says about the flash.
 
-use crate::manifest::Protocol;
+use nanoflash_layout::manifest::Protocol;
 
 /// An AVR chip, found by the signature its bootloader reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +77,7 @@ pub(crate) fn writable_to(chip: &Chip, protocol: Protocol, baud_rate: u32) -> u6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flash::prepare::{address_limit, erase_unit};
+    use nanoflash_backend::protocol::{address_limit, erase_unit};
 
     #[test]
     fn finds_chips_by_signature() {

@@ -25,11 +25,13 @@ use alloc::vec::Vec;
 use super::{
     AvrBackend, COMMAND_TIMEOUT, Dialect, avr109, excerpt, hexadecimal, stk500v1, stk500v2,
 };
-use crate::backend::{Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage};
-use crate::error::Error;
-use crate::flash::prepare::address_limit;
-use crate::manifest::Protocol;
-use crate::transport::{Duration, PortProvider, SerialPort, TransportError};
+use nanoflash_backend::backend::{
+    Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage,
+};
+use nanoflash_backend::error::Error;
+use nanoflash_backend::protocol::address_limit;
+use nanoflash_layout::manifest::Protocol;
+use nanoflash_layout::transport::{Duration, PortProvider, SerialPort, TransportError};
 
 /// How long programming a page may take: the bootloader erases the page first.
 const PROGRAM_TIMEOUT: Duration = Duration::from_secs(5);

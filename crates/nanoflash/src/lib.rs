@@ -9,8 +9,6 @@
 
 extern crate alloc;
 
-#[cfg(feature = "avr")]
-pub mod avr;
 #[cfg(feature = "flash")]
 pub mod backend;
 #[cfg(feature = "flash")]
@@ -44,6 +42,9 @@ pub use nanoflash_samba as samba;
 #[doc(inline)]
 pub use nanoflash_web_serial as web;
 
+#[cfg(feature = "avr")]
+#[doc(inline)]
+pub use nanoflash_avr as avr;
 #[cfg(feature = "flash")]
 #[doc(inline)]
 pub use nanoflash_backend::error;

@@ -9,6 +9,11 @@
 //! the USB-serial chip of the board passes to the RESET pin through a capacitor; AVR109 boards
 //! run their USB in the sketch and are reset by the 1200-baud touch.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 pub(crate) mod avr109;
 pub(crate) mod chip;
 pub(crate) mod stk500v1;
@@ -23,11 +28,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use crate::backend::{ChipInformation, Progress};
-use crate::error::Error;
-use crate::manifest::{Protocol, ResetSequence};
-use crate::transport::{DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError};
+use nanoflash_backend::backend::{ChipInformation, Progress};
+use nanoflash_backend::error::Error;
 use nanoflash_backend::touch;
+use nanoflash_layout::manifest::{Protocol, ResetSequence};
+use nanoflash_layout::transport::{
+    DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError,
+};
 
 /// The baud rates STK500v1 tries when none is requested: Optiboot's, then ATmegaBOOT's (the old
 /// bootloader of the Nano and the Pro Mini).
