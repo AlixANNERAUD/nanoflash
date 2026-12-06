@@ -1,6 +1,11 @@
 //! The Espressif ROM loader backend: reset into download mode, synchronise, detect the chip and
 //! its flash, over SLIP-framed commands.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 pub(crate) mod chip;
 pub(crate) mod command;
 pub(crate) mod reset;
@@ -14,13 +19,13 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::backend::{ChipInformation, Progress};
-use crate::error::Error;
-use crate::manifest::{Protocol, ResetSequence};
-use crate::transport::{
+use command::{Response, opcode, words};
+use nanoflash_backend::backend::{ChipInformation, Progress};
+use nanoflash_backend::error::Error;
+use nanoflash_layout::manifest::{Protocol, ResetSequence};
+use nanoflash_layout::transport::{
     DeviceFilter, Duration, PortProvider, SerialPort, TransportError, UsbIdentity,
 };
-use command::{Response, opcode, words};
 
 /// The baud rate the ROM loader starts at.
 const ROM_BAUD_RATE: u32 = 115_200;

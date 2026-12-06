@@ -13,8 +13,6 @@ extern crate alloc;
 pub mod avr;
 #[cfg(feature = "flash")]
 pub mod backend;
-#[cfg(feature = "espressif")]
-pub mod espressif;
 #[cfg(feature = "flash")]
 pub mod flash;
 #[cfg(feature = "samba")]
@@ -50,6 +48,9 @@ pub use nanoflash_web_serial as web;
 pub use nanoflash_backend::error;
 #[cfg(feature = "flash")]
 pub use nanoflash_backend::{Error, ErrorClass};
+#[cfg(feature = "espressif")]
+#[doc(inline)]
+pub use nanoflash_espressif as espressif;
 
 #[cfg(test)]
 extern crate std;

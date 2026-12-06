@@ -7,9 +7,9 @@
 
 use alloc::string::ToString;
 
-use crate::error::Error;
-use crate::manifest::{Protocol, ResetSequence};
-use crate::transport::{Duration, SerialPort, Signals, TransportError};
+use nanoflash_backend::error::Error;
+use nanoflash_layout::manifest::{Protocol, ResetSequence};
+use nanoflash_layout::transport::{Duration, SerialPort, Signals, TransportError};
 
 /// One step of a sequence: set DTR and RTS, then wait this many milliseconds (none when 0).
 type Step = (bool, bool, u64);
@@ -111,14 +111,14 @@ pub(crate) async fn reset_to_application<S: SerialPort>(
     }
 }
 
-#[cfg(all(test, feature = "testing"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::ResetStep;
-    use crate::testing::{Transcript, replay};
+    use nanoflash_layout::manifest::ResetStep;
+    use nanoflash_testing::{Transcript, replay};
     use pollster::block_on;
 
-    fn check(text: &str, action: impl FnOnce(&mut crate::testing::ReplayPort)) {
+    fn check(text: &str, action: impl FnOnce(&mut nanoflash_testing::ReplayPort)) {
         let (mut port, provider) = replay(Transcript::parse(text).unwrap());
         action(&mut port);
         provider.finish().unwrap();
@@ -160,7 +160,7 @@ mod tests {
                 Err(TransportError::Disconnected)
             }
             async fn sleep(&mut self, _: Duration) {}
-            fn identity(&self) -> Option<crate::transport::UsbIdentity> {
+            fn identity(&self) -> Option<nanoflash_layout::transport::UsbIdentity> {
                 None
             }
         }

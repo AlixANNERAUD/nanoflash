@@ -18,9 +18,11 @@ use miniz_oxide::{DataFormat, MZError, MZFlush};
 
 use super::command::{self, opcode, words};
 use super::{Chip, EspressifBackend, reset};
-use crate::backend::{Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage};
-use crate::error::Error;
-use crate::transport::{Duration, PortProvider};
+use nanoflash_backend::backend::{
+    Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage,
+};
+use nanoflash_backend::error::Error;
+use nanoflash_layout::transport::{Duration, PortProvider};
 
 /// The size of the blocks `FLASH_BEGIN` and `FLASH_DEFL_DATA` announce.
 const BLOCK_SIZE: u32 = 0x400;

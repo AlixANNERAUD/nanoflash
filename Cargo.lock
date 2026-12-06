@@ -1133,6 +1133,7 @@ dependencies = [
  "miniz_oxide",
  "nanoflash-backend",
  "nanoflash-build",
+ "nanoflash-espressif",
  "nanoflash-layout",
  "nanoflash-native",
  "nanoflash-testing",
@@ -1184,6 +1185,18 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "nanoflash-espressif"
+version = "0.1.2"
+dependencies = [
+ "md-5 0.11.0",
+ "miniz_oxide",
+ "nanoflash-backend",
+ "nanoflash-layout",
+ "nanoflash-testing",
+ "pollster",
 ]
 
 [[package]]

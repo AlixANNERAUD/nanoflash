@@ -1,0 +1,29 @@
+[package]
+name = "nanoflash-espressif"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The Espressif ROM loader backend of nanoflash: flash ESP32 chips over their serial bootloader."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["esp32", "espressif", "flash", "bootloader", "no-std"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.1.2" }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+md-5 = { version = "0.11", default-features = false }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.1.2" }
+pollster = "1"
