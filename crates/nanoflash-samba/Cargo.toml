@@ -1,0 +1,24 @@
+[package]
+name = "nanoflash-samba"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The SAM-BA backend of nanoflash: flash the Arduino Nano 33 BLE and the SAMD21 boards through Arduino's SAM-BA bootloaders."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["sam-ba", "arduino", "samd21", "nrf52840", "flash"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.1.2", features = ["touch"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+crc = { version = "3", default-features = false }
+
+[lints]
+workspace = true

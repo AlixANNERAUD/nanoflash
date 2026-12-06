@@ -1,6 +1,11 @@
 //! The SAM-BA backend: Arduino's SAM-BA bootloaders of the Nano 33 BLE (nRF52840) and of the
 //! SAMD21 boards, over an ASCII monitor protocol.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 pub(crate) mod command;
 pub(crate) mod family;
 mod write;
@@ -11,13 +16,15 @@ use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use crate::backend::{ChipInformation, Progress};
-use crate::error::Error;
-use crate::manifest::{Protocol, ResetSequence};
-use crate::transport::{DeviceFilter, Duration, PortProvider, SerialPort, TransportError};
 use command::Capabilities;
 use family::Family;
+use nanoflash_backend::backend::{ChipInformation, Progress};
+use nanoflash_backend::error::Error;
 use nanoflash_backend::touch;
+use nanoflash_layout::manifest::{Protocol, ResetSequence};
+use nanoflash_layout::transport::{
+    DeviceFilter, Duration, PortProvider, SerialPort, TransportError,
+};
 
 /// The baud rate the bootloader's port is opened at; USB ignores it.
 const BOOTLOADER_BAUD_RATE: u32 = 115_200;

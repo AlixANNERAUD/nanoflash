@@ -15,8 +15,6 @@ pub mod avr;
 pub mod backend;
 #[cfg(feature = "flash")]
 pub mod flash;
-#[cfg(feature = "samba")]
-pub mod samba;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -39,6 +37,9 @@ pub use nanoflash_build::cargo;
 #[cfg(feature = "native")]
 #[doc(inline)]
 pub use nanoflash_native as native;
+#[cfg(feature = "samba")]
+#[doc(inline)]
+pub use nanoflash_samba as samba;
 #[cfg(feature = "web")]
 #[doc(inline)]
 pub use nanoflash_web_serial as web;

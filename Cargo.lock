@@ -1125,7 +1125,6 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 name = "nanoflash"
 version = "0.1.2"
 dependencies = [
- "crc",
  "esp-idf-part",
  "ihex",
  "mbrman",
@@ -1136,6 +1135,7 @@ dependencies = [
  "nanoflash-espressif",
  "nanoflash-layout",
  "nanoflash-native",
+ "nanoflash-samba",
  "nanoflash-testing",
  "nanoflash-web-serial",
  "object 0.40.0",
@@ -1220,6 +1220,15 @@ dependencies = [
  "pollster",
  "serde",
  "serialport",
+]
+
+[[package]]
+name = "nanoflash-samba"
+version = "0.1.2"
+dependencies = [
+ "crc",
+ "nanoflash-backend",
+ "nanoflash-layout",
 ]
 
 [[package]]

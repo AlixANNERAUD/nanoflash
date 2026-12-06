@@ -27,7 +27,7 @@ flash = ["toml", "table-espressif", "dep:nanoflash-backend", "dep:sha2"]
 # The Espressif ROM loader backend.
 espressif = ["table-espressif", "flash", "dep:nanoflash-espressif"]
 # The SAM-BA bootloader backend of the Arduino Nano 33 BLE and SAMD21 boards.
-samba = ["flash", "nanoflash-backend/touch", "dep:crc"]
+samba = ["flash", "dep:nanoflash-samba"]
 # The AVR bootloaders of Arduino's boards: STK500v1 (Optiboot), STK500v2 (the Mega 2560) and
 # AVR109 (Caterina).
 avr = ["flash", "nanoflash-backend/touch"]
@@ -52,12 +52,12 @@ all-features = true
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
 nanoflash-backend = { path = "../nanoflash-backend", version = "0.1.2", optional = true }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.1.2", optional = true }
+nanoflash-samba = { path = "../nanoflash-samba", version = "0.1.2", optional = true }
 nanoflash-testing = { path = "../nanoflash-testing", version = "0.1.2", optional = true }
 nanoflash-build = { path = "../nanoflash-build", version = "0.1.2", optional = true }
 nanoflash-native = { path = "../nanoflash-native", version = "0.1.2", optional = true }
 nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.1.2", optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
-crc = { version = "3", optional = true, default-features = false }
 sha2 = { version = "0.11", optional = true, default-features = false }
 object = { version = "0.40", optional = true, default-features = false, features = ["read_core", "elf", "unaligned"] }
 

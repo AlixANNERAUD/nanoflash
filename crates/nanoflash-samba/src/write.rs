@@ -8,10 +8,12 @@ use alloc::vec::Vec;
 
 use super::family::{self, Family};
 use super::{LINE_END, SambaBackend, Session, command};
-use crate::backend::{Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage};
-use crate::error::Error;
-use crate::manifest::Protocol;
-use crate::transport::{Duration, PortProvider, SerialPort, TransportError};
+use nanoflash_backend::backend::{
+    Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage,
+};
+use nanoflash_backend::error::Error;
+use nanoflash_layout::manifest::Protocol;
+use nanoflash_layout::transport::{Duration, PortProvider, SerialPort, TransportError};
 
 /// How long `X` may take: the SAMD21 erases up to 256 KiB.
 const ERASE_TIMEOUT: Duration = Duration::from_secs(30);

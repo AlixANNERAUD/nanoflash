@@ -110,9 +110,8 @@ pub(crate) fn parse_checksum(reply: &[u8]) -> Option<u16> {
 /// XOR): what the bootloader's `Z` command answers for the same bytes of flash.
 ///
 /// ```
-/// # #[cfg(feature = "samba")] {
+/// # mod nanoflash { pub use nanoflash_samba as samba; }
 /// assert_eq!(nanoflash::samba::crc16(b"123456789"), 0x31C3);
-/// # }
 /// ```
 pub fn crc16(data: &[u8]) -> u16 {
     const XMODEM: crc::Crc<u16> = crc::Crc::<u16>::new(&crc::CRC_16_XMODEM);
