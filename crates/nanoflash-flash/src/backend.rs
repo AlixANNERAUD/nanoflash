@@ -4,16 +4,16 @@ use core::convert::Infallible;
 use core::marker::PhantomData;
 
 #[cfg(feature = "avr")]
-use crate::avr::{AvrBackend, AvrOptions};
-#[cfg(feature = "espressif")]
-use crate::espressif::{EspressifBackend, EspressifOptions};
-use crate::manifest::{Protocol, ResetSequence};
-#[cfg(feature = "samba")]
-use crate::samba::{SambaBackend, SambaOptions};
-use crate::transport::PortProvider;
+use nanoflash_avr::{AvrBackend, AvrOptions};
 #[doc(inline)]
 pub use nanoflash_backend::backend::*;
 use nanoflash_backend::error::Error;
+#[cfg(feature = "espressif")]
+use nanoflash_espressif::{EspressifBackend, EspressifOptions};
+use nanoflash_layout::manifest::{Protocol, ResetSequence};
+use nanoflash_layout::transport::PortProvider;
+#[cfg(feature = "samba")]
+use nanoflash_samba::{SambaBackend, SambaOptions};
 
 /// The backends compiled in, chosen by protocol.
 pub enum Backends<'p, P: PortProvider> {

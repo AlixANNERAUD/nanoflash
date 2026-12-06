@@ -674,13 +674,14 @@ mod tests {
     use proptest::prelude::*;
     use std::path::PathBuf;
 
-    const APPLICATION_BIN: &[u8] = include_bytes!("../../tests/images/application.bin");
+    const APPLICATION_BIN: &[u8] =
+        include_bytes!("../../../nanoflash/tests/images/application.bin");
     /// A committed fixture, read at run time so that the test that rewrites them can build before
     /// they exist.
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/images")
+                .join("../nanoflash/tests/images")
                 .join(name),
         )
         .unwrap()
@@ -727,7 +728,7 @@ mod tests {
     }
 
     fn avr_hex_image() -> Vec<u8> {
-        let hex = include_bytes!("../../tests/images/avr-application.hex");
+        let hex = include_bytes!("../../../nanoflash/tests/images/avr-application.hex");
         crate::flash::decode_intel_hex(hex, 0x10_0000)
             .unwrap()
             .bytes
@@ -790,7 +791,7 @@ mod tests {
 
     #[test]
     fn committed_fixtures_are_current() {
-        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/images");
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../nanoflash/tests/images");
         for (name, bytes) in fixture_files() {
             let path = directory.join(name);
             if std::env::var_os("NANOFLASH_UPDATE_FIXTURES").is_some() {

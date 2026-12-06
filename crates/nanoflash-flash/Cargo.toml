@@ -1,0 +1,48 @@
+[package]
+name = "nanoflash-flash"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The flash orchestration of nanoflash: board selection, image preparation and checks, and one code path for every backend."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["flash", "firmware", "esp32", "arduino", "intel-hex"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[features]
+default = []
+# The Espressif ROM loader backend.
+espressif = ["dep:nanoflash-espressif"]
+# The SAM-BA bootloader backend of the Arduino Nano 33 BLE and SAMD21 boards.
+samba = ["dep:nanoflash-samba"]
+# The AVR bootloaders of Arduino's boards: STK500v1 (Optiboot), STK500v2 (the Mega 2560) and
+# AVR109 (Caterina).
+avr = ["dep:nanoflash-avr"]
+# Reading the loadable segments of ELF images, over the `object` crate.
+elf = ["nanoflash-backend/elf", "dep:object"]
+
+# docs.rs builds the default features only, which are none: document every feature.
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-avr = { path = "../nanoflash-avr", version = "0.1.2", optional = true }
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.1.2" }
+nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.1.2", optional = true }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2", features = ["toml", "table-espressif"] }
+nanoflash-samba = { path = "../nanoflash-samba", version = "0.1.2", optional = true }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+sha2 = { version = "0.11", default-features = false }
+object = { version = "0.40", optional = true, default-features = false, features = ["read_core", "elf", "unaligned"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+ihex = "3"
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2", features = ["json"] }
+pollster = "1"
+proptest = "1.12"

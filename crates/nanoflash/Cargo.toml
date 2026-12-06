@@ -23,16 +23,16 @@ table-espressif = ["nanoflash-layout/table-espressif"]
 table-mbr = ["nanoflash-layout/table-mbr"]
 table-linker = ["nanoflash-layout/table-linker"]
 # The backend interface, its errors and progress events, shared by every protocol.
-flash = ["toml", "table-espressif", "dep:nanoflash-backend", "dep:sha2"]
+flash = ["toml", "table-espressif", "dep:nanoflash-backend", "dep:nanoflash-flash"]
 # The Espressif ROM loader backend.
-espressif = ["table-espressif", "flash", "dep:nanoflash-espressif"]
+espressif = ["table-espressif", "flash", "dep:nanoflash-espressif", "nanoflash-flash/espressif"]
 # The SAM-BA bootloader backend of the Arduino Nano 33 BLE and SAMD21 boards.
-samba = ["flash", "dep:nanoflash-samba"]
+samba = ["flash", "dep:nanoflash-samba", "nanoflash-flash/samba"]
 # The AVR bootloaders of Arduino's boards: STK500v1 (Optiboot), STK500v2 (the Mega 2560) and
 # AVR109 (Caterina).
-avr = ["flash", "dep:nanoflash-avr"]
+avr = ["flash", "dep:nanoflash-avr", "nanoflash-flash/avr"]
 # Reading the loadable segments of ELF images, over the `object` crate.
-elf = ["flash", "nanoflash-backend/elf", "dep:object"]
+elf = ["flash", "nanoflash-flash/elf"]
 # Replay and record serial sessions from transcripts.
 testing = ["dep:nanoflash-testing"]
 # The serial transport of the host, over the `serialport` crate (needs the standard library).
@@ -49,18 +49,16 @@ web = ["dep:nanoflash-web-serial"]
 all-features = true
 
 [dependencies]
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
 nanoflash-avr = { path = "../nanoflash-avr", version = "0.1.2", optional = true }
 nanoflash-backend = { path = "../nanoflash-backend", version = "0.1.2", optional = true }
+nanoflash-build = { path = "../nanoflash-build", version = "0.1.2", optional = true }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.1.2", optional = true }
+nanoflash-flash = { path = "../nanoflash-flash", version = "0.1.2", optional = true }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+nanoflash-native = { path = "../nanoflash-native", version = "0.1.2", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.1.2", optional = true }
 nanoflash-testing = { path = "../nanoflash-testing", version = "0.1.2", optional = true }
-nanoflash-build = { path = "../nanoflash-build", version = "0.1.2", optional = true }
-nanoflash-native = { path = "../nanoflash-native", version = "0.1.2", optional = true }
 nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.1.2", optional = true }
-serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
-sha2 = { version = "0.11", optional = true, default-features = false }
-object = { version = "0.40", optional = true, default-features = false, features = ["read_core", "elf", "unaligned"] }
 
 [lints]
 workspace = true

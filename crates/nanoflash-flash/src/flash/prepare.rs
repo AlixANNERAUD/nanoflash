@@ -14,11 +14,13 @@ use super::intel_hex::{IntelHexError, decode_intel_hex, is_eeprom_image, is_inte
 use super::is_elf;
 use super::{ImageSource, ImageVerifier};
 use crate::backend::Region;
-use crate::error::Error;
-use crate::layout::{GrownPartition, Layout, LayoutChanges, MovedPartition, ResolvedLayout, Role};
-use crate::manifest::{Board, EraseTarget, ImageTarget, Manifest, Protocol};
-use crate::table::espressif::{TABLE_SIZE, write};
+use nanoflash_backend::error::Error;
 use nanoflash_backend::protocol::{address_limit, erase_unit};
+use nanoflash_layout::layout::{
+    GrownPartition, Layout, LayoutChanges, MovedPartition, ResolvedLayout, Role,
+};
+use nanoflash_layout::manifest::{Board, EraseTarget, ImageTarget, Manifest, Protocol};
+use nanoflash_layout::table::espressif::{TABLE_SIZE, write};
 
 /// An image ready to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -561,7 +563,7 @@ fn find_partition<'l>(
     layout: &'l ResolvedLayout,
     board: &Board,
     name: &str,
-) -> Result<&'l crate::layout::ResolvedPartition, Error> {
+) -> Result<&'l nanoflash_layout::layout::ResolvedPartition, Error> {
     layout
         .partition(name)
         .ok_or_else(|| Error::UnknownPartition {
@@ -657,7 +659,7 @@ struct FixedSpan {
 fn manifest_image<'b>(
     board: &'b Board,
     image: &PreparedImage,
-) -> Option<&'b crate::manifest::Image> {
+) -> Option<&'b nanoflash_layout::manifest::Image> {
     board
         .images
         .iter()
@@ -1219,17 +1221,17 @@ pub async fn image_build_for_flash<S: ImageSource>(
     Ok(merged)
 }
 
-#[cfg(all(test, feature = "testing", feature = "json"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::MemorySource;
+    use crate::MemorySource;
     use alloc::collections::BTreeMap;
     use pollster::block_on;
 
-    const BOARD: &str = include_str!("../../tests/boards/esp32-s3-usb.toml");
-    const LAYOUT: &str = include_str!("../../tests/layouts/esp32-s3-8mb.toml");
-    const BOOTLOADER: &[u8] = include_bytes!("../../tests/images/bootloader.bin");
-    const APPLICATION: &[u8] = include_bytes!("../../tests/images/application.bin");
+    const BOARD: &str = include_str!("../../../nanoflash/tests/boards/esp32-s3-usb.toml");
+    const LAYOUT: &str = include_str!("../../../nanoflash/tests/layouts/esp32-s3-8mb.toml");
+    const BOOTLOADER: &[u8] = include_bytes!("../../../nanoflash/tests/images/bootloader.bin");
+    const APPLICATION: &[u8] = include_bytes!("../../../nanoflash/tests/images/application.bin");
 
     fn fixture_source() -> MemorySource {
         let mut files = BTreeMap::new();
@@ -1670,7 +1672,7 @@ mod tests {
             message.contains("\"region at 0x9800\"") && message.contains("0x9800..0x9900"),
             "{message}"
         );
-        assert_eq!(misaligned.class(), crate::ErrorClass::Input);
+        assert_eq!(misaligned.class(), nanoflash_backend::ErrorClass::Input);
         // The end must be aligned too: the sector it ends in would be erased whole.
         assert!(matches!(
             prepare_with(&board(&erase("0x10000", "0x100")), &mut fixture_source()),
@@ -1742,7 +1744,7 @@ mod tests {
                 path: "empty.bin".into()
             }
         );
-        assert_eq!(error.class(), crate::ErrorClass::Input);
+        assert_eq!(error.class(), nanoflash_backend::ErrorClass::Input);
         // An esp-web-tools build without parts has nothing to flash either.
         let manifest =
             Manifest::from_json(r#"{"builds":[{"chipFamily":"ESP32","parts":[]}]}"#).unwrap();
@@ -1775,7 +1777,7 @@ mod tests {
                     protocol: Protocol::Espressif
                 }
             );
-            assert_eq!(error.class(), crate::ErrorClass::Input);
+            assert_eq!(error.class(), nanoflash_backend::ErrorClass::Input);
         }
     }
 
@@ -1869,8 +1871,8 @@ mod tests {
         ));
     }
 
-    const HEX: &str = include_str!("../../tests/images/avr-application.hex");
-    const UNO: &str = include_str!("../../tests/layouts/uno.toml");
+    const HEX: &str = include_str!("../../../nanoflash/tests/images/avr-application.hex");
+    const UNO: &str = include_str!("../../../nanoflash/tests/layouts/uno.toml");
 
     fn hex_source(layout: &str) -> MemorySource {
         let mut source = fixture_source();
@@ -1915,7 +1917,8 @@ mod tests {
         );
         // Written to a partition that starts elsewhere.
         let mut board = hex_board("0", "");
-        board.images[0].target = crate::manifest::ImageTarget::Partition("bootloader".into());
+        board.images[0].target =
+            nanoflash_layout::manifest::ImageTarget::Partition("bootloader".into());
         let error = prepare_with(&board, &mut hex_source(UNO)).unwrap_err();
         assert_eq!(
             error.to_string(),
@@ -1980,7 +1983,7 @@ mod tests {
         }
     }
 
-    const DETECT: &str = include_str!("../../tests/layouts/esp32-s3-detect.toml");
+    const DETECT: &str = include_str!("../../../nanoflash/tests/layouts/esp32-s3-detect.toml");
 
     /// The detect layout of the fixtures with a crash-record partition after `storage`, which
     /// moves with the flash: at 0x3F0000 on the minimum of 4 MiB.
@@ -2102,7 +2105,7 @@ mod tests {
         assert_eq!(placed.warnings, [kept]);
         assert_eq!(
             changes.grown,
-            [crate::layout::GrownPartition {
+            [nanoflash_layout::layout::GrownPartition {
                 name: "storage".into(),
                 size_at_minimum: 0xD_0000,
                 size: 0xCD_0000,
@@ -2110,7 +2113,7 @@ mod tests {
         );
         assert_eq!(
             changes.moved,
-            [crate::layout::MovedPartition {
+            [nanoflash_layout::layout::MovedPartition {
                 name: "coredump".into(),
                 offset_at_minimum: 0x3F_0000,
                 offset: 0xFF_0000,
@@ -2167,7 +2170,7 @@ mod tests {
                 addresses_in_file: false,
             }
         );
-        assert_eq!(error.class(), crate::ErrorClass::Input);
+        assert_eq!(error.class(), nanoflash_backend::ErrorClass::Input);
         assert_eq!(
             error.to_string(),
             "the image \"image at 0x3f0000\" covers 0x3f0000..0x3f0010, which overlaps the partition \"coredump\" at 0x3f0000 on 0x400000 bytes of flash, but \"coredump\" moves with the flash of the chip: target the partition by name in the manifest"
@@ -2248,7 +2251,7 @@ mod tests {
                 partition: "partition-table".into()
             }
         );
-        assert_eq!(error.class(), crate::ErrorClass::Input);
+        assert_eq!(error.class(), nanoflash_backend::ErrorClass::Input);
         assert_eq!(
             error.to_string(),
             "the manifest writes an image to the partition table \"partition-table\", but partitions of the layout grow or move with the flash of the chip, so no fixed table fits every chip: remove the image and let nanoflash generate the table, or give the layout a fixed flash size"
@@ -2354,13 +2357,15 @@ mod tests {
     }
 
     #[cfg(feature = "elf")]
-    const NANO33_ELF_BOARD: &str = include_str!("../../tests/boards/nano33ble-elf.toml");
+    const NANO33_ELF_BOARD: &str =
+        include_str!("../../../nanoflash/tests/boards/nano33ble-elf.toml");
     #[cfg(feature = "elf")]
-    const UNO_ELF_BOARD: &str = include_str!("../../tests/boards/uno-elf.toml");
+    const UNO_ELF_BOARD: &str = include_str!("../../../nanoflash/tests/boards/uno-elf.toml");
     #[cfg(feature = "elf")]
-    const APPLICATION_ELF: &[u8] = include_bytes!("../../tests/images/application.elf");
+    const APPLICATION_ELF: &[u8] =
+        include_bytes!("../../../nanoflash/tests/images/application.elf");
     #[cfg(feature = "elf")]
-    const AVR_ELF: &[u8] = include_bytes!("../../tests/images/avr-application.elf");
+    const AVR_ELF: &[u8] = include_bytes!("../../../nanoflash/tests/images/avr-application.elf");
 
     /// A source with the layout of the Nano 33 BLE and `elf` as its application image.
     #[cfg(feature = "elf")]
@@ -2368,7 +2373,7 @@ mod tests {
         let mut source = MemorySource::default();
         source.files.insert(
             "../layouts/nrf52840-arduino.toml".into(),
-            include_bytes!("../../tests/layouts/nrf52840-arduino.toml").to_vec(),
+            include_bytes!("../../../nanoflash/tests/layouts/nrf52840-arduino.toml").to_vec(),
         );
         source
             .files
@@ -2423,7 +2428,7 @@ mod tests {
     #[test]
     fn misplaced_elf_names_the_partition() {
         let mut board = nano33_board();
-        board.images[0].target = crate::manifest::ImageTarget::Offset(0x2_0000);
+        board.images[0].target = nanoflash_layout::manifest::ImageTarget::Offset(0x2_0000);
         let error = prepare_with(&board, &mut nano33_source(APPLICATION_ELF)).unwrap_err();
         assert_eq!(
             error,
@@ -2435,14 +2440,15 @@ mod tests {
                 partition: None,
             }
         );
-        assert_eq!(error.class(), crate::ErrorClass::Input);
+        assert_eq!(error.class(), nanoflash_backend::ErrorClass::Input);
         assert_eq!(
             error.to_string(),
             "the ELF image \"../images/application.elf\" starts at 0x10000, but the manifest places it at 0x20000: fix the offset of the image to 0x10000, or name the partition that starts there"
         );
         // Written to a partition that starts elsewhere.
         let mut board = nano33_board();
-        board.images[0].target = crate::manifest::ImageTarget::Partition("bootloader".into());
+        board.images[0].target =
+            nanoflash_layout::manifest::ImageTarget::Partition("bootloader".into());
         let error = prepare_with(&board, &mut nano33_source(APPLICATION_ELF)).unwrap_err();
         assert!(
             matches!(
@@ -2522,7 +2528,8 @@ mod tests {
     }
 
     #[cfg(feature = "elf")]
-    const ESP_ELF: &[u8] = include_bytes!("../../tests/images/esp32s3-application.elf");
+    const ESP_ELF: &[u8] =
+        include_bytes!("../../../nanoflash/tests/images/esp32s3-application.elf");
 
     /// Records the requests for application images and answers `application.bin`.
     #[cfg(feature = "elf")]
@@ -2757,7 +2764,7 @@ mod tests {
             error.to_string().contains("the stack is too deep"),
             "{error}"
         );
-        assert_eq!(error.class(), crate::ErrorClass::Input);
+        assert_eq!(error.class(), nanoflash_backend::ErrorClass::Input);
     }
 
     #[cfg(feature = "elf")]

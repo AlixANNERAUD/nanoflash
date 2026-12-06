@@ -1134,17 +1134,15 @@ dependencies = [
  "nanoflash-backend",
  "nanoflash-build",
  "nanoflash-espressif",
+ "nanoflash-flash",
  "nanoflash-layout",
  "nanoflash-native",
  "nanoflash-samba",
  "nanoflash-testing",
  "nanoflash-web-serial",
- "object 0.40.0",
  "pollster",
  "proptest",
- "serde",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -1206,6 +1204,23 @@ dependencies = [
  "nanoflash-layout",
  "nanoflash-testing",
  "pollster",
+]
+
+[[package]]
+name = "nanoflash-flash"
+version = "0.1.2"
+dependencies = [
+ "ihex",
+ "nanoflash-avr",
+ "nanoflash-backend",
+ "nanoflash-espressif",
+ "nanoflash-layout",
+ "nanoflash-samba",
+ "object 0.40.0",
+ "pollster",
+ "proptest",
+ "serde",
+ "sha2",
 ]
 
 [[package]]

@@ -3,9 +3,9 @@
 use alloc::string::ToString;
 use alloc::vec::Vec;
 
-use crate::error::Error;
-use crate::manifest::{Board, Manifest, Protocol, ResetSequence};
-use crate::transport::UsbIdentity;
+use nanoflash_backend::error::Error;
+use nanoflash_layout::manifest::{Board, Manifest, Protocol, ResetSequence};
+use nanoflash_layout::transport::UsbIdentity;
 
 /// The Arduino AVR boards by USB identity, as `boards.txt` of ArduinoCore-avr (11b9130) lists
 /// them under `vid.N` and `pid.N`: the Arduino vendors `0x2341` and `0x2A03` (a pair
@@ -218,11 +218,11 @@ impl<'m> Selection<'m> {
     }
 }
 
-#[cfg(all(test, feature = "testing", feature = "json"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    const WEB_TOOLS: &str = include_str!("../../tests/boards/esp-web-tools.json");
+    const WEB_TOOLS: &str = include_str!("../../../nanoflash/tests/boards/esp-web-tools.json");
 
     fn identity(vendor: u16, product: u16) -> UsbIdentity {
         UsbIdentity {
@@ -377,7 +377,7 @@ path = "a.bin"
                 expected: alloc::vec!["esp32".into(), "esp32-s3".into()],
             }
         );
-        assert_eq!(error.class(), crate::ErrorClass::Device);
+        assert_eq!(error.class(), nanoflash_backend::ErrorClass::Device);
         let duplicated = Manifest::from_toml(
             r#"
 [[board]]

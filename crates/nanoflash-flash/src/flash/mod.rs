@@ -18,13 +18,13 @@ pub use crate::backend::BackendOptions;
 use crate::backend::{
     Backend, Backends, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage,
 };
-use crate::error::Error;
-use crate::layout::{ResolvedLayout, Role};
-use crate::manifest::{Board, Manifest, Protocol};
-use crate::transport::{DeviceFilter, PortProvider, SerialPort};
 #[cfg(feature = "elf")]
 pub use elf::{ElfError, ElfImage, ElfSegment, ElfWindow, decode_elf, is_avr_elf, validate_elf};
 pub use intel_hex::{IntelHexError, IntelHexImage, decode_intel_hex, is_intel_hex};
+use nanoflash_backend::error::Error;
+use nanoflash_layout::layout::{ResolvedLayout, Role};
+use nanoflash_layout::manifest::{Board, Manifest, Protocol};
+use nanoflash_layout::transport::{DeviceFilter, PortProvider, SerialPort};
 pub use prepare::{
     ImagePlacement, Prepared, PreparedErase, PreparedImage, SourceFormat, Warning, image_build,
     image_build_for_flash, is_elf_image, prepare,
@@ -668,8 +668,8 @@ pub async fn detect<P: PortProvider>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::ErrorClass;
-    use crate::transport::DeviceFilter;
+    use nanoflash_backend::error::ErrorClass;
+    use nanoflash_layout::transport::DeviceFilter;
 
     fn chip(flash_size: Option<u64>, writable_from: Option<u64>) -> ChipInformation {
         ChipInformation {
@@ -860,7 +860,7 @@ mod tests {
             erases_to_end: true,
             ..chip(Some(0x4_0000), Some(0x2000))
         };
-        let layout = crate::layout::Layout::from_toml(
+        let layout = nanoflash_layout::layout::Layout::from_toml(
             "[flash]\nsize = \"256 KiB\"\n\n\
              [[partition]]\nname = \"bootloader\"\nrole = \"bootloader\"\noffset = 0x0\nsize = 0x2000\n\n\
              [[partition]]\nname = \"application\"\nrole = \"firmware\"\nsize = 0x3_0000\n\n\
@@ -1057,11 +1057,12 @@ mod tests {
     #[test]
     fn erase_all_stops_at_the_bootloader_of_the_layout() {
         // A Nano: Optiboot reports 0x7E00, but the layout keeps 2 KiB for the bootloader.
-        let layout =
-            crate::layout::Layout::from_toml(include_str!("../../tests/layouts/nano.toml"))
-                .unwrap()
-                .resolve()
-                .unwrap();
+        let layout = nanoflash_layout::layout::Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/nano.toml"
+        ))
+        .unwrap()
+        .resolve()
+        .unwrap();
         let nano = avr(0x8000, 0x7E00);
         let start = bootloader_above_application(&nano, Some(&layout));
         assert_eq!(start, Some(0x7800));
@@ -1075,7 +1076,7 @@ mod tests {
         // Without a layout, the chip's limit stands.
         assert_eq!(bootloader_above_application(&nano, None), None);
         // A bootloader below the application (SAMD21, nRF52) is not at the top.
-        let below = crate::layout::Layout::from_toml(
+        let below = nanoflash_layout::layout::Layout::from_toml(
             "[flash]\nsize = \"256 KiB\"\n\n\
              [[partition]]\nname = \"bootloader\"\nrole = \"bootloader\"\noffset = 0x0\nsize = 0x2000\n\n\
              [[partition]]\nname = \"application\"\nrole = \"firmware\"\nsize = 0x3_E000\n",
@@ -1091,7 +1092,7 @@ mod tests {
         // A SAMD21 layout that names a partition above the application a bootloader: the
         // SAM-BA bootloader sits below 0x2000 and reports no `writable_to`, so --erase-all still
         // reaches the end of flash.
-        let layout = crate::layout::Layout::from_toml(
+        let layout = nanoflash_layout::layout::Layout::from_toml(
             "[flash]\nsize = \"256 KiB\"\n\n\
              [[partition]]\nname = \"bootloader\"\nrole = \"bootloader\"\noffset = 0x0\nsize = 0x2000\n\n\
              [[partition]]\nname = \"application\"\nrole = \"firmware\"\nsize = 0x3_C000\n\n\
@@ -1143,7 +1144,7 @@ mod tests {
             manifest.push_str(&format!("[[board.erase]]\npartition = \"{name}\"\n"));
         }
         let board = Manifest::from_toml(&manifest).unwrap().boards.remove(0);
-        let definition = crate::layout::Layout::from_toml(text).unwrap();
+        let definition = nanoflash_layout::layout::Layout::from_toml(text).unwrap();
         let layout = definition.resolve().unwrap();
         let erase = erase
             .iter()
@@ -1177,11 +1178,11 @@ mod tests {
         }
     }
 
-    const DETECT: &str = include_str!("../../tests/layouts/esp32-s3-detect.toml");
+    const DETECT: &str = include_str!("../../../nanoflash/tests/layouts/esp32-s3-detect.toml");
 
     #[test]
     fn resolve_for_chip_follows_the_reported_flash() {
-        let fixed = include_str!("../../tests/layouts/esp32-s3-8mb.toml");
+        let fixed = include_str!("../../../nanoflash/tests/layouts/esp32-s3-8mb.toml");
         let (board, prepared) = layout_prepared("espressif", fixed, &["storage"]);
         for size in [None, Some(0x80_0000), Some(0x100_0000)] {
             let (same, warnings) =
@@ -1218,7 +1219,7 @@ mod tests {
 
         let (grown, warnings) =
             resolve_for_chip(prepared, &board, &espressif(Some(0x80_0000))).unwrap();
-        let storage = crate::layout::GrownPartition {
+        let storage = nanoflash_layout::layout::GrownPartition {
             name: "storage".into(),
             size_at_minimum: 0xE_0000,
             size: 0x4E_0000,
@@ -1269,7 +1270,7 @@ mod tests {
             Warning::PartitionsMoved {
                 flash_size: 0x100_0000,
                 minimum_flash_size: 0x40_0000,
-                partitions: alloc::vec![crate::layout::MovedPartition {
+                partitions: alloc::vec![nanoflash_layout::layout::MovedPartition {
                     name: "coredump".into(),
                     offset_at_minimum: 0x3F_0000,
                     offset: 0xFF_0000,
@@ -1341,7 +1342,7 @@ mod tests {
              [[board.image]]\noffset = 0x10000\npath = \"second.bin\"\n",
         )
         .unwrap();
-        let boards: Vec<&crate::manifest::Board> = manifest.boards.iter().collect();
+        let boards: Vec<&nanoflash_layout::manifest::Board> = manifest.boards.iter().collect();
         let filter = |product| DeviceFilter {
             vendor: 0x2341,
             product: Some(product),

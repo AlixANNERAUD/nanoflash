@@ -340,7 +340,7 @@ mod tests {
     use super::*;
     use alloc::string::ToString;
 
-    const FIXTURE: &str = include_str!("../../tests/images/avr-application.hex");
+    const FIXTURE: &str = include_str!("../../../nanoflash/tests/images/avr-application.hex");
 
     fn invalid_line(text: &str) -> Option<usize> {
         match decode_intel_hex(text.as_bytes(), 0x1_0000_0000) {
