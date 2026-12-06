@@ -4,6 +4,11 @@
 //! [`WebPortProvider`] finds a device that came back as a new port among the ports the page was
 //! granted. Both stay `no_std`: time is measured by `setTimeout`, not by a clock.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
 mod bindings;
 
 use alloc::string::{String, ToString};
@@ -13,7 +18,7 @@ use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
-use crate::transport::{
+use nanoflash_layout::transport::{
     DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
 };
 

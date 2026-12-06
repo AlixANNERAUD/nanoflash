@@ -4,6 +4,8 @@
 //! harmless on the command line's single-threaded executor. A library user in a multi-threaded
 //! runtime runs the flashing on a dedicated thread.
 
+#![forbid(unsafe_code)]
+
 use std::boxed::Box;
 use std::io::{ErrorKind, Read, Write};
 use std::string::{String, ToString};
@@ -13,7 +15,7 @@ use std::vec::Vec;
 use serde::Serialize;
 use serialport::{SerialPortType, UsbPortInfo};
 
-use crate::transport::{
+use nanoflash_layout::transport::{
     DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
 };
 
@@ -359,7 +361,7 @@ mod tests {
         };
         assert_eq!(
             identity_of(&information),
-            crate::transport::UsbIdentity {
+            nanoflash_layout::transport::UsbIdentity {
                 vendor: 0x303a,
                 product: 0x1001,
                 serial_number: Some("ab".into())
@@ -450,7 +452,7 @@ mod tests {
     fn opening_a_missing_port_names_it() {
         let error = NativeSerialPort::open("/dev/nanoflash-missing", 115200).err();
         match error {
-            Some(crate::transport::TransportError::Io { message }) => {
+            Some(nanoflash_layout::transport::TransportError::Io { message }) => {
                 assert!(message.contains("/dev/nanoflash-missing"), "{message}")
             }
             other => panic!("unexpected {other:?}"),

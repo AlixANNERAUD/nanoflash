@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use nanoflash::native::{NativePortProvider, NativeSerialPort};
-use nanoflash::transport::{DeviceFilter, PortProvider, SerialPort, TransportError};
+use nanoflash_layout::transport::{DeviceFilter, PortProvider, SerialPort, TransportError};
+use nanoflash_native::{NativePortProvider, NativeSerialPort};
 
 struct Pair {
     child: Child,

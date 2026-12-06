@@ -1128,21 +1128,19 @@ dependencies = [
  "crc",
  "esp-idf-part",
  "ihex",
- "js-sys",
  "mbrman",
  "md-5 0.11.0",
  "miniz_oxide",
  "nanoflash-layout",
+ "nanoflash-native",
+ "nanoflash-web-serial",
  "object 0.40.0",
  "pollster",
  "proptest",
  "serde",
  "serde_json",
- "serialport",
  "sha2",
  "toml",
- "wasm-bindgen",
- "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -1182,6 +1180,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanoflash-native"
+version = "0.1.2"
+dependencies = [
+ "nanoflash-layout",
+ "pollster",
+ "serde",
+ "serialport",
+]
+
+[[package]]
 name = "nanoflash-web"
 version = "0.1.0"
 dependencies = [
@@ -1189,6 +1197,16 @@ dependencies = [
  "nanoflash",
  "serde",
  "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "nanoflash-web-serial"
+version = "0.1.2"
+dependencies = [
+ "js-sys",
+ "nanoflash-layout",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]

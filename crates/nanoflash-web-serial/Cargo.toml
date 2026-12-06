@@ -1,0 +1,25 @@
+[package]
+name = "nanoflash-web-serial"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The serial transport of the browser for nanoflash, over Web Serial."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["web-serial", "wasm", "esp32", "arduino", "flash"]
+categories = ["embedded", "no-std", "wasm", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+wasm-bindgen = { version = "0.2.130", default-features = false }
+js-sys = { version = "0.3.107", default-features = false }
+wasm-bindgen-futures = { version = "0.4.80", default-features = false }
+
+[lints]
+workspace = true

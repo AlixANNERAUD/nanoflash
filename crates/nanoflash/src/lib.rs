@@ -21,16 +21,12 @@ pub mod error;
 pub mod espressif;
 #[cfg(feature = "flash")]
 pub mod flash;
-#[cfg(feature = "native")]
-pub mod native;
 #[cfg(feature = "samba")]
 pub mod samba;
 #[cfg(feature = "testing")]
 pub mod testing;
 #[cfg(any(feature = "samba", feature = "avr"))]
 pub(crate) mod touch;
-#[cfg(feature = "web")]
-pub mod web;
 
 #[cfg(any(
     feature = "table-espressif",
@@ -42,11 +38,18 @@ pub use nanoflash_layout::table;
 #[doc(inline)]
 pub use nanoflash_layout::{layout, manifest, quantity, transport};
 
+#[cfg(feature = "native")]
+#[doc(inline)]
+pub use nanoflash_native as native;
+#[cfg(feature = "web")]
+#[doc(inline)]
+pub use nanoflash_web_serial as web;
+
 #[cfg(feature = "flash")]
 pub use error::{Error, ErrorClass};
 
 #[cfg(feature = "build")]
 pub mod build;
 
-#[cfg(any(test, feature = "build", feature = "cargo", feature = "native"))]
+#[cfg(any(test, feature = "build", feature = "cargo"))]
 extern crate std;

@@ -1,0 +1,27 @@
+[package]
+name = "nanoflash-native"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The serial transport of the host for nanoflash, over the serialport crate."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["serial", "esp32", "arduino", "flash"]
+categories = ["embedded", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serialport = { version = "4.10", default-features = false }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+pollster = "1"
