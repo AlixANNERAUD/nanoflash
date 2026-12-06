@@ -1,0 +1,10 @@
+# nanoflash-testing
+
+Transcripts of a serial session, to replay against a backend and to record from a real one.
+
+This crate is a part of [nanoflash](https://github.com/AlixANNERAUD/nanoflash). Do not depend on
+it directly: use the crate [`nanoflash`](https://crates.io/crates/nanoflash) with the feature
+`testing`, which re-exports this crate as `nanoflash::testing`. The
+[guide](https://alixanneraud.github.io/nanoflash/) documents the library.
+
+Licence: MIT OR Apache-2.0.

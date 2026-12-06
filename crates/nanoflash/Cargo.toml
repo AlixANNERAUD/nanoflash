@@ -34,7 +34,7 @@ avr = ["flash"]
 # Reading the loadable segments of ELF images, over the `object` crate.
 elf = ["flash", "dep:object"]
 # Replay and record serial sessions from transcripts.
-testing = []
+testing = ["dep:nanoflash-testing"]
 # The serial transport of the host, over the `serialport` crate (needs the standard library).
 native = ["dep:nanoflash-native"]
 # Constants and linker scripts for the `build.rs` of a firmware (needs the standard library).
@@ -50,6 +50,7 @@ all-features = true
 
 [dependencies]
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.1.2", optional = true }
 nanoflash-native = { path = "../nanoflash-native", version = "0.1.2", optional = true }
 nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.1.2", optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }

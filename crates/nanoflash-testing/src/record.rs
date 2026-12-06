@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use super::transcript::{Entry, Event, HostToken, OpenFailure, Transcript};
-use crate::transport::{
+use nanoflash_layout::transport::{
     DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
 };
 
@@ -189,7 +189,7 @@ impl<P: PortProvider> PortProvider for RecordingProvider<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::replay;
+    use crate::replay;
     use pollster::block_on;
 
     #[test]

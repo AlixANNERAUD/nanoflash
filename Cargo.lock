@@ -1133,6 +1133,7 @@ dependencies = [
  "miniz_oxide",
  "nanoflash-layout",
  "nanoflash-native",
+ "nanoflash-testing",
  "nanoflash-web-serial",
  "object 0.40.0",
  "pollster",
@@ -1187,6 +1188,14 @@ dependencies = [
  "pollster",
  "serde",
  "serialport",
+]
+
+[[package]]
+name = "nanoflash-testing"
+version = "0.1.2"
+dependencies = [
+ "nanoflash-layout",
+ "pollster",
 ]
 
 [[package]]

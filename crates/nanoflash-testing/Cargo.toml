@@ -1,0 +1,25 @@
+[package]
+name = "nanoflash-testing"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Replay and record the serial sessions of nanoflash from transcripts."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["serial", "transcript", "testing", "flash"]
+categories = ["embedded", "no-std", "development-tools::testing"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+pollster = "1"

@@ -5,7 +5,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::transport::{Duration, Signals, UsbIdentity};
+use nanoflash_layout::transport::{Duration, Signals, UsbIdentity};
 
 /// A byte the host writes, or a wildcard for some bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
