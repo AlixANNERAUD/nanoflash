@@ -3,6 +3,7 @@
 //! The layout is a file:
 //!
 //! ```no_run
+//! # mod nanoflash { pub use nanoflash_build::build; }
 //! nanoflash::build::generate("layout.toml").unwrap();
 //! ```
 //!
@@ -11,6 +12,7 @@
 //! `cortex-m-rt` includes, so the firmware does not keep one:
 //!
 //! ```no_run
+//! # mod nanoflash { pub use nanoflash_build::build; }
 //! nanoflash::build::Build::package()
 //!     .memory("RAM", 0x2000_0000, 256 * 1024)
 //!     .generate()
@@ -18,13 +20,15 @@
 //! ```
 
 use crate::cargo::{PackageError, layout_of, read_board, workspace_root};
-use crate::layout::{Layout, LayoutErrors, ParseError};
-use crate::manifest::Manifest;
-use crate::table::TableError;
-use crate::table::linker::{MemoryRegion, memory_regions, memory_script, rust_constants};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+use nanoflash_layout::layout::{Layout, LayoutErrors, ParseError};
+use nanoflash_layout::manifest::Manifest;
+use nanoflash_layout::table::TableError;
+use nanoflash_layout::table::linker::{
+    MemoryRegion, memory_regions, memory_script, rust_constants,
+};
 use std::path::{Path, PathBuf};
 
 /// The file of Rust constants, written to the output directory.
@@ -418,7 +422,7 @@ mod tests {
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/layouts")
+            .join("../nanoflash/tests/layouts")
             .join(name)
     }
 

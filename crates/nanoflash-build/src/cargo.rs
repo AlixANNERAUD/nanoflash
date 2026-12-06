@@ -13,10 +13,10 @@
 //! `[package]` (a virtual workspace) or without the table names no board. No workspace level
 //! table is read.
 
-use crate::manifest::Manifest;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
+use nanoflash_layout::manifest::Manifest;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

@@ -13,8 +13,6 @@ extern crate alloc;
 pub mod avr;
 #[cfg(feature = "flash")]
 pub mod backend;
-#[cfg(feature = "cargo")]
-pub mod cargo;
 #[cfg(feature = "flash")]
 pub mod error;
 #[cfg(feature = "espressif")]
@@ -38,6 +36,12 @@ pub use nanoflash_layout::table;
 #[doc(inline)]
 pub use nanoflash_layout::{layout, manifest, quantity, transport};
 
+#[cfg(feature = "build")]
+#[doc(inline)]
+pub use nanoflash_build::build;
+#[cfg(feature = "cargo")]
+#[doc(inline)]
+pub use nanoflash_build::cargo;
 #[cfg(feature = "native")]
 #[doc(inline)]
 pub use nanoflash_native as native;
@@ -48,8 +52,5 @@ pub use nanoflash_web_serial as web;
 #[cfg(feature = "flash")]
 pub use error::{Error, ErrorClass};
 
-#[cfg(feature = "build")]
-pub mod build;
-
-#[cfg(any(test, feature = "build", feature = "cargo"))]
+#[cfg(test)]
 extern crate std;

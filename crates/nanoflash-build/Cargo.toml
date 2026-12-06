@@ -1,0 +1,29 @@
+[package]
+name = "nanoflash-build"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The board of a Cargo package, and the constants and linker scripts of a nanoflash layout file for the build.rs of a firmware."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["build-script", "linker-script", "memory-x", "flash", "embedded"]
+categories = ["embedded", "development-tools::build-utils"]
+
+[features]
+default = []
+# Constants and linker scripts for the `build.rs` of a firmware.
+build = ["nanoflash-layout/json", "nanoflash-layout/table-linker"]
+
+# docs.rs builds the default features only, which are none: document every feature.
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2", features = ["toml"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde"] }
+
+[lints]
+workspace = true

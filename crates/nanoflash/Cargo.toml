@@ -38,9 +38,9 @@ testing = ["dep:nanoflash-testing"]
 # The serial transport of the host, over the `serialport` crate (needs the standard library).
 native = ["dep:nanoflash-native"]
 # Constants and linker scripts for the `build.rs` of a firmware (needs the standard library).
-build = ["toml", "json", "table-linker", "cargo"]
+build = ["toml", "json", "table-linker", "cargo", "nanoflash-build/build"]
 # The board of a Cargo package, read from its `Cargo.toml` (needs the standard library).
-cargo = ["toml", "dep:toml"]
+cargo = ["toml", "dep:nanoflash-build"]
 # The serial transport of the browser, over Web Serial (stays `no_std`).
 web = ["dep:nanoflash-web-serial"]
 
@@ -51,6 +51,7 @@ all-features = true
 [dependencies]
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.1.2" }
 nanoflash-testing = { path = "../nanoflash-testing", version = "0.1.2", optional = true }
+nanoflash-build = { path = "../nanoflash-build", version = "0.1.2", optional = true }
 nanoflash-native = { path = "../nanoflash-native", version = "0.1.2", optional = true }
 nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.1.2", optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
@@ -59,7 +60,6 @@ md-5 = { version = "0.11", optional = true, default-features = false }
 miniz_oxide = { version = "0.9", optional = true, default-features = false, features = ["with-alloc"] }
 sha2 = { version = "0.11", optional = true, default-features = false }
 object = { version = "0.40", optional = true, default-features = false, features = ["read_core", "elf", "unaligned"] }
-toml = { version = "1", optional = true, default-features = false, features = ["parse", "serde"] }
 
 [lints]
 workspace = true
