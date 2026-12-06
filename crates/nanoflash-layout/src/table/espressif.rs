@@ -293,7 +293,7 @@ mod tests {
     #[cfg(feature = "toml")]
     fn fixture(name: &str) -> ResolvedLayout {
         let text = match name {
-            "esp32-s3-8mb" => include_str!("../../tests/layouts/esp32-s3-8mb.toml"),
+            "esp32-s3-8mb" => include_str!("../../../nanoflash/tests/layouts/esp32-s3-8mb.toml"),
             other => panic!("no fixture {other}"),
         };
         Layout::from_toml(text).unwrap().resolve().unwrap()

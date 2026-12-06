@@ -1,0 +1,44 @@
+[package]
+name = "nanoflash-layout"
+version = "0.1.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The layout files, board manifests, partition table writers and serial transport interface of nanoflash."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["flash", "partition-table", "esp32", "arduino", "linker-script"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[features]
+default = []
+# Read layout files from TOML.
+toml = ["dep:toml"]
+# Read board manifests from JSON, and esp-web-tools manifests.
+json = ["dep:serde_json"]
+# Writers of the partition table each family needs.
+table-espressif = ["dep:md-5"]
+table-mbr = ["dep:mbrman"]
+table-linker = []
+
+# docs.rs builds the default features only, which are none: document every feature.
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+mbrman = { version = "0.7", optional = true, default-features = false }
+md-5 = { version = "0.11", optional = true, default-features = false }
+serde_json = { version = "1", optional = true, default-features = false, features = ["alloc"] }
+toml = { version = "1", optional = true, default-features = false, features = ["parse", "serde"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+esp-idf-part = "0.6"
+mbrman = "0.7"
+proptest = "1.12"
+serde_json = "1"

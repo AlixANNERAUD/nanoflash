@@ -21,26 +21,26 @@ pub mod error;
 pub mod espressif;
 #[cfg(feature = "flash")]
 pub mod flash;
-pub mod layout;
-pub mod manifest;
 #[cfg(feature = "native")]
 pub mod native;
-pub mod quantity;
 #[cfg(feature = "samba")]
 pub mod samba;
+#[cfg(feature = "testing")]
+pub mod testing;
+#[cfg(any(feature = "samba", feature = "avr"))]
+pub(crate) mod touch;
+#[cfg(feature = "web")]
+pub mod web;
+
 #[cfg(any(
     feature = "table-espressif",
     feature = "table-mbr",
     feature = "table-linker"
 ))]
-pub mod table;
-#[cfg(feature = "testing")]
-pub mod testing;
-#[cfg(any(feature = "samba", feature = "avr"))]
-pub(crate) mod touch;
-pub mod transport;
-#[cfg(feature = "web")]
-pub mod web;
+#[doc(inline)]
+pub use nanoflash_layout::table;
+#[doc(inline)]
+pub use nanoflash_layout::{layout, manifest, quantity, transport};
 
 #[cfg(feature = "flash")]
 pub use error::{Error, ErrorClass};

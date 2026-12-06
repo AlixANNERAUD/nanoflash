@@ -196,10 +196,12 @@ mod tests {
 
     #[cfg(feature = "toml")]
     fn fixture() -> ResolvedLayout {
-        Layout::from_toml(include_str!("../../tests/layouts/sd-card.toml"))
-            .unwrap()
-            .resolve()
-            .unwrap()
+        Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/sd-card.toml"
+        ))
+        .unwrap()
+        .resolve()
+        .unwrap()
     }
 
     #[cfg(feature = "toml")]

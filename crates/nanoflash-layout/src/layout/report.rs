@@ -150,10 +150,12 @@ mod tests {
 
     #[cfg(feature = "toml")]
     fn esp32() -> ResolvedLayout {
-        Layout::from_toml(include_str!("../../tests/layouts/esp32-s3-8mb.toml"))
-            .unwrap()
-            .resolve()
-            .unwrap()
+        Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/esp32-s3-8mb.toml"
+        ))
+        .unwrap()
+        .resolve()
+        .unwrap()
     }
 
     #[cfg(feature = "toml")]

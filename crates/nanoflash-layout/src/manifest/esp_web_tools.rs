@@ -97,7 +97,7 @@ pub(super) fn convert(text: &str) -> Result<Manifest, ManifestError> {
 mod tests {
     use super::*;
 
-    const FIXTURE: &str = include_str!("../../tests/boards/esp-web-tools.json");
+    const FIXTURE: &str = include_str!("../../../nanoflash/tests/boards/esp-web-tools.json");
 
     #[test]
     fn converts_esp_web_tools() {

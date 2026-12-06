@@ -393,7 +393,7 @@ mod tests {
 
     fn fixture(name: &str) -> ResolvedLayout {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/layouts")
+            .join("../nanoflash/tests/layouts")
             .join(name);
         resolved(&std::fs::read_to_string(path).unwrap())
     }
@@ -582,7 +582,7 @@ pub mod log {\n    // Moves with the flash of the device: its offset is only kno
     #[test]
     fn writers_refuse_a_layout_resolved_above_its_minimum() {
         let text = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/layouts/growing.toml"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../nanoflash/tests/layouts/growing.toml"),
         )
         .unwrap();
         let layout = Layout::from_toml(&text)

@@ -597,7 +597,10 @@ mod tests {
 
     #[test]
     fn parses_every_fixture() {
-        let esp = Layout::from_toml(include_str!("../../tests/layouts/esp32-s3-8mb.toml")).unwrap();
+        let esp = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/esp32-s3-8mb.toml"
+        ))
+        .unwrap();
         assert_eq!(esp.flash.size, 8 << 20);
         assert_eq!(esp.flash.alignment, 0x1000);
         assert_eq!(esp.partitions.len(), 8);
@@ -638,8 +641,10 @@ mod tests {
             })
         );
 
-        let nrf =
-            Layout::from_toml(include_str!("../../tests/layouts/nrf52840-arduino.toml")).unwrap();
+        let nrf = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/nrf52840-arduino.toml"
+        ))
+        .unwrap();
         assert_eq!(nrf.flash.size, 1 << 20);
         assert_eq!(
             partition_named(&nrf, "bootloader").size,
@@ -648,7 +653,10 @@ mod tests {
         assert_eq!(partition_named(&nrf, "application").size, Size::Remaining);
         assert_eq!(partition_named(&nrf, "storage").offset, Some(0xF0000));
 
-        let sd = Layout::from_toml(include_str!("../../tests/layouts/sd-card.toml")).unwrap();
+        let sd = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/sd-card.toml"
+        ))
+        .unwrap();
         assert_eq!(sd.flash.alignment, 1 << 20);
         assert_eq!(partition_named(&sd, "partition-table").alignment, Some(512));
         assert_eq!(
@@ -694,8 +702,10 @@ mod tests {
 
     #[test]
     fn parses_a_detected_flash() {
-        let layout =
-            Layout::from_toml(include_str!("../../tests/layouts/esp32-s3-detect.toml")).unwrap();
+        let layout = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/esp32-s3-detect.toml"
+        ))
+        .unwrap();
         assert!(layout.flash.detect);
         assert_eq!(layout.flash.size, 4 << 20);
         let error = Layout::from_toml("[flash]\nsize = \"detect\"\n").unwrap_err();
@@ -703,7 +713,10 @@ mod tests {
         let error =
             Layout::from_toml("[flash]\nsize = \"8 MiB\"\nminimum = \"4 MiB\"\n").unwrap_err();
         assert!(error.message.contains("detect"), "{error}");
-        let growing = Layout::from_toml(include_str!("../../tests/layouts/growing.toml")).unwrap();
+        let growing = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/growing.toml"
+        ))
+        .unwrap();
         assert!(growing.flash.detect);
         assert_eq!(growing.flash.size, 512 << 10);
         assert!(partition_named(&growing, "storage").size.grows());

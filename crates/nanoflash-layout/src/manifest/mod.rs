@@ -68,7 +68,9 @@ pub enum ResetSequence {
 
 impl ResetSequence {
     /// The name of the sequence, as a manifest writes it.
-    pub(crate) fn name(&self) -> &'static str {
+    // Public for the backend crates of nanoflash only: hidden from the documentation.
+    #[doc(hidden)]
+    pub fn name(&self) -> &'static str {
         match self {
             ResetSequence::EspressifClassic => "espressif-classic",
             ResetSequence::EspressifUsbSerialJtag => "espressif-usb-serial-jtag",
@@ -572,8 +574,8 @@ impl Manifest {
 mod tests {
     use super::*;
 
-    const TOML: &str = include_str!("../../tests/boards/esp32-s3-usb.toml");
-    const JSON: &str = include_str!("../../tests/boards/esp32-s3-usb.json");
+    const TOML: &str = include_str!("../../../nanoflash/tests/boards/esp32-s3-usb.toml");
+    const JSON: &str = include_str!("../../../nanoflash/tests/boards/esp32-s3-usb.json");
 
     #[test]
     fn reset_names_are_the_manifest_names() {
@@ -659,16 +661,16 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
     fn the_json_test_boards_are_their_toml_twins() {
         for (toml, json) in [
             (
-                include_str!("../../tests/boards/nano33ble.toml"),
-                include_str!("../../tests/boards/nano33ble.json"),
+                include_str!("../../../nanoflash/tests/boards/nano33ble.toml"),
+                include_str!("../../../nanoflash/tests/boards/nano33ble.json"),
             ),
             (
-                include_str!("../../tests/boards/uno.toml"),
-                include_str!("../../tests/boards/uno.json"),
+                include_str!("../../../nanoflash/tests/boards/uno.toml"),
+                include_str!("../../../nanoflash/tests/boards/uno.json"),
             ),
             (
-                include_str!("../../tests/boards/leonardo.toml"),
-                include_str!("../../tests/boards/leonardo.json"),
+                include_str!("../../../nanoflash/tests/boards/leonardo.toml"),
+                include_str!("../../../nanoflash/tests/boards/leonardo.json"),
             ),
         ] {
             assert_eq!(

@@ -670,8 +670,10 @@ mod tests {
     #[cfg(feature = "toml")]
     #[test]
     fn resolves_the_esp32_fixture() {
-        let layout =
-            Layout::from_toml(include_str!("../../tests/layouts/esp32-s3-8mb.toml")).unwrap();
+        let layout = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/esp32-s3-8mb.toml"
+        ))
+        .unwrap();
         let resolved = layout.resolve().unwrap();
         let expected = [
             ("bootloader", 0x0, 0x8000),
@@ -702,8 +704,10 @@ mod tests {
     #[cfg(feature = "toml")]
     #[test]
     fn remaining_stops_at_the_next_fixed_partition() {
-        let layout =
-            Layout::from_toml(include_str!("../../tests/layouts/nrf52840-arduino.toml")).unwrap();
+        let layout = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/nrf52840-arduino.toml"
+        ))
+        .unwrap();
         let resolved = layout.resolve().unwrap();
         let application = resolved.partition("application").unwrap();
         assert_eq!(application.offset, 0x10000);
@@ -1300,8 +1304,10 @@ mod tests {
     #[cfg(feature = "toml")]
     #[test]
     fn only_detect_layouts_depend_on_the_flash() {
-        let fixed =
-            Layout::from_toml(include_str!("../../tests/layouts/nrf52840-arduino.toml")).unwrap();
+        let fixed = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/nrf52840-arduino.toml"
+        ))
+        .unwrap();
         let resolved = fixed.resolve().unwrap();
         assert_eq!(resolved.minimum_flash_size, None);
         assert!(
@@ -1396,10 +1402,14 @@ mod tests {
     #[cfg(feature = "toml")]
     #[test]
     fn the_detect_fixture_on_8_mib_is_the_8_mib_fixture() {
-        let detect =
-            Layout::from_toml(include_str!("../../tests/layouts/esp32-s3-detect.toml")).unwrap();
-        let fixed =
-            Layout::from_toml(include_str!("../../tests/layouts/esp32-s3-8mb.toml")).unwrap();
+        let detect = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/esp32-s3-detect.toml"
+        ))
+        .unwrap();
+        let fixed = Layout::from_toml(include_str!(
+            "../../../nanoflash/tests/layouts/esp32-s3-8mb.toml"
+        ))
+        .unwrap();
         let on_8_mib = detect.resolve_for(Some(8 << 20)).unwrap();
         let expected = fixed.resolve().unwrap();
         assert_eq!(spans(&on_8_mib), spans(&expected));
