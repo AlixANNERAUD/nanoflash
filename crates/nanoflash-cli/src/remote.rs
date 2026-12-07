@@ -14,9 +14,6 @@
 //! tests need no socket and no wait. The tests of the command with a fake server are in
 //! `tests/remote.rs`.
 
-// `main_with` calls `command`. The wiring is a separate step.
-#![allow(dead_code)]
-
 mod client;
 
 use crate::device::{FlashSummary, summary_text};

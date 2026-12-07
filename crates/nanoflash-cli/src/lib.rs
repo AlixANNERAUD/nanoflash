@@ -136,7 +136,11 @@ enum Command {
     /// Flash an application, then show what it writes to its serial port: a runner for Cargo.
     Run {
         /// The firmware to flash: the ELF file Cargo builds, or a binary or Intel HEX image.
-        image: PathBuf,
+        #[arg(
+            required_unless_present = "list_targets",
+            conflicts_with = "list_targets"
+        )]
+        image: Option<PathBuf>,
         /// The board manifest (TOML or JSON): the image replaces the one of its "firmware" partition. By default the board of the Cargo package.
         #[arg(long, value_name = "MANIFEST")]
         board: Option<PathBuf>,
@@ -181,6 +185,31 @@ enum Command {
         timeout: Option<String>,
         #[arg(long, hide)]
         replay: Option<PathBuf>,
+        /// Run the image on a board of the hardware test server at ADDRESS (http:// or https://) instead of on a local board. The token of the server is in the environment variable NANOFLASH_TOKEN.
+        #[arg(
+            long,
+            value_name = "ADDRESS",
+            conflicts_with = "board",
+            conflicts_with = "board_identifier",
+            conflicts_with = "port",
+            conflicts_with = "erase_all",
+            conflicts_with = "no_verify",
+            conflicts_with = "flash_baud_rate",
+            conflicts_with = "no_monitor",
+            conflicts_with = "raw",
+            conflicts_with = "progress",
+            conflicts_with = "replay"
+        )]
+        remote: Option<String>,
+        /// The name of the target of the server that runs the image.
+        #[arg(long, value_name = "NAME", requires = "remote")]
+        target: Option<String>,
+        /// Print the targets of the server and whether each is busy, then stop.
+        #[arg(long, requires = "remote")]
+        list_targets: bool,
+        /// The longest total time to wait for a place when the queue of the server is full, such as 5m; by default the command does not wait.
+        #[arg(long, value_name = "DURATION", requires = "remote")]
+        queue_wait: Option<String>,
     },
     /// Work with flash images.
     Image {
@@ -318,6 +347,31 @@ pub fn main_with(arguments: Vec<OsString>) -> ExitCode {
         Ok(parsed) => parsed,
         Err(error) => return argument_error(error, &arguments),
     };
+    if let Command::Run {
+        remote: Some(address),
+        image,
+        target,
+        list_targets,
+        until,
+        fail_on,
+        timeout,
+        queue_wait,
+        json,
+        ..
+    } = &arguments_parsed.command
+    {
+        return remote::command(&remote::RemoteArguments {
+            address,
+            target: target.as_deref(),
+            list_targets: *list_targets,
+            image: image.as_deref(),
+            until: until.as_deref(),
+            fail_on,
+            timeout: timeout.as_deref(),
+            queue_wait: queue_wait.as_deref(),
+            json: *json,
+        });
+    }
     let (mode, result) = run(arguments_parsed.command);
     match result {
         Ok(text) => emit(&mut io::stdout().lock(), &text, 0),
@@ -498,6 +552,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             fail_on,
             timeout,
             replay,
+            ..
         } => (
             if json && !no_monitor {
                 Mode::JsonLines
@@ -506,8 +561,13 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             },
             board::choose("--board", board.as_deref(), board_identifier.as_deref()).and_then(
                 |choice| {
+                    // The parser requires the image; `--list-targets` needs `--remote`, which
+                    // main_with handles.
+                    let image = image.as_deref().ok_or_else(|| {
+                        Failure::Input("nanoflash run needs the image to flash".to_string())
+                    })?;
                     run::run_command(&run::RunArguments {
-                        image: &image,
+                        image,
                         board: &choice.manifest,
                         board_identifier: choice.board_identifier.as_deref(),
                         port: port.as_deref(),
