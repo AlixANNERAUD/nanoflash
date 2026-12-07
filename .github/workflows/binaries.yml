@@ -108,16 +108,20 @@ jobs:
           echo "Binaries: ${list}"
           echo "list=${list}" >> "${GITHUB_OUTPUT}"
 
-      # The Linux binaries are static only if no crate builds or links C code. A crate that
-      # needs `cc`, `cmake` or `pkg-config` for this target must fail the job here. The
-      # target must be given: `cc` is in Cargo.lock for a target that this workflow does not
-      # build (Haiku, through iana-time-zone-haiku), so a check of the lockfile gives a false alarm.
-      - name: Check that no crate builds C code for the target
+      # The Linux binaries are static only if no crate links a C library of the host. A crate
+      # that needs `cmake` or `pkg-config` for this target must fail the job here. The crate `cc`
+      # is allowed only for `ring`, the TLS crypto provider of the remote mode: `ring` compiles
+      # its C and assembly code into the binary and links no library. Any other crate that
+      # depends on `cc` fails the job, so a new C dependency needs a decision. The target must
+      # be given: `cc` is in Cargo.lock for a target that this workflow does not build (Haiku,
+      # through iana-time-zone-haiku), so a check of the lockfile gives a false alarm.
+      - name: Check that no crate builds C code for the target, except ring
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          for crate in cc cmake pkg-config; do
+          set -euo pipefail
+          for crate in cmake pkg-config; do
             # cargo tree refuses a crate that is not in Cargo.lock: such a crate is not used.
             if ! grep -qx "name = \"${crate}\"" Cargo.lock; then
               continue
@@ -125,11 +129,55 @@ jobs:
             # Any other failure of cargo tree fails the step.
             found=$(cargo tree --locked -p nanoflash-cli -e normal,build --target "${TARGET}" -i "${crate}")
             if [[ -n "${found}" ]]; then
-              echo "::error::The crate ${crate} is in the dependency graph of nanoflash-cli for ${TARGET}. A crate that builds or links C code can make a binary depend on a C library of the host."
+              echo "::error::The crate ${crate} is in the dependency graph of nanoflash-cli for ${TARGET}. A crate that links a C library can make a binary depend on a C library of the host."
               echo "${found}"
               exit 1
             fi
           done
+          if grep -qx 'name = "cc"' Cargo.lock; then
+            # With --depth 1 and no prefix, the first line is `cc` and the other lines are the
+            # crates that depend on it directly. Without a dependent, the output is `cc` only.
+            tree=$(cargo tree --locked -p nanoflash-cli -e normal,build --target "${TARGET}" -i cc --depth 1 --prefix none)
+            dependents=$(grep -E '^[A-Za-z0-9_-]+ v' <<< "${tree}" | tail -n +2 | cut -d' ' -f1 | sort -u)
+            for dependent in ${dependents}; do
+              if [[ "${dependent}" != "ring" ]]; then
+                echo "::error::The crate ${dependent} depends on cc for ${TARGET}. Only ring may build C code."
+                echo "${tree}"
+                exit 1
+              fi
+            done
+          fi
+
+      # ring compiles C code with the C compiler of the target:
+      # - The musl targets use `musl-gcc`. The compiler of the host includes the headers of the C
+      #   library of the host, and the fortified functions of these headers (`__memcpy_chk`) do
+      #   not exist in musl, so the link fails.
+      # - The macOS targets use the clang of Xcode, which builds both architectures.
+      # - x86_64-pc-windows-msvc uses `cl`. ring needs no NASM, because the package of the crate
+      #   holds the assembled objects.
+      # - aarch64-pc-windows-msvc needs `clang`: ring does not compile C code for this target
+      #   with `cl`.
+      - name: Install the C compiler for ring (musl)
+        if: contains(matrix.target, 'linux-musl')
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+          command -v musl-gcc
+          echo "CC_${TARGET//-/_}=musl-gcc" >> "${GITHUB_ENV}"
+
+      - name: Install the C compiler for ring (Windows on Arm)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: bash
+        run: |
+          if ! command -v clang > /dev/null; then
+            choco install llvm --yes --no-progress
+            echo "C:\\Program Files\\LLVM\\bin" >> "${GITHUB_PATH}"
+          fi
+          export PATH="/c/Program Files/LLVM/bin:${PATH}"
+          clang --version
 
       - name: Build
         shell: bash
