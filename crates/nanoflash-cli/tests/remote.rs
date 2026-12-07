@@ -655,11 +655,15 @@ fn a_full_queue_is_an_error_unless_the_command_waits() {
 fn a_server_that_is_not_there_is_a_failure_of_the_device() {
     let directory = scratch();
     let image = image(directory.path());
-    // A port that no one listens on: bind, note the port, close.
-    let address = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
+    // A server that closes each connection at once, before it reads the request. A port that
+    // is closed again could be taken by another test before the command connects.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        while let Ok((stream, _)) = listener.accept() {
+            drop(stream);
+        }
+    });
     let output = run(
         &[
             "run",
