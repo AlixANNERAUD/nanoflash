@@ -1,6 +1,7 @@
 //! Lines of device output, and the JSON lines that describe a monitor session.
 
 use super::defmt::DefmtFrame;
+use super::end::Ending;
 use nanoflash::flash::FlashReport;
 use serde_json::{Value, json};
 use std::time::SystemTime;
@@ -80,6 +81,8 @@ pub enum Record<'a> {
     Flashed(&'a FlashReport),
     /// A failure, as the objects of the error document.
     Error(&'a [Value]),
+    /// How a run with end conditions ended. It is the last record.
+    Ended(&'a Ending),
 }
 
 /// What the human output shows for a defmt frame that could not be decoded.
@@ -105,6 +108,16 @@ pub fn defmt_text(frame: &DefmtFrame) -> String {
     }
     text.push('\n');
     text
+}
+
+/// The text of a defmt frame that the end conditions check: `[INFO ] message`, or the message
+/// alone when the frame has no level. The timestamp of the device and the location are left out,
+/// so that a file name cannot match a text.
+pub fn defmt_summary(frame: &DefmtFrame) -> String {
+    match &frame.level {
+        Some(level) => format!("[{:<5}] {}", level.to_uppercase(), frame.message),
+        None => frame.message.clone(),
+    }
 }
 
 /// The time as RFC 3339 in UTC with milliseconds, such as `1970-01-01T00:00:01.500Z`. A time
@@ -177,6 +190,14 @@ pub fn json_line(timestamp: SystemTime, record: &Record<'_>) -> String {
         Record::Error(errors) => {
             members.push(("event", json!("error").to_string()));
             members.push(("errors", json!(errors).to_string()));
+        }
+        Record::Ended(ending) => {
+            members.push(("event", json!("result").to_string()));
+            members.push(("result", json!(ending.result()).to_string()));
+            if let Some(found) = ending.found() {
+                members.push(("matched", json!(found.text).to_string()));
+                members.push(("line", json!(found.line).to_string()));
+            }
         }
     }
     let mut line = object(&members);
@@ -290,6 +311,42 @@ mod tests {
         };
         assert_eq!(defmt_text(&plain), "0.001 temperature 21\n");
         assert_eq!(MALFORMED_TEXT, "[MALFORMED defmt frame]\n");
+    }
+
+    #[test]
+    fn defmt_summaries_have_the_level_and_the_message() {
+        assert_eq!(defmt_summary(&frame()), "[INFO ] temperature 21");
+        let bare = DefmtFrame {
+            level: None,
+            ..frame()
+        };
+        assert_eq!(defmt_summary(&bare), "temperature 21");
+    }
+
+    #[test]
+    fn results_are_json_records() {
+        use super::super::end::Found;
+        let time = SystemTime::UNIX_EPOCH + Duration::from_millis(1500);
+        let found = Found {
+            text: "ok".into(),
+            line: "all \"ok\"".into(),
+        };
+        assert_eq!(
+            json_line(time, &Record::Ended(&Ending::Passed(Some(found.clone())))),
+            "{\"timestamp\":\"1970-01-01T00:00:01.500Z\",\"event\":\"result\",\"result\":\"passed\",\"matched\":\"ok\",\"line\":\"all \\\"ok\\\"\"}\n"
+        );
+        assert_eq!(
+            json_line(time, &Record::Ended(&Ending::Failed(found))),
+            "{\"timestamp\":\"1970-01-01T00:00:01.500Z\",\"event\":\"result\",\"result\":\"failed\",\"matched\":\"ok\",\"line\":\"all \\\"ok\\\"\"}\n"
+        );
+        assert_eq!(
+            json_line(time, &Record::Ended(&Ending::TimedOut)),
+            "{\"timestamp\":\"1970-01-01T00:00:01.500Z\",\"event\":\"result\",\"result\":\"timed-out\"}\n"
+        );
+        assert_eq!(
+            json_line(time, &Record::Ended(&Ending::Passed(None))),
+            "{\"timestamp\":\"1970-01-01T00:00:01.500Z\",\"event\":\"result\",\"result\":\"passed\"}\n"
+        );
     }
 
     #[test]

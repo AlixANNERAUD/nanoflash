@@ -3,11 +3,13 @@
 
 pub mod console;
 pub mod defmt;
+pub mod end;
 pub mod lines;
 pub mod ports;
 
 use defmt::{DefmtDecoder, Piece};
-use lines::{LineSplitter, MALFORMED_TEXT, Record, defmt_text, json_line};
+use end::{EndConditions, Ending, Matcher, Timer};
+use lines::{LineSplitter, MALFORMED_TEXT, Record, defmt_summary, defmt_text, json_line};
 use nanoflash::Error;
 use nanoflash::transport::{Duration, SerialPort, Signals, TransportError};
 use ports::{MonitorPorts, MonitorTarget};
@@ -59,12 +61,16 @@ pub struct MonitorOptions {
     pub signals: Signals,
     /// How long to wait for a device that left.
     pub reconnect_timeout: Duration,
+    /// The texts and the time limit that end the run.
+    pub end: EndConditions,
 }
 
 /// The result of waiting for a port.
 enum Opened<Port> {
     Port(Port),
     Quit,
+    /// The time limit of the run passed while the monitor waited.
+    TimeLimit,
 }
 
 pub(crate) fn output_error(error: std::io::Error) -> Error {
@@ -93,19 +99,31 @@ fn emit(
 /// What the monitor shows of the bytes of a device: the lines of text and, with a decoder, the
 /// defmt frames among them.
 struct Stream {
+    /// Splits the text into lines for the JSON records and for the end conditions.
     splitter: LineSplitter,
     defmt: Option<DefmtDecoder>,
     /// Whether the last byte shown, in human mode, ended a line.
     at_line_start: bool,
+    /// Checks each line against the end conditions.
+    matcher: Matcher,
+    /// Whether the lines are checked, so the splitter runs in human mode too.
+    watching: bool,
 }
 
 impl Stream {
-    fn new(defmt: Option<DefmtDecoder>) -> Self {
+    fn new(defmt: Option<DefmtDecoder>, end: &EndConditions) -> Self {
         Stream {
             splitter: LineSplitter::new(),
             defmt,
             at_line_start: true,
+            matcher: Matcher::new(end),
+            watching: end.watches_lines(),
         }
+    }
+
+    /// Whether a line decided the run.
+    fn decided(&self) -> bool {
+        self.matcher.decision().is_some()
     }
 
     /// Shows the bytes that the device sent.
@@ -145,6 +163,7 @@ impl Stream {
                 Piece::Text(bytes) => self.text(&bytes, console, options)?,
                 Piece::Frame(frame) if options.json => {
                     self.flush_line(console, options)?;
+                    self.matcher.check(&defmt_summary(&frame));
                     let text = json_line(SystemTime::now(), &Record::Defmt(&frame));
                     console.output(text.as_bytes()).map_err(output_error)?;
                 }
@@ -153,7 +172,12 @@ impl Stream {
                     let text = json_line(SystemTime::now(), &Record::MalformedDefmt);
                     console.output(text.as_bytes()).map_err(output_error)?;
                 }
-                Piece::Frame(frame) => self.own_line(&defmt_text(&frame), console)?,
+                Piece::Frame(frame) => {
+                    // A line of text that a frame interrupts is complete: check it first.
+                    self.flush_line(console, options)?;
+                    self.matcher.check(&defmt_summary(&frame));
+                    self.own_line(&defmt_text(&frame), console)?
+                }
                 Piece::Malformed => self.own_line(MALFORMED_TEXT, console)?,
             }
         }
@@ -167,11 +191,16 @@ impl Stream {
         console: &mut dyn Console,
         options: &MonitorOptions,
     ) -> Result<(), Error> {
-        if options.json {
+        if options.json || self.watching {
             for line in self.splitter.push(bytes) {
-                let text = json_line(SystemTime::now(), &Record::Line(&line));
-                console.output(text.as_bytes()).map_err(output_error)?;
+                self.matcher.check_line(&line);
+                if options.json {
+                    let text = json_line(SystemTime::now(), &Record::Line(&line));
+                    console.output(text.as_bytes()).map_err(output_error)?;
+                }
             }
+        }
+        if options.json {
             Ok(())
         } else {
             if let Some(last) = bytes.last() {
@@ -190,24 +219,28 @@ impl Stream {
         console.output(text.as_bytes()).map_err(output_error)
     }
 
-    /// Shows the unfinished line, in JSON mode.
+    /// Ends the unfinished line: checks it against the end conditions and, in JSON mode, shows
+    /// it.
     fn flush_line(
         &mut self,
         console: &mut dyn Console,
         options: &MonitorOptions,
     ) -> Result<(), Error> {
-        if options.json
+        if (options.json || self.watching)
             && let Some(line) = self.splitter.flush()
         {
-            let text = json_line(SystemTime::now(), &Record::Line(&line));
-            console.output(text.as_bytes()).map_err(output_error)?;
+            self.matcher.check_line(&line);
+            if options.json {
+                let text = json_line(SystemTime::now(), &Record::Line(&line));
+                console.output(text.as_bytes()).map_err(output_error)?;
+            }
         }
         Ok(())
     }
 }
 
 /// Opens the port of `target`. Tries once at least, then until `options.reconnect_timeout`
-/// has passed. Looks at the input between two tries.
+/// has passed or the time limit of the run has passed. Looks at the input between two tries.
 ///
 /// When the time has passed, the error is the last one that is not "not found" or "gone": a
 /// device that is there but cannot be opened (no permission) must not look like a missing one.
@@ -216,6 +249,7 @@ async fn open_within<P: MonitorPorts>(
     target: &MonitorTarget,
     options: &MonitorOptions,
     console: &mut dyn Console,
+    timer: &Timer<'_>,
 ) -> Result<Opened<P::Port>, Error> {
     let start = Instant::now();
     let mut cause = None;
@@ -233,6 +267,9 @@ async fn open_within<P: MonitorPorts>(
                     filter: target.to_string(),
                 })
                 .into());
+        }
+        if timer.expired() {
+            return Ok(Opened::TimeLimit);
         }
         if console.input() == Input::Quit {
             return Ok(Opened::Quit);
@@ -270,8 +307,30 @@ async fn send<Port: SerialPort>(port: &mut Port, bytes: &[u8]) -> Result<bool, E
     }
 }
 
-/// Follows the output of a port until the user quits, the device does not come back, or a
-/// replayed session ends.
+/// Ends the monitor: shows what is left of the stream, then, when the user gave end conditions,
+/// the result.
+///
+/// A line that the stream decided, or one that its last flush decides, comes before `fallback`.
+fn conclude(
+    stream: &mut Stream,
+    console: &mut dyn Console,
+    options: &MonitorOptions,
+    fallback: Ending,
+) -> Result<Ending, Error> {
+    stream.finish(console, options)?;
+    let ending = match stream.matcher.take_decision() {
+        Some(decision) => Ending::from(decision),
+        None => fallback,
+    };
+    if options.end.is_set() {
+        let note = options.end.describe(&ending);
+        emit(console, options, &Record::Ended(&ending), &note)?;
+    }
+    Ok(ending)
+}
+
+/// Follows the output of a port until the user quits, an end condition ends the run, the device
+/// does not come back, or a replayed session ends.
 ///
 /// `port` is the port that is already open, if there is one. The monitor sets `DTR` and `RTS`
 /// on it too. When the device leaves, the monitor opens `target` again for at most
@@ -280,6 +339,12 @@ async fn send<Port: SerialPort>(port: &mut Port, bytes: &[u8]) -> Result<bool, E
 /// With `defmt`, the frames among the text of the device are decoded. The decoder ends its
 /// stream each time the device leaves, so that half a frame of the old connection does not hide
 /// the text of the new one.
+///
+/// The end conditions of `options.end` end the run: a line with a `fail_on` text, a line with
+/// the `until` text, the time limit counted from the start of this function, or the end of a
+/// replayed session. A run with end conditions shows its result last. The monitor reads the
+/// time limit after each read, so a run with a time limit reads at least once. The time limit
+/// also ends the wait for a device that left.
 pub async fn monitor<P: MonitorPorts>(
     ports: &mut P,
     port: Option<P::Port>,
@@ -287,13 +352,19 @@ pub async fn monitor<P: MonitorPorts>(
     options: &MonitorOptions,
     console: &mut dyn Console,
     defmt: Option<DefmtDecoder>,
-) -> Result<(), Error> {
-    let mut stream = Stream::new(defmt);
+) -> Result<Ending, Error> {
+    let timer = Timer::start(&options.end);
+    let mut stream = Stream::new(defmt, &options.end);
     let mut port = match port {
         Some(port) => port,
-        None => match open_within(ports, target, options, console).await? {
+        None => match open_within(ports, target, options, console, &timer).await? {
             Opened::Port(port) => port,
-            Opened::Quit => return Ok(()),
+            Opened::Quit => {
+                return conclude(&mut stream, console, options, options.end.quit());
+            }
+            Opened::TimeLimit => {
+                return conclude(&mut stream, console, options, options.end.time_limit());
+            }
         },
     };
     start(ports, &mut port, target, options, console).await?;
@@ -310,6 +381,11 @@ pub async fn monitor<P: MonitorPorts>(
                 empty_reads = 0;
                 let received = buffer.get(..count).unwrap_or_default();
                 stream.push(received, console, options)?;
+                // A line that decided the run ends it before any input is sent. The decision
+                // comes before the ending that is given here.
+                if stream.decided() {
+                    return conclude(&mut stream, console, options, Ending::Stopped);
+                }
                 // A device that never stops sending must not hide the input.
                 if last_input.elapsed() >= READ_TIMEOUT {
                     last_input = Instant::now();
@@ -320,8 +396,7 @@ pub async fn monitor<P: MonitorPorts>(
                         }
                         Input::Send(bytes) => pending.extend_from_slice(&bytes),
                         Input::Quit => {
-                            stream.finish(console, options)?;
-                            return Ok(());
+                            return conclude(&mut stream, console, options, options.end.quit());
                         }
                         Input::Nothing => {}
                     }
@@ -329,8 +404,7 @@ pub async fn monitor<P: MonitorPorts>(
             }
             Ok(_) => {
                 if let Some(Ok(())) = ports.replay() {
-                    stream.finish(console, options)?;
-                    return Ok(());
+                    return conclude(&mut stream, console, options, options.end.replay_end());
                 }
                 empty_reads = empty_reads.saturating_add(1);
                 last_input = Instant::now();
@@ -345,8 +419,7 @@ pub async fn monitor<P: MonitorPorts>(
                         lost = send(&mut port, &bytes).await?;
                     }
                     Input::Quit => {
-                        stream.finish(console, options)?;
-                        return Ok(());
+                        return conclude(&mut stream, console, options, options.end.quit());
                     }
                     Input::Nothing => {
                         if let Some(Err(error)) = ports.replay()
@@ -366,8 +439,15 @@ pub async fn monitor<P: MonitorPorts>(
             Err(TransportError::Disconnected) => lost = true,
             Err(error) => return Err(error.into()),
         }
+        if timer.expired() {
+            return conclude(&mut stream, console, options, options.end.time_limit());
+        }
         if lost {
             stream.finish(console, options)?;
+            // The unfinished line of the old connection may decide the run.
+            if stream.decided() {
+                return conclude(&mut stream, console, options, Ending::Stopped);
+            }
             emit(console, options, &Record::Disconnected, "the device left")?;
             console.note(&format!(
                 "the device left; waiting up to {} s for {target}",
@@ -378,9 +458,14 @@ pub async fn monitor<P: MonitorPorts>(
             drop(port);
             // Input that waited for the old device is not for the new one.
             pending.clear();
-            port = match open_within(ports, target, options, console).await? {
+            port = match open_within(ports, target, options, console, &timer).await? {
                 Opened::Port(port) => port,
-                Opened::Quit => return Ok(()),
+                Opened::Quit => {
+                    return conclude(&mut stream, console, options, options.end.quit());
+                }
+                Opened::TimeLimit => {
+                    return conclude(&mut stream, console, options, options.end.time_limit());
+                }
             };
             start(ports, &mut port, target, options, console).await?;
             empty_reads = 0;
@@ -448,6 +533,7 @@ mod tests {
             json,
             signals: Signals { dtr, rts },
             reconnect_timeout: Duration::ZERO,
+            end: EndConditions::default(),
         }
     }
 

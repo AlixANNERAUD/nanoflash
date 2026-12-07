@@ -120,6 +120,15 @@ enum Command {
         /// How to report the progress of --reset on standard error; quiet with --json.
         #[arg(long, value_enum)]
         progress: Option<ProgressFormat>,
+        /// End the run, and pass, when a line of output contains this text (a plain substring); exit code 5 if --timeout passes first.
+        #[arg(long, value_name = "TEXT")]
+        until: Option<String>,
+        /// End the run, and fail with exit code 4, when a line contains this text (repeatable); checked before --until.
+        #[arg(long, value_name = "TEXT")]
+        fail_on: Vec<String>,
+        /// The time limit, such as 30s, 2m or 1h: with --until the run fails with exit code 5, without it the run ends and passes.
+        #[arg(long, value_name = "DURATION")]
+        timeout: Option<String>,
         #[arg(long, hide)]
         replay: Option<PathBuf>,
     },
@@ -160,6 +169,15 @@ enum Command {
         /// How to report the progress of flashing on standard error; quiet with --json.
         #[arg(long, value_enum)]
         progress: Option<ProgressFormat>,
+        /// End the run, and pass, when a line of output contains this text (a plain substring); exit code 5 if --timeout passes first.
+        #[arg(long, value_name = "TEXT", conflicts_with = "no_monitor")]
+        until: Option<String>,
+        /// End the run, and fail with exit code 4, when a line contains this text (repeatable); checked before --until.
+        #[arg(long, value_name = "TEXT", conflicts_with = "no_monitor")]
+        fail_on: Vec<String>,
+        /// The time limit of the monitor, from the end of flashing, such as 30s, 2m or 1h: with --until the run fails with exit code 5, without it the run ends and passes.
+        #[arg(long, value_name = "DURATION", conflicts_with = "no_monitor")]
+        timeout: Option<String>,
         #[arg(long, hide)]
         replay: Option<PathBuf>,
     },
@@ -302,6 +320,8 @@ pub fn main_with(arguments: Vec<OsString>) -> ExitCode {
     let (mode, result) = run(arguments_parsed.command);
     match result {
         Ok(text) => emit(&mut io::stdout().lock(), &text, 0),
+        // The monitor printed the result of the run: only the exit code is left.
+        Err(failure) if failure.is_reported() => ExitCode::from(failure.code()),
         Err(failure) => match mode {
             Mode::Json => emit(&mut io::stdout().lock(), &failure.json(), failure.code()),
             Mode::JsonLines => {
@@ -431,6 +451,9 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             elf,
             json,
             progress,
+            until,
+            fail_on,
+            timeout,
             replay,
         } => (
             if json { Mode::JsonLines } else { Mode::Human },
@@ -449,6 +472,11 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                         json,
                         progress,
                         replay: replay.as_deref(),
+                        end: monitor::end::EndArguments {
+                            until: until.as_deref(),
+                            fail_on: &fail_on,
+                            timeout: timeout.as_deref(),
+                        },
                     })
                 }),
         ),
@@ -465,6 +493,9 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             raw,
             json,
             progress,
+            until,
+            fail_on,
+            timeout,
             replay,
         } => (
             if json && !no_monitor {
@@ -488,6 +519,11 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                         json,
                         progress,
                         replay: replay.as_deref(),
+                        end: monitor::end::EndArguments {
+                            until: until.as_deref(),
+                            fail_on: &fail_on,
+                            timeout: timeout.as_deref(),
+                        },
                     })
                 },
             ),

@@ -39,12 +39,17 @@ pub enum Failure {
     Table(TableError),
     /// A failure of connecting, preparing or flashing.
     Error(Error),
+    /// A run ended with a result that the monitor already printed. Only the exit code is left.
+    Ended { code: u8 },
 }
 
 impl Failure {
-    /// The exit code: 1 for input, 2 for the device, 3 for a verification failure.
+    /// The exit code: 1 for input, 2 for the device, 3 for a verification failure, and, for a
+    /// run with end conditions, 4 for a failure text, 5 for a time limit and 6 for an
+    /// interruption.
     pub fn code(&self) -> u8 {
         match self {
+            Failure::Ended { code } => *code,
             Failure::Error(error) => match error.class() {
                 ErrorClass::Input => 1,
                 ErrorClass::Device => 2,
@@ -61,7 +66,13 @@ impl Failure {
             Failure::Layout(errors) => errors.iter().map(ToString::to_string).collect(),
             Failure::Table(error) => vec![error.to_string()],
             Failure::Error(error) => error.to_string().lines().map(String::from).collect(),
+            Failure::Ended { .. } => Vec::new(),
         }
+    }
+
+    /// Whether the command already printed this failure. Nothing more is printed for it.
+    pub fn is_reported(&self) -> bool {
+        matches!(self, Failure::Ended { .. })
     }
 
     /// The errors as JSON objects, each with its `message`.
@@ -76,6 +87,7 @@ impl Failure {
                 .collect(),
             Failure::Table(error) => vec![with_message(error, error, ErrorClass::Input)],
             Failure::Error(error) => vec![with_message(error, error, error.class())],
+            Failure::Ended { .. } => Vec::new(),
         }
     }
 

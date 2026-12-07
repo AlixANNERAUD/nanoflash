@@ -11,6 +11,7 @@ use crate::device::{
 };
 use crate::monitor::console::{self, TerminalConsole};
 use crate::monitor::defmt::DefmtDecoder;
+use crate::monitor::end::{EndArguments, EndConditions};
 use crate::monitor::lines::{Record, json_line};
 use crate::monitor::ports::{MonitorPorts, MonitorTarget};
 use crate::monitor::{self, Console, MonitorOptions};
@@ -52,6 +53,8 @@ pub struct RunArguments<'a> {
     pub progress: Option<ProgressFormat>,
     /// A transcript to replay instead of using a port.
     pub replay: Option<&'a Path>,
+    /// The end conditions, as the user wrote them.
+    pub end: EndArguments<'a>,
 }
 
 fn input(message: String) -> Failure {
@@ -250,6 +253,8 @@ struct RunOperation {
     /// Why the image has no decoder, when it is an ELF file with a defmt table that nanoflash
     /// cannot use.
     defmt_note: Option<String>,
+    /// The texts and the time limit that end the run.
+    end: EndConditions,
 }
 
 /// The ELF magic number.
@@ -333,17 +338,21 @@ impl MonitorOperation for RunOperation {
             json: self.json,
             signals,
             reconnect_timeout: monitor::RECONNECT_TIMEOUT,
+            end: self.end,
         };
         monitor::monitor(provider, None, &target, &options, &mut console, self.defmt)
             .await
-            .map_err(Failure::Error)?;
+            .map_err(Failure::Error)?
+            .check()?;
         Ok(String::new())
     }
 }
 
-/// `nanoflash run`: flashes the application, then shows what it writes to its serial port.
+/// `nanoflash run`: flashes the application, then shows what it writes to its serial port, until
+/// the user quits or an end condition ends the run.
 pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
     // Everything that can be refused is refused before the device is touched.
+    let end = EndConditions::from_arguments(arguments.end)?;
     if !arguments.no_monitor {
         console::require_terminal(arguments.raw)?;
     }
@@ -386,6 +395,7 @@ pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
             progress: progress_format(arguments.progress, arguments.json),
             defmt,
             defmt_note,
+            end,
         },
     )
 }

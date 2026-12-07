@@ -2,6 +2,7 @@
 
 use crate::monitor::console::{self, TerminalConsole};
 use crate::monitor::defmt::DefmtDecoder;
+use crate::monitor::end::{EndArguments, EndConditions};
 use crate::monitor::ports::{MonitorPorts, MonitorTarget};
 use crate::monitor::{self, Console, MonitorOptions};
 use crate::output::{self, Failure};
@@ -568,6 +569,8 @@ pub struct MonitorArguments<'a> {
     pub json: bool,
     pub progress: Option<ProgressFormat>,
     pub replay: Option<&'a Path>,
+    /// The end conditions, as the user wrote them.
+    pub end: EndArguments<'a>,
 }
 
 /// Whether the board restarts into its bootloader when a port opens at 1200 baud.
@@ -605,6 +608,8 @@ struct MonitorRun {
     defmt: Option<DefmtDecoder>,
     json: bool,
     progress: ProgressFormat,
+    /// The texts and the time limit that end the run.
+    end: EndConditions,
 }
 
 impl MonitorRun {
@@ -679,10 +684,12 @@ impl MonitorOperation for MonitorRun {
             json: self.json,
             signals,
             reconnect_timeout: monitor::RECONNECT_TIMEOUT,
+            end: self.end,
         };
         monitor::monitor(provider, open, &target, &options, &mut console, self.defmt)
             .await
-            .map_err(Failure::Error)
+            .map_err(Failure::Error)?
+            .check()
     }
 }
 
@@ -701,9 +708,11 @@ fn defmt_decoder(path: &Path) -> Result<DefmtDecoder, Failure> {
         })
 }
 
-/// `nanoflash monitor`: shows what a board writes to its serial port until the user quits.
+/// `nanoflash monitor`: shows what a board writes to its serial port until the user quits or an
+/// end condition ends the run.
 pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failure> {
     console::require_terminal(arguments.raw)?;
+    let end = EndConditions::from_arguments(arguments.end)?;
     let manifest = match arguments.board {
         Some(path) => Some(source::load_manifest(path)?.0),
         None => None,
@@ -763,6 +772,7 @@ pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failu
             defmt,
             json: arguments.json,
             progress: progress_format(arguments.progress, arguments.json),
+            end,
         },
     )?;
     Ok(String::new())
