@@ -442,9 +442,13 @@ Behaviour:
   note on standard error and sends the image again. It stops when the next wait would pass
   `--queue-wait`, or after 100 tries, and reports the error of the server.
 - **The time limits.** The connection must open within 10 seconds. The whole exchange, from the
-  request to the last record, must end within `--timeout` plus 5 minutes, or within 65 minutes
-  without `--timeout`. The extra 5 minutes cover the queue and the flash, which happen before the
-  server sends the first record.
+  request to the last record, must end within `--timeout` plus 20 minutes, or within 80 minutes
+  without `--timeout` (60 minutes plus 20 minutes). The extra 20 minutes cover the queue and the
+  flash, which happen before the server sends the first record: the server sends nothing while
+  a request waits. The default `queue-wait` of the server is 15 minutes. A server that has a
+  longer `queue-wait` can hold a request for more time than the client allows, and the client
+  then cuts the request in the queue with exit code 2. Keep the `queue-wait` of the server and
+  the time of the flash below 20 minutes together.
 - **Proxies.** For an `https://` address, the command uses the proxy of the environment
   (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, in capital or small letters). The
   proxy opens a TLS tunnel and does not see the token. For an `http://` address, the command

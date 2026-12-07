@@ -39,7 +39,9 @@ pub const TOKEN_VARIABLE: &str = "NANOFLASH_TOKEN";
 const DEFAULT_RUN_LIMIT: Duration = Duration::from_secs(60 * 60);
 /// What the command adds to the time of the run. The response starts only after the server has
 /// taken a board and flashed it, and the queue of the server can hold the request before that.
-const RESPONSE_MARGIN: Duration = Duration::from_secs(5 * 60);
+/// The server sends nothing while a request waits. The default `queue-wait` of the server is
+/// 15 minutes, and the flash needs a few minutes more, so the margin is 20 minutes.
+const RESPONSE_MARGIN: Duration = Duration::from_secs(20 * 60);
 /// How long the list of the targets can take.
 const LIST_LIMIT: Duration = Duration::from_secs(30);
 /// How many times the command sends a request that the server answers with 503. The option
