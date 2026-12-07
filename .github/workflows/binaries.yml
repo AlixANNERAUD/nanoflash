@@ -138,7 +138,8 @@ jobs:
             # With --depth 1 and no prefix, the first line is `cc` and the other lines are the
             # crates that depend on it directly. Without a dependent, the output is `cc` only.
             tree=$(cargo tree --locked -p nanoflash-cli -e normal,build --target "${TARGET}" -i cc --depth 1 --prefix none)
-            dependents=$(grep -E '^[A-Za-z0-9_-]+ v' <<< "${tree}" | tail -n +2 | cut -d' ' -f1 | sort -u)
+            # grep finds no line when cc has no dependent for this target. That is not a failure.
+            dependents=$({ grep -E '^[A-Za-z0-9_-]+ v' <<< "${tree}" || true; } | tail -n +2 | cut -d' ' -f1 | sort -u)
             for dependent in ${dependents}; do
               if [[ "${dependent}" != "ring" ]]; then
                 echo "::error::The crate ${dependent} depends on cc for ${TARGET}. Only ring may build C code."
