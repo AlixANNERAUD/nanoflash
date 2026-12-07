@@ -246,7 +246,7 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
                 }
             }
             out.set_write_timeout(None)?;
-            out.set_read_timeout(Some(Duration::from_secs(120)))?;
+            out.set_read_timeout(Some(Duration::from_secs(30)))?;
             let mut sink = [0_u8; 64];
             while matches!(reader.read(&mut sink), Ok(count) if count > 0) {}
             return Ok(());
@@ -264,7 +264,7 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
             // timeout is long: a test run under load can wait for the client for more than the
             // 10 seconds of the request, and a server that gave up then ended the run with exit
             // code 2 instead of the signal with 6.
-            out.set_read_timeout(Some(Duration::from_secs(120)))?;
+            out.set_read_timeout(Some(Duration::from_secs(30)))?;
             let mut sink = [0_u8; 64];
             while matches!(reader.read(&mut sink), Ok(count) if count > 0) {}
             return Ok(());

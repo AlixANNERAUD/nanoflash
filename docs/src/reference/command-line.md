@@ -475,10 +475,10 @@ Behaviour:
   code is the one of the server.
 - **Signals and a full pipe.** A reader that has stopped reading the output can block the
   command in a write. The signal still ends the command: after 1 second the command exits and
-  writes nothing. The exit code is the one that the output already written says: the code of
-  the result of the run, the code of the server, or the code of the failure that the command
-  reports. When none of them is decided, it is the code of the signal ending (6 with an end
-  condition, else 0). The exit can cut a line that the command was writing, so the last line of
+  writes nothing. The exit code is the code of the result that the command has written or is
+  writing: the result of the run, the result of the server, or the failure that the command
+  reports. When the signal handler is writing its own `interrupted` result, or when no result is
+  decided, the code is the one of the signal ending (6 with an end condition, else 0). The exit can cut a line that the command was writing, so the last line of
   a `--json` output can be partial. Without a reader that stops, this does not happen.
 - **Redirects.** The command follows none: it would send the token and the image to an address
   that you did not choose. The error names the `Location` of the server. Give that address to
