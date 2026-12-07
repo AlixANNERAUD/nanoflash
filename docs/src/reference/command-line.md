@@ -396,10 +396,8 @@ use the mode as a Cargo runner.
 | `--remote <address>` | The address of the server: `http://` or `https://`, with a host and optionally a port and a path prefix, such as `https://tests.example.com`. The command adds `/targets/<name>/run` to it. |
 | `--target <name>` | The target of the server that runs the image. Required, except with `--list-targets`. |
 | `--list-targets` | Print the targets of the server, with `busy` or `free` for each, and stop. The command takes no image then. With `--json`, one document: `{"ok":true,"targets":[{"name":"...","busy":false}]}`. |
-| `--until <text>` | End the run with the exit code of the server when the output has this text. The server checks it. |
-| `--fail-on <text>` | Fail the run when the output has this text. Repeatable. The server checks it. |
-| `--timeout <duration>` | The longest time of the run: a whole number and one unit, `ms`, `s`, `m` or `h`, such as `30s`, `5m` or `1h`. At most 7 days, and not zero. |
-| `--queue-wait <duration>` | The longest total time to wait for a place when the queue of the server is full. The default is `0s`: the command does not send again. |
+| `--until <text>`, `--fail-on <text>`, `--timeout <duration>` | The end conditions of the run, with the rules of [End conditions](#end-conditions). The server checks them. The command checks the three values before it connects, and it refuses a bad value with exit code 1 and no request. It sends the limit as a whole number of seconds, or of milliseconds when the limit is not a whole number of seconds. |
+| `--queue-wait <duration>` | The longest total time to wait for a place when the queue of the server is full. The duration has the form of `--timeout` and cannot be zero. Without the option, the command does not send again. |
 | `--json` | Print the lines of the server unchanged, one JSON object per line. |
 
 The mode uses the environment variable `NANOFLASH_TOKEN`: the command sends its value in the
@@ -413,7 +411,7 @@ token. With an `http://` address, the token and the image cross the network with
 `--erase-all`, `--no-verify`, `--flash-baud-rate`, `--no-monitor`, `--raw` and `--progress`. The
 server chooses the board, the baud rate and the flash options, so the command ignores
 `--baud-rate`. The options `--target`, `--list-targets`, `--until`, `--fail-on`, `--timeout` and
-`--queue-wait` need `--remote`.
+`--queue-wait` need `--remote`. `--until`, `--fail-on` and `--timeout` work with and without it.
 
 Behaviour:
 
@@ -446,8 +444,9 @@ Behaviour:
   that you did not choose. The error names the `Location` of the server. Give that address to
   `--remote`.
 - **TLS.** `https://` addresses work with certificates that chain to the root certificates of
-  Mozilla, which the command holds (the `webpki-roots` crate). The command does not read the
-  certificates of the system, so a server with a private certificate authority needs a reverse
+  Mozilla, which the command holds (the `webpki-roots` crate). The TLS provider is `ring`. It
+  compiles C and assembly code into the command and links no library of the system. The command
+  does not read the certificates of the system, so a server with a private certificate authority needs a reverse
   proxy with a public certificate.
 - **A failure.** The command prints a failure as the other commands do: `error: <message>` on
   standard error, and with `--json` the last JSON line, an `error` event with the same objects as
@@ -462,7 +461,7 @@ Behaviour:
 
 | Code | Meaning |
 | --- | --- |
-| The `exit-code` of `server-result` | The run ended. The server defines the codes, 0 for success. A code of 1, 2 or 3 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
+| The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal kills the command of the server, the code is 128 plus the number of the signal. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
 | 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status, a redirect). |
 | 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 503 (full queue) or any other 5xx, the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |
 
