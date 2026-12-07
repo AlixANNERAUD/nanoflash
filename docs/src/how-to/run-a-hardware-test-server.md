@@ -12,9 +12,10 @@ The client is `nanoflash run --remote`.
 For each request, the server:
 
 1. checks the token of the client and the parameters of the request,
-2. writes the image into a private directory below the state directory,
-3. waits for the board in a first-in first-out queue (one job per board at a time; different
-   boards run in parallel),
+2. writes the image into a private directory in the directory `jobs` of the state directory,
+3. waits for the board in the queue of the board (one job per board at a time; different boards
+   run in parallel). The jobs of a board run in the order in which their images arrived, not in
+   the order in which the requests arrived,
 4. runs `nanoflash run <image> --board <manifest> [--board-identifier <board>] --port <port>
    --json [--until=<text>] [--fail-on=<text>]... --timeout <time>`, without a shell and with
    standard input closed,
@@ -23,12 +24,33 @@ For each request, the server:
 6. sends the last line, `{"record":"server-result","exit-code":<n>,"timed-out-by-server":<bool>}`,
 7. deletes the image, and runs the recovery command of the board when the run needs it.
 
+The server sends nothing, not even the status line and the headers of the response, before the
+board is free and the command has started. A request can wait for `queue-wait` before the first
+byte of the response.
+
+Every wait of a job is bounded, so that a job always ends and gives the board back:
+
+- the server stops the command `timeout` + `flash-allowance` after its start,
+- a client that does not read the output for `client-timeout` counts as disconnected: the server
+  stops the command, recovers the board and closes the connection,
+- once the command has ended, the server waits for the rest of its output for at most 2 s
+  without new data. When it stops reading earlier, a `server-log` record tells the client.
+
+To stop a command, the server sends `SIGKILL` to its process group. A process that the command
+starts in a new session (`setsid`) leaves the group and does not get the signal: the service
+manager stops it with the service (see the systemd unit below).
+
+When the server gets `SIGTERM` or `SIGINT`, it stops accepting connections, stops every command,
+sends the `server-log` and `server-result` records, waits at most 15 s for the jobs and the
+connections, and ends. It does not run the recovery commands then.
+
 The server needs a `nanoflash` command that has the options `--until`, `--fail-on` and `--timeout`
 of `nanoflash run`.
 
 ## Install
 
-The crate is not on crates.io. Build it from the repository:
+The server runs on Linux and the other Unix systems: it stops the commands through their process
+groups. The crate is not on crates.io. Build it from the repository:
 
 ```sh
 cargo install --locked --path crates/nanoflash-server
@@ -55,6 +77,8 @@ flash-allowance = "5m"
 queue-length = 8
 queue-wait = "15m"
 recover-timeout = "60s"
+client-timeout = "30s"
+maximum-connections = 256
 
 [[target]]
 name = "nano33ble-1"
@@ -80,7 +104,7 @@ a `board` that the manifest does not have.
 | --- | --- | --- |
 | `listen` | (required) | The IP address and the port of the server. Keep it on `127.0.0.1` behind a reverse proxy. |
 | `command` | `"nanoflash"` | The `nanoflash` command. A name without `/` is found in `PATH`; a path is relative to the configuration file. |
-| `state-directory` | see below | The directory of the images while they wait and run. The server creates it with mode `0700` and deletes the job directories that a stopped server left in it. |
+| `state-directory` | see below | The directory of the images while they wait and run. The server creates it with mode `0700`, and locks the file `lock` in it: a second server on the same directory does not start. The images are in the directory `jobs` in it, and at start-up the server deletes the job directories that a stopped server left there. |
 | `maximum-image-size` | `"16 MiB"` | The largest image, as a size of the layout files (`4096`, `0x1000`, `512 KiB`). A larger request gets `413`. |
 | `default-timeout` | `"60s"` | The `--timeout` of a request that gives none. |
 | `maximum-timeout` | `"10m"` | The largest `--timeout`. A longer `timeout` of a request becomes this one. |
@@ -88,6 +112,8 @@ a `board` that the manifest does not have.
 | `queue-length` | `8` | The number of requests that each target holds before they run (1 to 1024). A request to a full queue gets `503`. |
 | `queue-wait` | `"15m"` | How long a request can take to send its image and wait for the board. After it, the request gets `503`. |
 | `recover-timeout` | `"60s"` | How long the recovery command can run before the server stops it. |
+| `client-timeout` | `"30s"` | How long a client can stay silent: before the end of the header of its request (else the server closes the connection), between two parts of its image (else `408`), and without reading the output of its run (else the server stops the command). |
+| `maximum-connections` | `256` | The number of connections the server serves at the same time (1 to 65536). Past it, the server accepts no new connection until one ends. |
 
 Durations are written as `30s`, `500ms`, `10m` or `1h 30m`, up to one week. Without
 `state-directory`, the server uses `$STATE_DIRECTORY` (which systemd sets for `StateDirectory=`),
@@ -146,11 +172,12 @@ The server speaks plain HTTP/1.1. Put a reverse proxy in front of it for TLS, fo
 or Caddy, and keep `listen` on `127.0.0.1`. Set the proxy for long, streamed responses:
 
 - raise the maximum body size to `maximum-image-size` or more,
-- raise the read timeout to `queue-wait` + `maximum-timeout` + `flash-allowance` or more: a job
-  can wait in the queue and then run for that long,
+- raise the read timeout to `queue-wait` + `maximum-timeout` + `flash-allowance` or more. The
+  server sends nothing while a request waits in the queue, and a command can stay silent for
+  most of its run: a proxy that closes a silent connection earlier cuts the request,
 - pass the response on line by line, without a buffer.
 
-For nginx:
+For nginx (`proxy_read_timeout` is the longest silence between two reads from the server):
 
 ```nginx
 location / {
@@ -166,6 +193,23 @@ location / {
 
 The server also sends `X-Accel-Buffering: no`, which turns off the buffer of nginx for the
 response.
+
+For Caddy:
+
+```text
+boards.example.org {
+    request_body {
+        max_size 16MB
+    }
+    reverse_proxy 127.0.0.1:8080 {
+        flush_interval -1
+        transport http {
+            response_header_timeout 30m
+            read_timeout 30m
+        }
+    }
+}
+```
 
 ## Run it with systemd
 
@@ -183,6 +227,12 @@ User=nanoflash
 SupplementaryGroups=dialout
 StateDirectory=nanoflash-server
 StateDirectoryMode=0700
+# One file descriptor for each connection and about four for each job.
+LimitNOFILE=4096
+# Stop every process of the service, also those that left the process group of their command.
+KillMode=control-group
+# The server waits at most 15 s for its jobs when it stops.
+TimeoutStopSec=30
 Restart=on-failure
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -194,8 +244,8 @@ WantedBy=multi-user.target
 ```
 
 The group of the serial ports is `dialout` on Debian and Ubuntu, and `uucp` on Arch Linux and
-Fedora. When the server stops, systemd stops every process of the service, the running
-`nanoflash` commands included. The server writes its log to standard error: read it with
+Fedora. When the server stops, systemd stops every process that is left in the service, the
+running `nanoflash` commands and the processes that they started included. The server writes its log to standard error: read it with
 `journalctl --unit nanoflash-server`.
 
 ## Give each board a stable port name
@@ -259,10 +309,14 @@ these status codes:
 | `401` | No `Authorization: Bearer <token>` header, or an unknown token. |
 | `403` | The client cannot use the target. |
 | `404` | No target has this name. |
-| `408` | The image did not arrive within `queue-wait`. |
+| `408` | The image did not arrive within `queue-wait`, or the client sent no part of it for `client-timeout`. |
 | `413` | The image is larger than `maximum-image-size`. |
-| `503` | The queue of the target is full, or the board stayed busy for `queue-wait`. The response has `Retry-After`. |
+| `503` | The queue of the target is full, or the board stayed busy for `queue-wait` (both with `Retry-After`), or the server is stopping. |
+
+The server checks the name of the target before the access of the client: a client gets `404`
+for a name that no target has, and `403` for a target that it cannot use. So a client can learn
+the names of the targets that it cannot use, but not use them.
 
 When the client disconnects, the server stops the command. In `server-result`, `exit-code` is the
 exit code of `nanoflash`, or 128 + the signal number when a signal stopped it (137 when the
-server stopped it).
+server stopped it), or 255 when the server could not get it.
