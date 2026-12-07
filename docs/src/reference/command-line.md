@@ -463,16 +463,23 @@ Behaviour:
   `result: interrupted, the run was not complete` on standard error (with `--json`, the record
   `result` as the last line of standard output) and exits with 6. Without an end condition it
   exits with 0 and writes nothing. A signal during `--list-targets` has its usual effect.
-- **Signals and results.** The result is the last output and the only one. When the run has
-  reported its result (the record `result`) and `server-result` has not come, a signal prints
-  nothing more and the command exits at once with the exit code of that result: 0 passed, 4
-  failed, 5 timed out, 6 interrupted. The server sends `server-result` after the command of the
-  run ended and its output is read, so the two records can be apart. If `server-result` arrives,
-  its `exit-code` is the exit code of the command, as always. When the server has sent its
-  `server-result`, a signal changes nothing, and the exit code is the one of the server.
+- **Signals and results.** The result is the last output and the only one. When the command has
+  written the result of the run (the record `result`) and `server-result` has not come, a signal
+  prints nothing more and the command exits at once with the exit code of that result: 0 passed,
+  4 failed, 5 timed out, 6 interrupted, 0 for a record without `result` (a run that no end
+  condition decided), and 1 for a `result` word that the command does not know. A signal before
+  the command has written that result writes `interrupted` and exits with 6. The server sends
+  `server-result` after the command of the run ended and its output is read, so the two records
+  can be apart. If `server-result` arrives, its `exit-code` is the exit code of the command, as
+  always. When the server has sent its `server-result`, a signal changes nothing, and the exit
+  code is the one of the server.
 - **Signals and a full pipe.** A reader that has stopped reading the output can block the
-  command in a write. The signal still ends the command: after 1 second the command exits with
-  the exit code of the ending (6 with an end condition, else 0) and writes nothing.
+  command in a write. The signal still ends the command: after 1 second the command exits and
+  writes nothing. The exit code is the one that the output already written says: the code of
+  the result of the run, the code of the server, or the code of the failure that the command
+  reports. When none of them is decided, it is the code of the signal ending (6 with an end
+  condition, else 0). The exit can cut a line that the command was writing, so the last line of
+  a `--json` output can be partial. Without a reader that stops, this does not happen.
 - **Redirects.** The command follows none: it would send the token and the image to an address
   that you did not choose. The error names the `Location` of the server. Give that address to
   `--remote`.
