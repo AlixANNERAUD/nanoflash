@@ -51,6 +51,9 @@ The library is the facade `nanoflash` and ten crates behind it (`nanoflash-layou
   crates behind it, and `cargo-semver-checks` does not follow re-exports from other crates.
   Against version 0.1.2, the last version before the split, it reports every item as removed,
   and release-plz would then propose 0.2.0. The crates behind the facade keep the semver check.
+  The test `crates/nanoflash/tests/api.rs` guards the paths of the facade per feature: it imports
+  every public module, type, trait, function and constant of version 0.1.2 behind the smallest
+  feature that exposes it. The task `mise run features` runs it with each feature alone.
 
 In git-only mode, release-plz finds the last release of a package from its tag. Until a tag
 `vX.Y.Z` contains the crates behind the facade, release-plz finds no tag for them and treats them

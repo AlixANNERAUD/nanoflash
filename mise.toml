@@ -35,7 +35,7 @@ run = [
 ]
 
 [tasks.features]
-description = "Test the library with no feature, with each table writer alone, with the flashing interface and the Espressif, SAM-BA and AVR backends, with the manifest readers with the Cargo package reader and with the helpers of build.rs; then each crate of the library with each of its features alone"
+description = "Test the library with no feature, with each table writer alone, with the flashing interface and the Espressif, SAM-BA and AVR backends, with the manifest readers with the Cargo package reader and with the helpers of build.rs; then the public paths of the facade with each feature alone; then each crate of the library with each of its features alone"
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo test -p nanoflash --no-default-features",
@@ -54,6 +54,23 @@ run = [
   "cargo test -p nanoflash --no-default-features --features cargo",
   "cargo test -p nanoflash --no-default-features --features build",
   "cargo test -p nanoflash --no-default-features --features web",
+  # The paths of the facade, with no feature and with each feature alone (tests/api.rs).
+  "cargo test -p nanoflash --no-default-features --test api",
+  "cargo test -p nanoflash --no-default-features --features toml --test api",
+  "cargo test -p nanoflash --no-default-features --features json --test api",
+  "cargo test -p nanoflash --no-default-features --features table-espressif --test api",
+  "cargo test -p nanoflash --no-default-features --features table-mbr --test api",
+  "cargo test -p nanoflash --no-default-features --features table-linker --test api",
+  "cargo test -p nanoflash --no-default-features --features flash --test api",
+  "cargo test -p nanoflash --no-default-features --features espressif --test api",
+  "cargo test -p nanoflash --no-default-features --features samba --test api",
+  "cargo test -p nanoflash --no-default-features --features avr --test api",
+  "cargo test -p nanoflash --no-default-features --features elf --test api",
+  "cargo test -p nanoflash --no-default-features --features testing --test api",
+  "cargo test -p nanoflash --no-default-features --features native --test api",
+  "cargo test -p nanoflash --no-default-features --features build --test api",
+  "cargo test -p nanoflash --no-default-features --features cargo --test api",
+  "cargo test -p nanoflash --no-default-features --features web --test api",
   # The unit tests are in the crates behind the facade: each crate alone, so that the features
   # of the other crates of the workspace do not hide a missing one.
   "cargo test -p nanoflash-layout --no-default-features",

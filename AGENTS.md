@@ -71,7 +71,8 @@ Releases: release-plz (`release.yml`, git-only mode) creates the tags `vX.Y.Z` a
 `nanoflash-cli-vX.Y.Z` and their GitHub releases. The crates of the library have one version
 (`version_group = "nanoflash"` in `release-plz.toml`); the crates behind the facade get no tag, no
 GitHub release and no changelog of their own, and the facade has no semver check
-(`cargo-semver-checks` does not follow re-exports from other crates). After the first release
+(`cargo-semver-checks` does not follow re-exports from other crates; `crates/nanoflash/tests/api.rs`
+guards its paths per feature). After the first release
 after the split, these crates need `git_tag_name = "v{{ version }}"` (see
 `docs/src/how-to/release-and-publish.md`, "The crates of the library"). For the command, `release.yml` calls
 `binaries.yml`, which builds `nanoflash-<target>.tar.gz` (`.zip` on Windows) for six targets with
