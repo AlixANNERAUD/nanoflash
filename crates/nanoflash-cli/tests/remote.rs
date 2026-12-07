@@ -811,3 +811,80 @@ fn cargo_nanoflash_accepts_the_remote_mode_as_a_cargo_runner() {
     assert_eq!(text(&output.stdout), "from the board\n");
     assert_eq!(server.requests()[0].body, IMAGE);
 }
+
+#[test]
+fn the_end_conditions_are_refused_before_the_request_as_on_a_local_run() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    for (option, value, words) in [
+        ("--timeout", "1.5s", "is not an integer"),
+        ("--timeout", "0s", "is zero"),
+        ("--timeout", "169h", "longer than 7 days"),
+        ("--until", "", "needs a text"),
+        ("--fail-on", "", "needs a text"),
+    ] {
+        let output = run(
+            &[
+                "run",
+                "--remote",
+                &server.address,
+                "--target",
+                "board-1",
+                option,
+                value,
+                path_text(&image),
+            ],
+            Some(TOKEN),
+        );
+        assert_eq!(output.status.code(), Some(1), "{option} {value}");
+        let error = text(&output.stderr);
+        assert!(error.contains(option) && error.contains(words), "{error}");
+    }
+    // A time with a space is valid, as on a local run, and goes to the server in seconds.
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            "--timeout",
+            "2 m",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].request_line,
+        "POST /targets/board-1/run?timeout=120s"
+    );
+}
+
+#[test]
+fn the_result_record_is_printed_as_a_note_and_its_line_is_not_output() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[
+        r#"{"timestamp":"2026-12-07T10:00:01.000Z","line":"thread main panicked"}"#,
+        r#"{"timestamp":"2026-12-07T10:00:01.000Z","event":"result","result":"failed","matched":"panicked","line":"thread main panicked"}"#,
+        r#"{"record":"server-result","exit-code":4,"timed-out-by-server":false}"#,
+    ])]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(text(&output.stdout), "thread main panicked\n");
+    assert_eq!(text(&output.stderr), "result: failed, found \"panicked\"\n");
+}
