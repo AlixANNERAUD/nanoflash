@@ -212,6 +212,12 @@ struct Printer<'a> {
     /// The state that the handler of a signal reads. Each write holds the lock, so the handler
     /// never writes in the middle of a write of the command.
     shared: Arc<Shared>,
+    /// The exit code of the result of the run that the next write shows. The write records it in
+    /// the shared state, in the same critical section, after it succeeds: a signal before that
+    /// point prints `interrupted` and the command exits with 6, and a signal after it adds no
+    /// second result. Without this, a signal between the record and the write exits with 0 and
+    /// no result line.
+    pending_result: Option<u8>,
     /// The end conditions of the run. The note of the result needs them: the record of the
     /// result holds the outcome, and the text of the note comes from the conditions.
     end: EndConditions,
@@ -224,6 +230,7 @@ impl<'a> Printer<'a> {
             out,
             err,
             shared: Shared::new(),
+            pending_result: None,
             end: EndConditions::default(),
         }
     }
@@ -235,6 +242,9 @@ impl<'a> Printer<'a> {
             Ok(()) => {
                 if let Some(last) = bytes.last() {
                     shared.at_line_start = *last == b'\n';
+                }
+                if let Some(code) = self.pending_result.take() {
+                    shared.result = Some(code);
                 }
                 Ok(())
             }
@@ -248,15 +258,20 @@ impl<'a> Printer<'a> {
     /// Writes a line to standard error. The text can come from the server, so the control
     /// characters of a terminal are replaced: see `plain`.
     fn note(&mut self, text: &str) {
-        let _guard = locked(&self.shared);
+        let mut shared = locked(&self.shared);
         let _ = writeln!(self.err, "{}", plain(text));
+        if let Some(code) = self.pending_result.take() {
+            shared.result = Some(code);
+        }
     }
 
     /// Tells the handler of a signal that the run has a result, with its exit code. The command
-    /// calls it before it writes the record `result` of the run.
-    fn result_seen(&self, code: u8) {
+    /// calls it just before it writes the record `result` of the run. The code goes to the
+    /// watchdog at once, because the write can block. It goes to the state that the handler reads
+    /// when the write is done: see `pending_result`.
+    fn result_seen(&mut self, code: u8) {
         self.shared.set_code(code);
-        locked(&self.shared).result = Some(code);
+        self.pending_result = Some(code);
     }
 
     /// Tells the handler of a signal that the run is over, and with which exit code the command
@@ -2209,7 +2224,7 @@ mod tests {
     fn the_watchdog_exits_with_the_code_that_the_output_already_says() {
         // Each case: what the command did before its write blocked and held the lock, and the
         // code that the watchdog must use.
-        type Setup = fn(&Printer<'_>);
+        type Setup = fn(&mut Printer<'_>);
         let cases: [(&str, Setup, u8); 5] = [
             // Nothing is decided: the code of the ending of the handler.
             ("no result", |_| {}, 6),
@@ -2224,8 +2239,8 @@ mod tests {
         for (name, setup, expected) in cases {
             let (out, err) = (Tape::default(), Tape::default());
             let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
-            let printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
-            setup(&printer);
+            let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+            setup(&mut printer);
             let state: &Shared = &printer.shared;
             let exits = Mutex::new(Vec::new());
             let (held, release) = mpsc::channel::<()>();
@@ -2262,6 +2277,41 @@ mod tests {
                 (String::new(), String::new()),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn a_signal_before_the_result_is_written_prints_interrupted_and_exits_with_6() {
+        // The command knows the result of the run, but its write has not happened: the signal
+        // arrives in that gap. The handler prints `interrupted`, and the command exits with 6.
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        printer.result_seen(0);
+        assert_eq!(locked(&printer.shared).result, None);
+        let exits = signal(&printer.shared, &interrupt(true), false, &out, &err);
+        assert_eq!(exits, [6]);
+        assert_eq!(
+            err.text(),
+            "result: interrupted, the run was not complete\n"
+        );
+
+        // After the write, the result is known to the handler, in the text mode (a note) and in
+        // the JSON mode (the line).
+        for mode in [Mode::Human, Mode::JsonLines] {
+            let (out, err) = (Tape::default(), Tape::default());
+            let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+            let mut printer = Printer::new(mode, &mut out_writer, &mut err_writer);
+            printer.result_seen(4);
+            if mode == Mode::Human {
+                printer.note("result: failed, found \"x\"");
+            } else {
+                printer.write(b"{\"event\":\"result\"}\n").unwrap();
+            }
+            assert_eq!(locked(&printer.shared).result, Some(4), "{mode:?}");
+            // Only the next write after the result carries it: a later write changes nothing.
+            printer.note("later");
+            assert_eq!(locked(&printer.shared).result, Some(4), "{mode:?}");
         }
     }
 
