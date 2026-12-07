@@ -276,7 +276,8 @@ When two boards have no serial number, use `/dev/serial/by-path/`, which names t
 
 A board can stop answering: a firmware that crashes the USB stack, a bootloader that hangs. The
 server runs the `recover` command of the target after a run that the server stopped (deadline
-passed or client disconnected), and after exit code 2, which `nanoflash` uses for device errors.
+passed, client disconnected, or client stopped reading during the run), and after exit code 2,
+which `nanoflash` uses for device errors.
 The next job of the board starts after the recovery. The server writes the result of the
 recovery to its log.
 

@@ -97,7 +97,7 @@ fn session_started(path: &std::path::Path) -> String {
 }
 
 /// When a process of a new session holds the output open after the command ended, the server
-/// stops reading about 2 s after the last line, not later.
+/// stops reading about 2 s after the last line. The bound of the test is 3.5 s, for slow machines.
 #[tokio::test]
 async fn output_held_open_after_the_end() {
     let server = Server::start(&[]);
