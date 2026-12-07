@@ -167,9 +167,10 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// Writes a line to standard error.
+    /// Writes a line to standard error. The text can come from the server, so the control
+    /// characters of a terminal are replaced: see `plain`.
     fn note(&mut self, text: &str) {
-        let _ = writeln!(self.err, "{text}");
+        let _ = writeln!(self.err, "{}", plain(text));
     }
 
     /// Shows a line of the device. An incomplete line has no line ending, as in the monitor.
@@ -273,7 +274,8 @@ impl<'a> Printer<'a> {
             self.note(&format!("warning: {message}"));
         }
         match flash_summary(report) {
-            Some(summary) => self.own_line(&summary_text(&summary)),
+            // The names in the report come from the server.
+            Some(summary) => self.own_line(&plain(&summary_text(&summary))),
             None => Ok(()),
         }
     }
@@ -382,7 +384,12 @@ fn flash_summary(report: &Value) -> Option<FlashSummary> {
     })
 }
 
-/// `text` without the control characters that a terminal acts on. See `plain`.
+/// `text` from the server without its control characters, which a terminal acts on: an escape
+/// sequence can move the cursor, change the title or write to the clipboard (OSC 52). A control
+/// character of Unicode (C0, DEL and C1) becomes U+FFFD, except the tab and the line feed. The
+/// command applies it to every text that the server writes: the notes, the error messages and the
+/// names of the targets. The lines of the device stay as the device wrote them, as on a local
+/// run, because the user chose that device.
 fn plain(text: &str) -> String {
     text.chars()
         .map(|character| {
@@ -698,7 +705,7 @@ fn list_targets(
         .unwrap_or(0);
     for target in &targets {
         let state = if target.busy { "busy" } else { "free" };
-        let _ = writeln!(text, "{:<width$}  {state}", target.name);
+        let _ = writeln!(text, "{:<width$}  {state}", plain(&target.name));
     }
     if targets.is_empty() {
         text.push_str("the server has no targets\n");
@@ -1687,6 +1694,47 @@ mod tests {
         };
         let (_, printed, _, _) = run_with(&empty, Some("t"), vec![Ok(response(200, "[]"))]);
         assert_eq!(printed.out(), "the server has no targets\n");
+    }
+
+    #[test]
+    fn the_text_of_the_server_has_no_terminal_control_characters() {
+        let escape = "\u{1b}]52;c;ZWNobw==\u{7}\u{1b}[2J";
+        let shown = "\u{FFFD}]52;c;ZWNobw==\u{FFFD}\u{FFFD}[2J";
+        // The notes: the server log, the error of a record and the result, which has the text
+        // that matched.
+        let records = lines(&[
+            &json!({"record": "server-log", "text": format!("log {escape}\nsecond\tline\r\n")}).to_string(),
+            &json!({"event": "error", "errors": [{"message": format!("bad {escape}")}]}).to_string(),
+            &json!({"event": "result", "result": "failed", "matched": format!("m{escape}"), "line": "l"}).to_string(),
+            &json!({"line": format!("device {escape}")}).to_string(),
+            RESULT_0,
+        ]);
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        stream(records.as_bytes(), &mut printer).unwrap();
+        assert_eq!(
+            printed.err(),
+            format!(
+                "log {shown}\nsecond\tline\nerror: bad {shown}\nresult: failed, found \"m{shown}\"\n"
+            )
+        );
+        // The line of the device stays as the device wrote it.
+        assert_eq!(printed.out(), format!("device {escape}\n"));
+
+        // The message of an error of the server and the names of the targets.
+        let list = RemoteArguments {
+            list_targets: true,
+            target: None,
+            ..arguments("https://lab.example", None)
+        };
+        let body = json!([{"name": format!("a{escape}"), "busy": false}]).to_string();
+        let (_, printed, _, _) = run_with(&list, Some("t"), vec![Ok(response(200, &body))]);
+        assert_eq!(printed.out(), format!("a{shown}  free\n"));
+        let body = json!({"error": format!("no {escape}")}).to_string();
+        let (code, printed, _, _) = run_with(&list, Some("t"), vec![Ok(response(401, &body))]);
+        assert_eq!(code, 1);
+        assert!(!printed.err().contains('\u{1b}'), "{}", printed.err());
+        assert!(printed.err().contains(&format!("no {shown}")));
     }
 
     #[test]

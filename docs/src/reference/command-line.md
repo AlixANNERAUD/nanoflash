@@ -448,6 +448,13 @@ Behaviour:
   compiles C and assembly code into the command and links no library of the system. The command
   does not read the certificates of the system, so a server with a private certificate authority needs a reverse
   proxy with a public certificate.
+- **Control characters.** The server is not the device. The command replaces each control
+  character of Unicode (C0, DEL and C1) with U+FFFD in every text that the server writes: the
+  `server-log` notes, the messages of errors, the notes of the result and the names of the
+  targets. The tab and the line feed stay. An escape sequence in such a text, such as OSC 52,
+  cannot act on your terminal. The lines of the device stay as the device wrote them, as on a
+  local run. With `--json`, the command writes the lines of the server unchanged: JSON escapes
+  the control characters.
 - **A failure.** The command prints a failure as the other commands do: `error: <message>` on
   standard error, and with `--json` the last JSON line, an `error` event with the same objects as
   `run --json` (and, for `--list-targets --json`, the document `{"ok":false,"errors":[...]}`). For
