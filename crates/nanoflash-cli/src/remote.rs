@@ -277,8 +277,7 @@ impl<'a> Printer<'a> {
             self.note(&format!("warning: {message}"));
         }
         match flash_summary(report) {
-            // The names in the report come from the server.
-            Some(summary) => self.own_line(&plain(&summary_text(&summary))),
+            Some(summary) => self.own_line(&summary_text(&summary)),
             None => Ok(()),
         }
     }
@@ -366,14 +365,16 @@ fn flash_summary(report: &Value) -> Option<FlashSummary> {
         .filter_map(|image| {
             Some((
                 image.get("offset")?.as_u64()?,
-                image.get("label")?.as_str()?.to_string(),
+                plain(image.get("label")?.as_str()?),
                 image.get("size")?.as_u64()?,
             ))
         })
         .collect();
+    // The names come from the server, and the sentences have line feeds of their own, so the
+    // names are cleaned here and the sentences are not.
     Some(FlashSummary {
-        board: report.get("board")?.as_str()?.to_string(),
-        chip: chip.get("chip")?.as_str()?.to_string(),
+        board: plain(report.get("board")?.as_str()?),
+        chip: plain(chip.get("chip")?.as_str()?),
         flash_size: chip.get("flash_size").and_then(Value::as_u64),
         secure_download_mode: chip
             .get("secure_download_mode")
@@ -387,16 +388,29 @@ fn flash_summary(report: &Value) -> Option<FlashSummary> {
     })
 }
 
-/// `text` from the server without its control characters, which a terminal acts on: an escape
-/// sequence can move the cursor, change the title or write to the clipboard (OSC 52). A control
-/// character of Unicode (C0, DEL and C1) becomes U+FFFD, except the tab and the line feed. The
-/// command applies it to every text that the server writes: the notes, the error messages and the
-/// names of the targets. The lines of the device stay as the device wrote them, as on a local
-/// run, because the user chose that device.
+/// Whether a terminal or a reader can take `character` for something other than a letter of a
+/// text: a control character of Unicode (C0, DEL and C1, so the line feed and the carriage
+/// return too), a separator of lines or paragraphs (U+2028, U+2029) and a control of the
+/// direction of the text (U+202A to U+202E and U+2066 to U+2069). The tab is not one of them.
+fn is_unsafe(character: char) -> bool {
+    match character {
+        '\t' => false,
+        '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => true,
+        _ => character.is_control(),
+    }
+}
+
+/// `text` from the server without the characters of `is_unsafe`, each one replaced with U+FFFD.
+/// An escape sequence can move the cursor, change the title or write to the clipboard (OSC 52).
+/// A line feed in the text of the server could start a line that looks like a line of the
+/// command, such as `result: passed`. A control of the direction can reorder the text. The
+/// command applies this to every text that the server writes: the notes, the error messages, the
+/// result notes and the names of the targets. The lines of the device and the defmt frames stay as
+/// the device wrote them, as on a local run, because the user chose that device.
 fn plain(text: &str) -> String {
     text.chars()
         .map(|character| {
-            if character.is_control() && !matches!(character, '\t' | '\n') {
+            if is_unsafe(character) {
                 '\u{FFFD}'
             } else {
                 character
@@ -1872,7 +1886,7 @@ mod tests {
         assert_eq!(
             printed.err(),
             format!(
-                "log {shown}\nsecond\tline\nerror: bad {shown}\nresult: failed, found \"m{shown}\"\n"
+                "log {shown}\u{FFFD}second\tline\nerror: bad {shown}\nresult: failed, found \"m{shown}\"\n"
             )
         );
         // The line of the device stays as the device wrote it.
@@ -1892,6 +1906,33 @@ mod tests {
         assert_eq!(code, 1);
         assert!(!printed.err().contains('\u{1b}'), "{}", printed.err());
         assert!(printed.err().contains(&format!("no {shown}")));
+    }
+
+    #[test]
+    fn a_line_feed_in_the_text_of_the_server_cannot_start_a_line_of_the_command() {
+        // The server text carries a line that looks like the result of the command.
+        let forged = "x\nresult: passed\r\u{2028}result: passed\u{2029}end";
+        assert_eq!(
+            plain(forged),
+            "x\u{FFFD}result: passed\u{FFFD}\u{FFFD}result: passed\u{FFFD}end"
+        );
+        // The controls of the direction of the text, and the tab, which stays.
+        let bidi = "a\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}\tb";
+        assert_eq!(plain(bidi), format!("a{}\tb", "\u{FFFD}".repeat(9)));
+        // The characters next to the ranges are letters.
+        assert_eq!(
+            plain("\u{2027}\u{202F}\u{2065}\u{206A}"),
+            "\u{2027}\u{202F}\u{2065}\u{206A}"
+        );
+
+        let records = lines(&[
+            &json!({"record": "server-log", "text": forged}).to_string(),
+            RESULT_0,
+        ]);
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        stream(records.as_bytes(), &mut printer).unwrap();
+        assert_eq!(printed.err().lines().count(), 1, "{}", printed.err());
     }
 
     #[test]
