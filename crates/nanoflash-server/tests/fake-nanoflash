@@ -5,7 +5,9 @@
 printf '{"arguments":['
 separator=''
 for argument in "$@"; do
-  printf '%s"%s"' "$separator" "$argument"
+  # JSON escapes: backslash and quotation mark. The tests give no control characters.
+  escaped=$(printf '%s' "$argument" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')
+  printf '%s"%s"' "$separator" "$escaped"
   separator=','
 done
 printf ']}\n'

@@ -1,0 +1,376 @@
+//! The helpers of the tests of the server: a server process, an HTTP client and the
+//! configuration of the tests.
+
+#![allow(dead_code)]
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use tokio::net::TcpStream;
+
+pub const TOKEN: &str = "token-of-the-continuous-integration";
+pub const OTHER_TOKEN: &str = "token-of-another-client";
+
+pub const MANIFEST: &str = "\
+[[board]]
+identifier = \"one\"
+protocol = \"samba\"
+chip = \"nrf52840\"
+
+[[board]]
+identifier = \"two\"
+protocol = \"samba\"
+chip = \"nrf52840\"
+";
+
+pub fn binary() -> &'static str {
+    env!("CARGO_BIN_EXE_nanoflash-server")
+}
+
+/// The digest of `token`, from `nanoflash-server hash-token`.
+pub fn hash(token: &str) -> String {
+    let mut child = Command::new(binary())
+        .arg("hash-token")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{token}\n").as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+/// A server process and the directory of its configuration, state and files.
+pub struct Server {
+    pub child: Child,
+    pub address: String,
+    pub directory: tempfile::TempDir,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    /// Start a server. `settings` replace the default values of the top-level fields.
+    pub fn start(settings: &[(&str, &str)]) -> Server {
+        let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let (path, _) = write_configuration(directory.path(), settings);
+        Server::launch(directory, server_command(&path))
+    }
+
+    /// Start the server `command` in `directory`. The log of the server is `server.log` in
+    /// `directory`.
+    pub fn launch(directory: tempfile::TempDir, mut command: Command) -> Server {
+        let log = std::fs::File::create(directory.path().join("server.log")).unwrap();
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let Some(address) = line.trim().strip_prefix("listening on http://") else {
+            let mut log = String::new();
+            let _ = std::fs::File::open(directory.path().join("server.log"))
+                .and_then(|mut file| file.read_to_string(&mut log));
+            panic!("the server did not start: {line:?}, log: {log}");
+        };
+        Server {
+            address: address.to_string(),
+            child,
+            directory,
+        }
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    /// Send a request and return the response with its body, and the task of the connection.
+    pub async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: impl Into<Bytes>,
+    ) -> (Response<Incoming>, tokio::task::JoinHandle<()>) {
+        send(&self.address, method, path, token, body).await
+    }
+
+    /// Send a request and read the whole response.
+    pub async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: impl Into<Bytes>,
+    ) -> (StatusCode, hyper::HeaderMap, String) {
+        call(&self.address, method, path, token, body).await
+    }
+
+    /// Run `script` on `target` and return the status and the records of the response.
+    pub async fn run(&self, target: &str, query: &str, script: &str) -> (StatusCode, Vec<Value>) {
+        let path = format!("/targets/{target}/run{query}");
+        let (status, _, body) = self
+            .call("POST", &path, Some(TOKEN), script.to_string())
+            .await;
+        let records = if status == StatusCode::OK {
+            body.lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect()
+        } else {
+            vec![serde_json::from_str(&body).unwrap()]
+        };
+        (status, records)
+    }
+
+    /// Wait until `target` is busy.
+    pub async fn wait_busy(&self, target: &str) {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            let (_, _, body) = self.call("GET", "/targets", Some(TOKEN), "").await;
+            let list: Vec<Value> = serde_json::from_str(&body).unwrap();
+            if list
+                .iter()
+                .any(|entry| entry["name"] == target && entry["busy"] == true)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("{target} never became busy");
+    }
+}
+
+/// Send a request to the server at `address` and return the response with its body, and the
+/// task of the connection.
+pub async fn send(
+    address: &str,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: impl Into<Bytes>,
+) -> (Response<Incoming>, tokio::task::JoinHandle<()>) {
+    let stream = TcpStream::connect(address).await.unwrap();
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .unwrap();
+    let connection = tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", address);
+    if let Some(token) = token {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let request = request.body(Full::new(body.into())).unwrap();
+    (sender.send_request(request).await.unwrap(), connection)
+}
+
+/// Send a request to the server at `address` and read the whole response.
+pub async fn call(
+    address: &str,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: impl Into<Bytes>,
+) -> (StatusCode, hyper::HeaderMap, String) {
+    let (response, _) = send(address, method, path, token, body).await;
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// Write the configuration, the manifest and return the path of the configuration and its text.
+pub fn write_configuration(directory: &Path, settings: &[(&str, &str)]) -> (PathBuf, String) {
+    std::fs::write(directory.join("board.toml"), MANIFEST).unwrap();
+    let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-nanoflash");
+    let mut fields: Vec<(String, String)> = [
+        ("listen", "\"127.0.0.1:0\""),
+        ("state-directory", "\"state\""),
+        ("maximum-image-size", "\"4 KiB\""),
+        ("default-timeout", "\"5s\""),
+        ("maximum-timeout", "\"10s\""),
+        ("flash-allowance", "\"5s\""),
+        ("queue-length", "2"),
+        ("queue-wait", "\"10s\""),
+        ("recover-timeout", "\"5s\""),
+    ]
+    .iter()
+    .map(|(key, value)| (key.to_string(), value.to_string()))
+    .collect();
+    fields.push((
+        "command".to_string(),
+        format!("{:?}", fake.display().to_string()),
+    ));
+    for (key, value) in settings {
+        match fields.iter_mut().find(|(known, _)| known == key) {
+            Some(field) => field.1 = value.to_string(),
+            None => fields.push((key.to_string(), value.to_string())),
+        }
+    }
+    let mut text: String = fields
+        .iter()
+        .map(|(key, value)| format!("{key} = {value}\n"))
+        .collect();
+    let recovered = directory.join("recovered");
+    text.push_str(&format!(
+        "
+[[target]]
+name = \"board-1\"
+manifest = \"board.toml\"
+port = \"/dev/null\"
+recover = [\"sh\", \"-c\", \"echo recovered >> {}\"]
+
+[[target]]
+name = \"board-2\"
+manifest = \"board.toml\"
+board = \"two\"
+port = \"/dev/null\"
+
+[[target]]
+name = \"board-3\"
+manifest = \"board.toml\"
+port = \"/dev/null\"
+
+[[client]]
+name = \"continuous-integration\"
+token-sha256 = \"{}\"
+targets = [\"board-1\", \"board-2\"]
+
+[[client]]
+name = \"other\"
+token-sha256 = \"{}\"
+targets = [\"*\"]
+",
+        recovered.display(),
+        hash(TOKEN),
+        hash(OTHER_TOKEN),
+    ));
+    let path = directory.join("server.toml");
+    std::fs::write(&path, &text).unwrap();
+    (path, text)
+}
+
+/// The records of a run without the one of the arguments of the fake command, which is the
+/// first line of its standard output. A `server-log` record of the standard error can come
+/// before it.
+pub fn output(records: &[Value]) -> Vec<Value> {
+    let output: Vec<Value> = records
+        .iter()
+        .filter(|record| record.get("arguments").is_none())
+        .cloned()
+        .collect();
+    assert_eq!(output.len() + 1, records.len(), "{records:?}");
+    output
+}
+
+/// The arguments the fake command got.
+pub fn arguments(records: &[Value]) -> Vec<String> {
+    records
+        .iter()
+        .find_map(|record| record.get("arguments"))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|argument| argument.as_str().unwrap().to_string())
+        .collect()
+}
+
+pub fn result(records: &[Value]) -> &Value {
+    let last = records.last().unwrap();
+    assert_eq!(last["record"], "server-result", "{records:?}");
+    last
+}
+
+/// Wait at most 5 s until `path` exists.
+pub async fn wait_file(path: &Path) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if path.exists() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+/// A script that runs until the file `release` exists, for at most 10 s.
+pub fn held(server: &Server) -> String {
+    format!(
+        "i=0\nwhile [ ! -e {} ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done\n",
+        server.path("release").display()
+    )
+}
+
+/// The command that starts the server with the configuration at `path`.
+pub fn server_command(path: &Path) -> Command {
+    let mut command = Command::new(binary());
+    command.arg("--configuration").arg(path);
+    command
+}
+
+/// The log of the server.
+pub fn log(server: &Server) -> String {
+    std::fs::read_to_string(server.path("server.log")).unwrap_or_default()
+}
+
+/// Whether the process `pid` runs. A process that ended and that its parent has not collected
+/// yet (a zombie) does not run.
+pub fn running(pid: i32) -> bool {
+    use nix::sys::signal::kill;
+    use nix::unistd::Pid;
+    if kill(Pid::from_raw(pid), None).is_err() {
+        return false;
+    }
+    // On Linux, the state of the process is after the name, which ends with ") ".
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => !stat
+            .rsplit_once(") ")
+            .is_some_and(|(_, state)| state.starts_with('Z')),
+        Err(_) => true,
+    }
+}
+
+/// Wait at most 5 s until the process whose identifier is in the file `path` does not run.
+pub async fn wait_stopped(path: &Path) -> bool {
+    assert!(wait_file(path).await, "no file {}", path.display());
+    let pid: i32 = std::fs::read_to_string(path)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        if !running(pid) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}

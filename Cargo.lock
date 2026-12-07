@@ -1362,6 +1362,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "nanoflash",
+ "nanoflash-cli",
  "nix 0.31.4",
  "serde",
  "serde_json",

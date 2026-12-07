@@ -38,6 +38,14 @@ nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
 hyper = { version = "1", features = ["client", "http1"] }
+# The real nanoflash command, for the test that runs it in replay mode (tests/nanoflash.rs).
+nanoflash-cli = { path = "../nanoflash-cli" }
+
+# The test is its own nanoflash command: with NANOFLASH_SERVER_TEST_TRANSCRIPT set, its main
+# function runs nanoflash. The test harness would read the arguments of the command as its own.
+[[test]]
+name = "nanoflash"
+harness = false
 
 [lints]
 workspace = true
