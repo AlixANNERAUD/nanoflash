@@ -130,7 +130,8 @@ streams, as if the board were on your desk.
    ```
 
 The command exits with the exit code of the run on the server, so `cargo run` fails when the run
-fails. [The reference](../reference/command-line.md#remote-mode) lists the options, the exit codes
+fails. Ctrl-C ends the command and the run on the server. With `--until`, `--fail-on` or `--timeout`,
+the exit code is 6. [The reference](../reference/command-line.md#remote-mode) lists the options, the exit codes
 and what the command does when the server is busy.
 
 To run in a continuous integration job, store the token as a secret of the job and give it to

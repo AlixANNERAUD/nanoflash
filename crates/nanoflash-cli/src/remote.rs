@@ -843,9 +843,52 @@ fn run(
     }
 }
 
+/// What the command does when a signal arrives: SIGINT (Ctrl-C), SIGTERM or SIGHUP.
+///
+/// A run on the server blocks the command in a read of the connection, a sleep or the upload of
+/// the image, so the handler ends the command itself. It tells the result as the local run does
+/// and exits with the code of `EndConditions::quit`: 6 when an end condition is set, 0 when none
+/// is. The connection closes with the process, and the server stops the run when it sees it.
+/// Without this handler, the exit code is the one of the signal (130 for Ctrl-C), which looks
+/// like a failure of the server or of the device.
+fn exit_on_signal(arguments: &RemoteArguments<'_>) {
+    // A bad end condition is the fault that `execute` reports. A list is short and bounded.
+    let Ok(end) = EndConditions::from_arguments(arguments.end) else {
+        return;
+    };
+    if arguments.list_targets {
+        return;
+    }
+    let ending = end.quit();
+    let code = ending.exit_code();
+    // The local run tells a result only when an end condition is set.
+    let message = end.is_set().then(|| {
+        if arguments.json {
+            json_line(SystemTime::now(), &Record::Ended(&ending))
+        } else {
+            format!("{}\n", end.describe(&ending))
+        }
+    });
+    let json = arguments.json;
+    // A second call of `set_handler` in one process fails: the first handler stays.
+    let _ = ctrlc::set_handler(move || {
+        if let Some(message) = &message {
+            // These handles lock for one write only. The main thread does not hold them for
+            // long, so the handler cannot wait for ever.
+            let _ = if json {
+                io::stdout().write_all(message.as_bytes())
+            } else {
+                io::stderr().write_all(message.as_bytes())
+            };
+        }
+        std::process::exit(i32::from(code));
+    });
+}
+
 /// `nanoflash run --remote`: runs the image on the server, or lists its targets. Prints on
 /// standard output and standard error, and returns the exit code.
 pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
+    exit_on_signal(arguments);
     let mut send = client::send;
     let mut sleep = std::thread::sleep;
     let mut services = Services {
@@ -854,8 +897,10 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
         send: &mut send,
         sleep: &mut sleep,
     };
-    let mut out = io::stdout().lock();
-    let mut err = io::stderr().lock();
+    // No lock for the whole run: the handler of a signal writes to the same streams from
+    // another thread, and a lock that the blocked main thread holds would stop it.
+    let mut out = io::stdout();
+    let mut err = io::stderr();
     ExitCode::from(run(arguments, &mut services, &mut out, &mut err))
 }
 

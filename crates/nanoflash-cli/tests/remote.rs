@@ -43,6 +43,9 @@ enum Body {
     /// The lines as chunks, with the end of the stream when `complete`. Without it, the server
     /// closes the connection after the last chunk, as a server that died would.
     Stream { lines: Vec<String>, complete: bool },
+    /// The lines as chunks, then the connection stays open until the client closes it, as a
+    /// server does while a run goes on.
+    Hold(Vec<String>),
 }
 
 struct Reply {
@@ -81,6 +84,15 @@ impl Reply {
                 lines,
                 complete: false,
             },
+        }
+    }
+
+    /// A run that sends `lines` and then goes on for ever.
+    fn hold(lines: &[&str]) -> Reply {
+        Reply {
+            status: 200,
+            headers: Vec::new(),
+            body: Body::Hold(lines.iter().map(|line| format!("{line}\n")).collect()),
         }
     }
 
@@ -201,6 +213,21 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
             if *complete {
                 out.write_all(b"0\r\n\r\n")?;
             }
+        }
+        Body::Hold(lines) => {
+            head.push_str(
+                "Content-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n",
+            );
+            out.write_all(head.as_bytes())?;
+            for line in lines {
+                out.write_all(format!("{:x}\r\n{line}\r\n", line.len()).as_bytes())?;
+            }
+            out.flush()?;
+            // The client sends nothing more. The read ends when it closes the connection, or
+            // after the timeout of the stream.
+            let mut sink = [0_u8; 64];
+            while matches!(reader.read(&mut sink), Ok(count) if count > 0) {}
+            return Ok(());
         }
     }
     out.flush()?;
@@ -960,4 +987,88 @@ fn an_http_address_does_not_use_the_proxy_of_the_environment() {
         proxy.accept().is_err(),
         "the command connected to the proxy"
     );
+}
+
+/// Starts the command, waits until it printed a line, sends it `signal`, and returns its
+/// output. The server holds the run open, so only the signal can end the command.
+#[cfg(unix)]
+fn run_until_signal(extra: &[&str], signal: &str) -> (Output, Server) {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::hold(&[r#"{"line":"hello"}"#])]);
+    let mut arguments = vec!["run", "--remote", &server.address, "--target", "board-1"];
+    arguments.extend_from_slice(extra);
+    arguments.push(path_text(&image));
+    let mut command =
+        command_without_proxy(env!("CARGO_BIN_EXE_nanoflash"), &arguments, Some(TOKEN));
+    let mut child = command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary starts");
+    // The first line shows that the command is in the read of the stream.
+    let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
+    let mut first = String::new();
+    stdout.read_line(&mut first).expect("the first line comes");
+    assert!(first.contains("hello"), "{first}");
+    let status = Command::new("kill")
+        .args([&format!("-{signal}"), &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(status.success());
+    let mut rest = String::new();
+    stdout.read_to_string(&mut rest).expect("the output ends");
+    let mut stderr = String::new();
+    child
+        .stderr
+        .take()
+        .expect("piped")
+        .read_to_string(&mut stderr)
+        .expect("the error output ends");
+    let status = child.wait().expect("the command ends");
+    let output = Output {
+        status,
+        stdout: format!("{first}{rest}").into_bytes(),
+        stderr: stderr.into_bytes(),
+    };
+    (output, server)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_during_a_run_with_end_conditions_exits_with_6() {
+    for signal in ["INT", "TERM", "HUP"] {
+        let (output, server) = run_until_signal(&["--until", "all tests passed"], signal);
+        assert_eq!(output.status.code(), Some(6), "{signal}");
+        assert_eq!(text(&output.stdout), "hello\n");
+        assert_eq!(
+            text(&output.stderr),
+            "result: interrupted, the run was not complete\n",
+            "{signal}"
+        );
+        assert_eq!(server.requests().len(), 1);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_in_the_json_mode_ends_with_the_result_record() {
+    let (output, _) = run_until_signal(&["--timeout", "1h", "--json"], "INT");
+    assert_eq!(output.status.code(), Some(6));
+    let output_text = text(&output.stdout);
+    let lines: Vec<&str> = output_text.lines().collect();
+    assert_eq!(lines.len(), 2, "{output_text}");
+    assert_eq!(lines[0], r#"{"line":"hello"}"#);
+    let record: Value = serde_json::from_str(lines[1]).expect("the last line is JSON");
+    assert_eq!(record["event"], "result");
+    assert_eq!(record["result"], "interrupted");
+    assert_eq!(text(&output.stderr), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_during_a_run_without_end_conditions_exits_with_0_as_a_local_run_does() {
+    let (output, _) = run_until_signal(&[], "INT");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(&output.stderr), "");
 }

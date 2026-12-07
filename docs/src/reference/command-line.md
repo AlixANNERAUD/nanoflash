@@ -446,6 +446,12 @@ Behaviour:
   proxy opens a TLS tunnel and does not see the token. For an `http://` address, the command
   never uses a proxy: the proxy would read the token and the image in clear. The command
   connects to the server directly, and `http://` is for a network that you control.
+- **Signals.** Ctrl-C, `SIGINT`, `SIGTERM` and `SIGHUP` end the command at once, at any time
+  after it starts, also while it uploads the image or waits for a place in the queue. The
+  command closes the connection, and the server stops the run when it sees that. As on a local
+  run, the command with an end condition writes `result: interrupted, the run was not complete`
+  (with `--json`, the record `result` as the last line) and exits with 6. Without an end
+  condition it exits with 0. A signal during `--list-targets` has its usual effect.
 - **Redirects.** The command follows none: it would send the token and the image to an address
   that you did not choose. The error names the `Location` of the server. Give that address to
   `--remote`.
@@ -475,6 +481,7 @@ Behaviour:
 | Code | Meaning |
 | --- | --- |
 | The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal kills the command of the server, the code is 128 plus the number of the signal. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
+| 6 | A signal stopped the command on this machine while an end condition was set. The code is the same as for a signal on the server. See Signals above. |
 | 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status except 408, a redirect). |
 | 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 408 (the server gave up waiting for the request, which can pass), 503 (full queue) or any other 5xx, the status is a success other than 200 (an answer that is not the stream of a run), the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |
 
