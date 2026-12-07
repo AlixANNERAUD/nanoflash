@@ -505,6 +505,18 @@ fn duration_text(duration: Duration) -> String {
     }
 }
 
+/// The message for a `--queue-wait` that `parse_duration` refuses. The parser writes for the time
+/// limit of a run, so its hint for a zero ("the time limit must be longer") does not fit. A zero
+/// wait is "no wait", which is what the command does when the option is absent.
+fn queue_wait_message(message: &str) -> String {
+    let hint = "the time limit must be longer";
+    let message = message.replace(
+        hint,
+        "--queue-wait needs a wait longer than zero, or no option for no wait",
+    );
+    format!("--queue-wait: {message}")
+}
+
 /// The fault of an end condition that the command refuses.
 fn end_fault(failure: Failure) -> Fault {
     match failure {
@@ -798,7 +810,7 @@ fn execute(
     let queue_wait = arguments
         .queue_wait
         .map(|text| {
-            parse_duration(text).map_err(|message| Fault::input(format!("--queue-wait: {message}")))
+            parse_duration(text).map_err(|message| Fault::input(queue_wait_message(&message)))
         })
         .transpose()?
         .unwrap_or(Duration::ZERO);
@@ -1727,6 +1739,19 @@ mod tests {
                 printed.err()
             );
         }
+    }
+
+    #[test]
+    fn a_zero_queue_wait_says_what_to_do_instead() {
+        let message = queue_wait_message(&parse_duration("0s").unwrap_err());
+        assert_eq!(
+            message,
+            "--queue-wait: \"0s\" is zero: --queue-wait needs a wait longer than zero, or no option for no wait"
+        );
+        assert!(!message.contains("time limit"));
+        // The other refusals keep the message of the parser.
+        let message = queue_wait_message(&parse_duration("1.5s").unwrap_err());
+        assert!(message.starts_with("--queue-wait: \"1.5s\" is not an integer"));
     }
 
     #[test]
