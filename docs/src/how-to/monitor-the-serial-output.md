@@ -57,11 +57,13 @@ $ nanoflash monitor --board hardware/nano33ble/manifest.toml \
 - `--fail-on <text>` (repeat it for more texts): the run fails when a line contains one of the
   texts. Exit code 4. It is checked before `--until` on the same line.
 - `--timeout <duration>`, such as `30s` or `2m`: with `--until`, the run fails when the limit
-  passes first, with exit code 5. Without `--until`, the run ends and passes: a smoke run.
+  passes first, with exit code 5. Without `--until`, the run ends and passes if a device was open
+  all the time: a smoke run. A device that is away when the limit passes is an error, exit code 2.
 
 The last line of the output is the result: the event `result` with `--json`, else a line that
-begins with `result:` on standard error. Ctrl-C before the end gives exit code 6 when `--until` or
-`--timeout` is set. These options need no terminal, so they work in CI. [Command
+begins with `result:` on standard error. Ctrl-C, a signal or a closed pipe before the end gives
+exit code 6, because a stop proves nothing. Always set `--timeout` in CI: `--until` alone waits
+for ever on a silent device. These options need no terminal, so they work in CI. [Command
 line](../reference/command-line.md#end-conditions) has the rules and the exit codes.
 
 ## Get JSON lines

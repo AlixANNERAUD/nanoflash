@@ -37,13 +37,13 @@ prints the version.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success. A run with `--until` that found its text, or with `--timeout` and no `--until` that reached the limit, also exits with 0. Ctrl-C in `monitor` and `run` without `--until` and `--timeout` also exits with 0. |
+| 0 | Success. A run with `--until` that found its text, or with `--timeout` and no `--until` that reached the limit with a device, also exits with 0. Ctrl-C in `monitor` and `run` without end conditions also exits with 0. |
 | 1 | Input error: an option, a file, a layout, a manifest, an image. |
-| 2 | Device or connection error. A device that does not come back to `monitor` within 30 s. |
+| 2 | Device or connection error. A device that does not come back to `monitor` within 30 s, or before the `--timeout` passes. |
 | 3 | Verification failure: the flash does not read back as written. |
 | 4 | A line of output contained a `--fail-on` text. Only `monitor` and `run` give it. |
 | 5 | The `--timeout` passed before the `--until` text appeared. Only `monitor` and `run` give it. |
-| 6 | A signal, Ctrl-C or a closed standard output stopped a run that had `--until` or `--timeout`, before the run was complete. Only `monitor` and `run` give it. |
+| 6 | A signal, Ctrl-C or a closed standard output stopped a run that had `--until`, `--fail-on` or `--timeout`, before the run was complete. Only `monitor` and `run` give it. |
 
 ### The board of the Cargo package
 
@@ -207,8 +207,8 @@ Behaviour:
 - Notes go to standard error. The output of the board goes to standard output, byte for byte.
 - In line mode (the default), each line of standard input goes to the board with `\n` at its end.
   When standard input ends, the monitor goes on showing the output.
-- Ctrl-C quits in both modes, and so does a signal, with exit code 0. With `--until` or
-  `--timeout`, the exit code is 6, because the run was not complete.
+- Ctrl-C quits in both modes, and so does a signal, with exit code 0. With `--until`, `--fail-on`
+  or `--timeout`, the exit code is 6, because the run was not complete.
 - After it opens a port, the monitor clears DTR and RTS for an Espressif board and for a port
   with an unknown USB identity (a UART bridge), and sets DTR for a board with a known AVR or SAM-BA
   identity.
@@ -314,23 +314,36 @@ $ echo $?
 ```
 
 - A line is a line of text that the device wrote, or a defmt record as `[INFO ] message`: the
-  level in capital letters, then the message. The timestamp of the device and the location of the
-  statement are not part of it. A text is a plain substring, not a pattern, and it is case
-  sensitive. An empty text is an input error.
-- A line is checked when it is complete. The unfinished line is checked when the run ends, so a
-  last line without a line feed still counts. A text that a read splits between two chunks is
-  found.
+  level in capital letters, then the message. The level is padded to 5 characters, so `--fail-on
+  "[WARN]"` never matches: write `"[WARN ]"`, or just `WARN`. The timestamp of the device and the
+  location of the statement are not part of the line. A text is a plain substring, not a pattern,
+  and it is case sensitive. An empty text is an input error.
+- A line is checked when it is complete. A text that a read splits between two chunks is found.
+  The unfinished line is checked when the run ends, so a last line without a line feed counts at
+  the end only: an `--until` text on such a line does not end the run before that. A line that is
+  longer than 64 KiB is cut, and a text that spans the cut is not found.
 - For each line, `--fail-on` is checked before `--until`, and the `--fail-on` texts in the order
   given. The first line that matches ends the run. A line after it is not used.
-- `--timeout` takes an integer and a unit: `ms`, `s`, `m` or `h`. A space between them is allowed.
-  It must not be zero. It starts when the monitor starts, which is the end of flashing for `run`.
-  It also ends the wait for a device that left. Every read of the port waits at most 20 ms, so the
-  limit passes with that precision, and the monitor reads at least once before it checks the limit.
+- `--timeout` takes an integer and a unit: `ms`, `s`, `m` or `h`, such as `30s`. A space between
+  them is allowed. A fraction such as `1.5s` is refused. It must not be zero and must not be
+  longer than 7 days. It starts when the monitor starts, which is the end of flashing for `run`.
+  While a port is open, every read waits at most 20 ms, so the limit passes with that precision,
+  and the monitor reads at least once before it checks the limit. While the monitor waits for a
+  device, it checks the limit between two tries, 250 ms apart, so the limit passes with that
+  precision plus the time of an open.
 - With `--until`, the limit failing the run is exit code 5. Without `--until`, the limit ends the
-  run and it passes: this is a smoke run, for example `--fail-on panicked --timeout 10s`.
-- Ctrl-C, a signal or a closed standard output before the run is complete gives exit code 6,
-  because a run that was stopped has not passed. A run that has only `--fail-on` has no end of its
-  own: Ctrl-C ends it and it passes.
+  run and it passes if a device was open all the time: this is a smoke run, for example
+  `--fail-on panicked --timeout 10s`.
+- A pass needs evidence: an `--until` line, or the whole time limit with a device. The limit that
+  passes while no port is open is never a pass. It is the error of the wait for the device, exit
+  code 2 with the target in the message, with or without `--until`. A firmware that crashes and
+  drops its USB device therefore fails.
+- Ctrl-C, a signal (`SIGINT`, `SIGTERM` or `SIGHUP`) or a closed standard output before the run
+  is complete gives exit code 6, whatever the end conditions are, because a supervisor that kills
+  the command, a dropped terminal and a closed pipe look like a quit and prove nothing. A run
+  with only `--fail-on` has no end of its own: set `--timeout` to give it one.
+- `--until` without `--timeout` waits for ever on a device that stays silent. A CI job must always
+  set `--timeout`.
 - A device that leaves and does not come back within 30 s is the error of exit code 2, as without
   end conditions. The last line is then the event `error`, not `result`.
 - Without any of the three options, nothing changes: the monitor runs until the user quits, and
@@ -341,10 +354,10 @@ $ echo $?
 
 | Result | Exit code | When |
 | --- | --- | --- |
-| `passed` | 0 | A line contains the `--until` text. Or the limit passed and there is no `--until`. Or the user quit a run that has only `--fail-on`. |
+| `passed` | 0 | A line contains the `--until` text. Or the limit passed with a device open and there is no `--until`. |
 | `failed` | 4 | A line contains a `--fail-on` text. |
 | `timed-out` | 5 | The limit passed and the `--until` text did not appear. |
-| `interrupted` | 6 | The run was stopped before it was complete. |
+| `interrupted` | 6 | Ctrl-C, a signal or a closed pipe stopped the run before it was complete. |
 
 The result is the last output. With `--json`, it is the last line, the event `result`, with the
 fields `result` (`passed`, `failed`, `timed-out` or `interrupted`), and `matched` (the text) and

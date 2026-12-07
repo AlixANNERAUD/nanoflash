@@ -46,9 +46,15 @@ code is in `monitor/end.rs`. These are the choices behind it.
   user must learn, and a test log rarely needs one.
 - **Order.** `--fail-on` is checked before `--until` on the same line, so that a line such as
   `all tests passed, 1 error` fails.
-- **Quit.** A run with `--until` or `--timeout` that the user, a signal or a closed pipe stops has
-  not passed, and exit code 0 would let a CI job that kills the command succeed. So the exit code
-  is 6. A run with only `--fail-on` has no end of its own, so the quit is its end.
+- **Evidence.** A pass needs evidence: an `--until` line, or the whole time limit with a device.
+  A run that the user, a signal or a closed pipe stops has none, and exit code 0 would let a CI
+  job that kills the command, or a dropped SSH session, succeed. `ctrlc` merges `SIGINT`,
+  `SIGTERM`, `SIGHUP` and the Ctrl-C key into one quit, so the exit code is 6 for all of them,
+  also for a run with only `--fail-on`.
+- **No device.** A time limit that passes while no port is open is not a pass: a firmware that
+  crashes and drops its USB device would pass a smoke run. It is the error of the wait for the
+  device, exit code 2. The monitor checks the limit after a read only when the device did not
+  leave in the same turn, so that the result does not depend on the order of the clock.
 - **The clock.** The monitor reads the time through the trait `Clock`, so that the tests move it
   by hand and sleep for no second. The limit is read after each read of the port, and it starts
   when the monitor starts.
