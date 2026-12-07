@@ -49,7 +49,7 @@ const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(5);
 /// The shortest wait before the command sends again. A `Retry-After` of 0 would make the command
 /// send up to `MAXIMUM_ATTEMPTS` requests at once, each with the whole image.
 const MINIMUM_RETRY_WAIT: Duration = Duration::from_secs(1);
-/// The longest record of the stream, in bytes.
+/// The longest record of the stream, in bytes, without its line ending (`\n` or `\r\n`).
 const MAXIMUM_RECORD: u64 = 1024 * 1024;
 /// How much of the body of an error response, or of the list of targets, the command reads.
 const MAXIMUM_BODY: u64 = 1024 * 1024;
@@ -627,7 +627,9 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
     loop {
         line.clear();
         let count = (&mut reader)
-            .take(MAXIMUM_RECORD + 1)
+            // The limit and the longest line ending (2 bytes), and one more byte that shows a
+            // record that is too long.
+            .take(MAXIMUM_RECORD + 3)
             .read_until(b'\n', &mut line)
             .map_err(|error| {
                 Fault::device(format!(
@@ -639,7 +641,12 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
                 "the server closed the connection before it sent its result: the run may not have ended, check the server",
             ));
         }
-        if line.len() as u64 > MAXIMUM_RECORD {
+        let ending = if line.ends_with(b"\r\n") {
+            2
+        } else {
+            usize::from(line.ends_with(b"\n"))
+        };
+        if (line.len() - ending) as u64 > MAXIMUM_RECORD {
             return Err(Fault::device(format!(
                 "the server sent a record of more than {MAXIMUM_RECORD} bytes"
             )));
@@ -1489,6 +1496,29 @@ mod tests {
         let text = vec![b'x'; MAXIMUM_RECORD as usize + 10];
         let fault = stream(&text[..], &mut printer).unwrap_err();
         assert!(fault.message.contains("more than"), "{}", fault.message);
+    }
+
+    #[test]
+    fn a_record_of_exactly_the_longest_size_is_accepted() {
+        // A record of `size` bytes of content: {"line":"xxx"}.
+        let record = |size: usize| {
+            let padding = size - r#"{"line":""}"#.len();
+            format!(r#"{{"line":"{}"}}"#, "x".repeat(padding))
+        };
+        let limit = MAXIMUM_RECORD as usize;
+        for ending in ["\n", "\r\n"] {
+            let accepted = format!("{}{ending}{RESULT_0}\n", record(limit));
+            let mut printed = Printed::default();
+            let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+            assert_eq!(stream(accepted.as_bytes(), &mut printer).unwrap(), 0);
+            assert_eq!(printed.out.len(), limit - r#"{"line":""}"#.len() + 1);
+
+            let refused = format!("{}{ending}{RESULT_0}\n", record(limit + 1));
+            let mut printed = Printed::default();
+            let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+            let fault = stream(refused.as_bytes(), &mut printer).unwrap_err();
+            assert!(fault.message.contains("more than"), "{}", fault.message);
+        }
     }
 
     #[test]

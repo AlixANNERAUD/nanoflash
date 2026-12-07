@@ -427,7 +427,8 @@ Behaviour:
   and `the device left` on standard error. The record `server-log` (standard error of the remote
   command) goes to standard error. A record that the command does not know is left out. With
   `--json`, the command writes each line as the server sent it, the records of the server
-  included. A line that is not JSON is not written: it ends the command with an `error` record.
+  included. A record can have 1 MiB (1048576 bytes) of content, without its line ending. A longer
+  record ends the command with exit code 2. A line that is not JSON is not written: it ends the command with an `error` record.
 - **The result.** The last line is always `{"record":"server-result","exit-code":<n>,"timed-out-by-server":<bool>}`.
   The command exits with `exit-code`. A code that does not fit an exit status, such as a negative
   number, becomes 1. When `timed-out-by-server` is `true`, the command also writes a note on
