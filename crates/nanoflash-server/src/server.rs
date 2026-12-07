@@ -525,7 +525,10 @@ async fn run(
         }
     };
     let mut shutdown = state.shutdown.clone();
+    // `biased`: once the server stops, no new job starts, even when the other branch is ready too.
     let received = tokio::select! {
+        biased;
+        () = job::stopping(&mut shutdown) => return stopping(),
         received = receive(
             request.into_body(),
             directory.path(),
@@ -533,7 +536,6 @@ async fn run(
             deadline,
             configuration.client_timeout,
         ) => received,
-        () = job::stopping(&mut shutdown) => return stopping(),
     };
     let (image, size) = match received {
         Ok(image) => image,
@@ -541,8 +543,9 @@ async fn run(
     };
 
     let waited = tokio::select! {
-        waited = tokio::time::timeout_at(deadline, queue.wait(ticket)) => waited,
+        biased;
         () = job::stopping(&mut shutdown) => return stopping(),
+        waited = tokio::time::timeout_at(deadline, queue.wait(ticket)) => waited,
     };
     let permit = match waited {
         Ok(Some(permit)) => permit,
@@ -571,6 +574,9 @@ async fn run(
         timeout: parameters.timeout,
     };
     let description = format!("target {name}, client {}", client.name);
+    if *shutdown.borrow() {
+        return stopping();
+    }
     let child = match invocation.spawn(directory.path()) {
         Ok(child) => child,
         Err(failure) => {
