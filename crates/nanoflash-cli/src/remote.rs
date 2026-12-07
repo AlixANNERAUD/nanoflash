@@ -28,6 +28,8 @@ use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -47,6 +49,8 @@ const LIST_LIMIT: Duration = Duration::from_secs(30);
 /// How many times the command sends a request that the server answers with 503. The option
 /// `--queue-wait` bounds the time, and this bounds the count when `Retry-After` is 0.
 const MAXIMUM_ATTEMPTS: u32 = 100;
+/// How long the handler of a signal can take to end the command. See `interrupted`.
+const SIGNAL_LIMIT: Duration = Duration::from_secs(1);
 /// How long the command waits before it sends again, when the server gives no `Retry-After`.
 const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(5);
 /// The shortest wait before the command sends again. A `Retry-After` of 0 would make the command
@@ -976,36 +980,66 @@ fn run(
 /// - when a device line is open, the handler closes it first, as the local run does;
 /// - then the handler writes the result, sets `finished` and calls `exit`.
 ///
-/// `exit` does not return in the command. It is a parameter so that a test can watch the call.
+/// The handler is bounded in time. A reader of standard output that stops (`| less`, a stalled
+/// log reader) fills the pipe, and the main thread blocks inside a write while it holds the lock.
+/// The handler would wait for the lock for ever, and the signal would do nothing. So a watchdog
+/// thread starts with the handler. When the handler has not ended the command after `limit`,
+/// whatever blocks (the lock, or a write of the handler), the watchdog calls `exit` with the
+/// code of the ending and writes nothing: a write would block on the same pipe.
+///
+/// `exit` does not return in the command. It is a parameter so that a test can watch the call,
+/// and it is called at most once.
 fn interrupted(
     shared: &Mutex<Shared>,
     interrupt: &Interrupt,
     json: bool,
     out: &mut dyn Write,
     err: &mut dyn Write,
-    exit: &dyn Fn(u8),
+    exit: &(dyn Fn(u8) + Sync),
+    limit: Duration,
 ) {
-    let mut shared = locked(shared);
-    if shared.finished {
-        return;
-    }
-    if interrupt.announce {
-        if json {
-            let record = json_line(SystemTime::now(), &Record::Ended(&interrupt.ending));
-            let _ = out.write_all(record.as_bytes());
-            let _ = out.flush();
-        } else {
-            if !shared.at_line_start {
-                let _ = out.write_all(b"\n");
-                let _ = out.flush();
-                shared.at_line_start = true;
-            }
-            let _ = writeln!(err, "{}", plain(&interrupt.note));
+    let code = interrupt.ending.exit_code();
+    let exited = AtomicBool::new(false);
+    let leave = |code: u8| {
+        if !exited.swap(true, Ordering::SeqCst) {
+            exit(code);
         }
-    }
-    shared.finished = true;
-    // The lock stays held while the process ends.
-    exit(interrupt.ending.exit_code());
+    };
+    let (cancel, cancelled) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            if matches!(
+                cancelled.recv_timeout(limit),
+                Err(RecvTimeoutError::Timeout)
+            ) {
+                leave(code);
+            }
+        });
+        // The watchdog ends when this closure ends and drops the sender.
+        let _cancel = cancel;
+        let mut shared = locked(shared);
+        // The watchdog may have ended the command while this thread waited for the lock.
+        if shared.finished || exited.load(Ordering::SeqCst) {
+            return;
+        }
+        if interrupt.announce {
+            if json {
+                let record = json_line(SystemTime::now(), &Record::Ended(&interrupt.ending));
+                let _ = out.write_all(record.as_bytes());
+                let _ = out.flush();
+            } else {
+                if !shared.at_line_start {
+                    let _ = out.write_all(b"\n");
+                    let _ = out.flush();
+                    shared.at_line_start = true;
+                }
+                let _ = writeln!(err, "{}", plain(&interrupt.note));
+            }
+        }
+        shared.finished = true;
+        // The lock stays held while the process ends.
+        leave(code);
+    });
 }
 
 /// `nanoflash run --remote`: runs the image on the server, or lists its targets. Prints on
@@ -1024,6 +1058,7 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
                 &mut io::stdout(),
                 &mut io::stderr(),
                 &|code| std::process::exit(i32::from(code)),
+                SIGNAL_LIMIT,
             );
         });
     };
@@ -1912,16 +1947,17 @@ mod tests {
         out: &Tape,
         err: &Tape,
     ) -> Vec<u8> {
-        let exits = std::cell::RefCell::new(Vec::new());
+        let exits = Mutex::new(Vec::new());
         interrupted(
             shared,
             interrupt,
             json,
             &mut out.clone(),
             &mut err.clone(),
-            &|code| exits.borrow_mut().push(code),
+            &|code| exits.lock().unwrap().push(code),
+            Duration::from_secs(30),
         );
-        exits.into_inner()
+        exits.into_inner().unwrap()
     }
 
     #[test]
@@ -2000,6 +2036,50 @@ mod tests {
         stream(records.as_bytes(), &mut printer).unwrap();
         assert!(signal(&printer.shared, &interrupt(true), true, &out, &err).is_empty());
         assert_eq!(out.text(), records);
+    }
+
+    #[test]
+    fn a_signal_ends_the_command_when_the_output_blocks_the_lock() {
+        // The main thread holds the lock inside a write to a pipe that nobody reads. The handler
+        // cannot take the lock. After the limit, the watchdog exits with 6 and writes nothing.
+        let (out, err) = (Tape::default(), Tape::default());
+        let shared = Shared::new();
+        let exits = Mutex::new(Vec::new());
+        let state: &Mutex<Shared> = &shared;
+        let (held, release) = mpsc::channel::<()>();
+        let (locked_now, wait_locked) = mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _guard = locked(state);
+                locked_now.send(()).unwrap();
+                // Hold the lock until the test lets go.
+                let _ = release.recv();
+            });
+            wait_locked.recv().unwrap();
+            scope.spawn(|| {
+                interrupted(
+                    state,
+                    &interrupt(true),
+                    false,
+                    &mut out.clone(),
+                    &mut err.clone(),
+                    &|code| exits.lock().unwrap().push(code),
+                    Duration::from_millis(100),
+                );
+            });
+            // The watchdog calls `exit` while the lock is still held.
+            let start = std::time::Instant::now();
+            while exits.lock().unwrap().is_empty() {
+                assert!(start.elapsed() < Duration::from_secs(10), "no exit");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            drop(held);
+        });
+        // One exit with the code of the ending. Once the lock is free, the handler sees that the
+        // command ended and writes nothing.
+        assert_eq!(*exits.lock().unwrap(), [6]);
+        assert_eq!(out.text(), "");
+        assert_eq!(err.text(), "");
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -46,6 +47,10 @@ enum Body {
     /// The lines as chunks, then the connection stays open until the client closes it, as a
     /// server does while a run goes on.
     Hold(Vec<String>),
+    /// Lines of device output, without end, as fast as the client takes them. When a write does
+    /// not finish within a short time, the client has stopped reading: the flag is set and the
+    /// connection stays open until the client closes it.
+    Flood(Arc<AtomicBool>),
 }
 
 struct Reply {
@@ -93,6 +98,16 @@ impl Reply {
             status: 200,
             headers: Vec::new(),
             body: Body::Hold(lines.iter().map(|line| format!("{line}\n")).collect()),
+        }
+    }
+
+    /// A run that sends device output without end, and sets `stalled` when the client stops
+    /// reading.
+    fn flood(stalled: &Arc<AtomicBool>) -> Reply {
+        Reply {
+            status: 200,
+            headers: Vec::new(),
+            body: Body::Flood(Arc::clone(stalled)),
         }
     }
 
@@ -213,6 +228,27 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
             if *complete {
                 out.write_all(b"0\r\n\r\n")?;
             }
+        }
+        Body::Flood(stalled) => {
+            head.push_str(
+                "Content-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n",
+            );
+            out.write_all(head.as_bytes())?;
+            out.set_write_timeout(Some(Duration::from_millis(500)))?;
+            // A line of 1 KiB, as a chunk. At most 512 MiB: far more than the buffers of the
+            // pipe and of the two sockets hold, so the loop ends by the stall.
+            let line = format!("{{\"line\":\"{}\"}}\n", "x".repeat(1000));
+            let chunk = format!("{:x}\r\n{line}\r\n", line.len());
+            for _ in 0..(512 * 1024) {
+                if out.write_all(chunk.as_bytes()).is_err() {
+                    stalled.store(true, Ordering::SeqCst);
+                    break;
+                }
+            }
+            out.set_write_timeout(None)?;
+            let mut sink = [0_u8; 64];
+            while matches!(reader.read(&mut sink), Ok(count) if count > 0) {}
+            return Ok(());
         }
         Body::Hold(lines) => {
             head.push_str(
@@ -1146,4 +1182,66 @@ fn a_signal_while_the_command_waits_for_a_place_in_the_queue_exits_with_6() {
         "the queue of the server is full (HTTP 503): sending again in 30 seconds, after 0 of 600 seconds of --queue-wait\nresult: interrupted, the run was not complete\n"
     );
     assert_eq!(server.requests().len(), 1);
+}
+
+/// A reader that stops reading standard output blocks the command inside a write. A signal
+/// must still end it. The test gives the command a pipe that nobody reads, and a server that
+/// floods it with output until the server sees the stall.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_the_command_while_standard_output_is_full() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let stalled = Arc::new(AtomicBool::new(false));
+    let server = serve(vec![Reply::flood(&stalled)]);
+    let mut command = command_without_proxy(
+        env!("CARGO_BIN_EXE_nanoflash"),
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            "--until",
+            "never appears",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    // The pipe is open, and the test never reads it.
+    let mut child = command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the binary starts");
+    // The command stops reading the connection when its write blocks, then the buffers of the
+    // sockets fill, and the server sees a write that does not end.
+    let start = std::time::Instant::now();
+    while !stalled.load(Ordering::SeqCst) {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "the server never saw the stall"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let status = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(status.success());
+    // The handler waits one second at most for the lock that the blocked write holds. Then it
+    // ends the command with 6. Poll until the command ends: the limit is far above that.
+    let signalled = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child can be polled") {
+            break status;
+        }
+        if signalled.elapsed() > Duration::from_secs(15) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the command was still running 15 s after the signal");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(6));
 }

@@ -464,7 +464,10 @@ Behaviour:
   `result` as the last line of standard output) and exits with 6. Without an end condition it
   exits with 0 and writes nothing. The result is the last output and the only one: when the
   server has already sent its `server-result`, a signal changes nothing, and the exit code is
-  the one of the server. A signal during `--list-targets` has its usual effect.
+  the one of the server. A reader that has stopped reading the output (a full pipe) can block
+  the command in a write. The signal still ends the command: after 1 second the command exits
+  with the code of the ending (6 with an end condition, else 0) and writes nothing. A signal
+  during `--list-targets` has its usual effect.
 - **Redirects.** The command follows none: it would send the token and the image to an address
   that you did not choose. The error names the `Location` of the server. Give that address to
   `--remote`.
