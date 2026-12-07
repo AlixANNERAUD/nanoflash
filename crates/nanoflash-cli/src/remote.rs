@@ -1081,17 +1081,24 @@ fn interrupted(
             exit(code);
         }
     };
+    // The code that the handler decided on, under the lock, before its first write. From then on
+    // the output that it writes says this code, whatever the command sets in `shared.code` while
+    // the handler waits for a blocked write: the watchdog uses `decided` first.
+    let decided = AtomicU16::new(NO_CODE);
+    let decided = &decided;
     let (cancel, cancelled) = mpsc::channel::<()>();
     std::thread::scope(|scope| {
         // `Scope::spawn` panics when the system cannot start a thread, and the panic would end the
         // thread of the handler. Without a watchdog, the handler still works when no write blocks.
-        // The watchdog reads the code that the command set last: the lock is not free for it.
+        // The lock is not free for the watchdog, so it reads two atomics. It uses the code that the
+        // handler decided on, else the code that the command set last, else the ending.
         let _ = std::thread::Builder::new().spawn_scoped(scope, move || {
             if matches!(
                 cancelled.recv_timeout(limit),
                 Err(RecvTimeoutError::Timeout)
             ) {
-                leave(shared.code().unwrap_or(code));
+                let decided = u8::try_from(decided.load(Ordering::SeqCst)).ok();
+                leave(decided.or_else(|| shared.code()).unwrap_or(code));
             }
         });
         // The watchdog ends when this closure ends and drops the sender.
@@ -1104,10 +1111,13 @@ fn interrupted(
         // The result of the run is printed. One result, always last: the command prints nothing
         // more and ends with the code of that result.
         if let Some(result) = shared.result {
+            decided.store(u16::from(result), Ordering::SeqCst);
             shared.finished = true;
             leave(result);
             return;
         }
+        // The handler writes `interrupted` next, or nothing. The code is decided now.
+        decided.store(u16::from(code), Ordering::SeqCst);
         if interrupt.announce {
             if json {
                 let record = json_line(SystemTime::now(), &Record::Ended(&interrupt.ending));
@@ -2313,6 +2323,62 @@ mod tests {
             printer.note("later");
             assert_eq!(locked(&printer.shared).result, Some(4), "{mode:?}");
         }
+    }
+
+    /// A writer that blocks in its first write, as a full pipe does. It tells the test that the
+    /// write began, and it ends the write when the test drops the sender of `release`.
+    struct Blocking {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    impl Write for Blocking {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let _ = self.entered.send(());
+            let _ = self.release.recv();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_watchdog_uses_the_code_that_the_handler_decided_on() {
+        // The handler took the lock, saw no result and began to write `interrupted`. The write
+        // blocks. The main thread then learns a result (code 0) and sets the shared code. The
+        // output says `interrupted`, so the watchdog must exit with 6.
+        let (_out, err) = (Tape::default(), Tape::default());
+        let shared = Shared::new();
+        let state: &Shared = &shared;
+        let exits = Mutex::new(Vec::new());
+        let (entered, wait_entered) = mpsc::channel::<()>();
+        let (unblock, release) = mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut blocking = Blocking { entered, release };
+                interrupted(
+                    state,
+                    &interrupt(true),
+                    true,
+                    &mut blocking,
+                    &mut err.clone(),
+                    &|code| exits.lock().unwrap().push(code),
+                    Duration::from_millis(200),
+                );
+            });
+            wait_entered.recv().unwrap();
+            // The handler is in its write, and the main thread changes the shared code.
+            state.set_code(0);
+            let start = std::time::Instant::now();
+            while exits.lock().unwrap().is_empty() {
+                assert!(start.elapsed() < Duration::from_secs(10), "no exit");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            drop(unblock);
+        });
+        assert_eq!(*exits.lock().unwrap(), [6]);
     }
 
     #[test]
