@@ -1,9 +1,11 @@
-//! The queue of each target: one job runs at a time, the others wait in arrival order.
+//! The queue of each target: one job runs at a time, the others wait.
 //!
 //! A request takes a [`Ticket`] when it arrives. The ticket holds a place in the queue while the
 //! request sends its image and waits for the board. The number of tickets of a target is
-//! bounded. The board itself is a semaphore with one permit: a tokio semaphore gives its
-//! permits in the order of the requests, so the waiting requests run first in, first out.
+//! bounded. The board itself is a semaphore with one permit. A request asks for the permit once
+//! its whole image has arrived, and a tokio semaphore gives its permits in the order of the
+//! requests: the jobs run in the order in which their images arrived, not in the order in which
+//! the requests arrived.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -62,7 +64,8 @@ impl Queue {
         }
     }
 
-    /// Wait for the board. The ticket frees its place once the board is given.
+    /// Wait for the board, after the requests that asked before. The ticket frees its place
+    /// once the board is given.
     pub async fn wait(&self, ticket: Ticket) -> Option<OwnedSemaphorePermit> {
         let permit = Arc::clone(&self.board).acquire_owned().await.ok();
         drop(ticket);

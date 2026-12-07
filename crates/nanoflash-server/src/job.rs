@@ -1,9 +1,13 @@
 //! One job: run `nanoflash run` on a board and send its output to the client, line by line.
 //!
 //! The command runs in its own process group, without a shell, with standard input closed. The
-//! server stops the whole group when the deadline passes or when the client disconnects. Each
-//! line of standard output goes to the client as it is; each line of standard error goes as a
-//! `server-log` record. The last line is always the `server-result` record.
+//! server stops the whole group when the deadline passes, when the client disconnects or stops
+//! reading, and when the server stops. Each line of standard output goes to the client as it is;
+//! each line of standard error goes as a `server-log` record. The last line is always the
+//! `server-result` record, when the client still reads.
+//!
+//! Every wait of a job is bounded, so that a job always ends and gives the board back, whatever
+//! the client does.
 
 use crate::configuration;
 use bytes::Bytes;
@@ -11,19 +15,31 @@ use serde::Serialize;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-/// The longest line of output the server passes on. A longer line is dropped, and a
-/// `server-log` record tells the client.
-const MAXIMUM_LINE: usize = 1 << 20;
+/// The longest line of output the server passes on, as the monitor of `nanoflash` reads it. A
+/// longer line is dropped, and a `server-log` record tells the client.
+const MAXIMUM_LINE: usize = 64 * 1024;
 
-/// How long the server waits for the rest of the output once the command has ended.
+/// The most output of the recovery command that the log shows, for each stream.
+const MAXIMUM_RECOVERY_OUTPUT: u64 = 64 * 1024;
+
+/// How long the server waits for more output once the command has ended, when the output stays
+/// open without new data.
 const DRAIN_TIME: Duration = Duration::from_secs(2);
+
+/// How long the server waits for a command after `SIGKILL`.
+const KILL_TIME: Duration = Duration::from_secs(5);
+
+/// The longest time the server waits to send the last records of a run.
+const LAST_RECORDS_TIME: Duration = Duration::from_secs(10);
 
 /// The exit code of `nanoflash` for a device error.
 const DEVICE_ERROR: i32 = 2;
@@ -87,6 +103,9 @@ impl Invocation {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            // The temporary files of nanoflash stay in the job directory, which the server
+            // deletes after the run.
+            .env("TMPDIR", directory)
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
@@ -109,22 +128,44 @@ pub fn format_timeout(timeout: Duration) -> String {
     format!("{}s", whole_seconds(timeout))
 }
 
+/// Why the server stopped a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// The deadline of the run passed.
+    Deadline,
+    /// The client disconnected.
+    Disconnected,
+    /// The client did not read the output for the client timeout.
+    Stalled,
+    /// The server stops.
+    Shutdown,
+}
+
 /// How a job ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
-    /// The exit code of the command; `128 + signal` when a signal stopped it.
+    /// The exit code of the command; `128 + signal` when a signal stopped it, 255 when the
+    /// server could not get it.
     pub exit_code: i32,
-    /// The server stopped the command at its deadline.
-    pub timed_out_by_server: bool,
-    /// The server stopped the command because the client disconnected.
-    pub client_disconnected: bool,
+    /// Why the server stopped the command, when it did.
+    pub stop: Option<Stop>,
 }
 
 impl Outcome {
-    /// Whether the board may need its recovery command: the server stopped the command, or the
-    /// command reported a device error.
+    /// Whether the server stopped the command at its deadline.
+    pub fn timed_out_by_server(&self) -> bool {
+        self.stop == Some(Stop::Deadline)
+    }
+
+    /// Whether the board may need its recovery command: the server stopped the command during
+    /// the run, or the command reported a device error. A stop of the server does not recover:
+    /// the server ends.
     pub fn needs_recovery(&self) -> bool {
-        self.timed_out_by_server || self.client_disconnected || self.exit_code == DEVICE_ERROR
+        match self.stop {
+            Some(Stop::Deadline | Stop::Disconnected | Stop::Stalled) => true,
+            Some(Stop::Shutdown) => false,
+            None => self.exit_code == DEVICE_ERROR,
+        }
     }
 }
 
@@ -155,7 +196,7 @@ pub fn result_record(outcome: &Outcome) -> Bytes {
     json_line(&ResultRecord {
         record: "server-result",
         exit_code: outcome.exit_code,
-        timed_out_by_server: outcome.timed_out_by_server,
+        timed_out_by_server: outcome.timed_out_by_server(),
     })
 }
 
@@ -166,83 +207,178 @@ fn json_line(record: &impl Serialize) -> Bytes {
     Bytes::from(line)
 }
 
-/// Watch `child` until it ends, the deadline passes or the client disconnects. Send its output
-/// to `sender` as it comes, then the `server-result` record.
-pub async fn supervise(
-    mut child: Child,
-    sender: &mpsc::Sender<Bytes>,
-    deadline: Instant,
-    description: &str,
-) -> Outcome {
+/// What a job watches besides its command.
+pub struct Watch {
+    /// The lines for the response.
+    pub sender: mpsc::Sender<Bytes>,
+    /// The deadline of the run.
+    pub deadline: Instant,
+    /// How long the client can stay without reading the output.
+    pub client_timeout: Duration,
+    /// Becomes `true` when the server stops.
+    pub shutdown: watch::Receiver<bool>,
+}
+
+/// Wait until `shutdown` becomes `true`. Wait forever when its sender is gone.
+pub async fn stopping(shutdown: &mut watch::Receiver<bool>) {
+    if shutdown.wait_for(|stopping| *stopping).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Watch `child` until it ends, the deadline passes, the client disconnects or stops reading,
+/// or the server stops. Send its output to the client as it comes, then the `server-result`
+/// record.
+pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) -> Outcome {
     // The identifier is gone once the command has ended: keep it for its process group.
     let group = child.id();
-    let stdout = child
-        .stdout
-        .take()
-        .map(|stdout| tokio::spawn(forward(stdout, sender.clone(), Stream::Output)));
-    let stderr = child
-        .stderr
-        .take()
-        .map(|stderr| tokio::spawn(forward(stderr, sender.clone(), Stream::Error)));
+    let stalled = Arc::new(Notify::new());
+    let mut readers = Vec::with_capacity(2);
+    if let Some(stdout) = child.stdout.take() {
+        readers.push(Reader::start(stdout, Stream::Output, &watch, &stalled));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        readers.push(Reader::start(stderr, Stream::Error, &watch, &stalled));
+    }
 
-    let mut timed_out_by_server = false;
-    let mut client_disconnected = false;
-    let status = tokio::select! {
-        status = child.wait() => status,
-        () = tokio::time::sleep_until(deadline) => {
-            timed_out_by_server = true;
-            stop(&mut child, group).await
+    let stop = tokio::select! {
+        status = child.wait() => {
+            let status = status.map_err(|error| {
+                eprintln!("{description}: cannot wait for the command: {error}");
+            });
+            Ok(status)
         }
-        () = sender.closed() => {
-            client_disconnected = true;
-            stop(&mut child, group).await
-        }
+        () = tokio::time::sleep_until(watch.deadline) => Err(Stop::Deadline),
+        () = watch.sender.closed() => Err(Stop::Disconnected),
+        () = stalled.notified() => Err(Stop::Stalled),
+        () = stopping(&mut watch.shutdown) => Err(Stop::Shutdown),
     };
-    // Processes that the command started may still hold the output open.
+    let (status, stop) = match stop {
+        Ok(status) => (status, None),
+        Err(stop) => (kill(&mut child, group, description).await, Some(stop)),
+    };
+    // Processes that the command started may still hold the output open. The group identifier
+    // is the one of the command, which is collected now: if no process of the group is left,
+    // the system can give the identifier to a new group, which then gets the signal. The server
+    // accepts this risk: the window is short, and only a process that starts a new group with
+    // this exact identifier at this moment is hit.
     stop_group(group);
-    for reader in [stdout, stderr].into_iter().flatten() {
-        finish(reader).await;
+
+    let drain_end = Instant::now() + watch.client_timeout.max(DRAIN_TIME);
+    let mut dropped = false;
+    for reader in readers {
+        dropped |= reader.drain(drain_end).await;
     }
 
-    let exit_code = match status {
-        Ok(status) => exit_code(status),
-        Err(error) => {
-            eprintln!("{description}: cannot wait for the command: {error}");
-            255
-        }
-    };
     let outcome = Outcome {
-        exit_code,
-        timed_out_by_server,
-        client_disconnected,
+        exit_code: status.map_or(255, exit_code),
+        stop,
     };
-    if timed_out_by_server {
-        let _ = sender
-            .send(log_record(
-                "nanoflash-server: the deadline of the run passed, the server stopped the command",
-            ))
+    let client_gone = matches!(stop, Some(Stop::Disconnected | Stop::Stalled));
+    let limit = watch.client_timeout.min(LAST_RECORDS_TIME);
+    let note = match stop {
+        Some(Stop::Deadline) => {
+            Some("nanoflash-server: the deadline of the run passed, the server stopped the command")
+        }
+        Some(Stop::Shutdown) => Some("nanoflash-server: the server stops, it stopped the command"),
+        _ => None,
+    };
+    if !client_gone {
+        if dropped {
+            send_last(
+                &watch.sender,
+                log_record(
+                    "nanoflash-server: the output stayed open after the command ended, the server stopped reading it",
+                ),
+                limit,
+            )
             .await;
+        }
+        if let Some(note) = note {
+            send_last(&watch.sender, log_record(note), limit).await;
+        }
+        send_last(&watch.sender, result_record(&outcome), limit).await;
     }
-    let _ = sender.send(result_record(&outcome)).await;
     outcome
 }
 
-/// Wait for a reader for at most [`DRAIN_TIME`], then stop it.
-async fn finish(mut reader: JoinHandle<()>) {
-    if tokio::time::timeout(DRAIN_TIME, &mut reader).await.is_err() {
-        reader.abort();
+/// Send one of the last records of a run, for at most `limit`. A record that the client does
+/// not take in time is dropped.
+async fn send_last(sender: &mpsc::Sender<Bytes>, record: Bytes, limit: Duration) {
+    let _ = tokio::time::timeout(limit, sender.send(record)).await;
+}
+
+/// The task that passes the lines of one output stream of the command to the client.
+struct Reader {
+    task: JoinHandle<()>,
+    /// Whether the task waits for the client, not for the command.
+    sending: Arc<AtomicBool>,
+}
+
+impl Reader {
+    fn start(
+        stream: impl AsyncRead + Unpin + Send + 'static,
+        kind: Stream,
+        watch: &Watch,
+        stalled: &Arc<Notify>,
+    ) -> Reader {
+        let sending = Arc::new(AtomicBool::new(false));
+        let task = tokio::spawn(forward(
+            stream,
+            kind,
+            Forward {
+                sender: watch.sender.clone(),
+                client_timeout: watch.client_timeout,
+                stalled: Arc::clone(stalled),
+                sending: Arc::clone(&sending),
+            },
+        ));
+        Reader { task, sending }
+    }
+
+    /// Wait until the task has passed on the rest of the output, at most until `end`. Stop it
+    /// when the output stays open without new data for [`DRAIN_TIME`]. Return whether the task
+    /// was stopped before the end of the output.
+    async fn drain(mut self, end: Instant) -> bool {
+        loop {
+            let until = end.min(Instant::now() + DRAIN_TIME);
+            match tokio::time::timeout_at(until, &mut self.task).await {
+                Ok(_) => return false,
+                // A send to the client is bounded by the client timeout.
+                Err(_) if self.sending.load(Ordering::Acquire) && Instant::now() < end => {}
+                Err(_) => {
+                    self.task.abort();
+                    return true;
+                }
+            }
+        }
     }
 }
 
-/// Stop `child` and its process group `group`, and wait for `child`.
-async fn stop(child: &mut Child, group: Option<u32>) -> std::io::Result<ExitStatus> {
+/// Wait for `child` after `SIGKILL` to it and to its process group `group`, for at most
+/// [`KILL_TIME`].
+async fn kill(child: &mut Child, group: Option<u32>, description: &str) -> Result<ExitStatus, ()> {
     stop_group(group);
     let _ = child.start_kill();
-    child.wait().await
+    match tokio::time::timeout(KILL_TIME, child.wait()).await {
+        Ok(Ok(status)) => Ok(status),
+        Ok(Err(error)) => {
+            eprintln!("{description}: cannot wait for the stopped command: {error}");
+            Err(())
+        }
+        Err(_) => {
+            eprintln!(
+                "{description}: the command did not end within {} after SIGKILL",
+                configuration::format_duration(KILL_TIME)
+            );
+            Err(())
+        }
+    }
 }
 
 /// Send `SIGKILL` to the process group `group`, which the server created for a command. Its
-/// identifier is the one of the command.
+/// identifier is the one of the command. A process that leaves the group (`setsid`) does not
+/// get it: the service manager stops it with the server.
 #[cfg(unix)]
 fn stop_group(group: Option<u32>) {
     use nix::sys::signal::{Signal, killpg};
@@ -277,13 +413,23 @@ enum Stream {
     Error,
 }
 
-/// Send each line of `stream` to `sender`, until the end of the stream or until the client
-/// disconnects.
-async fn forward(stream: impl AsyncRead + Unpin, sender: mpsc::Sender<Bytes>, kind: Stream) {
+/// What [`forward`] needs.
+struct Forward {
+    sender: mpsc::Sender<Bytes>,
+    client_timeout: Duration,
+    /// Told when the client does not take a line within the client timeout.
+    stalled: Arc<Notify>,
+    sending: Arc<AtomicBool>,
+}
+
+/// Send each line of `stream` to the client, until the end of the stream, until the client
+/// disconnects, or until the client does not take a line within the client timeout.
+async fn forward(stream: impl AsyncRead + Unpin, kind: Stream, forward: Forward) {
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
     loop {
         line.clear();
+        forward.sending.store(false, Ordering::Release);
         let message = match read_line(&mut reader, &mut line).await {
             Ok(Line::End) | Err(_) => return,
             Ok(Line::TooLong) => log_record(&format!(
@@ -302,8 +448,15 @@ async fn forward(stream: impl AsyncRead + Unpin, sender: mpsc::Sender<Bytes>, ki
                 }
             },
         };
-        if sender.send(message).await.is_err() {
-            return;
+        forward.sending.store(true, Ordering::Release);
+        match tokio::time::timeout(forward.client_timeout, forward.sender.send(message)).await {
+            Ok(Ok(())) => {}
+            // The client disconnected.
+            Ok(Err(_)) => return,
+            Err(_) => {
+                forward.stalled.notify_one();
+                return;
+            }
         }
     }
 }
@@ -380,16 +533,18 @@ pub async fn recover(recover: &[String], limit: Duration, description: &str) {
         }
     };
     let group = child.id();
-    let mut output = Vec::new();
     let collect = collect_output(&mut child);
     let status = tokio::select! {
-        status = child.wait() => status.map(Some),
-        () = tokio::time::sleep(limit) => stop(&mut child, group).await.map(|_| None),
+        status = child.wait() => status.map_err(|error| {
+            eprintln!("{description}: cannot wait for the recovery command: {error}");
+        }).map(Some),
+        () = tokio::time::sleep(limit) => kill(&mut child, group, description).await.map(|_| None),
     };
     stop_group(group);
-    if let Ok(Ok(text)) = tokio::time::timeout(DRAIN_TIME, collect).await {
-        output = text;
-    }
+    let output = match tokio::time::timeout(DRAIN_TIME, collect).await {
+        Ok(Ok(output)) => output,
+        _ => Vec::new(),
+    };
     let output = String::from_utf8_lossy(&output);
     let output = output.trim();
     let suffix = if output.is_empty() {
@@ -409,25 +564,33 @@ pub async fn recover(recover: &[String], limit: Duration, description: &str) {
             "{description}: the recovery command did not end within {}, the server stopped it{suffix}",
             configuration::format_duration(limit)
         ),
-        Err(error) => eprintln!("{description}: cannot wait for the recovery command: {error}"),
+        Err(()) => {}
     }
 }
 
-/// Read the standard output and error of `child`, at most [`MAXIMUM_LINE`] bytes in total.
+/// Read the standard output and the standard error of `child` at the same time, at most
+/// [`MAXIMUM_RECOVERY_OUTPUT`] bytes of each.
 fn collect_output(child: &mut Child) -> JoinHandle<Vec<u8>> {
     use tokio::io::AsyncReadExt;
+    async fn read(stream: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
+        let mut output = Vec::new();
+        if let Some(stream) = stream {
+            let _ = stream
+                .take(MAXIMUM_RECOVERY_OUTPUT)
+                .read_to_end(&mut output)
+                .await;
+        }
+        output
+    }
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     tokio::spawn(async move {
-        let mut output = Vec::new();
-        let limit = u64::try_from(MAXIMUM_LINE).unwrap_or(u64::MAX);
-        if let Some(stdout) = stdout {
-            let _ = stdout.take(limit).read_to_end(&mut output).await;
+        let (mut stdout, stderr) = tokio::join!(read(stdout), read(stderr));
+        if !stdout.is_empty() && !stderr.is_empty() {
+            stdout.push(b'\n');
         }
-        if let Some(stderr) = stderr {
-            let _ = stderr.take(limit).read_to_end(&mut output).await;
-        }
-        output
+        stdout.extend_from_slice(&stderr);
+        stdout
     })
 }
 
@@ -446,8 +609,7 @@ mod tests {
     fn records() {
         let outcome = Outcome {
             exit_code: 3,
-            timed_out_by_server: false,
-            client_disconnected: false,
+            stop: None,
         };
         assert_eq!(
             result_record(&outcome),
@@ -457,6 +619,20 @@ mod tests {
             log_record("a \"quoted\" text"),
             "{\"record\":\"server-log\",\"text\":\"a \\\"quoted\\\" text\"}\n"
         );
+    }
+
+    #[test]
+    fn recovery() {
+        let outcome = |exit_code, stop| Outcome { exit_code, stop };
+        assert!(outcome(2, None).needs_recovery());
+        assert!(!outcome(0, None).needs_recovery());
+        assert!(!outcome(4, None).needs_recovery());
+        for stop in [Stop::Deadline, Stop::Disconnected, Stop::Stalled] {
+            assert!(outcome(137, Some(stop)).needs_recovery());
+        }
+        assert!(!outcome(137, Some(Stop::Shutdown)).needs_recovery());
+        assert!(outcome(137, Some(Stop::Deadline)).timed_out_by_server());
+        assert!(!outcome(137, Some(Stop::Stalled)).timed_out_by_server());
     }
 
     #[test]

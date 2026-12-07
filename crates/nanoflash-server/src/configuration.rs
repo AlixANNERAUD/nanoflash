@@ -39,6 +39,11 @@ pub struct Configuration {
     pub queue_wait: Duration,
     /// How long the recovery command of a target can run.
     pub recover_timeout: Duration,
+    /// How long a client can stay silent: before the end of the header of its request, between
+    /// two parts of its image, or without reading the output of its run.
+    pub client_timeout: Duration,
+    /// The number of connections the server serves at the same time.
+    pub maximum_connections: usize,
     /// The boards.
     pub targets: Vec<Target>,
     /// The clients and their tokens.
@@ -113,6 +118,8 @@ struct RawConfiguration {
     queue_length: Option<u64>,
     queue_wait: Option<String>,
     recover_timeout: Option<String>,
+    client_timeout: Option<String>,
+    maximum_connections: Option<u64>,
     #[serde(default, rename = "target")]
     targets: Vec<RawTarget>,
     #[serde(default, rename = "client")]
@@ -205,6 +212,7 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
     let flash_allowance = duration_field("flash-allowance", raw.flash_allowance, "5m", true)?;
     let queue_wait = duration_field("queue-wait", raw.queue_wait, "15m", false)?;
     let recover_timeout = duration_field("recover-timeout", raw.recover_timeout, "60s", false)?;
+    let client_timeout = duration_field("client-timeout", raw.client_timeout, "30s", false)?;
 
     let queue_length = raw.queue_length.unwrap_or(8);
     let queue_length = usize::try_from(queue_length)
@@ -213,6 +221,16 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
         .ok_or_else(|| {
             error(format!(
                 "queue-length: {queue_length} is not between 1 and 1024"
+            ))
+        })?;
+
+    let maximum_connections = raw.maximum_connections.unwrap_or(256);
+    let maximum_connections = usize::try_from(maximum_connections)
+        .ok()
+        .filter(|maximum| (1..=65536).contains(maximum))
+        .ok_or_else(|| {
+            error(format!(
+                "maximum-connections: {maximum_connections} is not between 1 and 65536"
             ))
         })?;
 
@@ -314,6 +332,8 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
         queue_length,
         queue_wait,
         recover_timeout,
+        client_timeout,
+        maximum_connections,
         targets,
         clients,
     })
@@ -457,6 +477,8 @@ mod tests {
         assert_eq!(configuration.flash_allowance, Duration::from_secs(300));
         assert_eq!(configuration.queue_length, 8);
         assert_eq!(configuration.queue_wait, Duration::from_secs(900));
+        assert_eq!(configuration.client_timeout, Duration::from_secs(30));
+        assert_eq!(configuration.maximum_connections, 256);
         assert_eq!(configuration.state_directory, base().join("state"));
         assert_eq!(
             configuration.targets[0].manifest,
@@ -517,6 +539,8 @@ mod tests {
     #[test]
     fn bad_values() {
         assert!(error_of(&minimal("queue-length = 0")).contains("queue-length"));
+        assert!(error_of(&minimal("maximum-connections = 0")).contains("maximum-connections"));
+        assert!(error_of(&minimal("client-timeout = \"0s\"")).contains("client-timeout"));
         assert!(error_of(&minimal("default-timeout = \"20m\"")).contains("default-timeout"));
         assert!(error_of(&minimal("queue-wait = \"soon\"")).contains("queue-wait"));
         assert!(error_of(&minimal("maximum-image-size = \"big\"")).contains("maximum-image-size"));

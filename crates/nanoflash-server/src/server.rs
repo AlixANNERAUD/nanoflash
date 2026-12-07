@@ -5,7 +5,7 @@
 
 use crate::authentication;
 use crate::configuration::{self, Client, Configuration};
-use crate::job::{self, Invocation};
+use crate::job::{self, Invocation, Stop};
 use crate::queue::Queue;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Either, Full};
@@ -17,18 +17,17 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::Serialize;
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
-use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::time::Instant;
-
-/// How long a client can take to send the header of a request.
-const HEADER_TIME: Duration = Duration::from_secs(30);
 
 /// The most `fail-on` parameters a request can give.
 const MAXIMUM_FAIL_ON: usize = 64;
@@ -39,14 +38,51 @@ const MAXIMUM_TEXT: usize = 1024;
 /// The number of output lines the server holds for a slow client before the command waits.
 const CHANNEL_LINES: usize = 64;
 
-/// The prefix of the directory of each job in the state directory.
+/// The prefix of the directory of each job in the directory of the jobs.
 const JOB_PREFIX: &str = "job-";
 
-/// The configuration and the queue of each target.
+/// How long the server waits before it accepts again after an error, such as too many open
+/// files.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(200);
+
+/// How long the server waits for its jobs and its connections to end when it stops.
+const SHUTDOWN_TIME: Duration = Duration::from_secs(15);
+
+/// The configuration, the queue of each target and what the server needs to stop.
 struct State {
     configuration: Configuration,
     /// The queue of each target, at the index of the target in the configuration.
     queues: Vec<Queue>,
+    /// The directory of the jobs, below the state directory.
+    jobs_directory: PathBuf,
+    /// Becomes `true` when the server stops.
+    shutdown: watch::Receiver<bool>,
+    /// The jobs that run, so that the server waits for them when it stops.
+    running: Arc<Counter>,
+}
+
+/// A number of running tasks.
+#[derive(Default)]
+struct Counter(AtomicUsize);
+
+/// One running task of a [`Counter`].
+struct Running(Arc<Counter>);
+
+impl Counter {
+    fn enter(self: &Arc<Self>) -> Running {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        Running(Arc::clone(self))
+    }
+
+    fn count(&self) -> usize {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// The body of a response: a whole text, or the lines of a job as they come.
@@ -75,9 +111,11 @@ impl Body for ChannelBody {
 }
 
 /// Listen on the address of the configuration and serve requests until the process gets
-/// `SIGINT` or `SIGTERM`.
+/// `SIGINT` or `SIGTERM`. Then stop accepting, stop the jobs, and wait for them and for the
+/// connections for at most [`SHUTDOWN_TIME`].
 pub async fn serve(configuration: Configuration) -> Result<(), String> {
-    prepare_state_directory(&configuration.state_directory)?;
+    // The lock is held until the server ends.
+    let (_lock, jobs_directory) = prepare_state_directory(&configuration.state_directory)?;
     let listener = TcpListener::bind(configuration.listen)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", configuration.listen))?;
@@ -91,65 +129,147 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
         .iter()
         .map(|_| Queue::new(configuration.queue_length))
         .collect();
+    let maximum_connections = configuration.maximum_connections;
+    let connections = Arc::new(Semaphore::new(maximum_connections));
+    let (stop, shutdown) = watch::channel(false);
+    let running = Arc::new(Counter::default());
     let state = Arc::new(State {
         configuration,
         queues,
+        jobs_directory,
+        shutdown,
+        running: Arc::clone(&running),
     });
 
-    let shutdown = shutdown_signal();
-    tokio::pin!(shutdown);
+    let signal = shutdown_signal();
+    tokio::pin!(signal);
     loop {
+        // Each connection holds a permit: past the maximum, the server accepts no connection
+        // until one ends.
+        let permit = tokio::select! {
+            permit = Arc::clone(&connections).acquire_owned() => match permit {
+                Ok(permit) => permit,
+                Err(_) => break,
+            },
+            () = &mut signal => break,
+        };
         let (stream, peer) = tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok(accepted) => accepted,
                 Err(error) => {
                     eprintln!("cannot accept a connection: {error}");
+                    tokio::time::sleep(ACCEPT_PAUSE).await;
                     continue;
                 }
             },
-            () = &mut shutdown => {
-                eprintln!("stopping");
-                return Ok(());
-            }
+            () = &mut signal => break,
         };
+        tokio::spawn(connection(Arc::clone(&state), stream, peer, permit));
+    }
+
+    eprintln!("stopping: the server stops its jobs");
+    drop(listener);
+    let _ = stop.send(true);
+    let end = Instant::now() + SHUTDOWN_TIME;
+    while (running.count() > 0 || connections.available_permits() < maximum_connections)
+        && Instant::now() < end
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if running.count() > 0 {
+        eprintln!("stopping: {} jobs did not end in time", running.count());
+    }
+    Ok(())
+}
+
+/// Serve the requests of one connection. The connection ends when the client closes it, when
+/// a job tells that its client stopped reading, or when the server stops.
+async fn connection(
+    state: Arc<State>,
+    stream: TcpStream,
+    peer: SocketAddr,
+    _permit: OwnedSemaphorePermit,
+) {
+    let abort = Arc::new(Notify::new());
+    let service = service_fn({
         let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            let service = service_fn(move |request| {
-                let state = Arc::clone(&state);
-                async move { Ok::<_, Infallible>(handle(&state, request).await) }
-            });
-            let connection = http1::Builder::new()
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEADER_TIME)
-                .serve_connection(TokioIo::new(stream), service);
-            if let Err(error) = connection.await
-                && !error.is_incomplete_message()
-            {
-                eprintln!("connection from {peer}: {error}");
-            }
-        });
+        let abort = Arc::clone(&abort);
+        move |request| {
+            let state = Arc::clone(&state);
+            let abort = Arc::clone(&abort);
+            async move { Ok::<_, Infallible>(handle(&state, &abort, request).await) }
+        }
+    });
+    let connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(state.configuration.client_timeout)
+        .serve_connection(TokioIo::new(stream), service);
+    tokio::pin!(connection);
+    let mut shutdown = state.shutdown.clone();
+    let result = tokio::select! {
+        result = connection.as_mut() => Some(result),
+        () = abort.notified() => {
+            eprintln!("connection from {peer}: closed, the client stopped reading");
+            None
+        }
+        () = job::stopping(&mut shutdown) => {
+            // Finish the response in progress, then close.
+            connection.as_mut().graceful_shutdown();
+            tokio::time::timeout(SHUTDOWN_TIME, connection.as_mut()).await.ok()
+        }
+    };
+    if let Some(Err(error)) = result
+        && !error.is_incomplete_message()
+    {
+        eprintln!("connection from {peer}: {error}");
     }
 }
 
-/// Create the state directory, private to the user of the server, and delete the job
-/// directories that a stopped server left.
-fn prepare_state_directory(directory: &Path) -> Result<(), String> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(directory).map_err(|error| {
-        format!(
-            "state-directory: cannot create {}: {error}",
-            directory.display()
-        )
-    })?;
-    let entries = std::fs::read_dir(directory).map_err(|error| {
-        format!(
-            "state-directory: cannot read {}: {error}",
-            directory.display()
-        )
-    })?;
+/// Create the state directory, private to the user of the server, and lock it, so that a second
+/// server refuses it. Create the directory of the jobs in it, and delete the jobs that a stopped
+/// server left there. Return the lock file and the directory of the jobs.
+fn prepare_state_directory(directory: &Path) -> Result<(std::fs::File, PathBuf), String> {
+    let create = |path: &Path| {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(path)
+            .map_err(|error| format!("state-directory: cannot create {}: {error}", path.display()))
+    };
+    create(directory)?;
+    let lock_path = directory.join("lock");
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|error| {
+            format!(
+                "state-directory: cannot open {}: {error}",
+                lock_path.display()
+            )
+        })?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            return Err(format!(
+                "state-directory: another server uses {}",
+                directory.display()
+            ));
+        }
+        Err(std::fs::TryLockError::Error(error)) => {
+            return Err(format!(
+                "state-directory: cannot lock {}: {error}",
+                lock_path.display()
+            ));
+        }
+    }
+    let jobs = directory.join("jobs");
+    create(&jobs)?;
+    let entries = std::fs::read_dir(&jobs)
+        .map_err(|error| format!("state-directory: cannot read {}: {error}", jobs.display()))?;
     for entry in entries.flatten() {
         let stale = entry.file_name().to_string_lossy().starts_with(JOB_PREFIX)
             && entry.file_type().is_ok_and(|kind| kind.is_dir());
@@ -157,7 +277,7 @@ fn prepare_state_directory(directory: &Path) -> Result<(), String> {
             eprintln!("cannot delete {}: {error}", entry.path().display());
         }
     }
-    Ok(())
+    Ok((lock, jobs))
 }
 
 async fn shutdown_signal() {
@@ -200,7 +320,11 @@ fn route(path: &str) -> Option<Route<'_>> {
     }
 }
 
-async fn handle(state: &State, request: Request<Incoming>) -> Response<ResponseBody> {
+async fn handle(
+    state: &State,
+    abort: &Arc<Notify>,
+    request: Request<Incoming>,
+) -> Response<ResponseBody> {
     let path = request.uri().path().to_owned();
     let Some(route) = route(&path) else {
         return error(StatusCode::NOT_FOUND, "no such address");
@@ -214,7 +338,7 @@ async fn handle(state: &State, request: Request<Incoming>) -> Response<ResponseB
         },
         Route::Health | Route::Targets => method_not_allowed("GET"),
         Route::Run(name) if method == Method::POST => match authenticate(state, &request) {
-            Ok(client) => run(state, client, name, request).await,
+            Ok(client) => run(state, abort, client, name, request).await,
             Err(response) => response,
         },
         Route::Run(_) => method_not_allowed("POST"),
@@ -332,6 +456,7 @@ fn match_text(name: &str, value: &str) -> Result<String, String> {
 
 async fn run(
     state: &State,
+    abort: &Arc<Notify>,
     client: &Client,
     name: &str,
     request: Request<Incoming>,
@@ -385,13 +510,13 @@ async fn run(
         .unwrap_or_else(far_future);
     let directory = match tempfile::Builder::new()
         .prefix(JOB_PREFIX)
-        .tempdir_in(&configuration.state_directory)
+        .tempdir_in(&state.jobs_directory)
     {
         Ok(directory) => directory,
         Err(failure) => {
             eprintln!(
                 "cannot create a job directory in {}: {failure}",
-                configuration.state_directory.display()
+                state.jobs_directory.display()
             );
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -399,13 +524,27 @@ async fn run(
             );
         }
     };
-    let (image, size) =
-        match receive(request.into_body(), directory.path(), maximum, deadline).await {
-            Ok(image) => image,
-            Err(response) => return response,
-        };
+    let mut shutdown = state.shutdown.clone();
+    let received = tokio::select! {
+        received = receive(
+            request.into_body(),
+            directory.path(),
+            maximum,
+            deadline,
+            configuration.client_timeout,
+        ) => received,
+        () = job::stopping(&mut shutdown) => return stopping(),
+    };
+    let (image, size) = match received {
+        Ok(image) => image,
+        Err(response) => return response,
+    };
 
-    let permit = match tokio::time::timeout_at(deadline, queue.wait(ticket)).await {
+    let waited = tokio::select! {
+        waited = tokio::time::timeout_at(deadline, queue.wait(ticket)) => waited,
+        () = job::stopping(&mut shutdown) => return stopping(),
+    };
+    let permit = match waited {
         Ok(Some(permit)) => permit,
         Ok(None) => return error(StatusCode::INTERNAL_SERVER_ERROR, "the queue is closed"),
         Err(_) => {
@@ -455,23 +594,32 @@ async fn run(
     let recover = target.recover.clone();
     let recover_timeout = configuration.recover_timeout;
     let (sender, receiver) = mpsc::channel(CHANNEL_LINES);
+    let watch = job::Watch {
+        sender,
+        deadline: run_deadline,
+        client_timeout: configuration.client_timeout,
+        shutdown: state.shutdown.clone(),
+    };
+    let running = state.running.enter();
+    let abort = Arc::clone(abort);
     tokio::spawn(async move {
-        let outcome = job::supervise(child, &sender, run_deadline, &description).await;
-        drop(sender);
+        let _running = running;
+        let outcome = job::supervise(child, watch, &description).await;
+        let stop = match outcome.stop {
+            None => "",
+            Some(Stop::Deadline) => ", stopped at the deadline",
+            Some(Stop::Disconnected) => ", stopped because the client disconnected",
+            Some(Stop::Stalled) => ", stopped because the client stopped reading",
+            Some(Stop::Shutdown) => ", stopped because the server stops",
+        };
         eprintln!(
-            "{description}: run ended with exit code {}{}{}",
-            outcome.exit_code,
-            if outcome.timed_out_by_server {
-                ", stopped at the deadline"
-            } else {
-                ""
-            },
-            if outcome.client_disconnected {
-                ", stopped because the client disconnected"
-            } else {
-                ""
-            }
+            "{description}: run ended with exit code {}{stop}",
+            outcome.exit_code
         );
+        if outcome.stop == Some(Stop::Stalled) {
+            // The response cannot end while the client does not read: close the connection.
+            abort.notify_one();
+        }
         if let Err(failure) = directory.close() {
             eprintln!("{description}: cannot delete the image: {failure}");
         }
@@ -515,6 +663,7 @@ async fn receive(
     directory: &Path,
     maximum: u64,
     deadline: Instant,
+    client_timeout: Duration,
 ) -> Result<(PathBuf, u64), Response<ResponseBody>> {
     let storage_error = |failure: std::io::Error| {
         eprintln!(
@@ -533,7 +682,10 @@ async fn receive(
     let mut size: u64 = 0;
     let mut head: Vec<u8> = Vec::with_capacity(HEAD_LENGTH);
     loop {
-        let frame = match tokio::time::timeout_at(deadline, body.frame()).await {
+        // The whole image must arrive before the deadline, and each part within the client
+        // timeout.
+        let part_deadline = deadline.min(Instant::now() + client_timeout);
+        let frame = match tokio::time::timeout_at(part_deadline, body.frame()).await {
             Err(_) => {
                 return Err(error(
                     StatusCode::REQUEST_TIMEOUT,
@@ -590,6 +742,10 @@ fn image_name(head: &[u8]) -> &'static str {
     } else {
         "image.bin"
     }
+}
+
+fn stopping() -> Response<ResponseBody> {
+    error(StatusCode::SERVICE_UNAVAILABLE, "the server is stopping")
 }
 
 fn far_future() -> Instant {
