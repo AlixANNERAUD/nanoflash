@@ -219,7 +219,11 @@ impl<'a> Printer<'a> {
         // The record `result` has the member `line` too, the line that decided: it is not a line
         // of the device.
         if record.get("event").and_then(Value::as_str) == Some("result") {
+            let has_text = record.get("matched").and_then(Value::as_str).is_some();
             let note = match result_ending(record) {
+                // A failure that no text decided, such as a failure of the device on the server.
+                // `describe` would write `found ""`.
+                Some(Ending::Failed(_)) if !has_text => "result: failed".to_string(),
                 Some(ending) => self.end.describe(&ending),
                 None => format!(
                     "result: {}",
@@ -1325,6 +1329,7 @@ mod tests {
             json_line(time, &Record::Ended(&Ending::TimedOut)),
             json_line(time, &Record::Ended(&Ending::Interrupted)),
             json_line(time, &Record::Ended(&Ending::Stopped)),
+            r#"{"event":"result","result":"failed"}"#.to_string() + "\n",
             json_line(time, &Record::Ended(&Ending::Passed(None))),
             json_line(
                 time,
@@ -1356,7 +1361,7 @@ mod tests {
         );
         assert_eq!(
             printed.err(),
-            "connected to /dev/ttyACM0\nthe device left\nerror: boom\nresult: failed, found \"panicked\"\nresult: timed-out, did not find \"done\" within 30 s\nresult: interrupted, the run was not complete\nresult: stopped\nresult: passed, the time limit of 30 s passed\nresult: passed, found \"done\"\nresult: unheard-of\ncargo: warning\n"
+            "connected to /dev/ttyACM0\nthe device left\nerror: boom\nresult: failed, found \"panicked\"\nresult: timed-out, did not find \"done\" within 30 s\nresult: interrupted, the run was not complete\nresult: stopped\nresult: failed\nresult: passed, the time limit of 30 s passed\nresult: passed, found \"done\"\nresult: unheard-of\ncargo: warning\n"
         );
     }
 
