@@ -169,3 +169,9 @@ git_release_latest = true
 [[package]]
 name = "nanoflash-web"
 release = false
+
+# The hardware test server is not published (publish = false). It is excluded for the same reason
+# as nanoflash-web.
+[[package]]
+name = "nanoflash-server"
+release = false
