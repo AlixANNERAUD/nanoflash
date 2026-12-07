@@ -11,6 +11,8 @@ nanoflash detect --port <port> [--protocol <protocol>] [--progress <format>] [--
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--fill] [--flash-size <size>] [--json]
 nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <identifier>] [--baud-rate <rate>] [--raw] [--reset] [--elf <file>] [--progress <format>] [--json]
 nanoflash run <image> [--board <manifest>] [--board-identifier <identifier>] [--port <port>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--no-monitor] [--raw] [--progress <format>] [--json]
+nanoflash run --remote <address> --target <name> <image> [--until <text>] [--fail-on <text>]... [--timeout <duration>] [--queue-wait <duration>] [--json]
+nanoflash run --remote <address> --list-targets [--json]
 ```
 
 `nanoflash --help` and `nanoflash <subcommand> --help` print the options. `nanoflash --version`
@@ -23,7 +25,7 @@ prints the version.
   message has a hint when one helps. Every error message names the partitions and the addresses
   involved, in `0x` hexadecimal.
 - **`--json`** prints one JSON document on standard output (one JSON object per line for
-  `monitor` and `run`). A bad option with `--json` prints the bare error as JSON.
+  `monitor` and `run`; `run --remote --list-targets` prints one document). A bad option with `--json` prints the bare error as JSON.
 - **`--progress human|json|quiet`** reports progress on standard error: one line per stage, one
   JSON object per event, or nothing. It is quiet with `--json` unless given.
 - **Sizes** such as `--flash-size` take an integer, hexadecimal or a number with a binary unit
@@ -47,6 +49,9 @@ prints the version.
 | 4 | A line of output contained a `--fail-on` text. Only `monitor` and `run` give it. |
 | 5 | The `--timeout` passed before the `--until` text appeared. Only `monitor` and `run` give it. |
 | 6 | A signal, Ctrl-C or a closed standard output stopped a run that had `--until`, `--fail-on` or `--timeout`, before the run was complete. Only `monitor` and `run` give it. |
+
+`nanoflash run --remote` has more exit codes: see [Exit codes of the remote
+mode](#exit-codes-of-the-remote-mode).
 
 ### The board of the Cargo package
 
@@ -376,6 +381,90 @@ $ nanoflash run firmware.elf --until "all tests passed" --fail-on panicked --tim
 {"timestamp":"2026-12-07T09:30:04.100Z","line":"thread main panicked at src/main.rs:12"}
 {"timestamp":"2026-12-07T09:30:04.100Z","event":"result","result":"failed","matched":"panicked","line":"thread main panicked at src/main.rs:12"}
 ```
+
+### Remote mode
+
+`nanoflash run --remote <address> --target <name> <image>` does not use a board on this machine.
+It sends the image to a hardware test server, which flashes a board and watches it, and it prints
+what the server streams as if the board were local. [Run a hardware test
+server](../how-to/run-a-hardware-test-server.md) describes the server, and [Flash and monitor with
+cargo run](../how-to/use-the-cargo-runner.md#run-on-a-board-of-a-hardware-test-server) shows how to
+use the mode as a Cargo runner.
+
+| Option | Meaning |
+| --- | --- |
+| `--remote <address>` | The address of the server: `http://` or `https://`, with a host and optionally a port and a path prefix, such as `https://tests.example.com`. The command adds `/targets/<name>/run` to it. |
+| `--target <name>` | The target of the server that runs the image. Required, except with `--list-targets`. |
+| `--list-targets` | Print the targets of the server, with `busy` or `free` for each, and stop. The command takes no image then. With `--json`, one document: `{"ok":true,"targets":[{"name":"...","busy":false}]}`. |
+| `--until <text>` | End the run with the exit code of the server when the output has this text. The server checks it. |
+| `--fail-on <text>` | Fail the run when the output has this text. Repeatable. The server checks it. |
+| `--timeout <duration>` | The longest time of the run: a whole number and one unit, `ms`, `s`, `m` or `h`, such as `30s`, `5m` or `1h`. At most 7 days, and not zero. |
+| `--queue-wait <duration>` | The longest total time to wait for a place when the queue of the server is full. The default is `0s`: the command does not send again. |
+| `--json` | Print the lines of the server unchanged, one JSON object per line. |
+
+The mode uses the environment variable `NANOFLASH_TOKEN`: the command sends its value in the
+header `Authorization: Bearer <token>` of every request. The command has no option for the token,
+because the arguments of a command are visible to the other users of the machine. A missing or
+empty variable is an input error, and the command sends nothing. The command never prints the
+token. With an `http://` address, the token and the image cross the network without encryption: use
+`https://` for a network that you do not control.
+
+`--remote` refuses the options of a local board: `--board`, `--board-identifier`, `--port`,
+`--erase-all`, `--no-verify`, `--flash-baud-rate`, `--no-monitor`, `--raw` and `--progress`. The
+server chooses the board, the baud rate and the flash options, so the command ignores
+`--baud-rate`. The options `--target`, `--list-targets`, `--until`, `--fail-on`, `--timeout` and
+`--queue-wait` need `--remote`.
+
+Behaviour:
+
+- **The request.** `POST <address>/targets/<name>/run` with the file as the body
+  (`application/octet-stream`). The command writes the end conditions as query parameters, with
+  every byte except `A-Z a-z 0-9 - . _ ~` percent-encoded: `until`, `fail-on` (once for each
+  `--fail-on`) and `timeout`. The command reads the whole image before it connects, so a file that
+  cannot be read is an input error with no request.
+- **The output.** The server streams one JSON record per line (`application/x-ndjson`). Without
+  `--json`, the command prints the records of `nanoflash run --json` as the local command prints
+  them: the device lines on standard output, a defmt frame on its own line as in the local
+  monitor, the report of the flash as the sentences of `flash`, and the notes `connected to ...`
+  and `the device left` on standard error. The record `server-log` (standard error of the remote
+  command) goes to standard error. A record that the command does not know is left out. With
+  `--json`, the command writes each line as the server sent it, the records of the server
+  included.
+- **The result.** The last line is always `{"record":"server-result","exit-code":<n>,"timed-out-by-server":<bool>}`.
+  The command exits with `exit-code`. A code that does not fit an exit status, such as a negative
+  number, becomes 1. When `timed-out-by-server` is `true`, the command also writes a note on
+  standard error.
+- **A full queue.** The status 503 means the queue of the server is full. With `--queue-wait`, the
+  command waits for the seconds of the header `Retry-After` (5 seconds when the header is absent or
+  is a date), writes a note on standard error and sends the image again. It stops when the next
+  wait would pass `--queue-wait`, or after 100 tries, and reports the error of the server.
+- **The time limits.** The connection must open within 10 seconds. The whole exchange, from the
+  request to the last record, must end within `--timeout` plus 5 minutes, or within 65 minutes
+  without `--timeout`. The extra 5 minutes cover the queue and the flash, which happen before the
+  server sends the first record.
+- **Redirects.** The command follows none: it would send the token and the image to an address
+  that you did not choose. The error names the `Location` of the server. Give that address to
+  `--remote`.
+- **TLS.** `https://` addresses work with certificates that chain to the root certificates of
+  Mozilla, which the command holds (the `webpki-roots` crate). The command does not read the
+  certificates of the system, so a server with a private certificate authority needs a reverse
+  proxy with a public certificate.
+- **A failure.** The command prints a failure as the other commands do: `error: <message>` on
+  standard error, and with `--json` the last JSON line, an `error` event with the same objects as
+  `run --json` (and, for `--list-targets --json`, the document `{"ok":false,"errors":[...]}`). For
+  an answer of the server, the message has the status and the `error` text of the JSON body of the
+  answer, such as `the server refused the token (HTTP 401): token not accepted`.
+- **The feature.** The mode is the default feature `remote` of the crate `nanoflash-cli`. The
+  release archives have it. A build with `--no-default-features` refuses `--remote` with an input
+  error that names the feature.
+
+#### Exit codes of the remote mode
+
+| Code | Meaning |
+| --- | --- |
+| The `exit-code` of `server-result` | The run ended. The server defines the codes, 0 for success. A code of 1, 2 or 3 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
+| 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status, a redirect). |
+| 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 503 (full queue) or any other 5xx, the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |
 
 ## `cargo nanoflash`
 

@@ -86,6 +86,66 @@ Always set `--timeout` in CI: `--until` alone waits for ever on a silent device.
 no terminal, so they work in CI. [Command line](../reference/command-line.md#end-conditions) has the rules and
 the exit codes.
 
+## Run on a board of a hardware test server
+
+When the board is on another machine, a hardware test server can run the firmware on it. [Run a
+hardware test server](run-a-hardware-test-server.md) shows how to set one up. `nanoflash run
+--remote` sends the ELF file that Cargo built to the server and prints the output that the server
+streams, as if the board were on your desk.
+
+1. Get the address of the server and a token from the person who runs it. Put the token in the
+   environment variable `NANOFLASH_TOKEN`. The command has no option for it, because the arguments
+   of a command are visible to the other users of the machine.
+
+   ```console
+   $ export NANOFLASH_TOKEN=...
+   $ nanoflash run --remote https://tests.example.com --list-targets
+   nano33ble-1  free
+   esp32-s3-1   busy
+   ```
+
+2. Add the runner to `.cargo/config.toml`. Write it as a list: Cargo splits a string runner at
+   each space and does not read quotes, so an option with a space, such as `--until`, needs the
+   list form.
+
+   ```toml
+   # .cargo/config.toml
+   [target.thumbv7em-none-eabihf]
+   runner = ["nanoflash", "run", "--remote", "https://tests.example.com", "--target", "nano33ble-1", "--until", "all tests passed", "--timeout", "5m"]
+   ```
+
+   Cargo adds the image as the last argument. The file does not hold the token: the file is in
+   the repository.
+
+3. Run the firmware:
+
+   ```console
+   $ cargo run --release
+   connected to /dev/ttyACM0
+   flashed arduino-nano-33-ble (nrf52840, 1 MiB)
+     0x10000  application  64 KiB
+   verified
+   running 3 tests
+   all tests passed
+   ```
+
+The command exits with the exit code of the run on the server, so `cargo run` fails when the run
+fails. [The reference](../reference/command-line.md#remote-mode) lists the options, the exit codes
+and what the command does when the server is busy.
+
+To run in a continuous integration job, store the token as a secret of the job and give it to
+the step that runs `cargo run`. For GitHub Actions:
+
+```yaml
+- run: cargo run --release
+  env:
+    NANOFLASH_TOKEN: ${{ secrets.NANOFLASH_TOKEN }}
+```
+
+Hardware is a shared resource. When the server queue is full, the command fails with exit code 2.
+Add `--queue-wait 10m` to the runner, or pass it after `--` in `cargo run -- --queue-wait 10m`, to
+let the command wait for a place.
+
 ## Make sure the monitor finds the application
 
 `flash` resets the board into its application, and the monitor opens the `application-devices` of
