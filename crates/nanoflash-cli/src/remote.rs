@@ -1068,8 +1068,10 @@ fn interrupted(
     };
     let (cancel, cancelled) = mpsc::channel::<()>();
     std::thread::scope(|scope| {
+        // `Scope::spawn` panics when the system cannot start a thread, and the panic would end the
+        // thread of the handler. Without a watchdog, the handler still works when no write blocks.
         // The watchdog reads the code that the command set last: the lock is not free for it.
-        scope.spawn(move || {
+        let _ = std::thread::Builder::new().spawn_scoped(scope, move || {
             if matches!(
                 cancelled.recv_timeout(limit),
                 Err(RecvTimeoutError::Timeout)
