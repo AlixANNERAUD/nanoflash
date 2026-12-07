@@ -33,8 +33,9 @@ Every wait of a job is bounded, so that a job always ends and gives the board ba
 - the server stops the command `timeout` + `flash-allowance` after its start,
 - a client that does not read the output for `client-timeout` counts as disconnected: the server
   stops the command, recovers the board and closes the connection,
-- once the command has ended, the server waits for the rest of its output for at most 2 s
-  without new data. When it stops reading earlier, a `server-log` record tells the client.
+- once the command has ended, the server reads the rest of its output until 2 s pass without
+  a new line, and at most 10 s or `client-timeout`, the longer of the two. When it stops reading
+  before the end of the output, a `server-log` record tells the client.
 
 To stop a command, the server sends `SIGKILL` to its process group. A process that the command
 starts in a new session (`setsid`) leaves the group and does not get the signal: the service
