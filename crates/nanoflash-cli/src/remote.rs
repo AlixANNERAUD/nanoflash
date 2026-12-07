@@ -740,6 +740,26 @@ fn execute(
             "this build of nanoflash has no remote mode: build it with the cargo feature \"remote\"",
         ));
     }
+    if arguments.list_targets {
+        // The list needs none of these. The command refuses them, so that a run with a wrong
+        // option is not a list that looks fine.
+        let given: Vec<&str> = [
+            ("--target", arguments.target.is_some()),
+            ("--until", arguments.end.until.is_some()),
+            ("--fail-on", !arguments.end.fail_on.is_empty()),
+            ("--timeout", arguments.end.timeout.is_some()),
+            ("--queue-wait", arguments.queue_wait.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, present)| present.then_some(name))
+        .collect();
+        if !given.is_empty() {
+            return Err(Fault::input(format!(
+                "--list-targets cannot be used with {}: the list takes no target and no end condition",
+                given.join(", ")
+            )));
+        }
+    }
     let base = base_address(arguments.address)?;
     let token = bearer_token(services.token.as_deref())?;
     if arguments.list_targets {
@@ -1539,6 +1559,74 @@ mod tests {
             assert_eq!(code, 1, "{words}");
             assert!(sent.is_empty(), "{words}");
             assert!(printed.err().contains(words), "{words}: {}", printed.err());
+        }
+    }
+
+    #[test]
+    fn the_list_refuses_the_options_of_a_run() {
+        let fail_on = ["panicked".to_string()];
+        let list = || RemoteArguments {
+            list_targets: true,
+            target: None,
+            ..arguments("https://lab.example", None)
+        };
+        let cases = [
+            (
+                RemoteArguments {
+                    target: Some("board-1"),
+                    ..list()
+                },
+                "--target",
+            ),
+            (
+                RemoteArguments {
+                    end: EndArguments {
+                        until: Some("done"),
+                        ..EndArguments::default()
+                    },
+                    ..list()
+                },
+                "--until",
+            ),
+            (
+                RemoteArguments {
+                    end: EndArguments {
+                        fail_on: &fail_on,
+                        ..EndArguments::default()
+                    },
+                    ..list()
+                },
+                "--fail-on",
+            ),
+            (
+                RemoteArguments {
+                    end: EndArguments {
+                        timeout: Some("1m"),
+                        ..EndArguments::default()
+                    },
+                    ..list()
+                },
+                "--timeout",
+            ),
+            (
+                RemoteArguments {
+                    queue_wait: Some("1m"),
+                    ..list()
+                },
+                "--queue-wait",
+            ),
+        ];
+        for (arguments, option) in &cases {
+            let (code, printed, sent, _) = run_with(arguments, Some("t"), Vec::new());
+            assert_eq!(code, 1, "{option}");
+            assert!(sent.is_empty(), "{option}");
+            assert!(
+                printed
+                    .err()
+                    .contains(&format!("--list-targets cannot be used with {option}")),
+                "{option}: {}",
+                printed.err()
+            );
         }
     }
 
