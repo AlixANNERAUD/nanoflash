@@ -392,22 +392,58 @@ pub fn flash_output(report: &FlashReport, json: bool) -> String {
 
 /// The sentences `flash` prints for a report.
 pub fn flash_text(report: &FlashReport) -> String {
-    let size = report
-        .chip
+    summary_text(&FlashSummary::from(report))
+}
+
+/// The members of a flash report that the sentences of `flash` use. `run --remote` reads them
+/// from the JSON record of the server, which has no `FlashReport`.
+pub struct FlashSummary {
+    /// The identifier of the board.
+    pub board: String,
+    /// The chip.
+    pub chip: String,
+    /// The size of the flash, when the backend could read it.
+    pub flash_size: Option<u64>,
+    /// Whether the chip only accepts the commands of the secure download mode.
+    pub secure_download_mode: bool,
+    /// Whether what was written was checked.
+    pub verified: bool,
+    /// The images written: the offset, the label and the size of each.
+    pub images: Vec<(u64, String, u64)>,
+}
+
+impl From<&FlashReport> for FlashSummary {
+    fn from(report: &FlashReport) -> Self {
+        FlashSummary {
+            board: report.board.clone(),
+            chip: report.chip.chip.clone(),
+            flash_size: report.chip.flash_size,
+            secure_download_mode: report.chip.secure_download_mode,
+            verified: report.verified,
+            images: report
+                .images
+                .iter()
+                .map(|image| (image.offset, image.label.clone(), image.size))
+                .collect(),
+        }
+    }
+}
+
+/// The sentences `flash` prints for a summary of a report.
+pub fn summary_text(summary: &FlashSummary) -> String {
+    let size = summary
         .flash_size
         .map_or_else(|| "unknown flash size".to_string(), quantity::format);
-    let mut text = format!("flashed {} ({}, {size})\n", report.board, report.chip.chip);
-    for image in &report.images {
+    let mut text = format!("flashed {} ({}, {size})\n", summary.board, summary.chip);
+    for (offset, label, size) in &summary.images {
         text.push_str(&format!(
-            "  {:#x}  {}  {}\n",
-            image.offset,
-            image.label,
-            quantity::format(image.size)
+            "  {offset:#x}  {label}  {}\n",
+            quantity::format(*size)
         ));
     }
-    text.push_str(if report.verified {
+    text.push_str(if summary.verified {
         "verified\n"
-    } else if report.chip.secure_download_mode {
+    } else if summary.secure_download_mode {
         "not verified (secure download mode)\n"
     } else {
         "not verified (--no-verify)\n"
