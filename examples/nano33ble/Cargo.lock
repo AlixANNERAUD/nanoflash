@@ -36,7 +36,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "nanoflash"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "nanoflash-build",
  "nanoflash-layout",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-build"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "nanoflash-layout",
  "toml",
@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-layout"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "serde",
  "serde_json",
