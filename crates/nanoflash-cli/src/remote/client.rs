@@ -12,9 +12,13 @@ use std::time::Duration;
 pub const AVAILABLE: bool = cfg!(feature = "remote");
 
 /// How long the client waits for the connection to open.
+// Only the client of the feature `remote` reads it.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 
 /// One request. The method is `POST` with a body, and `GET` without one.
+// Only the client of the feature `remote` reads the members.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub struct Request<'a> {
     /// The whole address, with its query.
     pub url: &'a str,

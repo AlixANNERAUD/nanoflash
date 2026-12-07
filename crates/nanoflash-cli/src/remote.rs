@@ -578,6 +578,8 @@ fn result_code(record: &Value, printer: &mut Printer<'_>) -> Result<u8, Fault> {
 
 /// The HTTP client and the sleep, as functions: the tests give others.
 struct Services<'a> {
+    /// Whether this build has the remote mode. The tests give `true`, whatever the build.
+    available: bool,
     /// The value of `NANOFLASH_TOKEN`, when it is set.
     token: Option<String>,
     send: &'a mut dyn FnMut(&Request<'_>) -> Result<Response, String>,
@@ -641,7 +643,7 @@ fn execute(
     services: &mut Services<'_>,
     printer: &mut Printer<'_>,
 ) -> Result<u8, Fault> {
-    if !client::AVAILABLE {
+    if !services.available {
         return Err(Fault::input(
             "this build of nanoflash has no remote mode: build it with the cargo feature \"remote\"",
         ));
@@ -737,6 +739,7 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     let mut send = client::send;
     let mut sleep = std::thread::sleep;
     let mut services = Services {
+        available: client::AVAILABLE,
         token: std::env::var(TOKEN_VARIABLE).ok(),
         send: &mut send,
         sleep: &mut sleep,
@@ -834,6 +837,7 @@ mod tests {
         };
         let mut sleep = |duration: Duration| waits.push(duration);
         let mut services = Services {
+            available: true,
             token: token.map(String::from),
             send: &mut send,
             sleep: &mut sleep,
