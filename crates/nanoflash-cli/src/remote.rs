@@ -591,6 +591,7 @@ fn http_fault(response: Response) -> Fault {
         ),
         // A status that says that the request may work later, or that the server failed.
         408 => (2, "the server gave up waiting for the request".to_string()),
+        429 => (2, "the server asks for fewer requests".to_string()),
         503 => (2, "the queue of the server is full".to_string()),
         500.. => (2, "the server failed".to_string()),
         // 200 is the stream. Another success status is an answer that the contract does not
@@ -812,14 +813,22 @@ fn execute(
         .map_err(|message| connection_fault(arguments.address, &message))?;
         match response.status {
             200 => return stream(BufReader::new(response.body), printer),
-            503 => {
+            // 503 is the full queue of the server. A proxy in front of the server can answer 429.
+            // Both mean "send again later".
+            503 | 429 => {
+                let status = response.status;
                 let wait = retry_wait(response.retry_after.as_deref());
                 // Without --queue-wait the command never sends again, even after a wait of 0.
                 if queue_wait.is_zero() || waited.saturating_add(wait) > queue_wait {
                     return Err(http_fault(response));
                 }
                 printer.note(&format!(
-                    "the queue of the server is full (HTTP 503): sending again in {} seconds, after {} of {} seconds of --queue-wait",
+                    "{} (HTTP {status}): sending again in {} seconds, after {} of {} seconds of --queue-wait",
+                    if status == 429 {
+                        "the server asks for fewer requests"
+                    } else {
+                        "the queue of the server is full"
+                    },
                     wait.as_secs(),
                     waited.as_secs(),
                     queue_wait.as_secs()
@@ -1160,6 +1169,7 @@ mod tests {
             (404, 1, "no such target"),
             (413, 1, "too large"),
             (503, 2, "queue of the server is full"),
+            (429, 2, "asks for fewer requests"),
             (500, 2, "the server failed"),
             (418, 1, "refused the request"),
             (408, 2, "gave up waiting"),
@@ -1783,6 +1793,49 @@ mod tests {
         assert_eq!(waits, [Duration::from_secs(4), Duration::from_secs(4)]);
         assert!(
             printed.err().ends_with("(HTTP 503): queue full\n"),
+            "{}",
+            printed.err()
+        );
+    }
+
+    #[test]
+    fn too_many_requests_is_treated_as_a_full_queue() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let limited = || Response {
+            retry_after: Some("2".to_string()),
+            ..response(429, r#"{"error":"slow down"}"#)
+        };
+        let ok = lines(&[RESULT_0]);
+        let with_wait = RemoteArguments {
+            queue_wait: Some("10s"),
+            ..arguments("http://lab", Some(&image))
+        };
+        let (code, printed, sent, waits) = run_with(
+            &with_wait,
+            Some("t"),
+            vec![Ok(limited()), Ok(response(200, &ok))],
+        );
+        assert_eq!(code, 0);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(waits, [Duration::from_secs(2)]);
+        assert!(
+            printed.err().starts_with(
+                "the server asks for fewer requests (HTTP 429): sending again in 2 seconds"
+            ),
+            "{}",
+            printed.err()
+        );
+        // Without --queue-wait the first answer is the error, with exit code 2.
+        let (code, printed, sent, waits) = run_with(
+            &arguments("http://lab", Some(&image)),
+            Some("t"),
+            vec![Ok(limited())],
+        );
+        assert_eq!((code, sent.len(), waits.len()), (2, 1, 0));
+        assert!(
+            printed.err().ends_with("(HTTP 429): slow down\n"),
             "{}",
             printed.err()
         );

@@ -432,11 +432,12 @@ Behaviour:
   The command exits with `exit-code`. A code that does not fit an exit status, such as a negative
   number, becomes 1. When `timed-out-by-server` is `true`, the command also writes a note on
   standard error.
-- **A full queue.** The status 503 means the queue of the server is full. With `--queue-wait`, the
-  command waits for the seconds of the header `Retry-After` (5 seconds when the header is absent or
-  is a date, and at least 1 second, also for `Retry-After: 0`), writes a note on standard error and
-  sends the image again. It stops when the next
-  wait would pass `--queue-wait`, or after 100 tries, and reports the error of the server.
+- **A full queue.** The status 503 means the queue of the server is full. A proxy in front of
+  the server can answer 429 (too many requests), and the command treats it as 503. With
+  `--queue-wait`, the command waits for the seconds of the header `Retry-After` (5 seconds when
+  the header is absent or is a date, and at least 1 second, also for `Retry-After: 0`), writes a
+  note on standard error and sends the image again. It stops when the next wait would pass
+  `--queue-wait`, or after 100 tries, and reports the error of the server.
 - **The time limits.** The connection must open within 10 seconds. The whole exchange, from the
   request to the last record, must end within `--timeout` plus 5 minutes, or within 65 minutes
   without `--timeout`. The extra 5 minutes cover the queue and the flash, which happen before the
@@ -487,8 +488,8 @@ Behaviour:
 | --- | --- |
 | The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal kills the command of the server, the code is 128 plus the number of the signal. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
 | 6 | A signal stopped the command on this machine while an end condition was set. The code is the same as for a signal on the server. See Signals above. |
-| 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status except 408, a redirect). |
-| 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 408 (the server gave up waiting for the request, which can pass), 503 (full queue) or any other 5xx, the status is a success other than 200 (an answer that is not the stream of a run), the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |
+| 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status except 408 and 429, a redirect). |
+| 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 408 (the server gave up waiting for the request, which can pass), 429 or 503 (the queue is full, and the command did not wait or waited in vain) or any other 5xx, the status is a success other than 200 (an answer that is not the stream of a run), the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |
 
 ## `cargo nanoflash`
 
