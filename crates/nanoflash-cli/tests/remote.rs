@@ -246,6 +246,7 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
                 }
             }
             out.set_write_timeout(None)?;
+            out.set_read_timeout(Some(Duration::from_secs(120)))?;
             let mut sink = [0_u8; 64];
             while matches!(reader.read(&mut sink), Ok(count) if count > 0) {}
             return Ok(());
@@ -259,8 +260,11 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
                 out.write_all(format!("{:x}\r\n{line}\r\n", line.len()).as_bytes())?;
             }
             out.flush()?;
-            // The client sends nothing more. The read ends when it closes the connection, or
-            // after the timeout of the stream.
+            // The client sends nothing more. The read ends when it closes the connection. The
+            // timeout is long: a test run under load can wait for the client for more than the
+            // 10 seconds of the request, and a server that gave up then ended the run with exit
+            // code 2 instead of the signal with 6.
+            out.set_read_timeout(Some(Duration::from_secs(120)))?;
             let mut sink = [0_u8; 64];
             while matches!(reader.read(&mut sink), Ok(count) if count > 0) {}
             return Ok(());
@@ -1101,7 +1105,12 @@ fn a_signal_during_a_run_with_end_conditions_exits_with_6() {
             &Ready::Output(6),
             signal,
         );
-        assert_eq!(output.status.code(), Some(6), "{signal}");
+        assert_eq!(
+            output.status.code(),
+            Some(6),
+            "{signal}: {}",
+            text(&output.stderr)
+        );
         assert_eq!(text(&output.stdout), "hello\n");
         assert_eq!(
             text(&output.stderr),
@@ -1121,7 +1130,7 @@ fn a_signal_closes_an_open_device_line_before_the_result() {
         &Ready::Output(7),
         "INT",
     );
-    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(output.status.code(), Some(6), "{}", text(&output.stderr));
     // The line feed that closes the line is on standard output, before the result.
     assert_eq!(text(&output.stdout), "login: \n");
     assert_eq!(
@@ -1139,7 +1148,7 @@ fn a_signal_in_the_json_mode_ends_with_the_result_record() {
         &Ready::Output(r#"{"line":"hello"}"#.len() + 1),
         "INT",
     );
-    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(output.status.code(), Some(6), "{}", text(&output.stderr));
     let output_text = text(&output.stdout);
     let lines: Vec<&str> = output_text.lines().collect();
     assert_eq!(lines.len(), 2, "{output_text}");
@@ -1159,7 +1168,7 @@ fn a_signal_during_a_run_without_end_conditions_exits_with_0_as_a_local_run_does
         &Ready::Output(6),
         "INT",
     );
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(text(&output.stderr), "");
 }
 
@@ -1175,7 +1184,7 @@ fn a_signal_while_the_command_waits_for_a_place_in_the_queue_exits_with_6() {
         &Ready::ErrorLine,
         "TERM",
     );
-    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(output.status.code(), Some(6), "{}", text(&output.stderr));
     assert_eq!(output.stdout, b"");
     assert_eq!(
         text(&output.stderr),
@@ -1257,7 +1266,7 @@ fn a_signal_after_the_result_of_the_run_adds_no_result() {
 
     // Text: the note is on standard error. The signal comes after it.
     let (output, _, _) = run_until_signal(reply(), &["--until", "done"], &Ready::ErrorLine, "INT");
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(text(&output.stdout), "done\n");
     assert_eq!(text(&output.stderr), "result: passed, found \"done\"\n");
 
@@ -1269,7 +1278,7 @@ fn a_signal_after_the_result_of_the_run_adds_no_result() {
         &Ready::Output(both.len()),
         "INT",
     );
-    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(text(&output.stdout), both);
     assert_eq!(text(&output.stderr), "");
 }
