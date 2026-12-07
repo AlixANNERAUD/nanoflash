@@ -126,7 +126,7 @@ enum Command {
         /// End the run, and fail with exit code 4, when a line contains this text (repeatable); checked before --until.
         #[arg(long, value_name = "TEXT")]
         fail_on: Vec<String>,
-        /// The time limit, such as 30s, 2m or 1h: with --until the run fails with exit code 5, without it the run ends and passes.
+        /// The time limit, such as 30s, 2m or 1h: with --until the run fails with exit code 5, without it the run ends and passes if a device was open all the time.
         #[arg(long, value_name = "DURATION")]
         timeout: Option<String>,
         #[arg(long, hide)]
@@ -175,7 +175,7 @@ enum Command {
         /// End the run, and fail with exit code 4, when a line contains this text (repeatable); checked before --until.
         #[arg(long, value_name = "TEXT", conflicts_with = "no_monitor")]
         fail_on: Vec<String>,
-        /// The time limit of the monitor, from the end of flashing, such as 30s, 2m or 1h: with --until the run fails with exit code 5, without it the run ends and passes.
+        /// The time limit of the monitor, from the end of flashing, such as 30s, 2m or 1h: with --until the run fails with exit code 5, without it the run ends and passes if a device was open all the time.
         #[arg(long, value_name = "DURATION", conflicts_with = "no_monitor")]
         timeout: Option<String>,
         #[arg(long, hide)]

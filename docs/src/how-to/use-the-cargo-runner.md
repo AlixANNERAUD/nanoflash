@@ -80,7 +80,8 @@ runner = "nanoflash run --until 'all tests passed' --fail-on panicked --timeout 
 `cargo run` then exits with 0 when a line contains the `--until` text, with 4 when a line contains
 a `--fail-on` text, and with 5 when the limit passes first. Without `--until`, the limit ends the
 run and it passes if a device was open all the time: `--fail-on panicked --timeout 10s` is a smoke
-run. A firmware that crashes and drops its USB device fails with 2. Ctrl-C or a kill gives 6.
+run. A firmware that crashes and drops its USB device fails with 2. Ctrl-C, `SIGINT`, `SIGTERM` and
+`SIGHUP` give 6 once the flash is done.
 Always set `--timeout` in CI: `--until` alone waits for ever on a silent device. The options need
 no terminal, so they work in CI. [Command line](../reference/command-line.md#end-conditions) has the rules and
 the exit codes.

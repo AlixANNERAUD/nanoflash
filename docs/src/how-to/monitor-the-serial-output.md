@@ -29,7 +29,9 @@ You can redirect the output to a file.
   terminal encodes it, without waiting for the end of the line. The terminal goes back to its state
   when the command ends.
 
-Ctrl-C quits in both modes, and the exit code is 0.
+Ctrl-C quits in both modes, and the exit code is 0. With `--until`, `--fail-on` or `--timeout`, the
+exit code is 6: see [End the run with a text or a time
+limit](#end-the-run-with-a-text-or-a-time-limit).
 
 ## Restart the board first
 

@@ -59,9 +59,11 @@ code is in `monitor/end.rs`. These are the choices behind it.
   by hand and sleep for no second. The limit is read after each read of the port, and it starts
   when the monitor starts.
 - **Replay.** A replayed session that is used up counts as the end of the time, because the
-  transcript is the whole life of the device. A run that ends on a text before the end of the
-  transcript fails the replay check, which wants the whole transcript: the transcripts of the
-  tests end at the line that decides.
+  transcript is the whole life of the device. The result then says that the replay ended, not
+  that the time limit passed. A run that ends on a text before the end of the transcript is an
+  error, because the replay check wants the whole transcript: the monitor makes that check before
+  it shows the result, so the result is the last output. The transcripts of the tests end at the
+  line that decides.
 
 ## The defmt decoder
 

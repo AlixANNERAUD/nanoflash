@@ -29,7 +29,10 @@ prints the version.
 - **Sizes** such as `--flash-size` take an integer, hexadecimal or a number with a binary unit
   (`"16 MiB"`).
 - Hidden options record and replay transcripts for the test suite: `--record <file>` on `flash`
-  and `detect` records the session with real hardware, and `--replay <file>` replays one.
+  and `detect` records the session with real hardware, and `--replay <file>` replays one. With
+  [end conditions](#end-conditions), a replayed session that is used up counts as the end of the
+  time, and the result says that the replay ended, not that the time limit passed. This holds for
+  a replay only. A replay that a run leaves unread is an error, shown instead of the result.
 - An argument that is not Unicode text is an input error on every platform but Unix, where
   arguments are bytes, as for a path.
 
@@ -346,6 +349,9 @@ $ echo $?
   set `--timeout`.
 - A device that leaves and does not come back within 30 s is the error of exit code 2, as without
   end conditions. The last line is then the event `error`, not `result`.
+- The end conditions start with the monitor, after the flash for `run`. A signal during the flash
+  is not a quit of the monitor: it ends the command as it ends `flash`, and the exit code is not
+  6. `SIGKILL` cannot be caught, so the command ends without a result.
 - Without any of the three options, nothing changes: the monitor runs until the user quits, and
   no result is printed.
 - The end conditions need no terminal. In line mode, standard input is read by a thread and is
