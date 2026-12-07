@@ -47,7 +47,7 @@ pub struct Response {
 /// of the response. A status of any value is a response, not an error.
 #[cfg(feature = "remote")]
 pub fn send(request: &Request<'_>) -> Result<Response, String> {
-    let agent = agent(request.limit);
+    let agent = agent(request.url, request.limit);
     let response = match request.body {
         Some(body) => agent
             .post(request.url)
@@ -77,10 +77,22 @@ pub fn send(request: &Request<'_>) -> Result<Response, String> {
     })
 }
 
+/// Whether `url` is an `https://` address.
+#[cfg(feature = "remote")]
+fn is_secure(url: &str) -> bool {
+    url.get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+}
+
 /// The agent: it follows no redirect, because a redirect of a request that has a body and a
 /// token is for the user to decide, and it does not take a status as an error.
+///
+/// The agent uses the proxy of the environment (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and
+/// `NO_PROXY`) for an `https://` address only. The proxy opens a tunnel and sees nothing of the
+/// token. For an `http://` address, a proxy would read the token and the image in clear, so
+/// the agent connects to the server directly.
 #[cfg(feature = "remote")]
-fn agent(limit: Duration) -> ureq::Agent {
+fn agent(url: &str, limit: Duration) -> ureq::Agent {
     use std::sync::Arc;
     use ureq::tls::{TlsConfig, TlsProvider};
 
@@ -94,7 +106,13 @@ fn agent(limit: Duration) -> ureq::Agent {
         .provider(TlsProvider::Rustls)
         .unversioned_rustls_crypto_provider(Arc::new(provider))
         .build();
-    let configuration = ureq::Agent::config_builder()
+    let builder = ureq::Agent::config_builder();
+    let builder = if is_secure(url) {
+        builder
+    } else {
+        builder.proxy(None)
+    };
+    let configuration = builder
         .http_status_as_error(false)
         .max_redirects(0)
         .max_redirects_will_error(false)

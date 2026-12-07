@@ -440,6 +440,11 @@ Behaviour:
   request to the last record, must end within `--timeout` plus 5 minutes, or within 65 minutes
   without `--timeout`. The extra 5 minutes cover the queue and the flash, which happen before the
   server sends the first record.
+- **Proxies.** For an `https://` address, the command uses the proxy of the environment
+  (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, in capital or small letters). The
+  proxy opens a TLS tunnel and does not see the token. For an `http://` address, the command
+  never uses a proxy: the proxy would read the token and the image in clear. The command
+  connects to the server directly, and `http://` is for a network that you control.
 - **Redirects.** The command follows none: it would send the token and the image to an address
   that you did not choose. The error names the `Location` of the server. Give that address to
   `--remote`.

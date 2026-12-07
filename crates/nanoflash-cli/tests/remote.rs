@@ -922,3 +922,38 @@ fn a_target_name_that_is_not_a_path_segment_is_refused_before_the_request() {
     }
     assert!(server.requests().is_empty());
 }
+
+/// Whether the command sends an `http://` request to a proxy of the environment. It must not:
+/// the proxy would read the token and the image. The proxy of the test is a listener that
+/// records whether anything connects.
+#[test]
+fn an_http_address_does_not_use_the_proxy_of_the_environment() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let proxy = TcpListener::bind("127.0.0.1:0").expect("a local port is free");
+    let proxy_address = format!("http://{}", proxy.local_addr().expect("an address"));
+    proxy.set_nonblocking(true).expect("the listener can poll");
+    let mut command = command_without_proxy(
+        env!("CARGO_BIN_EXE_nanoflash"),
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    for name in ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"] {
+        command.env(name, &proxy_address);
+    }
+    let output = command.output().expect("the binary runs");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(server.requests().len(), 1);
+    assert!(
+        proxy.accept().is_err(),
+        "the command connected to the proxy"
+    );
+}
