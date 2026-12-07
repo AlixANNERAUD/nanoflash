@@ -9,9 +9,6 @@ ignore = [
     # chrono is unmaintained. It is a dependency of cbor-edn, which defmt-decoder requires. Only
     # the defmt decoder of the monitor reaches it, and no feature of cbor-edn removes it.
     { id = "RUSTSEC-2026-0543", reason = "chrono, through cbor-edn through defmt-decoder" },
-    # paste is unmaintained. It is a procedural macro that runs at build time, and it is a
-    # dependency of rustls-rustcrypto, the TLS crypto provider of the remote mode.
-    { id = "RUSTSEC-2024-0436", reason = "paste, a build-time macro, through rustls-rustcrypto" },
 ]
 
 [licenses]
@@ -22,7 +19,7 @@ allow = [
     # serialport, used as a dependency only (docs/src/explanation/prior-art.md)
     "MPL-2.0",
     "Unicode-3.0",
-    # subtle and the dalek crates, through rustls-rustcrypto (the remote mode)
+    # subtle, through rustls (the remote mode)
     "BSD-3-Clause",
     # rustls-webpki and untrusted, through ureq and rustls (the remote mode)
     "ISC",

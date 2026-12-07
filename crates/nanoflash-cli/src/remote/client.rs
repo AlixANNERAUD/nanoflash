@@ -1,9 +1,9 @@
 //! The HTTP client of the remote mode: one blocking request at a time.
 //!
 //! The client is the only code of the remote mode that depends on the feature `remote`. It
-//! speaks HTTP and HTTPS. The TLS provider is written in Rust, so that no build of the command
-//! compiles C code. A server certificate must chain to one of the root certificates that the
-//! `webpki-roots` crate holds.
+//! speaks HTTP and HTTPS. The TLS provider is ring: it compiles C and assembly, and it links no
+//! system library, so the Linux binaries stay static. A server certificate must chain to one of
+//! the root certificates that the `webpki-roots` crate holds.
 
 use std::io::Read;
 use std::time::Duration;
@@ -84,9 +84,15 @@ fn agent(limit: Duration) -> ureq::Agent {
     use std::sync::Arc;
     use ureq::tls::{TlsConfig, TlsProvider};
 
+    // rustls marks this function as deprecated, because the provider has no post-quantum key
+    // exchange. The server of the remote mode is not a public service and the token travels in
+    // a TLS session, so the classic key exchange is enough. The other constructor of the ring
+    // provider does not exist: its parts are private.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls_rustcrypto::provider()))
+        .unversioned_rustls_crypto_provider(Arc::new(provider))
         .build();
     let configuration = ureq::Agent::config_builder()
         .http_status_as_error(false)

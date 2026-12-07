@@ -25,10 +25,10 @@ name = "cargo-nanoflash"
 path = "src/bin/cargo-nanoflash.rs"
 
 [features]
-# The remote mode of `nanoflash run` (`--remote`): an HTTP client with TLS in pure Rust. Without
-# it, `--remote` is refused with a message that names this feature.
+# The remote mode of `nanoflash run` (`--remote`): an HTTP client with TLS (rustls and ring).
+# Without it, `--remote` is refused with a message that names this feature.
 default = ["remote"]
-remote = ["dep:ureq", "dep:rustls-rustcrypto"]
+remote = ["dep:ureq", "dep:rustls"]
 
 [dependencies]
 getargs = "0.5"
@@ -45,7 +45,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
-rustls-rustcrypto = { version = "0.1.0-pre.0", optional = true }
+# The TLS crypto provider is ring. Not aws-lc-rs, which needs cmake and a C++ compiler.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
 
 [dev-dependencies]
 proptest = "1.12"
