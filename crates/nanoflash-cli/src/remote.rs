@@ -688,7 +688,8 @@ fn execute(
             200 => return stream(BufReader::new(response.body), printer),
             503 => {
                 let wait = retry_wait(response.retry_after.as_deref());
-                if waited.saturating_add(wait) > queue_wait {
+                // Without --queue-wait the command never sends again, even after a wait of 0.
+                if queue_wait.is_zero() || waited.saturating_add(wait) > queue_wait {
                     return Err(http_fault(response));
                 }
                 printer.note(&format!(
@@ -1502,7 +1503,7 @@ mod tests {
             &arguments("http://lab", Some(&image)),
             Some("t"),
             vec![Ok(Response {
-                retry_after: Some("1".to_string()),
+                retry_after: Some("0".to_string()),
                 ..response(503, r#"{"error":"queue full"}"#)
             })],
         );
