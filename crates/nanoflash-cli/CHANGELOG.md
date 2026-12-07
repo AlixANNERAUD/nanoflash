@@ -5,6 +5,67 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4](https://github.com/AlixANNERAUD/nanoflash/compare/nanoflash-cli-v0.1.3...nanoflash-cli-v0.1.4) - 2026-12-07
+
+### Added
+
+- *(cli)* end a monitor with a text, a failure text or a time limit
+- *(cli)* add the HTTP client of the remote mode
+- *(cli)* run an image on a hardware test server
+- *(cli)* add --remote to nanoflash run
+- *(cli)* end a remote run with exit code 6 on a signal
+
+### Changed
+
+- *(cli)* format the sentences of flash from a summary
+- *(cli)* check the end conditions of --remote as the local run does
+
+### Documentation
+
+- fix the wording of Ctrl-C, signals, the time limit and the replay
+- say which code a blocked command ends with; shorten the held-run timeout in tests
+
+### Fixed
+
+- *(cli)* check the transcript of a replay that ended with a result
+- *(cli)* never pass a run that has no device or that was stopped
+- *(cli)* show the result of a run after the check of its replay
+- *(cli)* do not send again after a 503 without --queue-wait
+- *(cli)* build and test the remote module without the feature remote
+- *(cli)* write the result note of a remote run as the local run writes it
+- *(cli)* refuse a target name that is not a safe path segment
+- *(cli)* replace control characters in the text that the server sends
+- *(cli)* use the proxy of the environment only for https addresses
+- *(cli)* wait at least one second before sending again after a 503
+- *(cli)* check a line of the stream before the JSON mode writes it
+- *(cli)* exit with 2 for a 408 and for a success status that is not 200
+- *(cli)* refuse the options of a run with --list-targets
+- *(cli)* replace line feeds and direction controls in the text of the server
+- *(cli)* treat 429 as a full queue in the remote mode
+- *(cli)* allow a record of exactly 1 MiB in the stream
+- *(cli)* explain a zero --queue-wait without the words time limit
+- *(cli)* write a failed result without a text as result: failed
+- *(cli)* keep the result of a signal last and unique
+- *(cli)* allow 20 minutes for the queue and the flash of a remote run
+- *(cli)* end the command on a signal when standard output is full
+- *(cli)* add no second result when a signal follows the result of the run
+- *(cli)* end a blocked command with the code that its output already says
+- *(cli)* continue without a watchdog when the thread cannot start
+- *(cli)* record the run result in the critical section of its write
+- *(cli)* keep the code that the signal handler decided on
+- *(cli)* let the watchdog claim the exit before it reads the decided code
+
+### Miscellaneous
+
+- *(cli)* replay runs that end on a text or on the time limit
+- *(cli)* use is_multiple_of for the duration note
+- *(cli)* test the remote module
+- *(cli)* test nanoflash run --remote against a fake server
+- *(cli)* test the end conditions and the result record of --remote
+- *(cli)* use the ring provider for TLS in the remote mode
+- *(cli)* use a server that closes the connection for the unreachable server test
+- *(cli)* show the error output when a signal test fails and hold the run longer
+
 ## [0.1.3](https://github.com/AlixANNERAUD/nanoflash/compare/nanoflash-cli-v0.1.2...nanoflash-cli-v0.1.3) - 2026-12-07
 
 ### Miscellaneous
