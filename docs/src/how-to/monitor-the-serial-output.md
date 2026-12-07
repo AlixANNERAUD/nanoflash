@@ -43,10 +43,32 @@ When the board leaves (a reset, or a sketch that restarts its USB device), the m
 30 s for the same device and opens it again. If the device does not come back, the exit code is 2.
 Exit code 1 is an input error, such as `--raw` without a terminal.
 
+## End the run with a text or a time limit
+
+`--until`, `--fail-on` and `--timeout` end the monitor by itself, so that a run on a board passes
+or fails like a test:
+
+```console
+$ nanoflash monitor --board hardware/nano33ble/manifest.toml \
+    --until "all tests passed" --fail-on "panicked" --timeout 60s
+```
+
+- `--until <text>`: the run passes when a line contains the text. Exit code 0.
+- `--fail-on <text>` (repeat it for more texts): the run fails when a line contains one of the
+  texts. Exit code 4. It is checked before `--until` on the same line.
+- `--timeout <duration>`, such as `30s` or `2m`: with `--until`, the run fails when the limit
+  passes first, with exit code 5. Without `--until`, the run ends and passes: a smoke run.
+
+The last line of the output is the result: the event `result` with `--json`, else a line that
+begins with `result:` on standard error. Ctrl-C before the end gives exit code 6 when `--until` or
+`--timeout` is set. These options need no terminal, so they work in CI. [Command
+line](../reference/command-line.md#end-conditions) has the rules and the exit codes.
+
 ## Get JSON lines
 
 `--json` prints one JSON object per line of output, each with its time (RFC 3339, UTC), and the
-events `connected`, `disconnected` and `error`. A failure is the last line.
+events `connected`, `disconnected` and `error`. A failure is the last line. With end conditions,
+the event `result` is the last line.
 
 ```console
 $ nanoflash monitor --port /dev/ttyACM0 --json

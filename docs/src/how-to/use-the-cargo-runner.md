@@ -51,9 +51,37 @@ of `nanoflash run`:
   meaning that they have for `flash` and `monitor`.
 - `-- --json` prints the monitor as JSON lines, and the first line is the event `flashed` with the
   report of the flash.
+- `-- --until <text>`, `-- --fail-on <text>` and `-- --timeout <duration>` end the run, so that
+  `cargo run` passes or fails like a test. See [Run a test on the board](#run-a-test-on-the-board).
 
 When the ELF file has a defmt table, the runner decodes the defmt frames. See [Decode defmt
 logs](decode-defmt.md).
+
+## Run a test on the board
+
+A firmware on a serial bootloader has no exit signal, so the end of a run comes from its output and
+from a time limit. Give the runner a text that means success, texts that mean failure, and a time
+limit:
+
+```console
+$ cargo run --release -- --until "all tests passed" --fail-on "panicked" --timeout 60s
+...
+result: passed, found "all tests passed"
+```
+
+Or set the options in the runner:
+
+```toml
+# .cargo/config.toml
+[target.thumbv7em-none-eabihf]
+runner = "nanoflash run --until 'all tests passed' --fail-on panicked --timeout 60s"
+```
+
+`cargo run` then exits with 0 when a line contains the `--until` text, with 4 when a line contains
+a `--fail-on` text, and with 5 when the limit passes first. Without `--until`, the limit ends the
+run and it passes: `--fail-on panicked --timeout 10s` is a smoke run. The options need no terminal,
+so they work in CI. [Command line](../reference/command-line.md#end-conditions) has the rules and
+the exit codes.
 
 ## Make sure the monitor finds the application
 

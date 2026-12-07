@@ -37,10 +37,13 @@ prints the version.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Success. Ctrl-C in `monitor` and `run` also exits with 0. |
+| 0 | Success. A run with `--until` that found its text, or with `--timeout` and no `--until` that reached the limit, also exits with 0. Ctrl-C in `monitor` and `run` without `--until` and `--timeout` also exits with 0. |
 | 1 | Input error: an option, a file, a layout, a manifest, an image. |
 | 2 | Device or connection error. A device that does not come back to `monitor` within 30 s. |
 | 3 | Verification failure: the flash does not read back as written. |
+| 4 | A line of output contained a `--fail-on` text. Only `monitor` and `run` give it. |
+| 5 | The `--timeout` passed before the `--until` text appeared. Only `monitor` and `run` give it. |
+| 6 | A signal, Ctrl-C or a closed standard output stopped a run that had `--until` or `--timeout`, before the run was complete. Only `monitor` and `run` give it. |
 
 ### The board of the Cargo package
 
@@ -194,6 +197,9 @@ Shows what a board writes to its serial port and sends what you type.
 | `--reset` | Reset the board into its application first, through its bootloader. It needs the protocol of the board: pass `--board`, or use a port with a known USB identity. |
 | `--elf <file>` | Decode the defmt frames of this ELF file in the output. A file with no defmt table, or with the `raw` encoding, is an input error. |
 | `--progress <format>` | How to report the progress of `--reset`. |
+| `--until <text>` | End the run, and pass, when a line of output contains this text. See [End conditions](#end-conditions). |
+| `--fail-on <text>` | End the run, and fail with exit code 4, when a line of output contains this text. Repeatable. |
+| `--timeout <duration>` | The time limit of the run, such as `30s`, `2m` or `1h`. |
 | `--json` | Print one JSON object per line of output, with its time. |
 
 Behaviour:
@@ -201,7 +207,8 @@ Behaviour:
 - Notes go to standard error. The output of the board goes to standard output, byte for byte.
 - In line mode (the default), each line of standard input goes to the board with `\n` at its end.
   When standard input ends, the monitor goes on showing the output.
-- Ctrl-C quits in both modes, and so does a signal, with exit code 0.
+- Ctrl-C quits in both modes, and so does a signal, with exit code 0. With `--until` or
+  `--timeout`, the exit code is 6, because the run was not complete.
 - After it opens a port, the monitor clears DTR and RTS for an Espressif board and for a port
   with an unknown USB identity (a UART bridge), and sets DTR for a board with a known AVR or SAM-BA
   identity.
@@ -225,6 +232,7 @@ With `--json`, standard output has one compact JSON object per line. Each has a 
 | `connected` event | `event`, `port`. |
 | `disconnected` event | `event`. |
 | `error` event | `event`, `errors`. A failure is the last line. |
+| `result` event | `event`, `result`, and `matched` and `line` when a line decided. The last line of a run with end conditions. See [End conditions](#end-conditions). |
 | A defmt frame | `defmt`: `level`, `message`, `device_timestamp`, `location` (`file`, `line`, `module`, or `null` without debug information). |
 | `malformed_defmt_frame` event | `event`. |
 
@@ -260,6 +268,9 @@ Flashes an application, then shows what it writes to its serial port: a runner f
 | `--no-monitor` | Only flash. The output is then the output of `flash`. |
 | `--raw` | As for `monitor`. Conflicts with `--no-monitor`. The command checks for a terminal before it flashes. |
 | `--progress <format>` | How to report the progress of flashing. |
+| `--until <text>` | End the run, and pass, when a line of output contains this text. See [End conditions](#end-conditions). Conflicts with `--no-monitor`. |
+| `--fail-on <text>` | End the run, and fail with exit code 4, when a line of output contains this text. Repeatable. Conflicts with `--no-monitor`. |
+| `--timeout <duration>` | The time limit of the monitor, counted from the end of flashing, such as `30s`, `2m` or `1h`. Conflicts with `--no-monitor`. |
 | `--json` | One JSON document with `--no-monitor`, else one JSON object per line. The first line is the event `flashed` with the report of `flash --json`. |
 
 Behaviour:
@@ -286,6 +297,65 @@ $ nanoflash run firmware.elf --board boards/nano33ble.toml --json
 {"timestamp":"2026-11-30T09:30:01.250Z","event":"flashed","report":{"board":"arduino-nano-33-ble",...}}
 {"timestamp":"2026-11-30T09:30:03.011Z","event":"connected","port":"/dev/ttyACM0"}
 {"timestamp":"2026-11-30T09:30:03.412Z","line":"hello from the sketch"}
+```
+
+### End conditions
+
+`monitor` and `run` can end by themselves, so that a run on a device passes or fails like a test.
+A board on a serial bootloader has no exit signal, so the end of a run comes from the output and
+from a time limit.
+
+```console
+$ nanoflash run firmware.elf --until "all tests passed" --fail-on "panicked" --timeout 60s
+...
+result: passed, found "all tests passed"
+$ echo $?
+0
+```
+
+- A line is a line of text that the device wrote, or a defmt record as `[INFO ] message`: the
+  level in capital letters, then the message. The timestamp of the device and the location of the
+  statement are not part of it. A text is a plain substring, not a pattern, and it is case
+  sensitive. An empty text is an input error.
+- A line is checked when it is complete. The unfinished line is checked when the run ends, so a
+  last line without a line feed still counts. A text that a read splits between two chunks is
+  found.
+- For each line, `--fail-on` is checked before `--until`, and the `--fail-on` texts in the order
+  given. The first line that matches ends the run. A line after it is not used.
+- `--timeout` takes an integer and a unit: `ms`, `s`, `m` or `h`. A space between them is allowed.
+  It must not be zero. It starts when the monitor starts, which is the end of flashing for `run`.
+  It also ends the wait for a device that left. Every read of the port waits at most 20 ms, so the
+  limit passes with that precision, and the monitor reads at least once before it checks the limit.
+- With `--until`, the limit failing the run is exit code 5. Without `--until`, the limit ends the
+  run and it passes: this is a smoke run, for example `--fail-on panicked --timeout 10s`.
+- Ctrl-C, a signal or a closed standard output before the run is complete gives exit code 6,
+  because a run that was stopped has not passed. A run that has only `--fail-on` has no end of its
+  own: Ctrl-C ends it and it passes.
+- A device that leaves and does not come back within 30 s is the error of exit code 2, as without
+  end conditions. The last line is then the event `error`, not `result`.
+- Without any of the three options, nothing changes: the monitor runs until the user quits, and
+  no result is printed.
+- The end conditions need no terminal. In line mode, standard input is read by a thread and is
+  forwarded to the device. When it is closed, empty or `/dev/null`, the monitor goes on and the
+  end conditions end the run. Only `--raw` needs a terminal.
+
+| Result | Exit code | When |
+| --- | --- | --- |
+| `passed` | 0 | A line contains the `--until` text. Or the limit passed and there is no `--until`. Or the user quit a run that has only `--fail-on`. |
+| `failed` | 4 | A line contains a `--fail-on` text. |
+| `timed-out` | 5 | The limit passed and the `--until` text did not appear. |
+| `interrupted` | 6 | The run was stopped before it was complete. |
+
+The result is the last output. With `--json`, it is the last line, the event `result`, with the
+fields `result` (`passed`, `failed`, `timed-out` or `interrupted`), and `matched` (the text) and
+`line` (the line) when a line decided. Without `--json`, it is one line on standard error that
+begins with `result:`.
+
+```console
+$ nanoflash run firmware.elf --until "all tests passed" --fail-on panicked --timeout 60s --json
+...
+{"timestamp":"2026-12-07T09:30:04.100Z","line":"thread main panicked at src/main.rs:12"}
+{"timestamp":"2026-12-07T09:30:04.100Z","event":"result","result":"failed","matched":"panicked","line":"thread main panicked at src/main.rs:12"}
 ```
 
 ## `cargo nanoflash`

@@ -15,6 +15,8 @@ The class tells who can fix the error. It also gives the exit code of the comman
 | `device` | Check the device, its connection or its bootloader. | 2 |
 | `verification` | The flash does not hold what was written. | 3 |
 
+The exit codes 4, 5 and 6 are not error classes. A run of `monitor` or `run` with end conditions gives them for its result. See [End conditions](command-line.md#end-conditions).
+
 ## Error kinds
 
 ### Input

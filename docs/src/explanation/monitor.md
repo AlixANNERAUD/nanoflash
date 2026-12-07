@@ -30,6 +30,33 @@ to 30 s for the same device and opens it again. "The same device" is the `applic
 the board, else the exact USB identity of the port, else the same path. If it does not come back,
 the exit code is 2.
 
+## End conditions
+
+A board on a serial bootloader has no exit signal, unlike a probe with semihosting. So the end of
+a run comes from the output (`--until`, `--fail-on`) and from a time limit (`--timeout`). The
+code is in `monitor/end.rs`. These are the choices behind it.
+
+- **One loop.** The conditions are in the loop of `monitor`, so that `monitor` and `run` have them
+  both. The monitor returns how it ended and prints the result itself, because it owns the
+  console and the JSON records. The command only turns the ending into an exit code.
+- **Lines.** The monitor splits the text into lines also in human mode when a text is watched,
+  and a defmt record is a line. A line that a frame interrupts is complete, as in the JSON
+  records. The unfinished line is checked when the run ends, so a last line without a line feed
+  counts. A text is a plain substring, because a pattern needs a dependency and a syntax that the
+  user must learn, and a test log rarely needs one.
+- **Order.** `--fail-on` is checked before `--until` on the same line, so that a line such as
+  `all tests passed, 1 error` fails.
+- **Quit.** A run with `--until` or `--timeout` that the user, a signal or a closed pipe stops has
+  not passed, and exit code 0 would let a CI job that kills the command succeed. So the exit code
+  is 6. A run with only `--fail-on` has no end of its own, so the quit is its end.
+- **The clock.** The monitor reads the time through the trait `Clock`, so that the tests move it
+  by hand and sleep for no second. The limit is read after each read of the port, and it starts
+  when the monitor starts.
+- **Replay.** A replayed session that is used up counts as the end of the time, because the
+  transcript is the whole life of the device. A run that ends on a text before the end of the
+  transcript fails the replay check, which wants the whole transcript: the transcripts of the
+  tests end at the line that decides.
+
 ## The defmt decoder
 
 `monitor --elf <file>` decodes the defmt frames among the text of the port, with `defmt-decoder`, a
