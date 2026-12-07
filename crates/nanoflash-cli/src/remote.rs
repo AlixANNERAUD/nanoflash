@@ -623,15 +623,16 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
         if content.is_empty() {
             continue;
         }
-        let record: Result<Value, _> = serde_json::from_slice(content);
+        // Check the line before it is written: a line that is not JSON must not reach standard
+        // output, where the next line of a JSON consumer is the error record.
+        let record: Value = serde_json::from_slice(content).map_err(|error| {
+            Fault::device(format!("the server sent a line that is not JSON: {error}"))
+        })?;
         if printer.mode == Mode::JsonLines {
             let mut passed = content.to_vec();
             passed.push(b'\n');
             printer.write(&passed)?;
         }
-        let record = record.map_err(|error| {
-            Fault::device(format!("the server sent a line that is not JSON: {error}"))
-        })?;
         if record.get("record").and_then(Value::as_str) == Some("server-result") {
             return result_code(&record, printer);
         }
@@ -1368,11 +1369,15 @@ mod tests {
         let text = lines(&[r#"{"record":"server-result"}"#]);
         let fault = stream(text.as_bytes(), &mut printer).unwrap_err();
         assert!(fault.message.contains("no exit-code"));
-        // In JSON mode the line is passed before the failure.
+        // In JSON mode a line that is not JSON is not written: the next line that a consumer
+        // reads from standard output is the error record. A line that is JSON is written, even
+        // when the result in it has no code.
         let mut printed = Printed::default();
         let mut printer = Printer::new(Mode::JsonLines, &mut printed.out, &mut printed.err);
         assert!(stream(&b"<html>\n"[..], &mut printer).is_err());
-        assert_eq!(printed.out(), "<html>\n");
+        let text = lines(&[r#"{"line":"a"}"#, "not json"]);
+        assert!(stream(text.as_bytes(), &mut printer).is_err());
+        assert_eq!(printed.out(), "{\"line\":\"a\"}\n");
     }
 
     #[test]
