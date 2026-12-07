@@ -14,6 +14,7 @@ mod image;
 mod layout;
 mod monitor;
 mod output;
+mod remote;
 mod run;
 mod source;
 

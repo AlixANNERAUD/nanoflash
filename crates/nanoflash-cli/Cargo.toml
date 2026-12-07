@@ -24,6 +24,12 @@ path = "src/main.rs"
 name = "cargo-nanoflash"
 path = "src/bin/cargo-nanoflash.rs"
 
+[features]
+# The remote mode of `nanoflash run` (`--remote`): an HTTP client with TLS in pure Rust. Without
+# it, `--remote` is refused with a message that names this feature.
+default = ["remote"]
+remote = ["dep:ureq", "dep:rustls-rustcrypto"]
+
 [dependencies]
 getargs = "0.5"
 getargs-derive = { version = "0.1.1", features = ["std"] }
@@ -38,6 +44,8 @@ pollster = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
+rustls-rustcrypto = { version = "0.1.0-pre.0", optional = true }
 
 [dev-dependencies]
 proptest = "1.12"
