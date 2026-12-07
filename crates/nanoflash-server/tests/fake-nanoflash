@@ -1,0 +1,12 @@
+#!/bin/sh
+# The `nanoflash` command of the tests of nanoflash-server. It prints its arguments as one JSON
+# line, then runs the image file (its second argument) as a shell script. The image of each test
+# chooses what the command prints, how long it runs and its exit code.
+printf '{"arguments":['
+separator=''
+for argument in "$@"; do
+  printf '%s"%s"' "$separator" "$argument"
+  separator=','
+done
+printf ']}\n'
+. "$2"
