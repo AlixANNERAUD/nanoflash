@@ -245,6 +245,13 @@ fn image(directory: &Path) -> PathBuf {
 /// Runs the binary `program` with `arguments` and the token `token`, without the proxy
 /// variables of the machine.
 fn run_program(program: &str, arguments: &[&str], token: Option<&str>) -> Output {
+    command_without_proxy(program, arguments, token)
+        .output()
+        .expect("the binary runs")
+}
+
+/// The command of `run_program`, not started yet.
+fn command_without_proxy(program: &str, arguments: &[&str], token: Option<&str>) -> Command {
     let mut command = Command::new(program);
     command.args(arguments);
     for name in [
@@ -261,7 +268,7 @@ fn run_program(program: &str, arguments: &[&str], token: Option<&str>) -> Output
         Some(token) => command.env("NANOFLASH_TOKEN", token),
         None => command.env_remove("NANOFLASH_TOKEN"),
     };
-    command.output().expect("the binary runs")
+    command
 }
 
 fn run(arguments: &[&str], token: Option<&str>) -> Output {
@@ -357,7 +364,7 @@ fn the_end_conditions_are_percent_encoded_in_the_query() {
             "--remote",
             &format!("{}/lab/", server.address),
             "--target",
-            "my board",
+            "board.1_a-b",
             "--until",
             "all tests passed",
             "--fail-on",
@@ -373,7 +380,7 @@ fn the_end_conditions_are_percent_encoded_in_the_query() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(
         server.requests()[0].request_line,
-        "POST /lab/targets/my%20board/run?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=a%26b%3Dc&timeout=30s"
+        "POST /lab/targets/board.1_a-b/run?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=a%26b%3Dc&timeout=30s"
     );
 }
 
@@ -887,4 +894,31 @@ fn the_result_record_is_printed_as_a_note_and_its_line_is_not_output() {
     assert_eq!(output.status.code(), Some(4));
     assert_eq!(text(&output.stdout), "thread main panicked\n");
     assert_eq!(text(&output.stderr), "result: failed, found \"panicked\"\n");
+}
+
+#[test]
+fn a_target_name_that_is_not_a_path_segment_is_refused_before_the_request() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    for name in ["..", ".", "a/b", "my board"] {
+        let output = run(
+            &[
+                "run",
+                "--remote",
+                &server.address,
+                "--target",
+                name,
+                path_text(&image),
+            ],
+            Some(TOKEN),
+        );
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        assert!(
+            text(&output.stderr).contains("is not the name of a target"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+    assert!(server.requests().is_empty());
 }

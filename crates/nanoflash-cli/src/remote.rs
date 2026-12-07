@@ -382,6 +382,19 @@ fn flash_summary(report: &Value) -> Option<FlashSummary> {
     })
 }
 
+/// `text` without the control characters that a terminal acts on. See `plain`.
+fn plain(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if character.is_control() && !matches!(character, '\t' | '\n') {
+                '\u{FFFD}'
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
 /// A target of the server.
 #[derive(Debug, Serialize, Deserialize)]
 struct Target {
@@ -401,6 +414,26 @@ fn percent_encode(text: &str) -> String {
         }
     }
     encoded
+}
+
+/// The name of a target, checked. The server uses the same rule: letters, digits, `.`, `_` and
+/// `-`, and not `.` or `..`. The name is a segment of the path of the request. A proxy that
+/// normalises paths turns `/targets/../run` into another path of the server, and the token and
+/// the image would go there.
+fn target_name(name: Option<&str>) -> Result<&str, Fault> {
+    let name = name.filter(|name| !name.is_empty()).ok_or_else(|| {
+        Fault::input(
+            "--remote needs --target, the name of a target of the server: --list-targets prints the targets",
+        )
+    })?;
+    let allowed = |character: char| character.is_ascii_alphanumeric() || "._-".contains(character);
+    if name == "." || name == ".." || !name.chars().all(allowed) {
+        return Err(Fault::input(format!(
+            "--target \"{}\" is not the name of a target: a name has letters, digits, \".\", \"_\" and \"-\", and is not \".\" or \"..\"",
+            plain(name)
+        )));
+    }
+    Ok(name)
 }
 
 /// The address of the server without a slash at its end. It must be an `http://` or `https://`
@@ -690,11 +723,7 @@ fn execute(
         list_targets(&base, &token, services, printer, arguments.address)?;
         return Ok(0);
     }
-    let target = arguments.target.filter(|name| !name.is_empty()).ok_or_else(|| {
-        Fault::input(
-            "--remote needs --target, the name of a target of the server: --list-targets prints the targets",
-        )
-    })?;
+    let target = target_name(arguments.target)?;
     let image_path = arguments
         .image
         .ok_or_else(|| Fault::input("--remote needs the image to run"))?;
@@ -1458,12 +1487,37 @@ mod tests {
             ),
             (arguments("ftp://h", Some(&image)), "http://"),
         ];
-        for (arguments, words) in &cases {
+        let bad_names = ["..", ".", "a/b", "a b", "a?x=1", "é", "a\u{1b}[31m", "a%2e"];
+        let bad_targets: Vec<RemoteArguments<'_>> = bad_names
+            .iter()
+            .map(|name| RemoteArguments {
+                target: Some(name),
+                ..arguments("http://h", Some(&image))
+            })
+            .collect();
+        let cases = cases
+            .iter()
+            .map(|(arguments, words)| (arguments, *words))
+            .chain(
+                bad_targets
+                    .iter()
+                    .map(|arguments| (arguments, "is not the name of a target")),
+            );
+        for (arguments, words) in cases {
             let (code, printed, sent, _) = run_with(arguments, Some("t"), Vec::new());
             assert_eq!(code, 1, "{words}");
             assert!(sent.is_empty(), "{words}");
             assert!(printed.err().contains(words), "{words}: {}", printed.err());
         }
+    }
+
+    #[test]
+    fn a_target_name_is_a_safe_path_segment() {
+        for name in ["board-1", "nano33ble.1", "A_b-9", "..a", "a.."] {
+            assert_eq!(target_name(Some(name)).unwrap(), name);
+        }
+        assert!(target_name(Some("")).is_err());
+        assert!(target_name(None).is_err());
     }
 
     #[test]

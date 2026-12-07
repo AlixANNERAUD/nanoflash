@@ -394,7 +394,7 @@ use the mode as a Cargo runner.
 | Option | Meaning |
 | --- | --- |
 | `--remote <address>` | The address of the server: `http://` or `https://`, with a host and optionally a port and a path prefix, such as `https://tests.example.com`. The command adds `/targets/<name>/run` to it. |
-| `--target <name>` | The target of the server that runs the image. Required, except with `--list-targets`. |
+| `--target <name>` | The target of the server that runs the image. Required, except with `--list-targets`. The name has letters, digits, `.`, `_` and `-`, and is not `.` or `..`: the name is a segment of the path, and a proxy that normalises paths must not send the request to another path. Any other name is an input error with no request. |
 | `--list-targets` | Print the targets of the server, with `busy` or `free` for each, and stop. The command takes no image then. With `--json`, one document: `{"ok":true,"targets":[{"name":"...","busy":false}]}`. |
 | `--until <text>`, `--fail-on <text>`, `--timeout <duration>` | The end conditions of the run, with the rules of [End conditions](#end-conditions). The server checks them. The command checks the three values before it connects, and it refuses a bad value with exit code 1 and no request. It sends the limit as a whole number of seconds, or of milliseconds when the limit is not a whole number of seconds. |
 | `--queue-wait <duration>` | The longest total time to wait for a place when the queue of the server is full. The duration has the form of `--timeout` and cannot be zero. Without the option, the command does not send again. |
