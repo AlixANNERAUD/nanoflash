@@ -28,7 +28,7 @@ use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -143,10 +143,26 @@ impl Fault {
     }
 }
 
-/// What the printer and the handler of a signal share. One lock holds both members, so that the
-/// handler sees the state of the output and the end of the run in one step.
+/// What the printer and the handler of a signal share. One lock holds the state of the output
+/// and of the run, so that the handler sees both in one step. The exit code for a signal is
+/// outside the lock: the watchdog of the handler must read it when the lock is held by a thread
+/// that is blocked in a write.
 #[derive(Debug)]
 struct Shared {
+    state: Mutex<State>,
+    /// The exit code that the command ends with when the watchdog of the handler must end it, or
+    /// `NO_CODE` for the code of the ending of the handler. The command sets it before each write
+    /// that can block, to the code that the output already written says: the code of the result
+    /// of the run, of the server or of the failure.
+    code: AtomicU16,
+}
+
+/// The value of `Shared::code` when no code was set.
+const NO_CODE: u16 = u16::MAX;
+
+/// The state that the lock of `Shared` guards.
+#[derive(Debug)]
+struct State {
     /// Whether the last byte of standard output ended a line.
     at_line_start: bool,
     /// The run is over: the result is printed, or the command is about to fail or to return. The
@@ -160,19 +176,32 @@ struct Shared {
 }
 
 impl Shared {
-    fn new() -> Arc<Mutex<Shared>> {
-        Arc::new(Mutex::new(Shared {
-            at_line_start: true,
-            finished: false,
-            result: None,
-        }))
+    fn new() -> Arc<Shared> {
+        Arc::new(Shared {
+            state: Mutex::new(State {
+                at_line_start: true,
+                finished: false,
+                result: None,
+            }),
+            code: AtomicU16::new(NO_CODE),
+        })
+    }
+
+    /// Sets the exit code for the watchdog of the handler. See `Shared::code`.
+    fn set_code(&self, code: u8) {
+        self.code.store(u16::from(code), Ordering::SeqCst);
+    }
+
+    /// The exit code for the watchdog of the handler, when the command set one.
+    fn code(&self) -> Option<u8> {
+        u8::try_from(self.code.load(Ordering::SeqCst)).ok()
     }
 }
 
 /// Takes the lock. A thread that panicked while it held the lock leaves a state that is still
 /// valid, so the lock is taken again.
-fn locked(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
+fn locked(shared: &Shared) -> MutexGuard<'_, State> {
+    shared.state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Where the command prints, and what it knows of what it printed.
@@ -182,7 +211,7 @@ struct Printer<'a> {
     err: &'a mut dyn Write,
     /// The state that the handler of a signal reads. Each write holds the lock, so the handler
     /// never writes in the middle of a write of the command.
-    shared: Arc<Mutex<Shared>>,
+    shared: Arc<Shared>,
     /// The end conditions of the run. The note of the result needs them: the record of the
     /// result holds the outcome, and the text of the note comes from the conditions.
     end: EndConditions,
@@ -226,13 +255,16 @@ impl<'a> Printer<'a> {
     /// Tells the handler of a signal that the run has a result, with its exit code. The command
     /// calls it before it writes the record `result` of the run.
     fn result_seen(&self, code: u8) {
+        self.shared.set_code(code);
         locked(&self.shared).result = Some(code);
     }
 
-    /// Tells the handler of a signal that the run is over. The command calls it before it
-    /// writes the last record of the server, before it reports a failure and before it returns,
-    /// so a signal after that point changes nothing.
-    fn finish(&self) {
+    /// Tells the handler of a signal that the run is over, and with which exit code the command
+    /// ends. The command calls it before it writes the last record of the server, before it
+    /// reports a failure and before it returns, so a signal after that point changes nothing,
+    /// and the watchdog of a handler that waits for a blocked write ends the command with `code`.
+    fn finish(&self, code: u8) {
+        self.shared.set_code(code);
         locked(&self.shared).finished = true;
     }
 
@@ -738,7 +770,7 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
         if is_result {
             // The run is over for the server. A signal from here on must not add a second
             // result: the exit code is the one of the server.
-            printer.finish();
+            printer.finish(server_exit_code(&record).unwrap_or(2));
         }
         if printer.mode == Mode::JsonLines {
             let mut passed = content.to_vec();
@@ -754,9 +786,16 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
     }
 }
 
+/// The exit code of the record `server-result`, or `None` when the record has none. A code that
+/// no exit status holds, such as -1 for a signal, is a failure: 1.
+fn server_exit_code(record: &Value) -> Option<u8> {
+    let code = record.get("exit-code").and_then(Value::as_i64)?;
+    Some(u8::try_from(code).unwrap_or(1))
+}
+
 /// The exit code of the record `server-result`.
 fn result_code(record: &Value, printer: &mut Printer<'_>) -> Result<u8, Fault> {
-    let Some(code) = record.get("exit-code").and_then(Value::as_i64) else {
+    let Some(code) = server_exit_code(record) else {
         return Err(Fault::device(
             "the result of the server has no exit-code, so the command cannot tell whether the run succeeded",
         ));
@@ -766,8 +805,7 @@ fn result_code(record: &Value, printer: &mut Printer<'_>) -> Result<u8, Fault> {
     {
         printer.note("the server stopped the run at its time limit");
     }
-    // A code that no exit status holds, such as -1 for a signal, is a failure.
-    Ok(u8::try_from(code).unwrap_or(1))
+    Ok(code)
 }
 
 /// The HTTP client and the sleep, as functions: the tests give others.
@@ -781,7 +819,7 @@ struct Services<'a> {
     /// Installs the handler of a signal. The command calls it once, just before the first
     /// request, so a signal while the command reads the image or checks its arguments has its
     /// usual effect.
-    install: &'a mut dyn FnMut(Interrupt, Arc<Mutex<Shared>>),
+    install: &'a mut dyn FnMut(Interrupt, Arc<Shared>),
 }
 
 /// What the command does when a signal ends it.
@@ -972,7 +1010,10 @@ fn run(
     let outcome = execute(arguments, services, &mut printer);
     // Nothing more is the result of the run: a failure that the command reports now, or the code
     // that it returns, is final.
-    printer.finish();
+    printer.finish(match &outcome {
+        Ok(code) => *code,
+        Err(fault) => fault.code,
+    });
     match outcome {
         Ok(code) => code,
         Err(fault) => {
@@ -1010,7 +1051,7 @@ fn run(
 /// `exit` does not return in the command. It is a parameter so that a test can watch the call,
 /// and it is called at most once.
 fn interrupted(
-    shared: &Mutex<Shared>,
+    shared: &Shared,
     interrupt: &Interrupt,
     json: bool,
     out: &mut dyn Write,
@@ -1027,12 +1068,13 @@ fn interrupted(
     };
     let (cancel, cancelled) = mpsc::channel::<()>();
     std::thread::scope(|scope| {
+        // The watchdog reads the code that the command set last: the lock is not free for it.
         scope.spawn(move || {
             if matches!(
                 cancelled.recv_timeout(limit),
                 Err(RecvTimeoutError::Timeout)
             ) {
-                leave(code);
+                leave(shared.code().unwrap_or(code));
             }
         });
         // The watchdog ends when this closure ends and drops the sender.
@@ -1075,7 +1117,7 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     let mut send = client::send;
     let mut sleep = std::thread::sleep;
     let json = arguments.json;
-    let mut install = |interrupt: Interrupt, shared: Arc<Mutex<Shared>>| {
+    let mut install = |interrupt: Interrupt, shared: Arc<Shared>| {
         // A second call of `set_handler` in one process fails: the first handler stays.
         let _ = ctrlc::set_handler(move || {
             interrupted(
@@ -1214,7 +1256,7 @@ mod tests {
                 .unwrap_or_else(|| Err("the script has no more responses".to_string()))
         };
         let mut sleep = |duration: Duration| waits.push(duration);
-        let mut install = |interrupt: Interrupt, _: Arc<Mutex<Shared>>| {
+        let mut install = |interrupt: Interrupt, _: Arc<Shared>| {
             installed.push((interrupt, count.get()));
         };
         let mut services = Services {
@@ -1968,7 +2010,7 @@ mod tests {
 
     /// Calls `interrupted` and returns the exit codes that it asked for.
     fn signal(
-        shared: &Mutex<Shared>,
+        shared: &Shared,
         interrupt: &Interrupt,
         json: bool,
         out: &Tape,
@@ -2057,6 +2099,8 @@ mod tests {
             })
             .unwrap();
             assert!(stream(records.as_bytes(), &mut printer).is_err());
+            // The watchdog would end the command with the code of this result.
+            assert_eq!(printer.shared.code(), Some(code));
             let printed = err.text();
             assert_eq!(printed.lines().count(), 1, "{printed}");
             assert!(printed.starts_with("result: "), "{printed}");
@@ -2098,6 +2142,7 @@ mod tests {
             r#"{"record":"server-result","exit-code":3,"timed-out-by-server":false}"#,
         ]);
         assert_eq!(stream(records.as_bytes(), &mut printer).unwrap(), 3);
+        assert_eq!(printer.shared.code(), Some(3));
         // The command is on its way to exit with 3. The signal writes no second result and does
         // not ask for exit code 6.
         let exits = signal(&printer.shared, &interrupt(true), false, &out, &err);
@@ -2121,7 +2166,7 @@ mod tests {
         let (out, err) = (Tape::default(), Tape::default());
         let shared = Shared::new();
         let exits = Mutex::new(Vec::new());
-        let state: &Mutex<Shared> = &shared;
+        let state: &Shared = &shared;
         let (held, release) = mpsc::channel::<()>();
         let (locked_now, wait_locked) = mpsc::channel::<()>();
         std::thread::scope(|scope| {
@@ -2159,6 +2204,66 @@ mod tests {
     }
 
     #[test]
+    fn the_watchdog_exits_with_the_code_that_the_output_already_says() {
+        // Each case: what the command did before its write blocked and held the lock, and the
+        // code that the watchdog must use.
+        type Setup = fn(&Printer<'_>);
+        let cases: [(&str, Setup, u8); 5] = [
+            // Nothing is decided: the code of the ending of the handler.
+            ("no result", |_| {}, 6),
+            // The result of the run is out, and a `server-log` write blocks.
+            ("run result passed", |printer| printer.result_seen(0), 0),
+            ("run result failed", |printer| printer.result_seen(4), 4),
+            // The record `server-result` is out, or its write blocks.
+            ("server result", |printer| printer.finish(3), 3),
+            // A failure that the command reports.
+            ("failure", |printer| printer.finish(2), 2),
+        ];
+        for (name, setup, expected) in cases {
+            let (out, err) = (Tape::default(), Tape::default());
+            let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+            let printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+            setup(&printer);
+            let state: &Shared = &printer.shared;
+            let exits = Mutex::new(Vec::new());
+            let (held, release) = mpsc::channel::<()>();
+            let (locked_now, wait_locked) = mpsc::channel::<()>();
+            std::thread::scope(|scope| {
+                // The lock is held, as by a main thread that is blocked in a write.
+                scope.spawn(move || {
+                    let _guard = locked(state);
+                    locked_now.send(()).unwrap();
+                    let _ = release.recv();
+                });
+                wait_locked.recv().unwrap();
+                scope.spawn(|| {
+                    interrupted(
+                        state,
+                        &interrupt(true),
+                        false,
+                        &mut out.clone(),
+                        &mut err.clone(),
+                        &|code| exits.lock().unwrap().push(code),
+                        Duration::from_millis(100),
+                    );
+                });
+                let start = std::time::Instant::now();
+                while exits.lock().unwrap().is_empty() {
+                    assert!(start.elapsed() < Duration::from_secs(10), "{name}: no exit");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                drop(held);
+            });
+            assert_eq!(*exits.lock().unwrap(), [expected], "{name}");
+            assert_eq!(
+                (out.text(), err.text()),
+                (String::new(), String::new()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_failure_is_final_too() {
         // `run` marks the end before it reports a failure: a signal in the report changes nothing.
         let directory = scratch();
@@ -2168,7 +2273,7 @@ mod tests {
         let mut script = vec![Ok(response(200, "{\"line\":\"a\"}\n"))].into_iter();
         let mut send = |_: &Request<'_>| script.next().unwrap();
         let mut sleep = |_: Duration| {};
-        let mut install = |_: Interrupt, state: Arc<Mutex<Shared>>| {
+        let mut install = |_: Interrupt, state: Arc<Shared>| {
             *shared.borrow_mut() = Some(state);
         };
         let mut services = Services {
@@ -2190,6 +2295,8 @@ mod tests {
         assert_eq!(code, 2);
         let state = shared.borrow().clone().unwrap();
         assert!(locked(&state).finished);
+        // The failure has the exit code 2, and the watchdog would use it.
+        assert_eq!(state.code(), Some(2));
     }
 
     #[test]
