@@ -16,7 +16,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
@@ -31,8 +31,8 @@ const MAXIMUM_LINE: usize = 64 * 1024;
 /// The most output of the recovery command that the log shows, for each stream.
 const MAXIMUM_RECOVERY_OUTPUT: u64 = 64 * 1024;
 
-/// How long the server waits for more output once the command has ended, when the output stays
-/// open without new data.
+/// How long the server waits for a new line once the command has ended, when the output stays
+/// open.
 const DRAIN_TIME: Duration = Duration::from_secs(2);
 
 /// The longest time the server reads the output once the command has ended, when the client
@@ -44,6 +44,15 @@ const KILL_TIME: Duration = Duration::from_secs(5);
 
 /// The longest time the server waits to send the last records of a run.
 const LAST_RECORDS_TIME: Duration = Duration::from_secs(10);
+
+/// The longest time the server waits to send the last records of a run when the server stops.
+const SHUTDOWN_RECORDS_TIME: Duration = Duration::from_secs(5);
+
+/// The longest time a job takes after the server starts to stop: the wait for the command after
+/// `SIGKILL`, the rest of its output, and the last records.
+pub const SHUTDOWN_JOB_TIME: Duration = KILL_TIME
+    .saturating_add(DRAIN_TIME)
+    .saturating_add(SHUTDOWN_RECORDS_TIME);
 
 /// The exit code of `nanoflash` for a device error.
 const DEVICE_ERROR: i32 = 2;
@@ -153,9 +162,17 @@ pub struct Outcome {
     pub exit_code: i32,
     /// Why the server stopped the command, when it did.
     pub stop: Option<Stop>,
+    /// The client did not read the output for the client timeout after the command ended.
+    pub stalled_after_end: bool,
 }
 
 impl Outcome {
+    /// Whether the client did not read the output for the client timeout, during the run or
+    /// after it. The response cannot end then: the server closes the connection.
+    pub fn client_stalled(&self) -> bool {
+        self.stop == Some(Stop::Stalled) || self.stalled_after_end
+    }
+
     /// Whether the server stopped the command at its deadline.
     pub fn timed_out_by_server(&self) -> bool {
         self.stop == Some(Stop::Deadline)
@@ -225,7 +242,12 @@ pub struct Watch {
 
 /// Wait until `shutdown` becomes `true`. Wait forever when its sender is gone.
 pub async fn stopping(shutdown: &mut watch::Receiver<bool>) {
-    if shutdown.wait_for(|stopping| *stopping).await.is_err() {
+    raised(shutdown).await;
+}
+
+/// Wait until `flag` becomes `true`. Wait forever when its sender is gone.
+async fn raised(flag: &mut watch::Receiver<bool>) {
+    if flag.wait_for(|raised| *raised).await.is_err() {
         std::future::pending::<()>().await;
     }
 }
@@ -236,13 +258,25 @@ pub async fn stopping(shutdown: &mut watch::Receiver<bool>) {
 pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) -> Outcome {
     // The identifier is gone once the command has ended: keep it for its process group.
     let group = child.id();
-    let stalled = Arc::new(Notify::new());
+    // Becomes `true` when the client does not take a line within the client timeout.
+    let (stalled_sender, mut stalled) = watch::channel(false);
+    let stalled_sender = Arc::new(stalled_sender);
     let mut readers = Vec::with_capacity(2);
     if let Some(stdout) = child.stdout.take() {
-        readers.push(Reader::start(stdout, Stream::Output, &watch, &stalled));
+        readers.push(Reader::start(
+            stdout,
+            Stream::Output,
+            &watch,
+            &stalled_sender,
+        ));
     }
     if let Some(stderr) = child.stderr.take() {
-        readers.push(Reader::start(stderr, Stream::Error, &watch, &stalled));
+        readers.push(Reader::start(
+            stderr,
+            Stream::Error,
+            &watch,
+            &stalled_sender,
+        ));
     }
 
     let stop = tokio::select! {
@@ -254,7 +288,7 @@ pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) ->
         }
         () = tokio::time::sleep_until(watch.deadline) => Err(Stop::Deadline),
         () = watch.sender.closed() => Err(Stop::Disconnected),
-        () = stalled.notified() => Err(Stop::Stalled),
+        () = raised(&mut stalled) => Err(Stop::Stalled),
         () = stopping(&mut watch.shutdown) => Err(Stop::Shutdown),
     };
     let (status, stop) = match stop {
@@ -270,23 +304,38 @@ pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) ->
 
     let client_gone = matches!(stop, Some(Stop::Disconnected | Stop::Stalled));
     let mut dropped = false;
+    let mut stalled_after_end = false;
     if client_gone {
         // Nobody reads the rest of the output.
         for reader in readers {
             reader.stop().await;
         }
     } else {
-        let drain_end = Instant::now() + watch.client_timeout.max(DRAIN_LIMIT);
+        // When the server stops, the drain lasts at most DRAIN_TIME.
+        let start = Instant::now();
+        let mut end = start + watch.client_timeout.max(DRAIN_LIMIT);
+        let mut shutdown = watch.shutdown.clone();
         for reader in readers {
-            dropped |= reader.drain(drain_end).await;
+            if stalled_after_end {
+                reader.stop().await;
+                continue;
+            }
+            match reader
+                .drain(start, &mut end, &mut stalled, &mut shutdown)
+                .await
+            {
+                Drained::Ended => {}
+                Drained::Dropped => dropped = true,
+                Drained::Stalled => stalled_after_end = true,
+            }
         }
     }
 
     let outcome = Outcome {
         exit_code: status.map_or(255, exit_code),
         stop,
+        stalled_after_end,
     };
-    let limit = watch.client_timeout.min(LAST_RECORDS_TIME);
     let note = match stop {
         Some(Stop::Deadline) => {
             Some("nanoflash-server: the deadline of the run passed, the server stopped the command")
@@ -294,7 +343,7 @@ pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) ->
         Some(Stop::Shutdown) => Some("nanoflash-server: the server stops, it stopped the command"),
         _ => None,
     };
-    if !client_gone {
+    if !client_gone && !stalled_after_end {
         let mut records = Vec::with_capacity(3);
         if dropped {
             records.push(log_record(
@@ -305,10 +354,16 @@ pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) ->
             records.push(log_record(note));
         }
         records.push(result_record(&outcome));
+        // The last records together cost at most one wait.
+        let limit = if *watch.shutdown.borrow() {
+            SHUTDOWN_RECORDS_TIME
+        } else {
+            watch.client_timeout.min(LAST_RECORDS_TIME)
+        };
+        let records_end = Instant::now() + limit;
         for record in records {
-            // A client that does not take one record in time does not get the next ones: the
-            // last records cost at most one wait.
-            if !send_last(&watch.sender, record, limit).await {
+            let sent = tokio::time::timeout_at(records_end, watch.sender.send(record)).await;
+            if !matches!(sent, Ok(Ok(()))) {
                 break;
             }
         }
@@ -316,22 +371,70 @@ pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) ->
     outcome
 }
 
-/// Send one of the last records of a run, for at most `limit`. Return whether the client took
-/// it.
-async fn send_last(sender: &mpsc::Sender<Bytes>, record: Bytes, limit: Duration) -> bool {
-    matches!(
-        tokio::time::timeout(limit, sender.send(record)).await,
-        Ok(Ok(()))
-    )
-}
-
 /// The task that passes the lines of one output stream of the command to the client.
 struct Reader {
     task: JoinHandle<()>,
-    /// Whether the task waits for the client, not for the command.
-    sending: Arc<AtomicBool>,
-    /// The number of lines the task has read.
-    lines: Arc<AtomicU64>,
+    activity: Arc<Activity>,
+}
+
+/// How [`Reader::drain`] ended.
+enum Drained {
+    /// The output ended, or the client disconnected.
+    Ended,
+    /// The output stayed open, and the server stopped reading it.
+    Dropped,
+    /// The client did not take a line within the client timeout.
+    Stalled,
+}
+
+/// The value of [`Activity::idle_since`] while the task sends a line to the client.
+const SENDING: u64 = u64::MAX;
+
+/// What the task of a [`Reader`] tells about its work.
+struct Activity {
+    /// The start of the task.
+    start: Instant,
+    /// When the task last started to wait for the command, in milliseconds after `start`:
+    /// when the last line arrived, or when its send to the client ended, if this was later.
+    /// [`SENDING`] while the task waits for the client.
+    idle_since: AtomicU64,
+    /// Told when a send to the client ends.
+    sent: Notify,
+}
+
+impl Activity {
+    fn new() -> Activity {
+        Activity {
+            start: Instant::now(),
+            idle_since: AtomicU64::new(0),
+            sent: Notify::new(),
+        }
+    }
+
+    /// The task waits for the client.
+    fn sending(&self) {
+        self.idle_since.store(SENDING, Ordering::Release);
+    }
+
+    /// The task waits for the command again.
+    fn idle(&self) {
+        let elapsed = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(SENDING - 1);
+        self.idle_since
+            .store(elapsed.min(SENDING - 1), Ordering::Release);
+        self.sent.notify_one();
+    }
+
+    /// When the task started to wait for the command, or `None` while it waits for the client.
+    fn idle_since(&self) -> Option<Instant> {
+        match self.idle_since.load(Ordering::Acquire) {
+            SENDING => None,
+            milliseconds => Some(
+                self.start
+                    .checked_add(Duration::from_millis(milliseconds))
+                    .unwrap_or(self.start),
+            ),
+        }
+    }
 }
 
 impl Reader {
@@ -339,10 +442,9 @@ impl Reader {
         stream: impl AsyncRead + Unpin + Send + 'static,
         kind: Stream,
         watch: &Watch,
-        stalled: &Arc<Notify>,
+        stalled: &Arc<watch::Sender<bool>>,
     ) -> Reader {
-        let sending = Arc::new(AtomicBool::new(false));
-        let lines = Arc::new(AtomicU64::new(0));
+        let activity = Arc::new(Activity::new());
         let task = tokio::spawn(forward(
             stream,
             kind,
@@ -350,34 +452,65 @@ impl Reader {
                 sender: watch.sender.clone(),
                 client_timeout: watch.client_timeout,
                 stalled: Arc::clone(stalled),
-                sending: Arc::clone(&sending),
-                lines: Arc::clone(&lines),
+                activity: Arc::clone(&activity),
             },
         ));
-        Reader {
-            task,
-            sending,
-            lines,
-        }
+        Reader { task, activity }
     }
 
     /// Wait until the task has passed on the rest of the output, at most until `end`. Stop it
-    /// when the output stays open for [`DRAIN_TIME`] without a new line, while the task does not
-    /// wait for the client. Return whether the task was stopped before the end of the output.
-    async fn drain(mut self, end: Instant) -> bool {
+    /// [`DRAIN_TIME`] after its last line, or after `start` (the end of the command) if this is
+    /// later, while the task does not wait for the client: a send to the client ends within the
+    /// client timeout. Stop it at once when the client stops reading (`stalled`). When the
+    /// server stops (`shutdown`), move `end` to at most [`DRAIN_TIME`] after the stop.
+    async fn drain(
+        mut self,
+        start: Instant,
+        end: &mut Instant,
+        stalled: &mut watch::Receiver<bool>,
+        shutdown: &mut watch::Receiver<bool>,
+    ) -> Drained {
+        enum Event {
+            Stalled,
+            Ended,
+            Shutdown,
+            Progress,
+        }
+        let quiet_end = |since: Instant| since.max(start) + DRAIN_TIME;
+        let mut shortened = false;
         loop {
-            let lines = self.lines.load(Ordering::Acquire);
-            let until = end.min(Instant::now() + DRAIN_TIME);
-            if tokio::time::timeout_at(until, &mut self.task).await.is_ok() {
-                return false;
+            let until = match self.activity.idle_since() {
+                Some(since) => (*end).min(quiet_end(since)),
+                None => *end,
+            };
+            let event = tokio::select! {
+                biased;
+                () = raised(stalled) => Event::Stalled,
+                _ = &mut self.task => Event::Ended,
+                () = raised(shutdown), if !shortened => Event::Shutdown,
+                () = self.activity.sent.notified() => Event::Progress,
+                () = tokio::time::sleep_until(until) => Event::Progress,
+            };
+            match event {
+                Event::Stalled => {
+                    self.stop().await;
+                    return Drained::Stalled;
+                }
+                Event::Ended => return Drained::Ended,
+                Event::Shutdown => {
+                    shortened = true;
+                    *end = (*end).min(Instant::now() + DRAIN_TIME);
+                }
+                Event::Progress => {}
             }
-            // A new line restarts the wait. A send to the client is bounded by the client
-            // timeout.
-            let progress =
-                self.lines.load(Ordering::Acquire) != lines || self.sending.load(Ordering::Acquire);
-            if !progress || Instant::now() >= end {
+            let now = Instant::now();
+            let quiet = self
+                .activity
+                .idle_since()
+                .is_some_and(|since| now >= quiet_end(since));
+            if now >= *end || quiet {
                 self.stop().await;
-                return true;
+                return Drained::Dropped;
             }
         }
     }
@@ -451,10 +584,9 @@ enum Stream {
 struct Forward {
     sender: mpsc::Sender<Bytes>,
     client_timeout: Duration,
-    /// Told when the client does not take a line within the client timeout.
-    stalled: Arc<Notify>,
-    sending: Arc<AtomicBool>,
-    lines: Arc<AtomicU64>,
+    /// Set when the client does not take a line within the client timeout.
+    stalled: Arc<watch::Sender<bool>>,
+    activity: Arc<Activity>,
 }
 
 /// Send each line of `stream` to the client, until the end of the stream, until the client
@@ -464,7 +596,6 @@ async fn forward(stream: impl AsyncRead + Unpin, kind: Stream, forward: Forward)
     let mut line = Vec::new();
     loop {
         line.clear();
-        forward.sending.store(false, Ordering::Release);
         let message = match read_line(&mut reader, &mut line).await {
             Ok(Line::End) | Err(_) => return,
             Ok(Line::TooLong) => log_record(&format!(
@@ -483,14 +614,13 @@ async fn forward(stream: impl AsyncRead + Unpin, kind: Stream, forward: Forward)
                 }
             },
         };
-        forward.lines.fetch_add(1, Ordering::AcqRel);
-        forward.sending.store(true, Ordering::Release);
+        forward.activity.sending();
         match tokio::time::timeout(forward.client_timeout, forward.sender.send(message)).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => forward.activity.idle(),
             // The client disconnected.
             Ok(Err(_)) => return,
             Err(_) => {
-                forward.stalled.notify_one();
+                forward.stalled.send_replace(true);
                 return;
             }
         }
@@ -650,6 +780,7 @@ mod tests {
         let outcome = Outcome {
             exit_code: 3,
             stop: None,
+            stalled_after_end: false,
         };
         assert_eq!(
             result_record(&outcome),
@@ -663,7 +794,11 @@ mod tests {
 
     #[test]
     fn recovery() {
-        let outcome = |exit_code, stop| Outcome { exit_code, stop };
+        let outcome = |exit_code, stop| Outcome {
+            exit_code,
+            stop,
+            stalled_after_end: false,
+        };
         assert!(outcome(2, None).needs_recovery());
         assert!(!outcome(0, None).needs_recovery());
         assert!(!outcome(4, None).needs_recovery());
@@ -673,6 +808,16 @@ mod tests {
         assert!(!outcome(137, Some(Stop::Shutdown)).needs_recovery());
         assert!(outcome(137, Some(Stop::Deadline)).timed_out_by_server());
         assert!(!outcome(137, Some(Stop::Stalled)).timed_out_by_server());
+        // The command ended on its own: the board needs no recovery, the connection closes.
+        let after_end = Outcome {
+            exit_code: 0,
+            stop: None,
+            stalled_after_end: true,
+        };
+        assert!(!after_end.needs_recovery());
+        assert!(after_end.client_stalled());
+        assert!(outcome(137, Some(Stop::Stalled)).client_stalled());
+        assert!(!outcome(0, None).client_stalled());
     }
 
     #[test]

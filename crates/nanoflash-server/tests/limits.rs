@@ -73,6 +73,119 @@ async fn stalled_client_gives_the_board_back() {
     drop(response);
 }
 
+/// Stop the process whose identifier is in the file `path`, if the file exists.
+fn kill_process(path: &std::path::Path) {
+    if let Some(pid) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+    {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGKILL,
+        );
+    }
+}
+
+/// The end of a script that waits until its process in a new session wrote its identifier to
+/// `path`, then exits. Before that, the process can still be in the group of the command, which
+/// the server stops when the command ends.
+fn session_started(path: &std::path::Path) -> String {
+    format!(
+        "i=0\nwhile [ ! -s {} ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done\nexit 0\n",
+        path.display()
+    )
+}
+
+/// When a process of a new session holds the output open after the command ended, the server
+/// stops reading about 2 s after the last line, not later.
+#[tokio::test]
+async fn output_held_open_after_the_end() {
+    let server = Server::start(&[]);
+    let holder = server.path("holder");
+    // The process sends one line 1 s after the end of the command, then holds the output open.
+    let script = format!(
+        "setsid sh -c 'echo $$ > {}; sleep 1; echo \"{{\\\"line\\\":\\\"late\\\"}}\"; sleep 10' &\n{}",
+        holder.display(),
+        session_started(&holder)
+    );
+    let (response, _connection) = server
+        .send("POST", "/targets/board-1/run", Some(TOKEN), script)
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let mut received = Vec::new();
+    let mut late = None;
+    while let Some(frame) = tokio::time::timeout(Duration::from_secs(20), body.frame())
+        .await
+        .expect("the response did not end")
+    {
+        received.extend_from_slice(frame.unwrap().data_ref().unwrap());
+        if late.is_none() && String::from_utf8_lossy(&received).contains("late") {
+            late = Some(Instant::now());
+        }
+    }
+    let silence = late.expect("no late line").elapsed();
+    kill_process(&holder);
+    let records: Vec<Value> = String::from_utf8(received)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let output = output(&records);
+    assert!(
+        output.contains(&serde_json::json!({"line": "late"})),
+        "{output:?}"
+    );
+    assert!(output.contains(&serde_json::json!({
+        "record": "server-log",
+        "text": "nanoflash-server: the output stayed open after the command ended, the server stopped reading it"
+    })), "{output:?}");
+    assert_eq!(result(&output)["exit-code"], 0);
+    assert!(
+        silence >= Duration::from_millis(1500) && silence <= Duration::from_millis(2700),
+        "the server read the output for {silence:?} after the last line"
+    );
+}
+
+/// A client that stops reading after the command ended does not hold the board: the server
+/// stops reading the output after the client timeout, closes the connection and runs no
+/// recovery, because the command ended on its own.
+#[tokio::test]
+async fn client_stalled_after_the_end() {
+    let server = Server::start(&[("client-timeout", "\"1s\"")]);
+    let writer = server.path("writer");
+    // A process of a new session writes output without end after the command ended.
+    let script = format!(
+        "setsid sh -c 'echo $$ > {}; exec yes \"{{\\\"line\\\":\\\"a line of output\\\"}}\"' &\n{}",
+        writer.display(),
+        session_started(&writer)
+    );
+    let (response, _connection) = server
+        .send("POST", "/targets/board-1/run", Some(TOKEN), script)
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let start = Instant::now();
+    // The client keeps the response and the connection, and reads nothing.
+    let free = wait_free(&server, "board-1", Duration::from_secs(10)).await;
+    let elapsed = start.elapsed();
+    kill_process(&writer);
+    let log = log(&server);
+    assert!(free, "the board stayed busy, log: {log}");
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "the board was busy for {elapsed:?}, log: {log}"
+    );
+    assert!(
+        log.contains(
+            "run ended with exit code 0, the client stopped reading after the command ended"
+        ),
+        "{log}"
+    );
+    assert!(log.contains("closed, the client stopped reading"), "{log}");
+    assert!(!server.path("recovered").exists());
+    drop(response);
+}
+
 #[tokio::test]
 async fn processes_of_the_command_stop_at_the_deadline() {
     let server = Server::start(&[("default-timeout", "\"1s\""), ("flash-allowance", "\"0s\"")]);

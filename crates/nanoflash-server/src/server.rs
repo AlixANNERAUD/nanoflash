@@ -48,6 +48,9 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(200);
 /// How long the server waits for its jobs and its connections to end when it stops.
 const SHUTDOWN_TIME: Duration = Duration::from_secs(15);
 
+// A job that the stop of the server stops ends before the server.
+const _: () = assert!(job::SHUTDOWN_JOB_TIME.as_millis() < SHUTDOWN_TIME.as_millis());
+
 /// The configuration, the queue of each target and what the server needs to stop.
 struct State {
     configuration: Configuration,
@@ -612,6 +615,9 @@ async fn run(
         let _running = running;
         let outcome = job::supervise(child, watch, &description).await;
         let stop = match outcome.stop {
+            None if outcome.stalled_after_end => {
+                ", the client stopped reading after the command ended"
+            }
             None => "",
             Some(Stop::Deadline) => ", stopped at the deadline",
             Some(Stop::Disconnected) => ", stopped because the client disconnected",
@@ -622,7 +628,7 @@ async fn run(
             "{description}: run ended with exit code {}{stop}",
             outcome.exit_code
         );
-        if outcome.stop == Some(Stop::Stalled) {
+        if outcome.client_stalled() {
             // The response cannot end while the client does not read: close the connection.
             abort.notify_one();
         }

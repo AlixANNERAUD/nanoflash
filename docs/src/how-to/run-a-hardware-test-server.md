@@ -33,17 +33,23 @@ Every wait of a job is bounded, so that a job always ends and gives the board ba
 - the server stops the command `timeout` + `flash-allowance` after its start,
 - a client that does not read the output for `client-timeout` counts as disconnected: the server
   stops the command, recovers the board and closes the connection,
-- once the command has ended, the server reads the rest of its output until 2 s pass without
-  a new line, and at most 10 s or `client-timeout`, the longer of the two. When it stops reading
-  before the end of the output, a `server-log` record tells the client.
+- once the command has ended, the server reads the rest of its output until no new line comes
+  for 2 s, and at most 10 s or `client-timeout`, the longer of the two. When it stops reading
+  before the end of the output, a `server-log` record tells the client,
+- a client that does not read the rest of the output for `client-timeout` after the command
+  ended counts as disconnected too: the server stops reading the output and closes the
+  connection. It does not recover the board, because the command ended on its own,
+- the server sends the last records for at most 10 s or `client-timeout`, the shorter of the
+  two, in total.
 
 To stop a command, the server sends `SIGKILL` to its process group. A process that the command
 starts in a new session (`setsid`) leaves the group and does not get the signal: the service
 manager stops it with the service (see the systemd unit below).
 
-When the server gets `SIGTERM` or `SIGINT`, it stops accepting connections, stops every command,
-sends the `server-log` and `server-result` records, waits at most 15 s for the jobs and the
-connections, and ends. It does not run the recovery commands then.
+When the server gets `SIGTERM` or `SIGINT`, it stops accepting connections and stops every
+command. It reads the rest of their output for at most 2 s, sends the `server-log` and
+`server-result` records for at most 5 s, waits at most 15 s for the jobs and the connections,
+and ends. It does not run the recovery commands then.
 
 The server needs a `nanoflash` command that has the options `--until`, `--fail-on` and `--timeout`
 of `nanoflash run`.
