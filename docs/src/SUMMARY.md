@@ -24,6 +24,7 @@
 - [Migrate from esptool, bossac or avrdude](how-to/migrate.md)
 - [Use the browser package](how-to/use-the-browser-package.md)
 - [Use the flasher page](how-to/use-the-flasher-page.md)
+- [Run a hardware test server](how-to/run-a-hardware-test-server.md)
 - [Release and publish](how-to/release-and-publish.md)
 - [Run the hardware tests](how-to/run-hardware-tests.md)
 - [Develop and contribute](how-to/develop.md)

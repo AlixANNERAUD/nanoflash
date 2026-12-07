@@ -24,6 +24,7 @@ explanation). The design is in `docs/src/explanation/design-decisions.md`.
 | `nanoflash-build` (`crates/nanoflash-build`) | `build` (feature `build`) and `cargo` (`std`). |
 | `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `detect`, `image build`, `monitor`, `run`. Its code is the library of the crate (`src/lib.rs`, `main_with`); the binaries `nanoflash` (`src/main.rs`) and `cargo-nanoflash` (`src/bin/cargo-nanoflash.rs`, the Cargo subcommand: it drops a leading `nanoflash` argument) only call it. |
 | `nanoflash-web` (`crates/nanoflash-web`) | The WebAssembly modules of the browser package (`publish = false`): `core` (layouts), and one module per backend feature (`espressif`, `samba`, `avr`) that adds `flash` and `detect`. |
+| `nanoflash-server` (`crates/nanoflash-server`) | The hardware test server, binary `nanoflash-server` (`publish = false`, `release = false` in `release-plz.toml`): it takes an image over HTTP (hyper on tokio), runs `nanoflash run --json` on one board of its configuration, and streams the output back. Its tests start the binary with `tests/fake-nanoflash` as the command. The contract of its HTTP interface is fixed: the client `nanoflash run --remote` depends on it. Guide: `docs/src/how-to/run-a-hardware-test-server.md`. |
 
 The browser package is the npm package `nanoflash` in `web/`: TypeScript (`strict`), ES modules,
 no runtime dependency, the `<nanoflash-button>` component in `web/src/button.ts`, a demo in
