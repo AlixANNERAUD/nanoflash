@@ -1060,8 +1060,9 @@ fn run(
 /// log reader) fills the pipe, and the main thread blocks inside a write while it holds the lock.
 /// The handler would wait for the lock for ever, and the signal would do nothing. So a watchdog
 /// thread starts with the handler. When the handler has not ended the command after `limit`,
-/// whatever blocks (the lock, or a write of the handler), the watchdog calls `exit` with the
-/// code of the ending and writes nothing: a write would block on the same pipe.
+/// whatever blocks (the lock, or a write of the handler), the watchdog calls `exit` and writes
+/// nothing: a write would block on the same pipe. Its code is the one that the handler decided
+/// on, else the one that the command set last, else the code of the ending.
 ///
 /// `exit` does not return in the command. It is a parameter so that a test can watch the call,
 /// and it is called at most once.
@@ -1075,7 +1076,7 @@ fn interrupted(
     limit: Duration,
 ) {
     let code = interrupt.ending.exit_code();
-    let exited = AtomicBool::new(false);
+    let exited = &AtomicBool::new(false);
     let leave = |code: u8| {
         if !exited.swap(true, Ordering::SeqCst) {
             exit(code);
@@ -1097,8 +1098,13 @@ fn interrupted(
                 cancelled.recv_timeout(limit),
                 Err(RecvTimeoutError::Timeout)
             ) {
-                let decided = u8::try_from(decided.load(Ordering::SeqCst)).ok();
-                leave(decided.or_else(|| shared.code()).unwrap_or(code));
+                // The watchdog claims the exit before it reads `decided`. The handler stores
+                // `decided` before it reads `exited`. Both are `SeqCst`, so either the watchdog sees
+                // the decision, or the handler sees the claim and writes nothing.
+                if !exited.swap(true, Ordering::SeqCst) {
+                    let decided = u8::try_from(decided.load(Ordering::SeqCst)).ok();
+                    exit(decided.or_else(|| shared.code()).unwrap_or(code));
+                }
             }
         });
         // The watchdog ends when this closure ends and drops the sender.
@@ -1118,6 +1124,11 @@ fn interrupted(
         }
         // The handler writes `interrupted` next, or nothing. The code is decided now.
         decided.store(u16::from(code), Ordering::SeqCst);
+        // The watchdog claimed the exit before it could see the decision: it exits with the code
+        // that the command set, so the handler writes nothing that would contradict it.
+        if exited.load(Ordering::SeqCst) {
+            return;
+        }
         if interrupt.announce {
             if json {
                 let record = json_line(SystemTime::now(), &Record::Ended(&interrupt.ending));
@@ -2365,10 +2376,14 @@ mod tests {
                     &mut blocking,
                     &mut err.clone(),
                     &|code| exits.lock().unwrap().push(code),
-                    Duration::from_millis(200),
+                    // Long enough that a slow machine does not let the watchdog fire before the
+                    // handler begins its write.
+                    Duration::from_secs(1),
                 );
             });
-            wait_entered.recv().unwrap();
+            wait_entered
+                .recv()
+                .expect("the handler ended before it began its write");
             // The handler is in its write, and the main thread changes the shared code.
             state.set_code(0);
             let start = std::time::Instant::now();
