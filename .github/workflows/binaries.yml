@@ -194,6 +194,14 @@ jobs:
             output=$(${prefix[@]+"${prefix[@]}"} "${directory}/nanoflash${suffix}" layout check "${layout}")
             echo "${output}"
             grep -q "application" <<< "${output}"
+            # The remote mode is a default feature. A binary without it refuses --remote with
+            # "no remote mode". With it, the command tries to connect, finds no server and
+            # exits with 2.
+            status=0
+            output=$(NANOFLASH_TOKEN=smoke ${prefix[@]+"${prefix[@]}"} "${directory}/nanoflash${suffix}" run --remote http://127.0.0.1:1 --list-targets 2>&1) || status=$?
+            echo "${output}"
+            test "${status}" = "2"
+            grep -q "cannot reach the server" <<< "${output}"
           fi
 
       # The action builds again with the same flags, so Cargo finds the binaries up to date.
