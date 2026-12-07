@@ -152,6 +152,11 @@ struct Shared {
     /// The run is over: the result is printed, or the command is about to fail or to return. The
     /// handler of a signal then prints nothing and leaves the exit code to the command.
     finished: bool,
+    /// The exit code of the result that the run reported (the record `result`), when the
+    /// command has shown it. The server sends `server-result` only after the command ended and
+    /// its output is read, so a signal can arrive between the two records. The result is then
+    /// printed: the handler adds none and ends the command with this code.
+    result: Option<u8>,
 }
 
 impl Shared {
@@ -159,6 +164,7 @@ impl Shared {
         Arc::new(Mutex::new(Shared {
             at_line_start: true,
             finished: false,
+            result: None,
         }))
     }
 }
@@ -215,6 +221,12 @@ impl<'a> Printer<'a> {
     fn note(&mut self, text: &str) {
         let _guard = locked(&self.shared);
         let _ = writeln!(self.err, "{}", plain(text));
+    }
+
+    /// Tells the handler of a signal that the run has a result, with its exit code. The command
+    /// calls it before it writes the record `result` of the run.
+    fn result_seen(&self, code: u8) {
+        locked(&self.shared).result = Some(code);
     }
 
     /// Tells the handler of a signal that the run is over. The command calls it before it
@@ -716,6 +728,12 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
         let record: Value = serde_json::from_slice(content).map_err(|error| {
             Fault::device(format!("the server sent a line that is not JSON: {error}"))
         })?;
+        if record.get("event").and_then(Value::as_str) == Some("result") {
+            // The run reports its result. A signal from here on prints no second result, and
+            // the command ends with the exit code of this one, until `server-result` comes.
+            let code = result_ending(&record).map_or(1, |ending| ending.exit_code());
+            printer.result_seen(code);
+        }
         let is_result = record.get("record").and_then(Value::as_str) == Some("server-result");
         if is_result {
             // The run is over for the server. A signal from here on must not add a second
@@ -977,6 +995,8 @@ fn run(
 /// lock of the printer and keeps it until the process ends:
 /// - when the command has finished (`finished`), the handler returns and the command ends with
 ///   its own code, which is the one of the server;
+/// - when the run has reported its result but `server-result` has not come (`result`), the
+///   handler prints nothing and exits with the code of that result;
 /// - when a device line is open, the handler closes it first, as the local run does;
 /// - then the handler writes the result, sets `finished` and calls `exit`.
 ///
@@ -1020,6 +1040,13 @@ fn interrupted(
         let mut shared = locked(shared);
         // The watchdog may have ended the command while this thread waited for the lock.
         if shared.finished || exited.load(Ordering::SeqCst) {
+            return;
+        }
+        // The result of the run is printed. One result, always last: the command prints nothing
+        // more and ends with the code of that result.
+        if let Some(result) = shared.result {
+            shared.finished = true;
+            leave(result);
             return;
         }
         if interrupt.announce {
@@ -2010,6 +2037,55 @@ mod tests {
         assert_eq!(exits, [0]);
         assert_eq!(out.text(), "login: ");
         assert_eq!(err.text(), "");
+    }
+
+    #[test]
+    fn a_signal_between_the_result_of_the_run_and_the_result_of_the_server_adds_no_result() {
+        let passed = r#"{"event":"result","result":"passed","matched":"done","line":"done"}"#;
+        let failed = r#"{"event":"result","result":"failed","matched":"boom","line":"boom"}"#;
+        for (record, code) in [(passed, 0), (failed, 4)] {
+            let records = lines(&[r#"{"line":"done"}"#, record]);
+            // Text: the command printed the result of the run. The server has not sent its
+            // last record yet, so the stream ends with an error that the test ignores.
+            let (out, err) = (Tape::default(), Tape::default());
+            let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+            let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+            printer.end = EndConditions::from_arguments(EndArguments {
+                until: Some("done"),
+                fail_on: &[],
+                timeout: None,
+            })
+            .unwrap();
+            assert!(stream(records.as_bytes(), &mut printer).is_err());
+            let printed = err.text();
+            assert_eq!(printed.lines().count(), 1, "{printed}");
+            assert!(printed.starts_with("result: "), "{printed}");
+            // The signal prints nothing more and ends the command with the code of the result.
+            let exits = signal(&printer.shared, &interrupt(true), false, &out, &err);
+            assert_eq!(exits, [code]);
+            assert_eq!(out.text(), "done\n");
+            assert_eq!(err.text(), printed);
+
+            // JSON: the line of the run is the only result, and it is the last line.
+            let (out, err) = (Tape::default(), Tape::default());
+            let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+            let mut printer = Printer::new(Mode::JsonLines, &mut out_writer, &mut err_writer);
+            assert!(stream(records.as_bytes(), &mut printer).is_err());
+            let exits = signal(&printer.shared, &interrupt(true), true, &out, &err);
+            assert_eq!(exits, [code]);
+            assert_eq!(out.text(), records);
+            assert_eq!(err.text(), "");
+        }
+
+        // The result of the server still wins: it gives the code of the command.
+        let records = lines(&[
+            passed,
+            r#"{"record":"server-result","exit-code":3,"timed-out-by-server":false}"#,
+        ]);
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        assert_eq!(stream(records.as_bytes(), &mut printer).unwrap(), 3);
     }
 
     #[test]

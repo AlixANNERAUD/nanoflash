@@ -462,12 +462,17 @@ Behaviour:
   condition closes an open line of the device with a line feed, writes
   `result: interrupted, the run was not complete` on standard error (with `--json`, the record
   `result` as the last line of standard output) and exits with 6. Without an end condition it
-  exits with 0 and writes nothing. The result is the last output and the only one: when the
-  server has already sent its `server-result`, a signal changes nothing, and the exit code is
-  the one of the server. A reader that has stopped reading the output (a full pipe) can block
-  the command in a write. The signal still ends the command: after 1 second the command exits
-  with the code of the ending (6 with an end condition, else 0) and writes nothing. A signal
-  during `--list-targets` has its usual effect.
+  exits with 0 and writes nothing. A signal during `--list-targets` has its usual effect.
+- **Signals and results.** The result is the last output and the only one. When the run has
+  reported its result (the record `result`) and `server-result` has not come, a signal prints
+  nothing more and the command exits at once with the exit code of that result: 0 passed, 4
+  failed, 5 timed out, 6 interrupted. The server sends `server-result` after the command of the
+  run ended and its output is read, so the two records can be apart. If `server-result` arrives,
+  its `exit-code` is the exit code of the command, as always. When the server has sent its
+  `server-result`, a signal changes nothing, and the exit code is the one of the server.
+- **Signals and a full pipe.** A reader that has stopped reading the output can block the
+  command in a write. The signal still ends the command: after 1 second the command exits with
+  the exit code of the ending (6 with an end condition, else 0) and writes nothing.
 - **Redirects.** The command follows none: it would send the token and the image to an address
   that you did not choose. The error names the `Location` of the server. Give that address to
   `--remote`.

@@ -1245,3 +1245,31 @@ fn a_signal_ends_the_command_while_standard_output_is_full() {
     };
     assert_eq!(status.code(), Some(6));
 }
+
+/// The run reports its result, and the server has not sent `server-result` yet: it does that
+/// after the command exited and its output is read. A signal in between must print no second
+/// result and must not replace the exit code with 6.
+#[cfg(unix)]
+#[test]
+fn a_signal_after_the_result_of_the_run_adds_no_result() {
+    const RESULT: &str = r#"{"event":"result","result":"passed","matched":"done","line":"done"}"#;
+    let reply = || Reply::hold(&[r#"{"line":"done"}"#, RESULT]);
+
+    // Text: the note is on standard error. The signal comes after it.
+    let (output, _, _) = run_until_signal(reply(), &["--until", "done"], &Ready::ErrorLine, "INT");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(&output.stdout), "done\n");
+    assert_eq!(text(&output.stderr), "result: passed, found \"done\"\n");
+
+    // JSON: the two lines are on standard output. The signal comes after them.
+    let both = format!("{}\n{RESULT}\n", r#"{"line":"done"}"#);
+    let (output, _, _) = run_until_signal(
+        reply(),
+        &["--until", "done", "--json"],
+        &Ready::Output(both.len()),
+        "INT",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(&output.stdout), both);
+    assert_eq!(text(&output.stderr), "");
+}
