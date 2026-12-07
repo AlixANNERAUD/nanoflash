@@ -1,0 +1,813 @@
+//! End-to-end tests of `nanoflash run --remote`, against a fake HTTP server.
+//!
+//! The fake server is a `TcpListener` on a local port. It answers each connection with the next
+//! reply of its script and records the request it got. A test that needs no request, such as a
+//! missing token, checks that the record is empty.
+#![cfg(feature = "remote")]
+
+use serde_json::Value;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const TOKEN: &str = "test-token-0123";
+const IMAGE: &[u8] = b"\x7fELF-not-really-an-image\x00\x01\x02";
+
+/// What the fake server got.
+#[derive(Debug, Clone)]
+struct Recorded {
+    /// The method and the target, such as `POST /targets/board-1/run?until=done`.
+    request_line: String,
+    /// The header names in lower case, with their values.
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Recorded {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+/// How the fake server sends the body.
+enum Body {
+    /// One piece, with a length.
+    Fixed(String),
+    /// The lines as chunks, with the end of the stream when `complete`. Without it, the server
+    /// closes the connection after the last chunk, as a server that died would.
+    Stream { lines: Vec<String>, complete: bool },
+}
+
+struct Reply {
+    status: u16,
+    headers: Vec<(&'static str, String)>,
+    body: Body,
+}
+
+impl Reply {
+    /// A successful run that streams `lines`.
+    fn stream(lines: &[&str]) -> Reply {
+        Reply {
+            status: 200,
+            headers: Vec::new(),
+            body: Body::Stream {
+                lines: lines.iter().map(|line| format!("{line}\n")).collect(),
+                complete: true,
+            },
+        }
+    }
+
+    /// A stream that stops without its end.
+    fn cut(lines: &[&str]) -> Reply {
+        let Reply {
+            status,
+            headers,
+            body,
+        } = Reply::stream(lines);
+        let Body::Stream { lines, .. } = body else {
+            unreachable!("stream makes a stream")
+        };
+        Reply {
+            status,
+            headers,
+            body: Body::Stream {
+                lines,
+                complete: false,
+            },
+        }
+    }
+
+    /// An error response with the JSON body of the contract.
+    fn error(status: u16, message: &str) -> Reply {
+        Reply {
+            status,
+            headers: Vec::new(),
+            body: Body::Fixed(serde_json::json!({ "error": message }).to_string()),
+        }
+    }
+
+    /// A response with a JSON body.
+    fn json(body: &str) -> Reply {
+        Reply {
+            status: 200,
+            headers: Vec::new(),
+            body: Body::Fixed(body.to_string()),
+        }
+    }
+
+    fn with_header(mut self, name: &'static str, value: &str) -> Reply {
+        self.headers.push((name, value.to_string()));
+        self
+    }
+}
+
+struct Server {
+    /// `http://127.0.0.1:<port>`.
+    address: String,
+    requests: Arc<Mutex<Vec<Recorded>>>,
+}
+
+impl Server {
+    fn requests(&self) -> Vec<Recorded> {
+        self.requests
+            .lock()
+            .expect("the record is not poisoned")
+            .clone()
+    }
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        308 => "Permanent Redirect",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        413 => "Payload Too Large",
+        503 => "Service Unavailable",
+        _ => "Status",
+    }
+}
+
+fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let mut parts = line.split_whitespace();
+    let request_line = format!(
+        "{} {}",
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default()
+    );
+    let mut headers = Vec::new();
+    loop {
+        line.clear();
+        reader.read_line(&mut line)?;
+        let text = line.trim_end();
+        if text.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = text.split_once(':') {
+            headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+        }
+    }
+    let length = headers
+        .iter()
+        .find(|(name, _)| name == "content-length")
+        .and_then(|(_, value)| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    log.lock()
+        .expect("the record is not poisoned")
+        .push(Recorded {
+            request_line,
+            headers,
+            body,
+        });
+
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nConnection: close\r\n",
+        reply.status,
+        reason(reply.status)
+    );
+    for (name, value) in &reply.headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    let mut out = stream;
+    match &reply.body {
+        Body::Fixed(text) => {
+            head.push_str(&format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{text}",
+                text.len()
+            ));
+            out.write_all(head.as_bytes())?;
+        }
+        Body::Stream { lines, complete } => {
+            head.push_str(
+                "Content-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n",
+            );
+            out.write_all(head.as_bytes())?;
+            for line in lines {
+                out.write_all(format!("{:x}\r\n{line}\r\n", line.len()).as_bytes())?;
+            }
+            if *complete {
+                out.write_all(b"0\r\n\r\n")?;
+            }
+        }
+    }
+    out.flush()?;
+    out.shutdown(Shutdown::Both)
+}
+
+/// Starts a server that answers one connection for each reply, in order.
+fn serve(replies: Vec<Reply>) -> Server {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a local port is free");
+    let address = format!(
+        "http://{}",
+        listener.local_addr().expect("the listener has an address")
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&requests);
+    // The thread ends with the test process: a test that sends fewer requests leaves it
+    // waiting in `accept`.
+    std::thread::spawn(move || {
+        for reply in replies {
+            let Ok((stream, _)) = listener.accept() else {
+                return;
+            };
+            let _ = handle(stream, &reply, &log);
+        }
+    });
+    Server { address, requests }
+}
+
+/// A scratch directory under `target`, removed when dropped.
+fn scratch() -> tempfile::TempDir {
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-scratch");
+    fs::create_dir_all(&parent).expect("the scratch directory can be created");
+    tempfile::tempdir_in(parent).expect("a scratch directory can be created")
+}
+
+fn image(directory: &Path) -> PathBuf {
+    let path = directory.join("firmware.elf");
+    fs::write(&path, IMAGE).expect("the image can be written");
+    path
+}
+
+/// Runs the binary `program` with `arguments` and the token `token`, without the proxy
+/// variables of the machine.
+fn run_program(program: &str, arguments: &[&str], token: Option<&str>) -> Output {
+    let mut command = Command::new(program);
+    command.args(arguments);
+    for name in [
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+    ] {
+        command.env_remove(name);
+    }
+    match token {
+        Some(token) => command.env("NANOFLASH_TOKEN", token),
+        None => command.env_remove("NANOFLASH_TOKEN"),
+    };
+    command.output().expect("the binary runs")
+}
+
+fn run(arguments: &[&str], token: Option<&str>) -> Output {
+    run_program(env!("CARGO_BIN_EXE_nanoflash"), arguments, token)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn path_text(path: &Path) -> &str {
+    path.to_str().expect("UTF-8 path")
+}
+
+const RESULT_0: &str = r#"{"record":"server-result","exit-code":0,"timed-out-by-server":false}"#;
+const RESULT_3: &str = r#"{"record":"server-result","exit-code":3,"timed-out-by-server":false}"#;
+
+#[test]
+fn the_output_is_printed_and_the_exit_code_is_the_one_of_the_server() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[
+        r#"{"timestamp":"2026-12-07T10:00:00.000Z","event":"connected","port":"/dev/ttyACM0"}"#,
+        r#"{"timestamp":"2026-12-07T10:00:01.000Z","line":"hello"}"#,
+        r#"{"timestamp":"2026-12-07T10:00:02.000Z","line":"world"}"#,
+        r#"{"record":"server-log","text":"cargo test: 1 test failed"}"#,
+        RESULT_3,
+    ])]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "hello\nworld\n");
+    assert_eq!(
+        text(&output.stderr),
+        "connected to /dev/ttyACM0\ncargo test: 1 test failed\n"
+    );
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.request_line, "POST /targets/board-1/run");
+    assert_eq!(
+        request.header("authorization"),
+        Some(format!("Bearer {TOKEN}").as_str())
+    );
+    assert_eq!(
+        request.header("content-type"),
+        Some("application/octet-stream")
+    );
+    assert_eq!(request.body, IMAGE);
+}
+
+#[test]
+fn the_token_is_sent_in_no_other_place() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let request = &server.requests()[0];
+    assert!(!request.request_line.contains(TOKEN));
+    assert!(!text(&output.stdout).contains(TOKEN));
+    assert!(!text(&output.stderr).contains(TOKEN));
+}
+
+#[test]
+fn the_end_conditions_are_percent_encoded_in_the_query() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &format!("{}/lab/", server.address),
+            "--target",
+            "my board",
+            "--until",
+            "all tests passed",
+            "--fail-on",
+            "panicked at",
+            "--fail-on",
+            "a&b=c",
+            "--timeout",
+            "30s",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        server.requests()[0].request_line,
+        "POST /lab/targets/my%20board/run?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=a%26b%3Dc&timeout=30s"
+    );
+}
+
+#[test]
+fn json_lines_pass_through_unchanged() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let lines = [
+        r#"{"timestamp":"2026-12-07T10:00:00.000Z","event":"connected","port":"/dev/ttyACM0"}"#,
+        r#"{"timestamp":"2026-12-07T10:00:01.000Z","line":"hello"}"#,
+        r#"{"record":"server-log","text":"stderr of the remote command"}"#,
+        r#"{"timestamp":"2026-12-07T10:00:02.000Z","defmt":{"level":"info","message":"x","device_timestamp":null,"location":null}}"#,
+        RESULT_3,
+    ];
+    let server = serve(vec![Reply::stream(&lines)]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            "--json",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(text(&output.stdout), format!("{}\n", lines.join("\n")));
+    assert_eq!(text(&output.stderr), "");
+}
+
+#[test]
+fn a_missing_token_is_an_input_error_and_nothing_is_sent() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"");
+    let message = text(&output.stderr);
+    assert!(
+        message.starts_with("error: the environment variable NANOFLASH_TOKEN is not set"),
+        "{message}"
+    );
+    assert!(server.requests().is_empty());
+
+    // The same with an empty token and with JSON.
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            "--json",
+            path_text(&image),
+        ],
+        Some(""),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let last: Value = serde_json::from_slice(&output.stdout).expect("one JSON line");
+    assert_eq!(last["event"], "error");
+    assert_eq!(last["errors"][0]["class"], "input");
+    assert!(server.requests().is_empty());
+}
+
+#[test]
+fn a_stream_that_ends_without_a_result_is_a_failure_of_the_device() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::cut(&[r#"{"line":"partial output"}"#])]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "partial output\n");
+    assert!(
+        text(&output.stderr)
+            .starts_with("error: the connection failed before the server sent its result"),
+        "{}",
+        text(&output.stderr)
+    );
+
+    let server = serve(vec![Reply::cut(&[r#"{"line":"partial output"}"#])]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            "--json",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let out = text(&output.stdout);
+    let mut lines = out.lines();
+    assert_eq!(lines.next(), Some(r#"{"line":"partial output"}"#));
+    let last: Value = serde_json::from_str(lines.next().expect("an error line")).unwrap();
+    assert_eq!(last["event"], "error");
+    assert_eq!(last["errors"][0]["class"], "device");
+    assert_eq!(lines.next(), None);
+}
+
+#[test]
+fn the_errors_before_the_run_print_their_message_and_status() {
+    let directory = scratch();
+    let image = image(directory.path());
+    for (status, message, words) in [
+        (401, "token not accepted", "refused the token"),
+        (404, "no target named board-1", "no such target"),
+        (413, "image of 9000000 bytes, limit 4000000", "too large"),
+    ] {
+        let server = serve(vec![Reply::error(status, message)]);
+        let output = run(
+            &[
+                "run",
+                "--remote",
+                &server.address,
+                "--target",
+                "board-1",
+                path_text(&image),
+            ],
+            Some(TOKEN),
+        );
+        assert_eq!(output.status.code(), Some(1), "{status}");
+        assert_eq!(output.stdout, b"", "{status}");
+        let error = text(&output.stderr);
+        assert!(error.starts_with("error: "), "{error}");
+        assert!(error.contains(words), "{error}");
+        assert!(
+            error.contains(&format!("(HTTP {status}): {message}")),
+            "{error}"
+        );
+        assert_eq!(server.requests().len(), 1, "{status}");
+    }
+}
+
+#[test]
+fn a_redirect_names_the_address_to_use() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply {
+        status: 308,
+        headers: vec![(
+            "Location",
+            "https://lab.example/targets/board-1/run".to_string(),
+        )],
+        body: Body::Fixed(String::new()),
+    }]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("https://lab.example/targets/board-1/run"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn a_full_queue_is_an_error_unless_the_command_waits() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let busy = || Reply::error(503, "the queue holds 8 runs").with_header("Retry-After", "0");
+
+    let server = serve(vec![busy(), Reply::stream(&[RESULT_0])]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        text(&output.stderr).contains("(HTTP 503): the queue holds 8 runs"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(server.requests().len(), 1);
+
+    // With a wait, the command sends the same image again and says so on standard error.
+    let server = serve(vec![
+        busy(),
+        busy(),
+        Reply::stream(&[r#"{"line":"ran"}"#, RESULT_0]),
+    ]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            "--queue-wait",
+            "1m",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "ran\n");
+    assert_eq!(
+        text(&output.stderr)
+            .matches("the queue of the server is full (HTTP 503)")
+            .count(),
+        2
+    );
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests.iter().all(|request| request.body == IMAGE));
+
+    // A wait that the server asks for and the option does not allow ends the command at once.
+    let server = serve(vec![
+        Reply::error(503, "the queue holds 8 runs").with_header("Retry-After", "120"),
+        Reply::stream(&[RESULT_0]),
+    ]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            "--queue-wait",
+            "5s",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn a_server_that_is_not_there_is_a_failure_of_the_device() {
+    let directory = scratch();
+    let image = image(directory.path());
+    // A port that no one listens on: bind, note the port, close.
+    let address = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        text(&output.stderr).starts_with(&format!("error: cannot reach the server at {address}")),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn the_targets_are_listed() {
+    let body = r#"[{"name":"nano33ble-1","busy":false},{"name":"esp32-s3-lab","busy":true}]"#;
+    let server = serve(vec![Reply::json(body), Reply::json(body)]);
+    let output = run(
+        &["run", "--remote", &server.address, "--list-targets"],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "nano33ble-1   free\nesp32-s3-lab  busy\n"
+    );
+
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--list-targets",
+            "--json",
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["ok"], true);
+    assert_eq!(document["targets"][0]["name"], "nano33ble-1");
+    assert_eq!(document["targets"][1]["busy"], true);
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        assert_eq!(request.request_line, "GET /targets");
+        assert_eq!(
+            request.header("authorization"),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
+        assert!(request.body.is_empty());
+    }
+}
+
+#[test]
+fn listing_the_targets_needs_the_token_and_reports_a_refusal() {
+    let server = serve(vec![Reply::error(401, "token not accepted")]);
+    let output = run(
+        &["run", "--remote", &server.address, "--list-targets"],
+        None,
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(server.requests().is_empty());
+
+    let output = run(
+        &["run", "--remote", &server.address, "--list-targets"],
+        Some("wrong"),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("(HTTP 401): token not accepted"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn the_options_of_a_local_board_are_refused_with_remote() {
+    let directory = scratch();
+    let image = image(directory.path());
+    for option in [["--port", "/dev/ttyACM0"], ["--board", "board.toml"]] {
+        let output = run(
+            &[
+                "run",
+                "--remote",
+                "http://127.0.0.1:1",
+                "--target",
+                "board-1",
+                option[0],
+                option[1],
+                path_text(&image),
+            ],
+            Some(TOKEN),
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains("cannot be used with"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+    // The options of the remote mode need --remote, and a run needs --target.
+    let output = run(
+        &["run", "--target", "board-1", path_text(&image)],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("--remote"),
+        "{}",
+        text(&output.stderr)
+    );
+    let output = run(
+        &["run", "--remote", "http://127.0.0.1:1", path_text(&image)],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("--target"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn cargo_nanoflash_accepts_the_remote_mode_as_a_cargo_runner() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![Reply::stream(&[
+        r#"{"line":"from the board"}"#,
+        RESULT_0,
+    ])]);
+    // Cargo runs `cargo-nanoflash nanoflash <runner arguments> <executable>`: the image is the
+    // last argument.
+    let output = run_program(
+        env!("CARGO_BIN_EXE_cargo-nanoflash"),
+        &[
+            "nanoflash",
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "from the board\n");
+    assert_eq!(server.requests()[0].body, IMAGE);
+}
