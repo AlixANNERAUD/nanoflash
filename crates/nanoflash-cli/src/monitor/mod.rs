@@ -309,7 +309,11 @@ async fn send<Port: SerialPort>(port: &mut Port, bytes: &[u8]) -> Result<bool, E
 /// the result.
 ///
 /// A line that the stream decided, or one that its last flush decides, comes before `fallback`.
-fn conclude(
+///
+/// The result is the last output. A replayed session with end conditions must be used up when
+/// the run ends: when it is not, that is the error, and no result is shown.
+fn conclude<P: MonitorPorts>(
+    ports: &P,
     stream: &mut Stream,
     console: &mut dyn Console,
     options: &MonitorOptions,
@@ -321,6 +325,9 @@ fn conclude(
         None => fallback,
     };
     if options.end.is_set() {
+        if let Some(Err(error)) = ports.replay() {
+            return Err(error.into());
+        }
         let note = options.end.describe(&ending);
         emit(console, options, &Record::Ended(&ending), &note)?;
     }
@@ -359,7 +366,7 @@ pub async fn monitor<P: MonitorPorts>(
         None => match open_within(ports, target, options, console, &timer).await? {
             Opened::Port(port) => port,
             Opened::Quit => {
-                return conclude(&mut stream, console, options, options.end.quit());
+                return conclude(&*ports, &mut stream, console, options, options.end.quit());
             }
         },
     };
@@ -380,7 +387,7 @@ pub async fn monitor<P: MonitorPorts>(
                 // A line that decided the run ends it before any input is sent. The decision
                 // comes before the ending that is given here.
                 if stream.decided() {
-                    return conclude(&mut stream, console, options, Ending::Stopped);
+                    return conclude(&*ports, &mut stream, console, options, Ending::Stopped);
                 }
                 // A device that never stops sending must not hide the input.
                 if last_input.elapsed() >= READ_TIMEOUT {
@@ -392,7 +399,13 @@ pub async fn monitor<P: MonitorPorts>(
                         }
                         Input::Send(bytes) => pending.extend_from_slice(&bytes),
                         Input::Quit => {
-                            return conclude(&mut stream, console, options, options.end.quit());
+                            return conclude(
+                                &*ports,
+                                &mut stream,
+                                console,
+                                options,
+                                options.end.quit(),
+                            );
                         }
                         Input::Nothing => {}
                     }
@@ -400,7 +413,13 @@ pub async fn monitor<P: MonitorPorts>(
             }
             Ok(_) => {
                 if let Some(Ok(())) = ports.replay() {
-                    return conclude(&mut stream, console, options, options.end.replay_end());
+                    return conclude(
+                        &*ports,
+                        &mut stream,
+                        console,
+                        options,
+                        options.end.replay_end(),
+                    );
                 }
                 empty_reads = empty_reads.saturating_add(1);
                 last_input = Instant::now();
@@ -415,7 +434,13 @@ pub async fn monitor<P: MonitorPorts>(
                         lost = send(&mut port, &bytes).await?;
                     }
                     Input::Quit => {
-                        return conclude(&mut stream, console, options, options.end.quit());
+                        return conclude(
+                            &*ports,
+                            &mut stream,
+                            console,
+                            options,
+                            options.end.quit(),
+                        );
                     }
                     Input::Nothing => {
                         if let Some(Err(error)) = ports.replay()
@@ -437,13 +462,19 @@ pub async fn monitor<P: MonitorPorts>(
         }
         // A device that left has not lasted the whole time: the wait for it decides.
         if !lost && timer.expired() {
-            return conclude(&mut stream, console, options, options.end.time_limit());
+            return conclude(
+                &*ports,
+                &mut stream,
+                console,
+                options,
+                options.end.time_limit(),
+            );
         }
         if lost {
             stream.finish(console, options)?;
             // The unfinished line of the old connection may decide the run.
             if stream.decided() {
-                return conclude(&mut stream, console, options, Ending::Stopped);
+                return conclude(&*ports, &mut stream, console, options, Ending::Stopped);
             }
             emit(console, options, &Record::Disconnected, "the device left")?;
             console.note(&format!(
@@ -458,7 +489,7 @@ pub async fn monitor<P: MonitorPorts>(
             port = match open_within(ports, target, options, console, &timer).await? {
                 Opened::Port(port) => port,
                 Opened::Quit => {
-                    return conclude(&mut stream, console, options, options.end.quit());
+                    return conclude(&*ports, &mut stream, console, options, options.end.quit());
                 }
             };
             start(ports, &mut port, target, options, console).await?;
@@ -1256,7 +1287,7 @@ mod tests {
     #[test]
     fn the_until_text_passes_the_run() {
         let (ending, text, notes) = ended(
-            "< \"boot\\r\\n\"\n< \"all tests passed (3)\\r\\n\"\n< \"later\\r\\n\"",
+            "< \"boot\\r\\n\"\n< \"all tests passed (3)\\r\\n\"",
             texts(Some("all tests passed"), &["panicked"]),
             false,
             None,
@@ -1275,7 +1306,7 @@ mod tests {
     #[test]
     fn a_fail_on_text_fails_the_run() {
         let (ending, text, notes) = ended(
-            "< \"boot\\r\\n\"\n< \"thread main panicked at src/main.rs\\r\\n\"\n< \"all tests passed\\r\\n\"",
+            "< \"boot\\r\\n\"\n< \"thread main panicked at src/main.rs\\r\\n\"",
             texts(Some("all tests passed"), &["error", "panicked"]),
             false,
             None,
@@ -1320,7 +1351,7 @@ mod tests {
     fn a_text_is_not_a_pattern() {
         let (ending, _, _) = ended("< \"abc\\n\"", texts(Some("a.c"), &[]), false, None);
         // The replay ends before the text appears: the time ran out.
-        assert_eq!(ending, Ending::TimedOut);
+        assert_eq!(ending, Ending::TimedOutAtReplayEnd);
         let (ending, _, _) = ended("< \"a.c\\n\"", texts(Some("a.c"), &[]), false, None);
         assert_eq!(ending, Ending::Passed(Some(found("a.c", "a.c"))));
     }
@@ -1347,17 +1378,48 @@ mod tests {
             false,
             None,
         );
-        assert_eq!(ending, Ending::TimedOut);
+        assert_eq!(ending, Ending::TimedOutAtReplayEnd);
         assert_eq!(
             notes.last().unwrap(),
-            "result: timed-out, did not find \"all tests passed\""
+            "result: timed-out, did not find \"all tests passed\" before the replay ended"
         );
-        let (ending, _, notes) = ended("< \"boot\\n\"", texts(None, &["panicked"]), false, None);
-        assert_eq!(ending, Ending::Passed(None));
-        assert_eq!(
-            notes.last().unwrap(),
-            "result: passed, the run ended without a failure text"
+        // The result says that the replay ended, also when a time limit is set.
+        let clock = ScriptedClock::new(&[]);
+        let (ending, _, notes) = ended(
+            "< \"boot\\n\"",
+            conditions(None, &["panicked"], Some(600_000), clock),
+            false,
+            None,
         );
+        assert_eq!(ending, Ending::PassedAtReplayEnd);
+        assert_eq!(notes.last().unwrap(), "result: passed, the replay ended");
+    }
+
+    #[test]
+    fn a_replay_that_is_not_used_up_is_an_error_and_shows_no_result() {
+        // The run ends on the first line, and the transcript has a second one.
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"test one\\n\"\n< \"test two\\n\"",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![]);
+        let mut settings = options(true, false, false);
+        settings.end = texts(None, &["test one"]);
+        let error = block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+            None,
+        ))
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("the session ended before"),
+            "{error}"
+        );
+        assert!(!console.text().contains("\"event\":\"result\""));
     }
 
     /// Runs the port of `StubbornPort` that sends `chunk`, then nothing, with `end`.
@@ -1600,7 +1662,7 @@ mod tests {
     #[test]
     fn the_result_is_the_last_json_record() {
         let (ending, text, notes) = ended(
-            "< \"boot\\n\"\n< \"all tests passed\\n\"\n< \"later\\n\"",
+            "< \"boot\\n\"\n< \"all tests passed\\n\"",
             texts(Some("all tests passed"), &["panicked"]),
             true,
             None,
@@ -1655,7 +1717,7 @@ mod tests {
         );
         // The location of the statement is not part of the line.
         let (ending, _, _) = ended(frame, texts(None, &["fixture"]), false, defmt());
-        assert_eq!(ending, Ending::Passed(None));
+        assert_eq!(ending, Ending::PassedAtReplayEnd);
     }
 
     #[test]

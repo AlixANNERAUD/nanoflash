@@ -2379,7 +2379,7 @@ fn run_times_out_when_the_until_text_does_not_appear() {
     assert_eq!(output.status.code(), Some(5), "{}", text(&output.stderr));
     assert_eq!(
         last_note(&output),
-        "result: timed-out, did not find \"all tests passed\" within 60 s"
+        "result: timed-out, did not find \"all tests passed\" before the replay ended"
     );
 }
 
@@ -2390,10 +2390,7 @@ fn run_with_a_timeout_and_no_until_text_passes() {
         &["--fail-on", "panicked", "--timeout", "10s"],
     );
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    assert_eq!(
-        last_note(&output),
-        "result: passed, the time limit of 10 s passed"
-    );
+    assert_eq!(last_note(&output), "result: passed, the replay ended");
     let output = run_ending("run-nano33ble.transcript", &["--timeout", "2m"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
 }
@@ -2452,12 +2449,28 @@ fn run_time_limit_with_no_device_is_an_error_not_a_pass() {
 
 #[test]
 fn a_failed_run_still_needs_its_transcript_read_to_the_end() {
-    // The run fails on its second line and leaves the third unread: a transcript that is not
-    // used up is reported, before the result, with the code of the device.
+    // The run fails on its second line and leaves the third unread. A transcript that is not
+    // used up is the error to report, with the code of the device. No result is shown: the
+    // error is the last output.
     let output = run_ending("run-tests-failed.transcript", &["--fail-on", "test one"]);
     assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
     let stderr = text(&output.stderr);
-    assert!(stderr.contains("the session ended before"), "{stderr}");
+    assert!(!stderr.contains("result: "), "{stderr}");
+    assert!(last_note(&output).starts_with("error: "), "{stderr}");
+    assert!(
+        last_note(&output).contains("the session ended before"),
+        "{stderr}"
+    );
+
+    let output = run_ending(
+        "run-tests-failed.transcript",
+        &["--fail-on", "test one", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(!stdout.contains("\"event\":\"result\""), "{stdout}");
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(last["event"], "error", "{stdout}");
 }
 
 #[test]

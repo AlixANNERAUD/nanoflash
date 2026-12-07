@@ -547,20 +547,9 @@ pub fn connect_monitor<O: MonitorOperation>(
         let (port, mut provider) = replay(transcript);
         let outcome = pollster::block_on(operation.run(port, None, &mut provider));
         let session = provider.finish();
-        return match outcome {
-            // A run that ended with a result already printed (a failure text, a time limit)
-            // must still have read its transcript to the end: a transcript that was not used
-            // up is the failure to report, before the result.
-            Err(failure) if failure.is_reported() => {
-                session.map_err(|error| Failure::Error(error.into()))?;
-                Err(failure)
-            }
-            other => {
-                let value = other?;
-                session.map_err(|error| Failure::Error(error.into()))?;
-                Ok(value)
-            }
-        };
+        let value = outcome?;
+        session.map_err(|error| Failure::Error(error.into()))?;
+        return Ok(value);
     }
     let path = choose_port(connection.port, &connection.filters)?;
     let port = NativeSerialPort::open(&path, OPEN_BAUD_RATE)

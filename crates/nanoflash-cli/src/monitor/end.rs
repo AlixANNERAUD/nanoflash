@@ -77,6 +77,11 @@ pub enum Ending {
     Failed(Found),
     /// The time limit passed before the `until` text appeared.
     TimedOut,
+    /// As `Passed(None)`, for a replayed session that was used up before the time limit. Only
+    /// the tests replay a session.
+    PassedAtReplayEnd,
+    /// As `TimedOut`, for a replayed session that was used up before the time limit.
+    TimedOutAtReplayEnd,
     /// The user, a signal or a closed pipe stopped a run that had end conditions.
     Interrupted,
 }
@@ -86,9 +91,9 @@ impl Ending {
     pub fn result(&self) -> Option<&'static str> {
         match self {
             Ending::Stopped => None,
-            Ending::Passed(_) => Some("passed"),
+            Ending::Passed(_) | Ending::PassedAtReplayEnd => Some("passed"),
             Ending::Failed(_) => Some("failed"),
-            Ending::TimedOut => Some("timed-out"),
+            Ending::TimedOut | Ending::TimedOutAtReplayEnd => Some("timed-out"),
             Ending::Interrupted => Some("interrupted"),
         }
     }
@@ -105,9 +110,9 @@ impl Ending {
     /// The exit code of the command.
     pub fn exit_code(&self) -> u8 {
         match self {
-            Ending::Stopped | Ending::Passed(_) => 0,
+            Ending::Stopped | Ending::Passed(_) | Ending::PassedAtReplayEnd => 0,
             Ending::Failed(_) => EXIT_FAILED,
-            Ending::TimedOut => EXIT_TIMED_OUT,
+            Ending::TimedOut | Ending::TimedOutAtReplayEnd => EXIT_TIMED_OUT,
             Ending::Interrupted => EXIT_INTERRUPTED,
         }
     }
@@ -220,12 +225,15 @@ impl EndConditions {
     }
 
     /// The ending when a replayed session is used up. The session is the whole life of the
-    /// device, so it counts as the end of the time.
+    /// device, so it counts as the end of the time. The result says that the replay ended, not
+    /// that the time limit passed.
     pub fn replay_end(&self) -> Ending {
-        if self.is_set() {
-            self.time_limit()
-        } else {
+        if !self.is_set() {
             Ending::Stopped
+        } else if self.until.is_some() {
+            Ending::TimedOutAtReplayEnd
+        } else {
+            Ending::PassedAtReplayEnd
         }
     }
 
@@ -239,6 +247,11 @@ impl EndConditions {
                 Some(limit) => format!("result: passed, the time limit of {limit} passed"),
                 None => "result: passed, the run ended without a failure text".to_string(),
             },
+            Ending::PassedAtReplayEnd => "result: passed, the replay ended".to_string(),
+            Ending::TimedOutAtReplayEnd => format!(
+                "result: timed-out, did not find \"{}\" before the replay ended",
+                self.until.as_deref().unwrap_or_default()
+            ),
             Ending::Failed(found) => format!("result: failed, found \"{}\"", found.text),
             Ending::TimedOut => format!(
                 "result: timed-out, did not find \"{}\"{}",
