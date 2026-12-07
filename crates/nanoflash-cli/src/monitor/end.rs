@@ -383,7 +383,7 @@ pub fn parse_duration(text: &str) -> Result<Duration, String> {
 /// A duration for a note: whole seconds when it has no fraction, else milliseconds.
 pub fn format_duration(duration: Duration) -> String {
     let milliseconds = duration.as_millis();
-    if milliseconds % 1000 == 0 {
+    if milliseconds.is_multiple_of(1000) {
         format!("{} s", milliseconds / 1000)
     } else {
         format!("{milliseconds} ms")
