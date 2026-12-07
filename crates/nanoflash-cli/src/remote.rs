@@ -747,3 +747,883 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     let mut err = io::stderr().lock();
     ExitCode::from(run(arguments, &mut services, &mut out, &mut err))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nanoflash::backend::ChipInformation;
+    use nanoflash::flash::{FlashReport, WrittenImage};
+    use nanoflash::manifest::Protocol;
+    use std::fs;
+
+    /// A response with a body that the test gives.
+    fn response(status: u16, body: &str) -> Response {
+        Response {
+            status,
+            retry_after: None,
+            location: None,
+            body: Box::new(io::Cursor::new(body.as_bytes().to_vec())),
+        }
+    }
+
+    /// What a test run printed.
+    #[derive(Default)]
+    struct Printed {
+        out: Vec<u8>,
+        err: Vec<u8>,
+    }
+
+    impl Printed {
+        fn out(&self) -> String {
+            String::from_utf8_lossy(&self.out).into_owned()
+        }
+
+        fn err(&self) -> String {
+            String::from_utf8_lossy(&self.err).into_owned()
+        }
+    }
+
+    fn arguments<'a>(address: &'a str, image: Option<&'a Path>) -> RemoteArguments<'a> {
+        RemoteArguments {
+            address,
+            target: Some("board-1"),
+            list_targets: false,
+            image,
+            until: None,
+            fail_on: &[],
+            timeout: None,
+            queue_wait: None,
+            json: false,
+        }
+    }
+
+    /// A scratch directory under `target`, removed when dropped.
+    fn scratch() -> tempfile::TempDir {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-scratch");
+        fs::create_dir_all(&parent).expect("the scratch directory can be created");
+        tempfile::tempdir_in(parent).expect("a scratch directory can be created")
+    }
+
+    /// What a request of a test run was.
+    #[derive(Debug, PartialEq)]
+    struct Sent {
+        url: String,
+        token: String,
+        body: Option<Vec<u8>>,
+        limit: Duration,
+    }
+
+    /// Runs `arguments` with the responses in `script`, one for each request. Returns the exit
+    /// code, what was printed, what was sent and what the command waited for.
+    fn run_with(
+        arguments: &RemoteArguments<'_>,
+        token: Option<&str>,
+        script: Vec<Result<Response, String>>,
+    ) -> (u8, Printed, Vec<Sent>, Vec<Duration>) {
+        let mut script = script.into_iter();
+        let mut sent = Vec::new();
+        let mut waits = Vec::new();
+        let mut send = |request: &Request<'_>| {
+            sent.push(Sent {
+                url: request.url.to_string(),
+                token: request.token.to_string(),
+                body: request.body.map(<[u8]>::to_vec),
+                limit: request.limit,
+            });
+            script
+                .next()
+                .unwrap_or_else(|| Err("the script has no more responses".to_string()))
+        };
+        let mut sleep = |duration: Duration| waits.push(duration);
+        let mut services = Services {
+            token: token.map(String::from),
+            send: &mut send,
+            sleep: &mut sleep,
+        };
+        let mut printed = Printed::default();
+        let code = run(arguments, &mut services, &mut printed.out, &mut printed.err);
+        (code, printed, sent, waits)
+    }
+
+    fn lines(records: &[&str]) -> String {
+        records.iter().map(|record| format!("{record}\n")).collect()
+    }
+
+    const RESULT_0: &str =
+        r#"{"record":"server-result","exit-code":0,"timed-out-by-server":false}"#;
+
+    #[test]
+    fn text_is_percent_encoded() {
+        assert_eq!(percent_encode("abc-._~XYZ019"), "abc-._~XYZ019");
+        assert_eq!(percent_encode("a b&c=d/e?f#g"), "a%20b%26c%3Dd%2Fe%3Ff%23g");
+        assert_eq!(percent_encode("é+%"), "%C3%A9%2B%25");
+        assert_eq!(percent_encode(""), "");
+    }
+
+    #[test]
+    fn durations_have_a_number_and_a_unit() {
+        assert_eq!(parse_duration("500ms"), Some(Duration::from_millis(500)));
+        assert_eq!(parse_duration("30s"), Some(Duration::from_secs(30)));
+        assert_eq!(parse_duration("5m"), Some(Duration::from_secs(300)));
+        assert_eq!(parse_duration("2h"), Some(Duration::from_secs(7200)));
+        assert_eq!(parse_duration("0s"), Some(Duration::ZERO));
+        assert_eq!(parse_duration("7d"), None);
+        for bad in [
+            "",
+            "30",
+            "s",
+            "1.5s",
+            "-1s",
+            "1 s",
+            "1S",
+            "1m30s",
+            "169h",
+            "18446744073709551615h",
+        ] {
+            assert_eq!(parse_duration(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_duration("168h"), Some(MAXIMUM_DURATION));
+    }
+
+    #[test]
+    fn a_duration_option_names_itself_and_refuses_zero() {
+        assert_eq!(
+            duration_option("--timeout", "9s", false).unwrap(),
+            Duration::from_secs(9)
+        );
+        let zero = duration_option("--timeout", "0s", false).unwrap_err();
+        assert!(zero.message.contains("--timeout") && zero.message.contains("not zero"));
+        assert_eq!(zero.code, 1);
+        assert_eq!(
+            duration_option("--queue-wait", "0s", true).unwrap(),
+            Duration::ZERO
+        );
+        let bad = duration_option("--queue-wait", "soon", true).unwrap_err();
+        assert!(bad.message.contains("--queue-wait") && bad.message.contains("\"soon\""));
+    }
+
+    #[test]
+    fn an_address_is_http_or_https_with_a_host() {
+        assert_eq!(
+            base_address("https://tests.example.com/").unwrap(),
+            "https://tests.example.com"
+        );
+        assert_eq!(
+            base_address(" HTTP://127.0.0.1:8080/lab// ").unwrap(),
+            "HTTP://127.0.0.1:8080/lab"
+        );
+        for bad in [
+            "",
+            "tests.example.com",
+            "ftp://tests.example.com",
+            "https://",
+            "http:///",
+            "https://host/?a=b",
+            "https://host/#top",
+        ] {
+            let fault = base_address(bad).unwrap_err();
+            assert_eq!(fault.code, 1, "{bad:?}");
+            assert!(fault.message.contains("http://"), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_token_is_trimmed_and_never_repeated_in_a_message() {
+        assert_eq!(bearer_token(Some(" abc.DEF-123\n")).unwrap(), "abc.DEF-123");
+        for missing in [None, Some(""), Some("  \n")] {
+            let fault = bearer_token(missing).unwrap_err();
+            assert_eq!(fault.code, 1);
+            assert!(fault.message.contains(TOKEN_VARIABLE), "{}", fault.message);
+        }
+        let fault = bearer_token(Some("secret value")).unwrap_err();
+        assert!(!fault.message.contains("secret"), "{}", fault.message);
+        assert!(bearer_token(Some("secret\u{e9}")).is_err());
+    }
+
+    #[test]
+    fn the_end_conditions_are_the_query() {
+        let none = arguments("https://x", None);
+        assert_eq!(
+            run_url("https://x/lab", &none, "board-1"),
+            "https://x/lab/targets/board-1/run"
+        );
+        let fail_on = ["panicked at".to_string(), "FAIL & more".to_string()];
+        let all = RemoteArguments {
+            until: Some("all tests passed"),
+            fail_on: &fail_on,
+            timeout: Some("30s"),
+            ..arguments("https://x", None)
+        };
+        assert_eq!(
+            run_url("https://x", &all, "my board/é"),
+            "https://x/targets/my%20board%2F%C3%A9/run?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=FAIL%20%26%20more&timeout=30s"
+        );
+    }
+
+    #[test]
+    fn retry_after_is_a_number_of_seconds() {
+        assert_eq!(retry_wait(Some("7")), Duration::from_secs(7));
+        assert_eq!(retry_wait(Some(" 0 ")), Duration::ZERO);
+        assert_eq!(retry_wait(None), DEFAULT_RETRY_WAIT);
+        assert_eq!(
+            retry_wait(Some("Wed, 21 Oct 2026 07:28:00 GMT")),
+            DEFAULT_RETRY_WAIT
+        );
+    }
+
+    #[test]
+    fn an_error_body_gives_its_message() {
+        assert_eq!(
+            error_detail(&br#"{"error":"unknown target \"x\""}"#[..]),
+            "unknown target \"x\""
+        );
+        assert_eq!(error_detail(&b"Bad Gateway\n"[..]), "Bad Gateway");
+        assert_eq!(
+            error_detail(&br#"{"message":"other"}"#[..]),
+            r#"{"message":"other"}"#
+        );
+        assert_eq!(error_detail(&b""[..]), "the server gave no message");
+        let long = "x".repeat(1000);
+        assert_eq!(
+            error_detail(long.as_bytes()).chars().count(),
+            MAXIMUM_DETAIL
+        );
+    }
+
+    #[test]
+    fn a_status_gives_a_message_with_the_status_and_the_server_text() {
+        let fault = |status: u16| http_fault(response(status, r#"{"error":"the text"}"#));
+        for (status, code, words) in [
+            (400, 1, "refused the parameters"),
+            (401, 1, "refused the token"),
+            (403, 1, "refused the token"),
+            (404, 1, "no such target"),
+            (413, 1, "too large"),
+            (503, 2, "queue of the server is full"),
+            (500, 2, "the server failed"),
+            (418, 1, "refused the request"),
+        ] {
+            let fault = fault(status);
+            assert_eq!(fault.code, code, "{status}");
+            assert!(fault.message.contains(words), "{status}: {}", fault.message);
+            assert!(
+                fault
+                    .message
+                    .contains(&format!("(HTTP {status}): the text")),
+                "{status}: {}",
+                fault.message
+            );
+            assert_eq!(fault.status, Some(status));
+        }
+        let moved = http_fault(Response {
+            location: Some("https://other/".to_string()),
+            ..response(308, "")
+        });
+        assert!(
+            moved.message.contains("https://other/"),
+            "{}",
+            moved.message
+        );
+        assert_eq!(moved.code, 1);
+    }
+
+    #[test]
+    fn faults_print_as_the_other_commands_print_failures() {
+        let fault = http_fault(response(404, r#"{"error":"no such board"}"#));
+        for (mode, out, err) in [
+            (Mode::Human, false, true),
+            (Mode::Json, true, false),
+            (Mode::JsonLines, true, false),
+        ] {
+            let mut printed = Printed::default();
+            Printer::new(mode, &mut printed.out, &mut printed.err).report(&fault);
+            assert_eq!(!printed.out.is_empty(), out, "{mode:?}");
+            assert_eq!(!printed.err.is_empty(), err, "{mode:?}");
+        }
+        let mut printed = Printed::default();
+        Printer::new(Mode::Human, &mut printed.out, &mut printed.err).report(&fault);
+        assert!(
+            printed
+                .err()
+                .starts_with("error: the server has no such target")
+        );
+        assert!(printed.err().ends_with("(HTTP 404): no such board\n"));
+
+        let mut printed = Printed::default();
+        Printer::new(Mode::Json, &mut printed.out, &mut printed.err).report(&fault);
+        let document: Value = serde_json::from_str(&printed.out()).unwrap();
+        assert_eq!(document["ok"], false);
+        assert_eq!(document["errors"][0]["kind"], "remote");
+        assert_eq!(document["errors"][0]["class"], "input");
+        assert_eq!(document["errors"][0]["status"], 404);
+
+        let mut printed = Printed::default();
+        Printer::new(Mode::JsonLines, &mut printed.out, &mut printed.err).report(&fault);
+        let record: Value = serde_json::from_str(printed.out().trim_end()).unwrap();
+        assert_eq!(record["event"], "error");
+        assert_eq!(record["errors"][0]["message"], fault.message);
+        assert!(record["timestamp"].is_string());
+
+        let mut printed = Printed::default();
+        Printer::new(Mode::Human, &mut printed.out, &mut printed.err).report(&Fault::closed());
+        assert!(printed.out.is_empty() && printed.err.is_empty());
+    }
+
+    fn report() -> FlashReport {
+        FlashReport {
+            board: "arduino-nano-33-ble".to_string(),
+            chip: ChipInformation {
+                protocol: Protocol::Samba,
+                chip: "nrf52840".to_string(),
+                flash_size: Some(1024 * 1024),
+                secure_download_mode: false,
+                usb: None,
+                writable_from: None,
+                writable_to: None,
+                erases_to_end: false,
+            },
+            images: vec![WrittenImage {
+                label: "application".to_string(),
+                offset: 0x10000,
+                size: 4096,
+            }],
+            verified: true,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn records_print_as_the_local_run_prints_them() {
+        let time = SystemTime::UNIX_EPOCH;
+        let frame = DefmtFrame {
+            level: Some("info".to_string()),
+            message: "temperature 21".to_string(),
+            device_timestamp: Some("0.001".to_string()),
+            file: Some("src/main.rs".to_string()),
+            line: Some(12),
+            module: Some("app".to_string()),
+        };
+        let report = report();
+        let incomplete = crate::monitor::lines::Line {
+            text: "boot".to_string(),
+            complete: false,
+        };
+        let complete = |text: &str| crate::monitor::lines::Line {
+            text: text.to_string(),
+            complete: true,
+        };
+        let records = [
+            json_line(time, &Record::Connected("/dev/ttyACM0")),
+            json_line(time, &Record::Flashed(&report)),
+            json_line(time, &Record::Line(&incomplete)),
+            // A frame starts on its own line, after the open line.
+            json_line(time, &Record::Defmt(&frame)),
+            json_line(time, &Record::Line(&complete("hello"))),
+            json_line(time, &Record::MalformedDefmt),
+            json_line(time, &Record::Disconnected),
+            json_line(time, &Record::Error(&[json!({"message": "boom"})])),
+            r#"{"record":"server-log","text":"cargo: warning\n"}"#.to_string() + "\n",
+            r#"{"record":"unknown-future-record","x":1}"#.to_string() + "\n",
+        ]
+        .concat();
+        let stream_text = format!("{records}{RESULT_0}\n");
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        let code = stream(stream_text.as_bytes(), &mut printer).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(
+            printed.out(),
+            "flashed arduino-nano-33-ble (nrf52840, 1 MiB)\n  0x10000  application  4 KiB\nverified\nboot\n0.001 [INFO ] temperature 21 (src/main.rs:12)\nhello\n[MALFORMED defmt frame]\n"
+        );
+        assert_eq!(
+            printed.err(),
+            "connected to /dev/ttyACM0\nthe device left\nerror: boom\ncargo: warning\n"
+        );
+    }
+
+    #[test]
+    fn warnings_of_the_flash_go_to_standard_error() {
+        let record = json!({
+            "event": "flashed",
+            "report": {
+                "board": "b",
+                "chip": {"chip": "c", "flash_size": null, "secure_download_mode": true},
+                "images": [],
+                "verified": false,
+                "warnings": [{"kind": "x", "message": "the chip is in secure download mode"}]
+            }
+        });
+        let mut printed = Printed::default();
+        Printer::new(Mode::Human, &mut printed.out, &mut printed.err)
+            .show(&record)
+            .unwrap();
+        assert_eq!(
+            printed.out(),
+            "flashed b (c, unknown flash size)\nnot verified (secure download mode)\n"
+        );
+        assert_eq!(
+            printed.err(),
+            "warning: the chip is in secure download mode\n"
+        );
+    }
+
+    #[test]
+    fn the_exit_code_is_the_one_of_the_result() {
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        let cases = [
+            (r#"{"record":"server-result","exit-code":3}"#, 3),
+            (r#"{"record":"server-result","exit-code":0}"#, 0),
+            (r#"{"record":"server-result","exit-code":255}"#, 255),
+            (r#"{"record":"server-result","exit-code":256}"#, 1),
+            (r#"{"record":"server-result","exit-code":-1}"#, 1),
+        ];
+        for (record, code) in cases {
+            let text = lines(&[r#"{"line":"x"}"#, record, r#"{"line":"after"}"#]);
+            assert_eq!(
+                stream(text.as_bytes(), &mut printer).unwrap(),
+                code,
+                "{record}"
+            );
+        }
+        // Nothing after the result is read.
+        assert_eq!(printed.out(), "x\n".repeat(5));
+    }
+
+    #[test]
+    fn a_result_by_a_server_timeout_is_said_on_standard_error() {
+        let text =
+            lines(&[r#"{"record":"server-result","exit-code":4,"timed-out-by-server":true}"#]);
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        assert_eq!(stream(text.as_bytes(), &mut printer).unwrap(), 4);
+        assert_eq!(
+            printed.err(),
+            "the server stopped the run at its time limit\n"
+        );
+    }
+
+    #[test]
+    fn json_lines_pass_through_unchanged() {
+        let record = r#"{"timestamp":"1970-01-01T00:00:00.000Z","line":"hi"}"#;
+        let log = r#"{"record":"server-log","text":"warn"}"#;
+        let result = r#"{"record":"server-result","exit-code":2,"timed-out-by-server":false}"#;
+        // Carriage returns and empty lines are not passed; the order and the members are.
+        let text = format!("{record}\r\n\n{log}\n{result}\n{{\"line\":\"after\"}}\n");
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::JsonLines, &mut printed.out, &mut printed.err);
+        assert_eq!(stream(text.as_bytes(), &mut printer).unwrap(), 2);
+        assert_eq!(printed.out(), format!("{record}\n{log}\n{result}\n"));
+        assert_eq!(printed.err(), "");
+    }
+
+    #[test]
+    fn a_stream_without_a_result_is_a_failure_of_the_device() {
+        for mode in [Mode::Human, Mode::JsonLines] {
+            let mut printed = Printed::default();
+            let mut printer = Printer::new(mode, &mut printed.out, &mut printed.err);
+            let text = lines(&[r#"{"line":"x"}"#]);
+            let fault = stream(text.as_bytes(), &mut printer).unwrap_err();
+            assert_eq!(fault.code, 2);
+            assert!(fault.message.contains("before it sent its result"));
+        }
+        // A last line that has no line ending is a record too.
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        let text = r#"{"record":"server-result","exit-code":5}"#;
+        assert_eq!(stream(text.as_bytes(), &mut printer).unwrap(), 5);
+    }
+
+    /// A reader that fails after its bytes.
+    struct Cut(io::Cursor<Vec<u8>>);
+
+    impl Read for Cut {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            match self.0.read(buffer)? {
+                0 => Err(io::Error::new(ErrorKind::UnexpectedEof, "connection reset")),
+                count => Ok(count),
+            }
+        }
+    }
+
+    #[test]
+    fn a_connection_that_fails_in_the_stream_is_a_failure_of_the_device() {
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        let cut = Cut(io::Cursor::new(b"{\"line\":\"x\"}\n".to_vec()));
+        let fault = stream(BufReader::new(cut), &mut printer).unwrap_err();
+        assert_eq!(fault.code, 2);
+        assert!(
+            fault.message.contains("connection reset"),
+            "{}",
+            fault.message
+        );
+        assert_eq!(printed.out(), "x\n");
+    }
+
+    #[test]
+    fn a_line_that_is_not_json_or_a_result_without_a_code_is_a_failure() {
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        let fault = stream(&b"<html>\n"[..], &mut printer).unwrap_err();
+        assert_eq!(fault.code, 2);
+        assert!(fault.message.contains("not JSON"));
+        let text = lines(&[r#"{"record":"server-result"}"#]);
+        let fault = stream(text.as_bytes(), &mut printer).unwrap_err();
+        assert!(fault.message.contains("no exit-code"));
+        // In JSON mode the line is passed before the failure.
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::JsonLines, &mut printed.out, &mut printed.err);
+        assert!(stream(&b"<html>\n"[..], &mut printer).is_err());
+        assert_eq!(printed.out(), "<html>\n");
+    }
+
+    #[test]
+    fn a_record_that_is_too_long_is_a_failure() {
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        let text = vec![b'x'; MAXIMUM_RECORD as usize + 10];
+        let fault = stream(&text[..], &mut printer).unwrap_err();
+        assert!(fault.message.contains("more than"), "{}", fault.message);
+    }
+
+    #[test]
+    fn a_closed_standard_output_ends_the_stream_quietly() {
+        struct Closed;
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut err = Vec::new();
+        let mut out = Closed;
+        let mut printer = Printer::new(Mode::Human, &mut out, &mut err);
+        let text = lines(&[r#"{"line":"x"}"#, RESULT_0]);
+        let fault = stream(text.as_bytes(), &mut printer).unwrap_err();
+        assert!(fault.silent);
+        assert_eq!(fault.code, 1);
+    }
+
+    #[test]
+    fn the_image_goes_to_the_server_with_the_token() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"\x01\x02\x03").unwrap();
+        let fail_on = ["panic".to_string()];
+        let arguments = RemoteArguments {
+            until: Some("done"),
+            fail_on: &fail_on,
+            timeout: Some("30s"),
+            ..arguments("https://lab.example/", Some(&image))
+        };
+        let ok = lines(&[r#"{"line":"hello"}"#, RESULT_0]);
+        let (code, printed, sent, waits) =
+            run_with(&arguments, Some("tok-1"), vec![Ok(response(200, &ok))]);
+        assert_eq!(code, 0);
+        assert_eq!(printed.out(), "hello\n");
+        assert!(waits.is_empty());
+        assert_eq!(
+            sent,
+            [Sent {
+                url: "https://lab.example/targets/board-1/run?until=done&fail-on=panic&timeout=30s"
+                    .to_string(),
+                token: "tok-1".to_string(),
+                body: Some(vec![1, 2, 3]),
+                limit: Duration::from_secs(30) + RESPONSE_MARGIN,
+            }]
+        );
+    }
+
+    #[test]
+    fn without_a_timeout_the_limit_is_the_default_one_plus_the_margin() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let (_, _, sent, _) = run_with(
+            &arguments("http://127.0.0.1:1", Some(&image)),
+            Some("t"),
+            vec![Ok(response(200, &lines(&[RESULT_0])))],
+        );
+        assert_eq!(sent[0].limit, DEFAULT_RUN_LIMIT + RESPONSE_MARGIN);
+    }
+
+    #[test]
+    fn a_missing_token_ends_the_command_before_any_request() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let (code, printed, sent, _) = run_with(
+            &arguments("http://127.0.0.1:1", Some(&image)),
+            None,
+            Vec::new(),
+        );
+        assert_eq!(code, 1);
+        assert!(sent.is_empty());
+        assert!(printed.err().contains(TOKEN_VARIABLE), "{}", printed.err());
+        assert_eq!(printed.out(), "");
+    }
+
+    #[test]
+    fn what_is_missing_is_an_input_failure_before_any_request() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let missing = directory.path().join("missing.bin");
+        let cases: Vec<(RemoteArguments<'_>, &str)> = vec![
+            (
+                RemoteArguments {
+                    target: None,
+                    ..arguments("http://h", Some(&image))
+                },
+                "--target",
+            ),
+            (arguments("http://h", None), "the image"),
+            (arguments("http://h", Some(&missing)), "cannot read"),
+            (
+                RemoteArguments {
+                    timeout: Some("soon"),
+                    ..arguments("http://h", Some(&image))
+                },
+                "--timeout",
+            ),
+            (
+                RemoteArguments {
+                    queue_wait: Some("0"),
+                    ..arguments("http://h", Some(&image))
+                },
+                "--queue-wait",
+            ),
+            (arguments("ftp://h", Some(&image)), "http://"),
+        ];
+        for (arguments, words) in &cases {
+            let (code, printed, sent, _) = run_with(arguments, Some("t"), Vec::new());
+            assert_eq!(code, 1, "{words}");
+            assert!(sent.is_empty(), "{words}");
+            assert!(printed.err().contains(words), "{words}: {}", printed.err());
+        }
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_reached_is_a_failure_of_the_device() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let (code, printed, _, _) = run_with(
+            &arguments("http://lab", Some(&image)),
+            Some("t"),
+            vec![Err("connection refused".to_string())],
+        );
+        assert_eq!(code, 2);
+        assert_eq!(
+            printed.err(),
+            "error: cannot reach the server at http://lab: connection refused\n"
+        );
+    }
+
+    #[test]
+    fn a_refusal_of_the_server_is_an_input_failure_with_its_message() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        for (status, error) in [
+            (401, "bad token"),
+            (404, "unknown target"),
+            (413, "too big"),
+        ] {
+            let body = format!("{{\"error\":\"{error}\"}}");
+            let (code, printed, sent, _) = run_with(
+                &arguments("http://lab", Some(&image)),
+                Some("t"),
+                vec![Ok(response(status, &body))],
+            );
+            assert_eq!(code, 1, "{status}");
+            assert_eq!(sent.len(), 1, "{status}");
+            let message = printed.err();
+            assert!(
+                message.contains(&format!("(HTTP {status}): {error}")),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_full_queue_is_sent_again_while_the_wait_allows_it() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let busy = |seconds: &str| Response {
+            retry_after: Some(seconds.to_string()),
+            ..response(503, r#"{"error":"queue full"}"#)
+        };
+        let arguments = RemoteArguments {
+            queue_wait: Some("10s"),
+            ..arguments("http://lab", Some(&image))
+        };
+        let ok = lines(&[r#"{"line":"in"}"#, RESULT_0]);
+        let (code, printed, sent, waits) = run_with(
+            &arguments,
+            Some("t"),
+            vec![Ok(busy("4")), Ok(busy("3")), Ok(response(200, &ok))],
+        );
+        assert_eq!(code, 0);
+        assert_eq!(sent.len(), 3);
+        assert_eq!(waits, [Duration::from_secs(4), Duration::from_secs(3)]);
+        assert_eq!(printed.out(), "in\n");
+        assert!(
+            printed.err().starts_with(
+                "the queue of the server is full (HTTP 503): sending again in 4 seconds"
+            ),
+            "{}",
+            printed.err()
+        );
+
+        // The third wait of 4 seconds would pass 10 seconds: the error is reported at once.
+        let (code, printed, sent, waits) = run_with(
+            &arguments,
+            Some("t"),
+            vec![Ok(busy("4")), Ok(busy("4")), Ok(busy("4")), Ok(busy("4"))],
+        );
+        assert_eq!(code, 2);
+        assert_eq!(sent.len(), 3);
+        assert_eq!(waits, [Duration::from_secs(4), Duration::from_secs(4)]);
+        assert!(
+            printed.err().ends_with("(HTTP 503): queue full\n"),
+            "{}",
+            printed.err()
+        );
+    }
+
+    #[test]
+    fn a_full_queue_is_an_error_without_a_queue_wait() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let (code, printed, sent, waits) = run_with(
+            &arguments("http://lab", Some(&image)),
+            Some("t"),
+            vec![Ok(Response {
+                retry_after: Some("1".to_string()),
+                ..response(503, r#"{"error":"queue full"}"#)
+            })],
+        );
+        assert_eq!(code, 2);
+        assert_eq!(sent.len(), 1);
+        assert!(waits.is_empty());
+        assert!(printed.err().contains("(HTTP 503): queue full"));
+    }
+
+    #[test]
+    fn the_number_of_tries_is_bounded() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let arguments = RemoteArguments {
+            queue_wait: Some("1h"),
+            ..arguments("http://lab", Some(&image))
+        };
+        let script = (0..MAXIMUM_ATTEMPTS + 5)
+            .map(|_| {
+                Ok(Response {
+                    retry_after: Some("0".to_string()),
+                    ..response(503, "{}")
+                })
+            })
+            .collect();
+        let (code, printed, sent, _) = run_with(&arguments, Some("t"), script);
+        assert_eq!(code, 2);
+        assert_eq!(sent.len() as u32, MAXIMUM_ATTEMPTS);
+        assert!(printed.err().contains("stayed full"), "{}", printed.err());
+    }
+
+    #[test]
+    fn the_targets_are_listed() {
+        let list = RemoteArguments {
+            list_targets: true,
+            target: None,
+            ..arguments("https://lab.example", None)
+        };
+        let body = r#"[{"name":"nano33ble-1","busy":false},{"name":"esp32-s3-lab","busy":true}]"#;
+        let (code, printed, sent, _) = run_with(&list, Some("t"), vec![Ok(response(200, body))]);
+        assert_eq!(code, 0);
+        assert_eq!(printed.out(), "nano33ble-1   free\nesp32-s3-lab  busy\n");
+        assert_eq!(
+            sent,
+            [Sent {
+                url: "https://lab.example/targets".to_string(),
+                token: "t".to_string(),
+                body: None,
+                limit: LIST_LIMIT,
+            }]
+        );
+
+        let json = RemoteArguments { json: true, ..list };
+        let (code, printed, _, _) = run_with(&json, Some("t"), vec![Ok(response(200, body))]);
+        assert_eq!(code, 0);
+        let document: Value = serde_json::from_str(&printed.out()).unwrap();
+        assert_eq!(document["ok"], true);
+        assert_eq!(document["targets"][1]["name"], "esp32-s3-lab");
+        assert_eq!(document["targets"][1]["busy"], true);
+
+        let empty = RemoteArguments {
+            json: false,
+            ..json
+        };
+        let (_, printed, _, _) = run_with(&empty, Some("t"), vec![Ok(response(200, "[]"))]);
+        assert_eq!(printed.out(), "the server has no targets\n");
+    }
+
+    #[test]
+    fn the_list_fails_like_a_run() {
+        let list = RemoteArguments {
+            list_targets: true,
+            target: None,
+            ..arguments("https://lab.example", None)
+        };
+        let (code, printed, _, _) = run_with(
+            &list,
+            Some("t"),
+            vec![Ok(response(401, r#"{"error":"bad token"}"#))],
+        );
+        assert_eq!(code, 1);
+        assert!(printed.err().contains("(HTTP 401): bad token"));
+
+        let (code, printed, _, _) = run_with(&list, Some("t"), vec![Ok(response(200, "{}"))]);
+        assert_eq!(code, 2);
+        assert!(
+            printed.err().contains("cannot be read"),
+            "{}",
+            printed.err()
+        );
+
+        let json = RemoteArguments { json: true, ..list };
+        let (code, printed, _, _) = run_with(&json, None, Vec::new());
+        assert_eq!(code, 1);
+        let document: Value = serde_json::from_str(&printed.out()).unwrap();
+        assert_eq!(document["ok"], false);
+    }
+
+    #[test]
+    fn a_failure_in_json_mode_is_the_last_line_of_the_lines() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let arguments = RemoteArguments {
+            json: true,
+            ..arguments("http://lab", Some(&image))
+        };
+        let (code, printed, _, _) = run_with(
+            &arguments,
+            Some("t"),
+            vec![Ok(response(200, &lines(&[r#"{"line":"x"}"#])))],
+        );
+        assert_eq!(code, 2);
+        let out = printed.out();
+        let last: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+        assert_eq!(out.lines().next().unwrap(), r#"{"line":"x"}"#);
+        assert_eq!(last["event"], "error");
+        assert_eq!(printed.err(), "");
+    }
+}
