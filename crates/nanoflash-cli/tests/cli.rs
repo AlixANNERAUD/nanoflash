@@ -2408,7 +2408,7 @@ fn run_fails_on_a_text_before_the_time_limit() {
 }
 
 #[test]
-fn run_fails_with_the_code_of_the_device_when_it_leaves() {
+fn run_ends_with_an_error_and_no_result_after_the_device_left() {
     let output = run_ending(
         "run-device-leaves.transcript",
         &["--until", "all tests passed", "--fail-on", "panicked"],
@@ -2418,6 +2418,46 @@ fn run_fails_with_the_code_of_the_device_when_it_leaves() {
     assert!(stderr.contains("the device left"), "{stderr}");
     assert!(stderr.contains("error: "), "{stderr}");
     assert!(!stderr.contains("result: "), "{stderr}");
+}
+
+#[test]
+fn run_time_limit_with_no_device_is_an_error_not_a_pass() {
+    // The device never comes back after the flash. The limit passes while the monitor waits for
+    // it: no line was ever read, so the run has no evidence and must not pass.
+    for extra in [
+        &["--fail-on", "panicked", "--timeout", "300ms"][..],
+        &["--until", "all tests passed", "--timeout", "300ms"][..],
+    ] {
+        let output = run_ending("run-never-comes-back.transcript", extra);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{extra:?}: {}",
+            text(&output.stderr)
+        );
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains("2341:805a"), "{extra:?}: {stderr}");
+        assert!(!stderr.contains("result: "), "{extra:?}: {stderr}");
+    }
+    let output = run_ending(
+        "run-never-comes-back.transcript",
+        &["--fail-on", "panicked", "--timeout", "300ms", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(last["event"], "error", "{stdout}");
+    assert!(!stdout.contains("\"event\":\"result\""), "{stdout}");
+}
+
+#[test]
+fn a_failed_run_still_needs_its_transcript_read_to_the_end() {
+    // The run fails on its second line and leaves the third unread: a transcript that is not
+    // used up is reported, before the result, with the code of the device.
+    let output = run_ending("run-tests-failed.transcript", &["--fail-on", "test one"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("the session ended before"), "{stderr}");
 }
 
 #[test]

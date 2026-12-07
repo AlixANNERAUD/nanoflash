@@ -70,15 +70,14 @@ pub struct Found {
 pub enum Ending {
     /// No end condition was given, and the user quit or a replayed session ended.
     Stopped,
-    /// The run passed: a line contained the `until` text, or the time limit passed with no
-    /// `until` text, or the user quit a run that has only `fail_on` texts.
+    /// The run passed: a line contained the `until` text, or the time limit passed with a port
+    /// open and no `until` text.
     Passed(Option<Found>),
     /// A line contained a `fail_on` text.
     Failed(Found),
     /// The time limit passed before the `until` text appeared.
     TimedOut,
-    /// The user, a signal or a closed pipe stopped a run that had `until` or a time limit,
-    /// before it was complete.
+    /// The user, a signal or a closed pipe stopped a run that had end conditions.
     Interrupted,
 }
 
@@ -197,25 +196,21 @@ impl EndConditions {
         self.until.is_some() || !self.fail_on.is_empty()
     }
 
-    /// Whether the run can complete by itself: with an `until` text, or with a time limit.
-    /// Without both, the run ends when the user quits, and that is the expected end.
-    fn completes_by_itself(&self) -> bool {
-        self.until.is_some() || self.timeout.is_some()
-    }
-
-    /// The ending when the user, a signal or a closed pipe stops the monitor.
+    /// The ending when the user, a signal or a closed pipe stops the monitor. With end
+    /// conditions, a stop is never a pass: a pass needs evidence, which is an `until` line or
+    /// the whole time limit with a device. A supervisor that kills the command, a dropped
+    /// terminal and a closed pipe look like a quit, and none of them says that the firmware
+    /// is good.
     pub fn quit(&self) -> Ending {
-        if !self.is_set() {
-            Ending::Stopped
-        } else if self.completes_by_itself() {
+        if self.is_set() {
             Ending::Interrupted
         } else {
-            Ending::Passed(None)
+            Ending::Stopped
         }
     }
 
-    /// The ending when the time limit passes: a failure if the run needed its `until` text, a
-    /// pass if it only had to stay free of the `fail_on` texts.
+    /// The ending when the time limit passes while a port is open: a failure if the run needed
+    /// its `until` text, a pass if it only had to stay free of the `fail_on` texts.
     pub fn time_limit(&self) -> Ending {
         if self.until.is_some() {
             Ending::TimedOut
@@ -354,9 +349,13 @@ impl Matcher {
 /// The units of a duration and their length in milliseconds.
 const UNITS: [(&str, u64); 4] = [("ms", 1), ("s", 1000), ("m", 60_000), ("h", 3_600_000)];
 
+/// The longest time limit, in milliseconds: 7 days.
+const MAXIMUM_MILLISECONDS: u64 = 7 * 24 * 3_600_000;
+
 /// Reads a duration: an integer and a unit, `ms`, `s`, `m` or `h`, such as `500ms`, `30s` or
-/// `2m`. A space may separate the number from the unit. The duration must not be zero.
-pub fn parse_duration(text: &str) -> Result<Duration, String> {
+/// `2m`. A space may separate the number from the unit. The duration must not be zero and must
+/// not be longer than 7 days. This is the one parser of the durations of the command.
+pub(crate) fn parse_duration(text: &str) -> Result<Duration, String> {
     let trimmed = text.trim();
     let split = trimmed
         .find(|character: char| !character.is_ascii_digit())
@@ -364,9 +363,13 @@ pub fn parse_duration(text: &str) -> Result<Duration, String> {
     let (digits, unit) = trimmed.split_at(split);
     let unit = unit.trim_start();
     let hint = "write an integer and a unit (ms, s, m or h), such as 30s or 2m";
-    let number: u64 = digits
-        .parse()
-        .map_err(|_| format!("\"{text}\" is not a duration: {hint}"))?;
+    let number: u64 = match digits.parse() {
+        Ok(number) => number,
+        Err(_) => return Err(format!("\"{text}\" is not a duration: {hint}")),
+    };
+    if unit.starts_with('.') || unit.starts_with(',') {
+        return Err(format!("\"{text}\" is not an integer: {hint}"));
+    }
     let (_, milliseconds) = UNITS
         .iter()
         .find(|(name, _)| *name == unit)
@@ -376,6 +379,9 @@ pub fn parse_duration(text: &str) -> Result<Duration, String> {
         .ok_or_else(|| format!("\"{text}\" is too long"))?;
     if total == 0 {
         return Err(format!("\"{text}\" is zero: the time limit must be longer"));
+    }
+    if total > MAXIMUM_MILLISECONDS {
+        return Err(format!("\"{text}\" is longer than 7 days"));
     }
     Ok(Duration::from_millis(total))
 }
@@ -424,6 +430,31 @@ mod tests {
             assert!(parse_duration(bad).is_err(), "{bad}");
         }
         assert!(parse_duration("18446744073709551615h").is_err());
+    }
+
+    #[test]
+    fn durations_have_a_maximum_of_7_days() {
+        assert_eq!(
+            parse_duration("168h"),
+            Ok(Duration::from_secs(7 * 24 * 3600))
+        );
+        assert_eq!(
+            parse_duration("10080m"),
+            Ok(Duration::from_secs(7 * 24 * 3600))
+        );
+        let error = parse_duration("169h").unwrap_err();
+        assert!(error.contains("longer than 7 days"), "{error}");
+        assert!(parse_duration("604800001ms").is_err());
+    }
+
+    #[test]
+    fn a_fraction_is_not_an_integer() {
+        for text in ["1.5s", "0.5s", "2,5m"] {
+            let error = parse_duration(text).unwrap_err();
+            assert!(error.contains("is not an integer"), "{text}: {error}");
+        }
+        let error = parse_duration("soon").unwrap_err();
+        assert!(error.contains("is not a duration"), "{error}");
     }
 
     #[test]
@@ -506,9 +537,9 @@ mod tests {
     }
 
     #[test]
-    fn a_quit_is_a_pass_only_when_nothing_else_can_end_the_run() {
+    fn a_quit_is_never_a_pass() {
         assert_eq!(conditions(None, &[], None).quit(), Ending::Stopped);
-        assert_eq!(conditions(None, &["x"], None).quit(), Ending::Passed(None));
+        assert_eq!(conditions(None, &["x"], None).quit(), Ending::Interrupted);
         assert_eq!(conditions(Some("x"), &[], None).quit(), Ending::Interrupted);
         assert_eq!(conditions(None, &[], Some(5)).quit(), Ending::Interrupted);
     }

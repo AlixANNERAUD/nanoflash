@@ -69,8 +69,6 @@ pub struct MonitorOptions {
 enum Opened<Port> {
     Port(Port),
     Quit,
-    /// The time limit of the run passed while the monitor waited.
-    TimeLimit,
 }
 
 pub(crate) fn output_error(error: std::io::Error) -> Error {
@@ -242,6 +240,9 @@ impl Stream {
 /// Opens the port of `target`. Tries once at least, then until `options.reconnect_timeout`
 /// has passed or the time limit of the run has passed. Looks at the input between two tries.
 ///
+/// A run needs its device: the time limit that passes while no port is open is an error, as
+/// the reconnect timeout is, and never a pass.
+///
 /// When the time has passed, the error is the last one that is not "not found" or "gone": a
 /// device that is there but cannot be opened (no permission) must not look like a missing one.
 async fn open_within<P: MonitorPorts>(
@@ -261,15 +262,12 @@ async fn open_within<P: MonitorPorts>(
             Err(TransportError::NotFound { .. } | TransportError::Disconnected) => {}
             Err(error) => cause = Some(error),
         }
-        if start.elapsed() >= options.reconnect_timeout {
+        if start.elapsed() >= options.reconnect_timeout || timer.expired() {
             return Err(cause
                 .unwrap_or_else(|| TransportError::NotFound {
                     filter: target.to_string(),
                 })
                 .into());
-        }
-        if timer.expired() {
-            return Ok(Opened::TimeLimit);
         }
         if console.input() == Input::Quit {
             return Ok(Opened::Quit);
@@ -343,8 +341,9 @@ fn conclude(
 /// The end conditions of `options.end` end the run: a line with a `fail_on` text, a line with
 /// the `until` text, the time limit counted from the start of this function, or the end of a
 /// replayed session. A run with end conditions shows its result last. The monitor reads the
-/// time limit after each read, so a run with a time limit reads at least once. The time limit
-/// also ends the wait for a device that left.
+/// time limit after each read of an open port, so a run with a time limit that has a port reads
+/// at least once. The time limit passes the run only while a port is open: when it passes
+/// while the monitor waits for a device, the run fails with the error of the wait.
 pub async fn monitor<P: MonitorPorts>(
     ports: &mut P,
     port: Option<P::Port>,
@@ -361,9 +360,6 @@ pub async fn monitor<P: MonitorPorts>(
             Opened::Port(port) => port,
             Opened::Quit => {
                 return conclude(&mut stream, console, options, options.end.quit());
-            }
-            Opened::TimeLimit => {
-                return conclude(&mut stream, console, options, options.end.time_limit());
             }
         },
     };
@@ -439,7 +435,8 @@ pub async fn monitor<P: MonitorPorts>(
             Err(TransportError::Disconnected) => lost = true,
             Err(error) => return Err(error.into()),
         }
-        if timer.expired() {
+        // A device that left has not lasted the whole time: the wait for it decides.
+        if !lost && timer.expired() {
             return conclude(&mut stream, console, options, options.end.time_limit());
         }
         if lost {
@@ -462,9 +459,6 @@ pub async fn monitor<P: MonitorPorts>(
                 Opened::Port(port) => port,
                 Opened::Quit => {
                     return conclude(&mut stream, console, options, options.end.quit());
-                }
-                Opened::TimeLimit => {
-                    return conclude(&mut stream, console, options, options.end.time_limit());
                 }
             };
             start(ports, &mut port, target, options, console).await?;
@@ -1485,9 +1479,10 @@ mod tests {
             quit(),
         );
         assert_eq!(ending, Ending::Interrupted);
-        // With only failure texts, the quit is the end that the user expects.
+        // A stop is no evidence, even when the run only waits for failure texts: a supervisor
+        // that kills the command looks like a quit.
         let (ending, _, _) = idle("a\n", texts(None, &["panicked"]), false, quit());
-        assert_eq!(ending, Ending::Passed(None));
+        assert_eq!(ending, Ending::Interrupted);
         // Without end conditions, nothing is reported.
         let (ending, _, notes) = idle("a\n", EndConditions::default(), false, quit());
         assert_eq!(ending, Ending::Stopped);
@@ -1520,35 +1515,86 @@ mod tests {
         assert!(!text.contains("\"event\":\"result\""));
     }
 
-    #[test]
-    fn the_time_limit_ends_the_wait_for_a_device_that_left() {
-        let (mut ports, port, seen) = leaving(true);
+    /// Runs the monitor on `ports` with a port or none, a reconnect timeout of 30 s and `end`.
+    /// Returns the error and what the console showed.
+    fn failed_wait<P: MonitorPorts>(
+        ports: &mut P,
+        port: Option<P::Port>,
+        end: EndConditions,
+    ) -> (Error, String) {
         let mut console = ScriptedConsole::new(vec![]);
         let mut settings = options(true, false, false);
         settings.reconnect_timeout = Duration::from_secs(30);
-        // The start and the check after the failed read are early, the wait is late.
-        settings.end = conditions(
-            Some("done"),
-            &[],
-            Some(1000),
-            ScriptedClock::new(&[0, 0, 10_000]),
-        );
+        settings.end = end;
         let started = Instant::now();
-        let ending = block_on(monitor(
-            &mut ports,
-            Some(port),
+        let error = block_on(monitor(
+            ports,
+            port,
             &arduino(),
             &settings,
             &mut console,
             None,
         ))
-        .unwrap();
-        assert_eq!(ending, Ending::TimedOut);
+        .unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(5));
+        (error, console.text())
+    }
+
+    #[test]
+    fn the_time_limit_while_the_device_is_away_is_an_error_not_a_pass() {
+        // The clock gives 0 at the start and after the first read, then 10 s during the wait.
+        for (until, fail_on) in [(None, &["panicked"][..]), (Some("done"), &[][..])] {
+            let transcript = Transcript::parse(
+                "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"a\\n\"\n! disconnect\n! open-fails not-found",
+            )
+            .unwrap();
+            let (port, mut provider) = replay(transcript);
+            let end = conditions(
+                until,
+                fail_on,
+                Some(1000),
+                ScriptedClock::new(&[0, 0, 10_000]),
+            );
+            let (error, output) = failed_wait(&mut provider, Some(port), end);
+            assert!(error.to_string().contains("2341:805a"), "{error}");
+            assert_eq!(kinds(&output), ["connected", "line a", "disconnected"]);
+        }
+    }
+
+    #[test]
+    fn a_device_that_left_when_the_limit_passed_is_not_a_pass() {
+        // The read fails and the limit has passed in the same turn: the wait decides.
+        let (mut ports, port, seen) = leaving(true);
+        let end = conditions(
+            None,
+            &["panicked"],
+            Some(1000),
+            ScriptedClock::new(&[0, 10_000]),
+        );
+        let (error, output) = failed_wait(&mut ports, Some(port), end);
+        assert!(error.to_string().contains("2341:805a"), "{error}");
         assert_eq!(seen.get(), Some(false));
-        let output = console.text();
-        let kinds = kinds(&output);
-        assert_eq!(kinds, ["connected", "disconnected", "result"]);
+        assert_eq!(kinds(&output), ["connected", "disconnected"]);
+    }
+
+    #[test]
+    fn the_time_limit_before_the_first_open_is_an_error_not_a_pass() {
+        let mut ports = FailingPorts {
+            error: TransportError::NotFound {
+                filter: "any".to_string(),
+            },
+            tries: 0,
+        };
+        let end = conditions(
+            None,
+            &["panicked"],
+            Some(1000),
+            ScriptedClock::new(&[0, 10_000]),
+        );
+        let (error, output) = failed_wait(&mut ports, None, end);
+        assert_eq!(ports.tries, 1);
+        assert!(error.to_string().contains("2341:805a"), "{error}");
+        assert!(output.is_empty(), "{output}");
     }
 
     #[test]
