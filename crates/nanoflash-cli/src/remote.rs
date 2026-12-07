@@ -46,6 +46,9 @@ const LIST_LIMIT: Duration = Duration::from_secs(30);
 const MAXIMUM_ATTEMPTS: u32 = 100;
 /// How long the command waits before it sends again, when the server gives no `Retry-After`.
 const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(5);
+/// The shortest wait before the command sends again. A `Retry-After` of 0 would make the command
+/// send up to `MAXIMUM_ATTEMPTS` requests at once, each with the whole image.
+const MINIMUM_RETRY_WAIT: Duration = Duration::from_secs(1);
 /// The longest record of the stream, in bytes.
 const MAXIMUM_RECORD: u64 = 1024 * 1024;
 /// How much of the body of an error response, or of the list of targets, the command reads.
@@ -517,11 +520,13 @@ fn run_url(base: &str, end: &EndConditions, target: &str) -> String {
 }
 
 /// How long the server asks the command to wait: the header `Retry-After` as a number of
-/// seconds. The other form of the header, a date, is not read.
+/// seconds, and at least `MINIMUM_RETRY_WAIT`. The other form of the header, a date, is not
+/// read.
 fn retry_wait(header: Option<&str>) -> Duration {
     header
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map_or(DEFAULT_RETRY_WAIT, Duration::from_secs)
+        .max(MINIMUM_RETRY_WAIT)
 }
 
 /// The message of the body of an error response: the member `error` of a JSON object, else the
@@ -1027,7 +1032,8 @@ mod tests {
     #[test]
     fn retry_after_is_a_number_of_seconds() {
         assert_eq!(retry_wait(Some("7")), Duration::from_secs(7));
-        assert_eq!(retry_wait(Some(" 0 ")), Duration::ZERO);
+        // At least one second: a wait of 0 would send the image again at once.
+        assert_eq!(retry_wait(Some(" 0 ")), MINIMUM_RETRY_WAIT);
         assert_eq!(retry_wait(None), DEFAULT_RETRY_WAIT);
         assert_eq!(
             retry_wait(Some("Wed, 21 Oct 2026 07:28:00 GMT")),

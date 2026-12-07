@@ -434,7 +434,8 @@ Behaviour:
   standard error.
 - **A full queue.** The status 503 means the queue of the server is full. With `--queue-wait`, the
   command waits for the seconds of the header `Retry-After` (5 seconds when the header is absent or
-  is a date), writes a note on standard error and sends the image again. It stops when the next
+  is a date, and at least 1 second, also for `Retry-After: 0`), writes a note on standard error and
+  sends the image again. It stops when the next
   wait would pass `--queue-wait`, or after 100 tries, and reports the error of the server.
 - **The time limits.** The connection must open within 10 seconds. The whole exchange, from the
   request to the last record, must end within `--timeout` plus 5 minutes, or within 65 minutes
