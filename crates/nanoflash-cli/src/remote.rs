@@ -18,7 +18,7 @@ mod client;
 
 use crate::device::{FlashSummary, summary_text};
 use crate::monitor::defmt::DefmtFrame;
-use crate::monitor::end::{EndArguments, EndConditions, parse_duration};
+use crate::monitor::end::{EndArguments, EndConditions, Ending, Found, parse_duration};
 use crate::monitor::lines::{MALFORMED_TEXT, Record, defmt_text, json_line};
 use crate::output::{Failure, Mode, render};
 use client::{Request, Response};
@@ -140,6 +140,9 @@ struct Printer<'a> {
     err: &'a mut dyn Write,
     /// Whether the last byte of standard output ended a line.
     at_line_start: bool,
+    /// The end conditions of the run. The note of the result needs them: the record of the
+    /// result holds the outcome, and the text of the note comes from the conditions.
+    end: EndConditions,
 }
 
 impl<'a> Printer<'a> {
@@ -149,6 +152,7 @@ impl<'a> Printer<'a> {
             out,
             err,
             at_line_start: true,
+            end: EndConditions::default(),
         }
     }
 
@@ -211,7 +215,14 @@ impl<'a> Printer<'a> {
         // The record `result` has the member `line` too, the line that decided: it is not a line
         // of the device.
         if record.get("event").and_then(Value::as_str) == Some("result") {
-            self.note(&result_note(record));
+            let note = match result_ending(record) {
+                Some(ending) => self.end.describe(&ending),
+                None => format!(
+                    "result: {}",
+                    record.get("result").and_then(Value::as_str).unwrap_or("?")
+                ),
+            };
+            self.note(&note);
             return Ok(());
         }
         if let Some(text) = record.get("line").and_then(Value::as_str) {
@@ -287,17 +298,33 @@ impl<'a> Printer<'a> {
     }
 }
 
-/// The note of the record `result`: how the run ended, as the local run tells it on standard
-/// error, without the time limit that the record does not carry.
-fn result_note(record: &Value) -> String {
-    let result = record
-        .get("result")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    match (result, record.get("matched").and_then(Value::as_str)) {
-        ("interrupted", _) => "result: interrupted, the run was not complete".to_string(),
-        (_, Some(text)) => format!("result: {result}, found \"{text}\""),
-        _ => format!("result: {result}"),
+/// The ending that the record `result` of a run holds, so that `EndConditions::describe` writes
+/// the same note as the local run. A record without a result is a run that no end condition
+/// decided: `Ending::Stopped`. A word that the command does not know gives `None`.
+fn result_ending(record: &Value) -> Option<Ending> {
+    let found = || Found {
+        text: record
+            .get("matched")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        line: record
+            .get("line")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    };
+    let has_match = record.get("matched").and_then(Value::as_str).is_some();
+    match record.get("result") {
+        None | Some(Value::Null) => Some(Ending::Stopped),
+        Some(Value::String(word)) => match word.as_str() {
+            "passed" => Some(Ending::Passed(has_match.then(found))),
+            "failed" => Some(Ending::Failed(found())),
+            "timed-out" => Some(Ending::TimedOut),
+            "interrupted" => Some(Ending::Interrupted),
+            _ => None,
+        },
+        Some(_) => None,
     }
 }
 
@@ -673,6 +700,7 @@ fn execute(
         .ok_or_else(|| Fault::input("--remote needs the image to run"))?;
     // The checks of the local run, before the network: the same text is valid on both paths.
     let end = EndConditions::from_arguments(arguments.end).map_err(end_fault)?;
+    printer.end = end.clone();
     let queue_wait = arguments
         .queue_wait
         .map(|text| {
@@ -1132,6 +1160,16 @@ mod tests {
             ),
             json_line(time, &Record::Ended(&Ending::TimedOut)),
             json_line(time, &Record::Ended(&Ending::Interrupted)),
+            json_line(time, &Record::Ended(&Ending::Stopped)),
+            json_line(time, &Record::Ended(&Ending::Passed(None))),
+            json_line(
+                time,
+                &Record::Ended(&Ending::Passed(Some(Found {
+                    text: "done".to_string(),
+                    line: "all done".to_string(),
+                }))),
+            ),
+            r#"{"event":"result","result":"unheard-of"}"#.to_string() + "\n",
             r#"{"record":"server-log","text":"cargo: warning\n"}"#.to_string() + "\n",
             r#"{"record":"unknown-future-record","x":1}"#.to_string() + "\n",
         ]
@@ -1139,6 +1177,13 @@ mod tests {
         let stream_text = format!("{records}{RESULT_0}\n");
         let mut printed = Printed::default();
         let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        // The note of a result comes from the end conditions, as on a local run.
+        printer.end = EndConditions::from_arguments(EndArguments {
+            until: Some("done"),
+            fail_on: &[],
+            timeout: Some("30s"),
+        })
+        .unwrap();
         let code = stream(stream_text.as_bytes(), &mut printer).unwrap();
         assert_eq!(code, 0);
         assert_eq!(
@@ -1147,7 +1192,7 @@ mod tests {
         );
         assert_eq!(
             printed.err(),
-            "connected to /dev/ttyACM0\nthe device left\nerror: boom\nresult: failed, found \"panicked\"\nresult: timed-out\nresult: interrupted, the run was not complete\ncargo: warning\n"
+            "connected to /dev/ttyACM0\nthe device left\nerror: boom\nresult: failed, found \"panicked\"\nresult: timed-out, did not find \"done\" within 30 s\nresult: interrupted, the run was not complete\nresult: stopped\nresult: passed, the time limit of 30 s passed\nresult: passed, found \"done\"\nresult: unheard-of\ncargo: warning\n"
         );
     }
 
