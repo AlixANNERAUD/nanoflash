@@ -18,8 +18,9 @@ mod client;
 
 use crate::device::{FlashSummary, summary_text};
 use crate::monitor::defmt::DefmtFrame;
+use crate::monitor::end::{EndArguments, EndConditions, parse_duration};
 use crate::monitor::lines::{MALFORMED_TEXT, Record, defmt_text, json_line};
-use crate::output::{Mode, render};
+use crate::output::{Failure, Mode, render};
 use client::{Request, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,8 +41,6 @@ const DEFAULT_RUN_LIMIT: Duration = Duration::from_secs(60 * 60);
 const RESPONSE_MARGIN: Duration = Duration::from_secs(5 * 60);
 /// How long the list of the targets can take.
 const LIST_LIMIT: Duration = Duration::from_secs(30);
-/// The longest duration that an option takes: one week.
-const MAXIMUM_DURATION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How many times the command sends a request that the server answers with 503. The option
 /// `--queue-wait` bounds the time, and this bounds the count when `Retry-After` is 0.
 const MAXIMUM_ATTEMPTS: u32 = 100;
@@ -64,12 +63,9 @@ pub struct RemoteArguments<'a> {
     pub list_targets: bool,
     /// The image to run.
     pub image: Option<&'a Path>,
-    /// The text that ends the run when the output has it.
-    pub until: Option<&'a str>,
-    /// The texts that fail the run when the output has one of them.
-    pub fail_on: &'a [String],
-    /// The longest time of the run, such as `30s`.
-    pub timeout: Option<&'a str>,
+    /// The end conditions, as the user wrote them. The local run checks the same text with the
+    /// same code, so a text is valid on both paths or on neither.
+    pub end: EndArguments<'a>,
     /// The longest total time to wait for a place in a full queue, such as `5m`; by default no
     /// wait.
     pub queue_wait: Option<&'a str>,
@@ -212,6 +208,12 @@ impl<'a> Printer<'a> {
             }
             return Ok(());
         }
+        // The record `result` has the member `line` too, the line that decided: it is not a line
+        // of the device.
+        if record.get("event").and_then(Value::as_str) == Some("result") {
+            self.note(&result_note(record));
+            return Ok(());
+        }
         if let Some(text) = record.get("line").and_then(Value::as_str) {
             let complete = record.get("complete").and_then(Value::as_bool) != Some(false);
             return self.device_line(text, complete);
@@ -282,6 +284,20 @@ impl<'a> Printer<'a> {
                 self.write(json_line(SystemTime::now(), &Record::Error(&objects)).as_bytes())
             }
         };
+    }
+}
+
+/// The note of the record `result`: how the run ended, as the local run tells it on standard
+/// error, without the time limit that the record does not carry.
+fn result_note(record: &Value) -> String {
+    let result = record
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    match (result, record.get("matched").and_then(Value::as_str)) {
+        ("interrupted", _) => "result: interrupted, the run was not complete".to_string(),
+        (_, Some(text)) => format!("result: {result}, found \"{text}\""),
+        _ => format!("result: {result}"),
     }
 }
 
@@ -393,44 +409,37 @@ fn bearer_token(value: Option<&str>) -> Result<String, Fault> {
     Ok(token.to_string())
 }
 
-/// A duration such as `500ms`, `30s`, `5m` or `1h`: a whole number and one unit. A duration is
-/// at most one week.
-fn parse_duration(text: &str) -> Option<Duration> {
-    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-    let (number, unit) = text.split_at(digits);
-    let number: u64 = number.parse().ok()?;
-    let duration = match unit {
-        "ms" => Duration::from_millis(number),
-        "s" => Duration::from_secs(number),
-        "m" => Duration::from_secs(number.checked_mul(60)?),
-        "h" => Duration::from_secs(number.checked_mul(3600)?),
-        _ => return None,
-    };
-    (duration <= MAXIMUM_DURATION).then_some(duration)
+/// The text of a duration for the query: whole seconds when it has no fraction, else
+/// milliseconds. Every parser of the units `ms` and `s` reads it, whatever the user wrote
+/// (`2 m` becomes `120s`).
+fn duration_text(duration: Duration) -> String {
+    let milliseconds = duration.as_millis();
+    if milliseconds.is_multiple_of(1000) {
+        format!("{}s", milliseconds / 1000)
+    } else {
+        format!("{milliseconds}ms")
+    }
 }
 
-/// The value of the duration option `flag`.
-fn duration_option(flag: &str, text: &str, allow_zero: bool) -> Result<Duration, Fault> {
-    match parse_duration(text) {
-        Some(duration) if allow_zero || !duration.is_zero() => Ok(duration),
-        _ => Err(Fault::input(format!(
-            "{flag} needs a duration of at most 7 days, such as 500ms, 30s, 5m or 1h{}: got \"{text}\"",
-            if allow_zero { "" } else { ", and not zero" }
-        ))),
+/// The fault of an end condition that the command refuses.
+fn end_fault(failure: Failure) -> Fault {
+    match failure {
+        Failure::Input(message) => Fault::input(message),
+        _ => Fault::input("the end conditions are not valid"),
     }
 }
 
 /// The address of the request that runs `target`, with the end conditions as its query.
-fn run_url(base: &str, arguments: &RemoteArguments<'_>, target: &str) -> String {
+fn run_url(base: &str, end: &EndConditions, target: &str) -> String {
     let mut query = Vec::new();
-    if let Some(text) = arguments.until {
+    if let Some(text) = &end.until {
         query.push(format!("until={}", percent_encode(text)));
     }
-    for text in arguments.fail_on {
+    for text in &end.fail_on {
         query.push(format!("fail-on={}", percent_encode(text)));
     }
-    if let Some(text) = arguments.timeout {
-        query.push(format!("timeout={}", percent_encode(text)));
+    if let Some(timeout) = end.timeout {
+        query.push(format!("timeout={}", duration_text(timeout)));
     }
     let mut url = format!("{base}/targets/{}/run", percent_encode(target));
     if !query.is_empty() {
@@ -662,19 +671,20 @@ fn execute(
     let image_path = arguments
         .image
         .ok_or_else(|| Fault::input("--remote needs the image to run"))?;
-    let timeout = arguments
-        .timeout
-        .map(|text| duration_option("--timeout", text, false))
-        .transpose()?;
+    // The checks of the local run, before the network: the same text is valid on both paths.
+    let end = EndConditions::from_arguments(arguments.end).map_err(end_fault)?;
     let queue_wait = arguments
         .queue_wait
-        .map(|text| duration_option("--queue-wait", text, true))
+        .map(|text| {
+            parse_duration(text).map_err(|message| Fault::input(format!("--queue-wait: {message}")))
+        })
         .transpose()?
         .unwrap_or(Duration::ZERO);
     let image = std::fs::read(image_path)
         .map_err(|error| Fault::input(format!("cannot read {}: {error}", image_path.display())))?;
-    let url = run_url(&base, arguments, target);
-    let limit = timeout
+    let url = run_url(&base, &end, target);
+    let limit = end
+        .timeout
         .unwrap_or(DEFAULT_RUN_LIMIT)
         .saturating_add(RESPONSE_MARGIN);
     let mut waited = Duration::ZERO;
@@ -752,6 +762,7 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::monitor::end::{Ending, Found};
     use nanoflash::backend::ChipInformation;
     use nanoflash::flash::{FlashReport, WrittenImage};
     use nanoflash::manifest::Protocol;
@@ -790,9 +801,7 @@ mod tests {
             target: Some("board-1"),
             list_targets: false,
             image,
-            until: None,
-            fail_on: &[],
-            timeout: None,
+            end: EndArguments::default(),
             queue_wait: None,
             json: false,
         }
@@ -863,45 +872,34 @@ mod tests {
     }
 
     #[test]
-    fn durations_have_a_number_and_a_unit() {
-        assert_eq!(parse_duration("500ms"), Some(Duration::from_millis(500)));
-        assert_eq!(parse_duration("30s"), Some(Duration::from_secs(30)));
-        assert_eq!(parse_duration("5m"), Some(Duration::from_secs(300)));
-        assert_eq!(parse_duration("2h"), Some(Duration::from_secs(7200)));
-        assert_eq!(parse_duration("0s"), Some(Duration::ZERO));
-        assert_eq!(parse_duration("7d"), None);
-        for bad in [
-            "",
-            "30",
-            "s",
-            "1.5s",
-            "-1s",
-            "1 s",
-            "1S",
-            "1m30s",
-            "169h",
-            "18446744073709551615h",
-        ] {
-            assert_eq!(parse_duration(bad), None, "{bad:?}");
-        }
-        assert_eq!(parse_duration("168h"), Some(MAXIMUM_DURATION));
+    fn a_duration_is_written_as_seconds_or_milliseconds() {
+        assert_eq!(duration_text(Duration::from_secs(30)), "30s");
+        assert_eq!(duration_text(Duration::from_secs(120)), "120s");
+        assert_eq!(duration_text(Duration::from_millis(1500)), "1500ms");
     }
 
     #[test]
-    fn a_duration_option_names_itself_and_refuses_zero() {
-        assert_eq!(
-            duration_option("--timeout", "9s", false).unwrap(),
-            Duration::from_secs(9)
-        );
-        let zero = duration_option("--timeout", "0s", false).unwrap_err();
-        assert!(zero.message.contains("--timeout") && zero.message.contains("not zero"));
-        assert_eq!(zero.code, 1);
-        assert_eq!(
-            duration_option("--queue-wait", "0s", true).unwrap(),
-            Duration::ZERO
-        );
-        let bad = duration_option("--queue-wait", "soon", true).unwrap_err();
-        assert!(bad.message.contains("--queue-wait") && bad.message.contains("\"soon\""));
+    fn the_end_conditions_are_checked_as_the_local_run_checks_them() {
+        let empty = [String::new()];
+        let end = |until, fail_on, timeout| EndArguments {
+            until,
+            fail_on,
+            timeout,
+        };
+        for (arguments, words) in [
+            (end(Some(""), &[], None), "--until needs a text"),
+            (end(None, &empty, None), "--fail-on needs a text"),
+            (
+                end(None, &[], Some("1.5s")),
+                "--timeout: \"1.5s\" is not an integer",
+            ),
+            (end(None, &[], Some("0s")), "--timeout: \"0s\" is zero"),
+            (end(None, &[], Some("8d")), "--timeout"),
+        ] {
+            let fault = end_fault(EndConditions::from_arguments(arguments).unwrap_err());
+            assert_eq!(fault.code, 1);
+            assert!(fault.message.contains(words), "{}", fault.message);
+        }
     }
 
     #[test]
@@ -944,21 +942,21 @@ mod tests {
 
     #[test]
     fn the_end_conditions_are_the_query() {
-        let none = arguments("https://x", None);
+        let none = EndConditions::from_arguments(EndArguments::default()).unwrap();
         assert_eq!(
             run_url("https://x/lab", &none, "board-1"),
             "https://x/lab/targets/board-1/run"
         );
         let fail_on = ["panicked at".to_string(), "FAIL & more".to_string()];
-        let all = RemoteArguments {
+        let all = EndConditions::from_arguments(EndArguments {
             until: Some("all tests passed"),
             fail_on: &fail_on,
-            timeout: Some("30s"),
-            ..arguments("https://x", None)
-        };
+            timeout: Some("2 m"),
+        })
+        .unwrap();
         assert_eq!(
-            run_url("https://x", &all, "my board/é"),
-            "https://x/targets/my%20board%2F%C3%A9/run?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=FAIL%20%26%20more&timeout=30s"
+            run_url("https://x", &all, "my board/\u{e9}"),
+            "https://x/targets/my%20board%2F%C3%A9/run?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=FAIL%20%26%20more&timeout=120s"
         );
     }
 
@@ -1124,6 +1122,16 @@ mod tests {
             json_line(time, &Record::MalformedDefmt),
             json_line(time, &Record::Disconnected),
             json_line(time, &Record::Error(&[json!({"message": "boom"})])),
+            // The line that decided is not a line of the device.
+            json_line(
+                time,
+                &Record::Ended(&Ending::Failed(Found {
+                    text: "panicked".to_string(),
+                    line: "thread main panicked".to_string(),
+                })),
+            ),
+            json_line(time, &Record::Ended(&Ending::TimedOut)),
+            json_line(time, &Record::Ended(&Ending::Interrupted)),
             r#"{"record":"server-log","text":"cargo: warning\n"}"#.to_string() + "\n",
             r#"{"record":"unknown-future-record","x":1}"#.to_string() + "\n",
         ]
@@ -1139,7 +1147,7 @@ mod tests {
         );
         assert_eq!(
             printed.err(),
-            "connected to /dev/ttyACM0\nthe device left\nerror: boom\ncargo: warning\n"
+            "connected to /dev/ttyACM0\nthe device left\nerror: boom\nresult: failed, found \"panicked\"\nresult: timed-out\nresult: interrupted, the run was not complete\ncargo: warning\n"
         );
     }
 
@@ -1316,9 +1324,11 @@ mod tests {
         fs::write(&image, b"\x01\x02\x03").unwrap();
         let fail_on = ["panic".to_string()];
         let arguments = RemoteArguments {
-            until: Some("done"),
-            fail_on: &fail_on,
-            timeout: Some("30s"),
+            end: EndArguments {
+                until: Some("done"),
+                fail_on: &fail_on,
+                timeout: Some("30s"),
+            },
             ..arguments("https://lab.example/", Some(&image))
         };
         let ok = lines(&[r#"{"line":"hello"}"#, RESULT_0]);
@@ -1386,14 +1396,17 @@ mod tests {
             (arguments("http://h", Some(&missing)), "cannot read"),
             (
                 RemoteArguments {
-                    timeout: Some("soon"),
+                    end: EndArguments {
+                        timeout: Some("soon"),
+                        ..EndArguments::default()
+                    },
                     ..arguments("http://h", Some(&image))
                 },
                 "--timeout",
             ),
             (
                 RemoteArguments {
-                    queue_wait: Some("0"),
+                    queue_wait: Some("0s"),
                     ..arguments("http://h", Some(&image))
                 },
                 "--queue-wait",

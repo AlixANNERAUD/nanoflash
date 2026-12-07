@@ -365,9 +365,11 @@ pub fn main_with(arguments: Vec<OsString>) -> ExitCode {
             target: target.as_deref(),
             list_targets: *list_targets,
             image: image.as_deref(),
-            until: until.as_deref(),
-            fail_on,
-            timeout: timeout.as_deref(),
+            end: monitor::end::EndArguments {
+                until: until.as_deref(),
+                fail_on,
+                timeout: timeout.as_deref(),
+            },
             queue_wait: queue_wait.as_deref(),
             json: *json,
         });
