@@ -25,7 +25,8 @@ prints the version.
   message has a hint when one helps. Every error message names the partitions and the addresses
   involved, in `0x` hexadecimal.
 - **`--json`** prints one JSON document on standard output (one JSON object per line for
-  `monitor` and `run`; `run --remote --list-targets` prints one document). A bad option with `--json` prints the bare error as JSON.
+  `monitor` and `run`; `run --remote --list-targets` prints one document). A bad option with
+  `--json` prints the bare error as JSON.
 - **`--progress human|json|quiet`** reports progress on standard error: one line per stage, one
   JSON object per event, or nothing. It is quiet with `--json` unless given.
 - **Sizes** such as `--flash-size` take an integer, hexadecimal or a number with a binary unit
@@ -427,12 +428,13 @@ Behaviour:
   and `the device left` on standard error. The record `server-log` (standard error of the remote
   command) goes to standard error. A record that the command does not know is left out. With
   `--json`, the command writes each line as the server sent it, the records of the server
-  included. A record can have 1 MiB (1048576 bytes) of content, without its line ending. A longer
-  record ends the command with exit code 2. A line that is not JSON is not written: it ends the command with an `error` record.
-- **The result.** The last line is always `{"record":"server-result","exit-code":<n>,"timed-out-by-server":<bool>}`.
-  The command exits with `exit-code`. A code that does not fit an exit status, such as a negative
-  number, becomes 1. When `timed-out-by-server` is `true`, the command also writes a note on
-  standard error.
+  included. A record can have 1 MiB (1048576 bytes) of content, without its line ending. A
+  longer record ends the command with exit code 2. A line that is not JSON is not written: it
+  ends the command with an `error` record.
+- **The result.** The last line is always
+  `{"record":"server-result","exit-code":<n>,"timed-out-by-server":<bool>}`. The command exits
+  with `exit-code`. A code that does not fit an exit status, such as a negative number, becomes
+  1. When `timed-out-by-server` is `true`, the command also writes a note on standard error.
 - **A full queue.** The status 503 means the queue of the server is full. A proxy in front of
   the server can answer 429 (too many requests), and the command treats it as 503. With
   `--queue-wait`, the command waits for the seconds of the header `Retry-After` (5 seconds when
@@ -448,20 +450,25 @@ Behaviour:
   proxy opens a TLS tunnel and does not see the token. For an `http://` address, the command
   never uses a proxy: the proxy would read the token and the image in clear. The command
   connects to the server directly, and `http://` is for a network that you control.
-- **Signals.** Ctrl-C, `SIGINT`, `SIGTERM` and `SIGHUP` end the command at once, at any time
-  after it starts, also while it uploads the image or waits for a place in the queue. The
-  command closes the connection, and the server stops the run when it sees that. As on a local
-  run, the command with an end condition writes `result: interrupted, the run was not complete`
-  (with `--json`, the record `result` as the last line) and exits with 6. Without an end
-  condition it exits with 0. A signal during `--list-targets` has its usual effect.
+- **Signals.** Ctrl-C, `SIGINT`, `SIGTERM` and `SIGHUP` end the command at once, from just
+  before the first request on: while it uploads the image, while it reads the stream and while
+  it waits for a place in the queue. A signal before that, while the command checks its
+  arguments and reads the image, has its usual effect. The command closes the connection, and
+  the server stops the run when it sees that. As on a local run, the command with an end
+  condition closes an open line of the device with a line feed, writes
+  `result: interrupted, the run was not complete` on standard error (with `--json`, the record
+  `result` as the last line of standard output) and exits with 6. Without an end condition it
+  exits with 0 and writes nothing. The result is the last output and the only one: when the
+  server has already sent its `server-result`, a signal changes nothing, and the exit code is
+  the one of the server. A signal during `--list-targets` has its usual effect.
 - **Redirects.** The command follows none: it would send the token and the image to an address
   that you did not choose. The error names the `Location` of the server. Give that address to
   `--remote`.
 - **TLS.** `https://` addresses work with certificates that chain to the root certificates of
   Mozilla, which the command holds (the `webpki-roots` crate). The TLS provider is `ring`. It
   compiles C and assembly code into the command and links no library of the system. The command
-  does not read the certificates of the system, so a server with a private certificate authority needs a reverse
-  proxy with a public certificate.
+  does not read the certificates of the system, so a server with a private certificate
+  authority needs a reverse proxy with a public certificate.
 - **Control characters.** The server is not the device. The command replaces some characters
   with U+FFFD in every text that the server writes: the `server-log` notes, the messages of
   errors, the notes of the result, the names of the targets and the names in the report of the
@@ -487,7 +494,7 @@ Behaviour:
 
 | Code | Meaning |
 | --- | --- |
-| The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal kills the command of the server, the code is 128 plus the number of the signal. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
+| The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal stops the command of the server, the code is 128 plus the number of the signal (137 when the server kills it, because it sends `SIGKILL`). The code is 255 when the server cannot get the exit status, for example when a command that it killed does not end within 5 seconds. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
 | 6 | A signal stopped the command on this machine while an end condition was set. The code is the same as for a signal on the server. See Signals above. |
 | 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status except 408 and 429, a redirect). |
 | 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 408 (the server gave up waiting for the request, which can pass), 429 or 503 (the queue is full, and the command did not wait or waited in vain) or any other 5xx, the status is a success other than 200 (an answer that is not the stream of a run), the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |

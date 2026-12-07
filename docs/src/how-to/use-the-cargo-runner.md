@@ -111,7 +111,13 @@ streams, as if the board were on your desk.
    ```toml
    # .cargo/config.toml
    [target.thumbv7em-none-eabihf]
-   runner = ["nanoflash", "run", "--remote", "https://tests.example.com", "--target", "nano33ble-1", "--until", "all tests passed", "--timeout", "5m"]
+   runner = [
+       "nanoflash", "run",
+       "--remote", "https://tests.example.com",
+       "--target", "nano33ble-1",
+       "--until", "all tests passed",
+       "--timeout", "5m",
+   ]
    ```
 
    Cargo adds the image as the last argument. The file does not hold the token: the file is in
@@ -130,9 +136,10 @@ streams, as if the board were on your desk.
    ```
 
 The command exits with the exit code of the run on the server, so `cargo run` fails when the run
-fails. Ctrl-C ends the command and the run on the server. With `--until`, `--fail-on` or `--timeout`,
-the exit code is 6. [The reference](../reference/command-line.md#remote-mode) lists the options, the exit codes
-and what the command does when the server is busy.
+fails. Ctrl-C closes the connection, and the server stops the run: it kills the command when the
+client goes away. With `--until`, `--fail-on` or `--timeout`, the exit code of Ctrl-C is 6, as on
+a local run. [The reference](../reference/command-line.md#remote-mode) lists the options, the
+exit codes and what the command does when the server is busy.
 
 To run in a continuous integration job, store the token as a secret of the job and give it to
 the step that runs `cargo run`. For GitHub Actions:

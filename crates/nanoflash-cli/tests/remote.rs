@@ -989,13 +989,28 @@ fn an_http_address_does_not_use_the_proxy_of_the_environment() {
     );
 }
 
-/// Starts the command, waits until it printed a line, sends it `signal`, and returns its
-/// output. The server holds the run open, so only the signal can end the command.
+/// What the test waits for before it sends the signal.
 #[cfg(unix)]
-fn run_until_signal(extra: &[&str], signal: &str) -> (Output, Server) {
+enum Ready {
+    /// This many bytes on standard output.
+    Output(usize),
+    /// A line on standard error.
+    ErrorLine,
+}
+
+/// Starts the command against a server that sends `reply`, waits until `ready`, sends it
+/// `signal`, and returns its output. A run that the server holds open, or a queue that is full,
+/// can end only by the signal.
+#[cfg(unix)]
+fn run_until_signal(
+    reply: Reply,
+    extra: &[&str],
+    ready: &Ready,
+    signal: &str,
+) -> (Output, Server, String) {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::hold(&[r#"{"line":"hello"}"#])]);
+    let server = serve(vec![reply]);
     let mut arguments = vec!["run", "--remote", &server.address, "--target", "board-1"];
     arguments.extend_from_slice(extra);
     arguments.push(path_text(&image));
@@ -1006,11 +1021,21 @@ fn run_until_signal(extra: &[&str], signal: &str) -> (Output, Server) {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("the binary starts");
-    // The first line shows that the command is in the read of the stream.
-    let mut stdout = BufReader::new(child.stdout.take().expect("piped"));
-    let mut first = String::new();
-    stdout.read_line(&mut first).expect("the first line comes");
-    assert!(first.contains("hello"), "{first}");
+    let mut stdout = child.stdout.take().expect("piped");
+    let mut stderr = BufReader::new(child.stderr.take().expect("piped"));
+    let mut before = (String::new(), String::new());
+    match ready {
+        Ready::Output(count) => {
+            let mut bytes = vec![0; *count];
+            stdout.read_exact(&mut bytes).expect("the output comes");
+            before.0 = text(&bytes);
+        }
+        Ready::ErrorLine => {
+            stderr
+                .read_line(&mut before.1)
+                .expect("the error line comes");
+        }
+    }
     let status = Command::new("kill")
         .args([&format!("-{signal}"), &child.id().to_string()])
         .status()
@@ -1018,27 +1043,28 @@ fn run_until_signal(extra: &[&str], signal: &str) -> (Output, Server) {
     assert!(status.success());
     let mut rest = String::new();
     stdout.read_to_string(&mut rest).expect("the output ends");
-    let mut stderr = String::new();
-    child
-        .stderr
-        .take()
-        .expect("piped")
-        .read_to_string(&mut stderr)
+    stderr
+        .read_to_string(&mut before.1)
         .expect("the error output ends");
     let status = child.wait().expect("the command ends");
     let output = Output {
         status,
-        stdout: format!("{first}{rest}").into_bytes(),
-        stderr: stderr.into_bytes(),
+        stdout: format!("{}{rest}", before.0).into_bytes(),
+        stderr: before.1.clone().into_bytes(),
     };
-    (output, server)
+    (output, server, before.1)
 }
 
 #[cfg(unix)]
 #[test]
 fn a_signal_during_a_run_with_end_conditions_exits_with_6() {
     for signal in ["INT", "TERM", "HUP"] {
-        let (output, server) = run_until_signal(&["--until", "all tests passed"], signal);
+        let (output, server, _) = run_until_signal(
+            Reply::hold(&[r#"{"line":"hello"}"#]),
+            &["--until", "all tests passed"],
+            &Ready::Output(6),
+            signal,
+        );
         assert_eq!(output.status.code(), Some(6), "{signal}");
         assert_eq!(text(&output.stdout), "hello\n");
         assert_eq!(
@@ -1052,8 +1078,31 @@ fn a_signal_during_a_run_with_end_conditions_exits_with_6() {
 
 #[cfg(unix)]
 #[test]
+fn a_signal_closes_an_open_device_line_before_the_result() {
+    let (output, _, _) = run_until_signal(
+        Reply::hold(&[r#"{"line":"login: ","complete":false}"#]),
+        &["--until", "all tests passed"],
+        &Ready::Output(7),
+        "INT",
+    );
+    assert_eq!(output.status.code(), Some(6));
+    // The line feed that closes the line is on standard output, before the result.
+    assert_eq!(text(&output.stdout), "login: \n");
+    assert_eq!(
+        text(&output.stderr),
+        "result: interrupted, the run was not complete\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_signal_in_the_json_mode_ends_with_the_result_record() {
-    let (output, _) = run_until_signal(&["--timeout", "1h", "--json"], "INT");
+    let (output, _, _) = run_until_signal(
+        Reply::hold(&[r#"{"line":"hello"}"#]),
+        &["--timeout", "1h", "--json"],
+        &Ready::Output(r#"{"line":"hello"}"#.len() + 1),
+        "INT",
+    );
     assert_eq!(output.status.code(), Some(6));
     let output_text = text(&output.stdout);
     let lines: Vec<&str> = output_text.lines().collect();
@@ -1068,7 +1117,33 @@ fn a_signal_in_the_json_mode_ends_with_the_result_record() {
 #[cfg(unix)]
 #[test]
 fn a_signal_during_a_run_without_end_conditions_exits_with_0_as_a_local_run_does() {
-    let (output, _) = run_until_signal(&[], "INT");
+    let (output, _, _) = run_until_signal(
+        Reply::hold(&[r#"{"line":"hello"}"#]),
+        &[],
+        &Ready::Output(6),
+        "INT",
+    );
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(text(&output.stderr), "");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_signal_while_the_command_waits_for_a_place_in_the_queue_exits_with_6() {
+    // The server has a full queue and asks the command to come back in 30 seconds. The command
+    // waits, and the signal ends the wait.
+    let busy = Reply::error(503, "queue full").with_header("Retry-After", "30");
+    let (output, server, _) = run_until_signal(
+        busy,
+        &["--until", "done", "--queue-wait", "10m"],
+        &Ready::ErrorLine,
+        "TERM",
+    );
+    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(output.stdout, b"");
+    assert_eq!(
+        text(&output.stderr),
+        "the queue of the server is full (HTTP 503): sending again in 30 seconds, after 0 of 600 seconds of --queue-wait\nresult: interrupted, the run was not complete\n"
+    );
+    assert_eq!(server.requests().len(), 1);
 }

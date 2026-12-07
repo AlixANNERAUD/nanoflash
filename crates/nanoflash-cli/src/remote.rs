@@ -28,6 +28,7 @@ use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 /// The environment variable that holds the token of the server.
@@ -136,13 +137,40 @@ impl Fault {
     }
 }
 
+/// What the printer and the handler of a signal share. One lock holds both members, so that the
+/// handler sees the state of the output and the end of the run in one step.
+#[derive(Debug)]
+struct Shared {
+    /// Whether the last byte of standard output ended a line.
+    at_line_start: bool,
+    /// The run is over: the result is printed, or the command is about to fail or to return. The
+    /// handler of a signal then prints nothing and leaves the exit code to the command.
+    finished: bool,
+}
+
+impl Shared {
+    fn new() -> Arc<Mutex<Shared>> {
+        Arc::new(Mutex::new(Shared {
+            at_line_start: true,
+            finished: false,
+        }))
+    }
+}
+
+/// Takes the lock. A thread that panicked while it held the lock leaves a state that is still
+/// valid, so the lock is taken again.
+fn locked(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Where the command prints, and what it knows of what it printed.
 struct Printer<'a> {
     mode: Mode,
     out: &'a mut dyn Write,
     err: &'a mut dyn Write,
-    /// Whether the last byte of standard output ended a line.
-    at_line_start: bool,
+    /// The state that the handler of a signal reads. Each write holds the lock, so the handler
+    /// never writes in the middle of a write of the command.
+    shared: Arc<Mutex<Shared>>,
     /// The end conditions of the run. The note of the result needs them: the record of the
     /// result holds the outcome, and the text of the note comes from the conditions.
     end: EndConditions,
@@ -154,15 +182,21 @@ impl<'a> Printer<'a> {
             mode,
             out,
             err,
-            at_line_start: true,
+            shared: Shared::new(),
             end: EndConditions::default(),
         }
     }
 
-    /// Writes `bytes` to standard output.
+    /// Writes `bytes` to standard output, and notes whether a line is open.
     fn write(&mut self, bytes: &[u8]) -> Result<(), Fault> {
+        let mut shared = locked(&self.shared);
         match self.out.write_all(bytes).and_then(|()| self.out.flush()) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                if let Some(last) = bytes.last() {
+                    shared.at_line_start = *last == b'\n';
+                }
+                Ok(())
+            }
             Err(error) if error.kind() == ErrorKind::BrokenPipe => Err(Fault::closed()),
             Err(error) => Err(Fault::device(format!(
                 "cannot write standard output: {error}"
@@ -173,7 +207,15 @@ impl<'a> Printer<'a> {
     /// Writes a line to standard error. The text can come from the server, so the control
     /// characters of a terminal are replaced: see `plain`.
     fn note(&mut self, text: &str) {
+        let _guard = locked(&self.shared);
         let _ = writeln!(self.err, "{}", plain(text));
+    }
+
+    /// Tells the handler of a signal that the run is over. The command calls it before it
+    /// writes the last record of the server, before it reports a failure and before it returns,
+    /// so a signal after that point changes nothing.
+    fn finish(&self) {
+        locked(&self.shared).finished = true;
     }
 
     /// Shows a line of the device. An incomplete line has no line ending, as in the monitor.
@@ -182,26 +224,18 @@ impl<'a> Printer<'a> {
         if complete {
             shown.push('\n');
         }
-        self.write(shown.as_bytes())?;
-        if complete {
-            self.at_line_start = true;
-        } else if !text.is_empty() {
-            self.at_line_start = false;
-        }
-        Ok(())
+        self.write(shown.as_bytes())
     }
 
     /// Shows `text`, which ends with a line ending, after a line break if a line is open, as the
     /// monitor shows a defmt frame.
     fn own_line(&mut self, text: &str) -> Result<(), Fault> {
         let mut shown = String::new();
-        if !self.at_line_start {
+        if !locked(&self.shared).at_line_start {
             shown.push('\n');
         }
         shown.push_str(text);
-        self.write(shown.as_bytes())?;
-        self.at_line_start = true;
-        Ok(())
+        self.write(shown.as_bytes())
     }
 
     /// Shows one record that the server passes through from `nanoflash run --json`, or that the
@@ -676,12 +710,18 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
         let record: Value = serde_json::from_slice(content).map_err(|error| {
             Fault::device(format!("the server sent a line that is not JSON: {error}"))
         })?;
+        let is_result = record.get("record").and_then(Value::as_str) == Some("server-result");
+        if is_result {
+            // The run is over for the server. A signal from here on must not add a second
+            // result: the exit code is the one of the server.
+            printer.finish();
+        }
         if printer.mode == Mode::JsonLines {
             let mut passed = content.to_vec();
             passed.push(b'\n');
             printer.write(&passed)?;
         }
-        if record.get("record").and_then(Value::as_str) == Some("server-result") {
+        if is_result {
             return result_code(&record, printer);
         }
         if printer.mode != Mode::JsonLines {
@@ -714,6 +754,22 @@ struct Services<'a> {
     token: Option<String>,
     send: &'a mut dyn FnMut(&Request<'_>) -> Result<Response, String>,
     sleep: &'a mut dyn FnMut(Duration),
+    /// Installs the handler of a signal. The command calls it once, just before the first
+    /// request, so a signal while the command reads the image or checks its arguments has its
+    /// usual effect.
+    install: &'a mut dyn FnMut(Interrupt, Arc<Mutex<Shared>>),
+}
+
+/// What the command does when a signal ends it.
+#[derive(Debug, Clone)]
+struct Interrupt {
+    /// How the run ends: `end.quit()`, which is `Interrupted` with an end condition and `Stopped`
+    /// without.
+    ending: Ending,
+    /// The note of the result for the text mode.
+    note: String,
+    /// The local run tells a result only when an end condition is set.
+    announce: bool,
 }
 
 /// Prints the targets of the server.
@@ -825,6 +881,15 @@ fn execute(
         .timeout
         .unwrap_or(DEFAULT_RUN_LIMIT)
         .saturating_add(RESPONSE_MARGIN);
+    let ending = end.quit();
+    (services.install)(
+        Interrupt {
+            note: end.describe(&ending),
+            announce: end.is_set(),
+            ending,
+        },
+        Arc::clone(&printer.shared),
+    );
     let mut waited = Duration::ZERO;
     for _ in 0..MAXIMUM_ATTEMPTS {
         let response = (services.send)(&Request {
@@ -880,7 +945,11 @@ fn run(
         (true, false) => Mode::JsonLines,
     };
     let mut printer = Printer::new(mode, out, err);
-    match execute(arguments, services, &mut printer) {
+    let outcome = execute(arguments, services, &mut printer);
+    // Nothing more is the result of the run: a failure that the command reports now, or the code
+    // that it returns, is final.
+    printer.finish();
+    match outcome {
         Ok(code) => code,
         Err(fault) => {
             printer.report(&fault);
@@ -897,51 +966,71 @@ fn run(
 /// is. The connection closes with the process, and the server stops the run when it sees it.
 /// Without this handler, the exit code is the one of the signal (130 for Ctrl-C), which looks
 /// like a failure of the server or of the device.
-fn exit_on_signal(arguments: &RemoteArguments<'_>) {
-    // A bad end condition is the fault that `execute` reports. A list is short and bounded.
-    let Ok(end) = EndConditions::from_arguments(arguments.end) else {
-        return;
-    };
-    if arguments.list_targets {
+///
+/// The result must be the last thing on the output, and the only one. So the handler takes the
+/// lock of the printer and keeps it until the process ends:
+/// - when the command has finished (`finished`), the handler returns and the command ends with
+///   its own code, which is the one of the server;
+/// - when a device line is open, the handler closes it first, as the local run does;
+/// - then the handler writes the result, sets `finished` and calls `exit`.
+///
+/// `exit` does not return in the command. It is a parameter so that a test can watch the call.
+fn interrupted(
+    shared: &Mutex<Shared>,
+    interrupt: &Interrupt,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    exit: &dyn Fn(u8),
+) {
+    let mut shared = locked(shared);
+    if shared.finished {
         return;
     }
-    let ending = end.quit();
-    let code = ending.exit_code();
-    // The local run tells a result only when an end condition is set.
-    let message = end.is_set().then(|| {
-        if arguments.json {
-            json_line(SystemTime::now(), &Record::Ended(&ending))
+    if interrupt.announce {
+        if json {
+            let record = json_line(SystemTime::now(), &Record::Ended(&interrupt.ending));
+            let _ = out.write_all(record.as_bytes());
+            let _ = out.flush();
         } else {
-            format!("{}\n", end.describe(&ending))
+            if !shared.at_line_start {
+                let _ = out.write_all(b"\n");
+                let _ = out.flush();
+                shared.at_line_start = true;
+            }
+            let _ = writeln!(err, "{}", plain(&interrupt.note));
         }
-    });
-    let json = arguments.json;
-    // A second call of `set_handler` in one process fails: the first handler stays.
-    let _ = ctrlc::set_handler(move || {
-        if let Some(message) = &message {
-            // These handles lock for one write only. The main thread does not hold them for
-            // long, so the handler cannot wait for ever.
-            let _ = if json {
-                io::stdout().write_all(message.as_bytes())
-            } else {
-                io::stderr().write_all(message.as_bytes())
-            };
-        }
-        std::process::exit(i32::from(code));
-    });
+    }
+    shared.finished = true;
+    // The lock stays held while the process ends.
+    exit(interrupt.ending.exit_code());
 }
 
 /// `nanoflash run --remote`: runs the image on the server, or lists its targets. Prints on
 /// standard output and standard error, and returns the exit code.
 pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
-    exit_on_signal(arguments);
     let mut send = client::send;
     let mut sleep = std::thread::sleep;
+    let json = arguments.json;
+    let mut install = |interrupt: Interrupt, shared: Arc<Mutex<Shared>>| {
+        // A second call of `set_handler` in one process fails: the first handler stays.
+        let _ = ctrlc::set_handler(move || {
+            interrupted(
+                &shared,
+                &interrupt,
+                json,
+                &mut io::stdout(),
+                &mut io::stderr(),
+                &|code| std::process::exit(i32::from(code)),
+            );
+        });
+    };
     let mut services = Services {
         available: client::AVAILABLE,
         token: std::env::var(TOKEN_VARIABLE).ok(),
         send: &mut send,
         sleep: &mut sleep,
+        install: &mut install,
     };
     // No lock for the whole run: the handler of a signal writes to the same streams from
     // another thread, and a lock that the blocked main thread holds would stop it.
@@ -1021,10 +1110,35 @@ mod tests {
         token: Option<&str>,
         script: Vec<Result<Response, String>>,
     ) -> (u8, Printed, Vec<Sent>, Vec<Duration>) {
+        let (code, printed, sent, waits, _) = run_with_interrupts(arguments, token, script);
+        (code, printed, sent, waits)
+    }
+
+    /// What `run_with_interrupts` returns: the exit code, what was printed, what was sent, what the
+    /// command waited for, and each handler that it installed with the number of requests that it
+    /// had sent by then.
+    type Run = (
+        u8,
+        Printed,
+        Vec<Sent>,
+        Vec<Duration>,
+        Vec<(Interrupt, usize)>,
+    );
+
+    /// As `run_with`, and the handlers of a signal that the command installed, with the number
+    /// of requests that it had sent when it installed each one.
+    fn run_with_interrupts(
+        arguments: &RemoteArguments<'_>,
+        token: Option<&str>,
+        script: Vec<Result<Response, String>>,
+    ) -> Run {
         let mut script = script.into_iter();
         let mut sent = Vec::new();
         let mut waits = Vec::new();
+        let count = std::cell::Cell::new(0_usize);
+        let mut installed = Vec::new();
         let mut send = |request: &Request<'_>| {
+            count.set(count.get() + 1);
             sent.push(Sent {
                 url: request.url.to_string(),
                 token: request.token.to_string(),
@@ -1036,15 +1150,20 @@ mod tests {
                 .unwrap_or_else(|| Err("the script has no more responses".to_string()))
         };
         let mut sleep = |duration: Duration| waits.push(duration);
+        let mut install = |interrupt: Interrupt, _: Arc<Mutex<Shared>>| {
+            installed.push((interrupt, count.get()));
+        };
         let mut services = Services {
             available: true,
             token: token.map(String::from),
             send: &mut send,
             sleep: &mut sleep,
+            install: &mut install,
         };
         let mut printed = Printed::default();
         let code = run(arguments, &mut services, &mut printed.out, &mut printed.err);
-        (code, printed, sent, waits)
+        drop(services);
+        (code, printed, sent, waits, installed)
     }
 
     fn lines(records: &[&str]) -> String {
@@ -1743,6 +1862,227 @@ mod tests {
                 "{option}: {}",
                 printed.err()
             );
+        }
+    }
+
+    /// A stream that two writers share, so that a test sees what the printer and the handler of
+    /// a signal write in one order.
+    #[derive(Clone, Default)]
+    struct Tape(Arc<Mutex<Vec<u8>>>);
+
+    impl Tape {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    impl Write for Tape {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn interrupt(announce: bool) -> Interrupt {
+        let end = EndConditions::from_arguments(EndArguments {
+            until: announce.then_some("done"),
+            fail_on: &[],
+            timeout: None,
+        })
+        .unwrap();
+        let ending = end.quit();
+        Interrupt {
+            note: end.describe(&ending),
+            announce: end.is_set(),
+            ending,
+        }
+    }
+
+    /// Calls `interrupted` and returns the exit codes that it asked for.
+    fn signal(
+        shared: &Mutex<Shared>,
+        interrupt: &Interrupt,
+        json: bool,
+        out: &Tape,
+        err: &Tape,
+    ) -> Vec<u8> {
+        let exits = std::cell::RefCell::new(Vec::new());
+        interrupted(
+            shared,
+            interrupt,
+            json,
+            &mut out.clone(),
+            &mut err.clone(),
+            &|code| exits.borrow_mut().push(code),
+        );
+        exits.into_inner()
+    }
+
+    #[test]
+    fn a_signal_closes_an_open_device_line_before_it_writes_the_result() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        printer.device_line("login: ", false).unwrap();
+        let exits = signal(&printer.shared, &interrupt(true), false, &out, &err);
+        assert_eq!(exits, [6]);
+        assert_eq!(out.text(), "login: \n");
+        assert_eq!(
+            err.text(),
+            "result: interrupted, the run was not complete\n"
+        );
+        // The result is the end: the command did not finish, and now it cannot.
+        assert!(locked(&printer.shared).finished);
+
+        // With a complete line, the handler adds no line feed.
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        printer.device_line("hello", true).unwrap();
+        signal(&printer.shared, &interrupt(true), false, &out, &err);
+        assert_eq!(out.text(), "hello\n");
+    }
+
+    #[test]
+    fn a_signal_in_the_json_mode_writes_one_result_record_to_standard_output() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let printer = Printer::new(Mode::JsonLines, &mut out_writer, &mut err_writer);
+        let exits = signal(&printer.shared, &interrupt(true), true, &out, &err);
+        assert_eq!(exits, [6]);
+        let text = out.text();
+        let record: Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(record["event"], "result");
+        assert_eq!(record["result"], "interrupted");
+        assert_eq!(text.lines().count(), 1);
+        assert_eq!(err.text(), "");
+    }
+
+    #[test]
+    fn a_signal_without_an_end_condition_writes_nothing_and_exits_with_0() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        printer.device_line("login: ", false).unwrap();
+        let exits = signal(&printer.shared, &interrupt(false), false, &out, &err);
+        assert_eq!(exits, [0]);
+        assert_eq!(out.text(), "login: ");
+        assert_eq!(err.text(), "");
+    }
+
+    #[test]
+    fn a_signal_after_the_result_of_the_server_changes_nothing() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        let records = lines(&[
+            r#"{"line":"in"}"#,
+            r#"{"record":"server-result","exit-code":3,"timed-out-by-server":false}"#,
+        ]);
+        assert_eq!(stream(records.as_bytes(), &mut printer).unwrap(), 3);
+        // The command is on its way to exit with 3. The signal writes no second result and does
+        // not ask for exit code 6.
+        let exits = signal(&printer.shared, &interrupt(true), false, &out, &err);
+        assert!(exits.is_empty());
+        assert_eq!(out.text(), "in\n");
+        assert_eq!(err.text(), "");
+
+        // In the JSON mode the record of the server is the last line, and it is the only result.
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::JsonLines, &mut out_writer, &mut err_writer);
+        stream(records.as_bytes(), &mut printer).unwrap();
+        assert!(signal(&printer.shared, &interrupt(true), true, &out, &err).is_empty());
+        assert_eq!(out.text(), records);
+    }
+
+    #[test]
+    fn a_failure_is_final_too() {
+        // `run` marks the end before it reports a failure: a signal in the report changes nothing.
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let shared = std::cell::RefCell::new(None);
+        let mut script = vec![Ok(response(200, "{\"line\":\"a\"}\n"))].into_iter();
+        let mut send = |_: &Request<'_>| script.next().unwrap();
+        let mut sleep = |_: Duration| {};
+        let mut install = |_: Interrupt, state: Arc<Mutex<Shared>>| {
+            *shared.borrow_mut() = Some(state);
+        };
+        let mut services = Services {
+            available: true,
+            token: Some("t".to_string()),
+            send: &mut send,
+            sleep: &mut sleep,
+            install: &mut install,
+        };
+        let mut printed = Printed::default();
+        let arguments = arguments("http://lab", Some(&image));
+        // The stream ends without a result: the command fails with 2.
+        let code = run(
+            &arguments,
+            &mut services,
+            &mut printed.out,
+            &mut printed.err,
+        );
+        assert_eq!(code, 2);
+        let state = shared.borrow().clone().unwrap();
+        assert!(locked(&state).finished);
+    }
+
+    #[test]
+    fn the_handler_is_installed_once_after_the_checks_and_before_the_first_request() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let busy = || Response {
+            retry_after: Some("1".to_string()),
+            ..response(503, "{}")
+        };
+        let ok = lines(&[RESULT_0]);
+        let waiting = RemoteArguments {
+            queue_wait: Some("10s"),
+            end: EndArguments {
+                until: Some("done"),
+                ..EndArguments::default()
+            },
+            ..arguments("http://lab", Some(&image))
+        };
+        // The handler is there for the wait of a full queue: it is installed before the first
+        // request and not again for the next ones.
+        let (code, _, sent, waits, installed) = run_with_interrupts(
+            &waiting,
+            Some("t"),
+            vec![Ok(busy()), Ok(busy()), Ok(response(200, &ok))],
+        );
+        assert_eq!((code, sent.len(), waits.len()), (0, 3, 2));
+        assert_eq!(installed.len(), 1);
+        assert_eq!(installed[0].1, 0);
+        assert_eq!(installed[0].0.ending, Ending::Interrupted);
+        assert!(installed[0].0.announce);
+
+        // No handler when the command stops before the request, and none for the list.
+        let missing = directory.path().join("missing.bin");
+        let list = RemoteArguments {
+            list_targets: true,
+            target: None,
+            ..arguments("http://lab", None)
+        };
+        for arguments in [
+            arguments("http://lab", Some(&missing)),
+            RemoteArguments {
+                target: Some(".."),
+                ..arguments("http://lab", Some(&image))
+            },
+            list,
+        ] {
+            let (_, _, _, _, installed) =
+                run_with_interrupts(&arguments, Some("t"), vec![Ok(response(200, "[]"))]);
+            assert!(installed.is_empty());
         }
     }
 
