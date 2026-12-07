@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3](https://github.com/AlixANNERAUD/nanoflash/compare/v0.1.2...v0.1.3) - 2026-12-07
+
+### Changed
+
+- move layouts, manifests, tables and the transport into nanoflash-layout
+- move the serial transports into nanoflash-native and nanoflash-web-serial
+- move the transcripts into nanoflash-testing
+- move the build script helpers into nanoflash-build
+- move the backend interface and the errors into nanoflash-backend
+- move the Espressif backend into nanoflash-espressif
+- move the SAM-BA backend into nanoflash-samba
+- move the AVR backend into nanoflash-avr
+- move the flash orchestration into nanoflash-flash
+
+### Miscellaneous
+
+- guard the public paths of the facade
+
 ## [0.1.2](https://github.com/AlixANNERAUD/nanoflash/compare/v0.1.1...v0.1.2) - 2026-12-01
 
 ### Fixed
