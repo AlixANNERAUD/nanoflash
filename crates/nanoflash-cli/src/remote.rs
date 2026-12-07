@@ -548,7 +548,9 @@ fn error_detail(body: impl Read) -> String {
     }
 }
 
-/// The failure of a response that is not a success: the status and the message of the server.
+/// The failure of a response that is not the stream of a run: the status and the message of
+/// the server. A redirect and a refusal of the request are input errors. A status that can pass
+/// (408), a failure of the server and an unexpected success status are device errors.
 fn http_fault(response: Response) -> Fault {
     let status = response.status;
     let location = response.location.clone();
@@ -573,8 +575,16 @@ fn http_fault(response: Response) -> Fault {
             1,
             "the server refused the image: it is too large".to_string(),
         ),
+        // A status that says that the request may work later, or that the server failed.
+        408 => (2, "the server gave up waiting for the request".to_string()),
         503 => (2, "the queue of the server is full".to_string()),
         500.. => (2, "the server failed".to_string()),
+        // 200 is the stream. Another success status is an answer that the contract does not
+        // have: the command cannot tell what the server did with the image.
+        201..=299 => (
+            2,
+            "the server answered with a success status that is not the stream of a run".to_string(),
+        ),
         _ => (1, "the server refused the request".to_string()),
     };
     Fault {
@@ -1073,6 +1083,9 @@ mod tests {
             (503, 2, "queue of the server is full"),
             (500, 2, "the server failed"),
             (418, 1, "refused the request"),
+            (408, 2, "gave up waiting"),
+            (201, 2, "not the stream of a run"),
+            (204, 2, "not the stream of a run"),
         ] {
             let fault = fault(status);
             assert_eq!(fault.code, code, "{status}");

@@ -475,8 +475,8 @@ Behaviour:
 | Code | Meaning |
 | --- | --- |
 | The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal kills the command of the server, the code is 128 plus the number of the signal. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
-| 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status, a redirect). |
-| 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 503 (full queue) or any other 5xx, the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |
+| 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status except 408, a redirect). |
+| 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 408 (the server gave up waiting for the request, which can pass), 503 (full queue) or any other 5xx, the status is a success other than 200 (an answer that is not the stream of a run), the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |
 
 ## `cargo nanoflash`
 
