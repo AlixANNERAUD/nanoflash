@@ -55,18 +55,17 @@ The library is the facade `nanoflash` and ten crates behind it (`nanoflash-layou
   every public module, type, trait, function and constant of version 0.1.2 behind the smallest
   feature that exposes it. The task `mise run features` runs it with each feature alone.
 
-In git-only mode, release-plz finds the last release of a package from its tag. Until a tag
-`vX.Y.Z` contains the crates behind the facade, release-plz finds no tag for them and treats them
-as new packages, which is correct for the first release after the split. After that release,
-add this line to each of the ten `[[package]]` entries of these crates in `release-plz.toml`:
+In git-only mode, release-plz finds the last release of a package from its tag. The crates behind
+the facade have no tag of their own, so each of their `[[package]]` entries in `release-plz.toml`
+has this line:
 
 ```toml
 git_tag_name = "v{{ version }}"
 ```
 
 release-plz then finds their last release from the tag of `nanoflash`. Without this line, every
-release of the command also releases the library. Do not add it before that release: release-plz
-stops with `cannot find package` when the tag that it finds does not contain the crate.
+release of the command also releases the library. The line was added after `v0.1.3`, the first
+tag that contains these crates: with an older tag, release-plz stops with `cannot find package`.
 
 ## Assets of the release of the command
 

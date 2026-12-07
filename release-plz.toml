@@ -69,15 +69,14 @@ git_release_latest = false
 # no changelog of their own.
 #
 # In git-only mode, release-plz finds the last release of a package from its tag. These crates
-# have no tag, so release-plz treats them as new packages on each run. After the first release
-# that contains them (the first tag vX.Y.Z after the split), add `git_tag_name = "v{{ version }}"`
-# to each of them: release-plz then finds their last release from the tag of nanoflash, which
-# marks the release of the whole library. Before that release, this setting stops release-plz:
-# the older tags do not contain these crates. Without it after that release, every release of the
-# command also releases the library. See docs/src/how-to/release-and-publish.md.
+# have no tag of their own: `git_tag_name` makes release-plz find their last release from the tag
+# of nanoflash, which marks the release of the whole library. Without it, every release of the
+# command also releases the library. Tags before v0.1.3 do not contain these crates. See
+# docs/src/how-to/release-and-publish.md.
 [[package]]
 name = "nanoflash-avr"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -85,6 +84,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-backend"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -92,6 +92,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-build"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -99,6 +100,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-espressif"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -106,6 +108,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-flash"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -113,6 +116,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-layout"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -120,6 +124,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-native"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -127,6 +132,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-samba"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -134,6 +140,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-testing"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
@@ -141,6 +148,7 @@ changelog_update = false
 [[package]]
 name = "nanoflash-web-serial"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
