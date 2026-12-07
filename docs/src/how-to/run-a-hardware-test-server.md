@@ -38,7 +38,9 @@ Every wait of a job is bounded, so that a job always ends and gives the board ba
   before the end of the output, a `server-log` record tells the client,
 - a client that does not read the rest of the output for `client-timeout` after the command
   ended counts as disconnected too: the server stops reading the output and closes the
-  connection. It does not recover the board, because the command ended on its own,
+  connection. The stall alone does not recover the board, because the command ended. The
+  server still recovers it when the command reported a device error (exit code 2) or when the
+  server stopped the command at its deadline,
 - the server sends the last records for at most 10 s or `client-timeout`, the shorter of the
   two, in total.
 
@@ -119,7 +121,7 @@ a `board` that the manifest does not have.
 | `queue-length` | `8` | The number of requests that each target holds before they run (1 to 1024). A request to a full queue gets `503`. |
 | `queue-wait` | `"15m"` | How long a request can take to send its image and wait for the board. After it, the request gets `503`. |
 | `recover-timeout` | `"60s"` | How long the recovery command can run before the server stops it. |
-| `client-timeout` | `"30s"` | How long a client can stay silent: before the end of the header of its request (else the server closes the connection), between two parts of its image (else `408`), and without reading the output of its run (else the server stops the command). |
+| `client-timeout` | `"30s"` | How long a client can stay silent: before the end of the header of its request (else the server closes the connection), between two parts of its image (else `408`), and without reading the output of its run (else the server stops the command, or, after the command ended, stops reading the output and closes the connection). |
 | `maximum-connections` | `256` | The number of connections the server serves at the same time (1 to 65536). Past it, the server accepts no new connection until one ends. |
 
 Durations are written as `30s`, `500ms`, `10m` or `1h 30m`, up to one week. Without

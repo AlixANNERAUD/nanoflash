@@ -615,17 +615,21 @@ async fn run(
         let _running = running;
         let outcome = job::supervise(child, watch, &description).await;
         let stop = match outcome.stop {
-            None if outcome.stalled_after_end => {
-                ", the client stopped reading after the command ended"
-            }
             None => "",
             Some(Stop::Deadline) => ", stopped at the deadline",
             Some(Stop::Disconnected) => ", stopped because the client disconnected",
             Some(Stop::Stalled) => ", stopped because the client stopped reading",
             Some(Stop::Shutdown) => ", stopped because the server stops",
         };
+        // A client can stop reading after a command that ended at the deadline or at the stop
+        // of the server too.
+        let stall = if outcome.stalled_after_end {
+            ", the client stopped reading after the command ended"
+        } else {
+            ""
+        };
         eprintln!(
-            "{description}: run ended with exit code {}{stop}",
+            "{description}: run ended with exit code {}{stop}{stall}",
             outcome.exit_code
         );
         if outcome.client_stalled() {

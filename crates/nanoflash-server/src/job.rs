@@ -162,7 +162,9 @@ pub struct Outcome {
     pub exit_code: i32,
     /// Why the server stopped the command, when it did.
     pub stop: Option<Stop>,
-    /// The client did not read the output for the client timeout after the command ended.
+    /// The client did not read the output for the client timeout after the command ended. This
+    /// alone does not recover the board, but it does not prevent a recovery either: see
+    /// [`Outcome::needs_recovery`].
     pub stalled_after_end: bool,
 }
 
@@ -180,7 +182,9 @@ impl Outcome {
 
     /// Whether the board may need its recovery command: the server stopped the command during
     /// the run, or the command reported a device error. A stop of the server does not recover:
-    /// the server ends.
+    /// the server ends. A client that stops reading after the command ended does not change
+    /// the result: the board is recovered after a device error (exit code 2) or the deadline,
+    /// and not after a command that ended without a device error.
     pub fn needs_recovery(&self) -> bool {
         match self.stop {
             Some(Stop::Deadline | Stop::Disconnected | Stop::Stalled) => true,

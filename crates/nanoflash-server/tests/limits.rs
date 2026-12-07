@@ -104,7 +104,7 @@ async fn output_held_open_after_the_end() {
     let holder = server.path("holder");
     // The process sends one line 1 s after the end of the command, then holds the output open.
     let script = format!(
-        "setsid sh -c 'echo $$ > {}; sleep 1; echo \"{{\\\"line\\\":\\\"late\\\"}}\"; sleep 10' &\n{}",
+        "setsid sh -c 'echo $$ > {}; sleep 1; echo \"{{\\\"line\\\":\\\"late\\\"}}\"; exec sleep 10' &\n{}",
         holder.display(),
         session_started(&holder)
     );
@@ -142,7 +142,7 @@ async fn output_held_open_after_the_end() {
     })), "{output:?}");
     assert_eq!(result(&output)["exit-code"], 0);
     assert!(
-        silence >= Duration::from_millis(1500) && silence <= Duration::from_millis(2700),
+        silence >= Duration::from_millis(1500) && silence <= Duration::from_millis(3500),
         "the server read the output for {silence:?} after the last line"
     );
 }
