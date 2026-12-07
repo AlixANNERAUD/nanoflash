@@ -2292,6 +2292,295 @@ fn run_json_lines() {
     assert_eq!(values.len(), 3, "{stdout}");
 }
 
+// The end conditions of `nanoflash run`.
+
+/// Runs `nanoflash run` on the Nano 33 BLE fixture with `transcript`, then `extra`.
+fn run_ending(transcript: &str, extra: &[&str]) -> Output {
+    let board = nano_33_ble();
+    let transcript = monitor_transcript(transcript);
+    let application = images("application.elf");
+    let mut arguments = vec![
+        "run",
+        path_text(&application),
+        "--board",
+        path_text(&board),
+        "--replay",
+        path_text(&transcript),
+        "--progress",
+        "quiet",
+    ];
+    arguments.extend_from_slice(extra);
+    run_replaying(&arguments, b"")
+}
+
+/// The last line of the standard error of `output`.
+fn last_note(output: &Output) -> String {
+    text(&output.stderr)
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[test]
+fn run_passes_when_the_until_text_appears() {
+    let output = run_ending(
+        "run-tests-passed.transcript",
+        &["--until", "all tests passed"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.ends_with("test two ... ok\r\nall tests passed\r\n"),
+        "{stdout}"
+    );
+    assert_eq!(
+        last_note(&output),
+        "result: passed, found \"all tests passed\""
+    );
+}
+
+#[test]
+fn run_fails_when_a_fail_on_text_appears() {
+    let output = run_ending(
+        "run-tests-failed.transcript",
+        &[
+            "--until",
+            "all tests passed",
+            "--fail-on",
+            "error",
+            "--fail-on",
+            "panicked",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.ends_with("main.rs:12\r\n"), "{stdout}");
+    assert_eq!(last_note(&output), "result: failed, found \"panicked\"");
+}
+
+#[test]
+fn run_checks_fail_on_before_until_on_the_same_line() {
+    let output = run_ending(
+        "run-tests-both.transcript",
+        &["--until", "all tests passed", "--fail-on", "panicked"],
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    assert_eq!(last_note(&output), "result: failed, found \"panicked\"");
+}
+
+#[test]
+fn run_times_out_when_the_until_text_does_not_appear() {
+    // The replay ends before the limit: a replayed session counts as the end of the time.
+    let output = run_ending(
+        "run-nano33ble.transcript",
+        &["--until", "all tests passed", "--timeout", "60s"],
+    );
+    assert_eq!(output.status.code(), Some(5), "{}", text(&output.stderr));
+    assert_eq!(
+        last_note(&output),
+        "result: timed-out, did not find \"all tests passed\" within 60 s"
+    );
+}
+
+#[test]
+fn run_with_a_timeout_and_no_until_text_passes() {
+    let output = run_ending(
+        "run-nano33ble.transcript",
+        &["--fail-on", "panicked", "--timeout", "10s"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        last_note(&output),
+        "result: passed, the time limit of 10 s passed"
+    );
+    let output = run_ending("run-nano33ble.transcript", &["--timeout", "2m"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+#[test]
+fn run_fails_on_a_text_before_the_time_limit() {
+    let output = run_ending(
+        "run-tests-failed.transcript",
+        &["--fail-on", "panicked", "--timeout", "60s"],
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+}
+
+#[test]
+fn run_fails_with_the_code_of_the_device_when_it_leaves() {
+    let output = run_ending(
+        "run-device-leaves.transcript",
+        &["--until", "all tests passed", "--fail-on", "panicked"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("the device left"), "{stderr}");
+    assert!(stderr.contains("error: "), "{stderr}");
+    assert!(!stderr.contains("result: "), "{stderr}");
+}
+
+#[test]
+fn run_ends_with_a_json_result() {
+    let output = run_ending(
+        "run-tests-passed.transcript",
+        &["--until", "all tests passed", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let values: Vec<Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let last = values.last().unwrap();
+    assert_eq!(last["event"], "result", "{stdout}");
+    assert_eq!(last["result"], "passed");
+    assert_eq!(last["matched"], "all tests passed");
+    assert_eq!(last["line"], "all tests passed");
+    assert!(last["timestamp"].as_str().unwrap().ends_with('Z'));
+    let results = values
+        .iter()
+        .filter(|value| value["event"] == "result")
+        .count();
+    assert_eq!(results, 1, "{stdout}");
+
+    let output = run_ending(
+        "run-tests-failed.transcript",
+        &["--fail-on", "panicked", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(last["result"], "failed", "{stdout}");
+    assert_eq!(last["matched"], "panicked");
+    assert_eq!(last["line"], "thread main panicked at src/main.rs:12");
+
+    let output = run_ending(
+        "run-nano33ble.transcript",
+        &["--until", "never", "--timeout", "5s", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(5), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(last["result"], "timed-out", "{stdout}");
+    assert!(last.get("matched").is_none());
+}
+
+#[test]
+fn run_with_a_device_that_leaves_ends_with_a_json_error() {
+    let output = run_ending(
+        "run-device-leaves.transcript",
+        &["--until", "all tests passed", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(last["event"], "error", "{stdout}");
+    assert!(!stdout.contains("\"event\":\"result\""), "{stdout}");
+}
+
+#[test]
+fn run_without_end_conditions_prints_no_result() {
+    let output = run_ending("run-nano33ble.transcript", &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(!text(&output.stderr).contains("result: "));
+}
+
+#[test]
+fn run_works_without_a_terminal_and_without_input() {
+    // Standard input is closed, as in a CI job: the end conditions need no console input.
+    let board = nano_33_ble();
+    let transcript = monitor_transcript("run-tests-passed.transcript");
+    let application = images("application.elf");
+    let directory = scratch();
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .env("TMPDIR", directory.path())
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("CARGO_MANIFEST_PATH")
+        .args([
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--progress",
+            "quiet",
+            "--until",
+            "all tests passed",
+            "--timeout",
+            "30s",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        last_note(&output).starts_with("result: passed"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn the_end_conditions_are_refused_before_the_device_is_touched() {
+    let cases: [(&[&str], &str); 5] = [
+        (
+            &["--timeout", "soon"],
+            "--timeout: \"soon\" is not a duration",
+        ),
+        (&["--timeout", "0s"], "--timeout: \"0s\" is zero"),
+        (&["--timeout", "30"], "--timeout: \"30\" has no known unit"),
+        (&["--until", ""], "--until needs a text"),
+        (
+            &["--fail-on", "x", "--fail-on", ""],
+            "--fail-on needs a text",
+        ),
+    ];
+    for (extra, message) in cases {
+        let output = run_ending("run-tests-passed.transcript", extra);
+        assert_eq!(output.status.code(), Some(1), "{extra:?}");
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains(message), "{extra:?}: {stderr}");
+        assert!(output.stdout.is_empty(), "{extra:?}");
+    }
+}
+
+#[test]
+fn the_end_conditions_conflict_with_no_monitor() {
+    for extra in [["--until", "x"], ["--fail-on", "x"], ["--timeout", "5s"]] {
+        let mut arguments = vec!["--no-monitor"];
+        arguments.extend_from_slice(&extra);
+        let output = run_ending("run-tests-passed.transcript", &arguments);
+        assert_eq!(output.status.code(), Some(1), "{extra:?}");
+    }
+}
+
+#[test]
+fn monitor_ends_with_the_same_conditions() {
+    let board = nano_33_ble();
+    let transcript = monitor_transcript("monitor-nano33ble.transcript");
+    let output = monitor_replaying(
+        &transcript,
+        b"ping\n",
+        &["--board", path_text(&board), "--until", "again"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "boot\r\npong\r\nagain\r\n");
+    assert_eq!(last_note(&output), "result: passed, found \"again\"");
+
+    let output = monitor_replaying(
+        &transcript,
+        b"ping\n",
+        &["--board", path_text(&board), "--fail-on", "again", "--json"],
+    );
+    assert_eq!(output.status.code(), Some(4), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(last["result"], "failed", "{stdout}");
+}
+
 #[test]
 fn run_without_monitor_is_flash() {
     let board = nano_33_ble();

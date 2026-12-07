@@ -1162,4 +1162,464 @@ mod tests {
             ]
         );
     }
+
+    // The end conditions.
+
+    /// A clock that gives the times of a script, then the last one again.
+    #[derive(Debug)]
+    struct ScriptedClock {
+        times: std::cell::RefCell<VecDeque<Duration>>,
+        last: Cell<Duration>,
+    }
+
+    impl ScriptedClock {
+        fn new(milliseconds: &[u64]) -> Rc<ScriptedClock> {
+            Rc::new(ScriptedClock {
+                times: std::cell::RefCell::new(
+                    milliseconds
+                        .iter()
+                        .map(|time| Duration::from_millis(*time))
+                        .collect(),
+                ),
+                last: Cell::new(Duration::ZERO),
+            })
+        }
+    }
+
+    impl end::Clock for ScriptedClock {
+        fn now(&self) -> Duration {
+            if let Some(time) = self.times.borrow_mut().pop_front() {
+                self.last.set(time);
+            }
+            self.last.get()
+        }
+    }
+
+    /// End conditions with a time limit of `limit` milliseconds on `clock`.
+    fn conditions(
+        until: Option<&str>,
+        fail_on: &[&str],
+        limit: Option<u64>,
+        clock: Rc<dyn end::Clock>,
+    ) -> EndConditions {
+        EndConditions {
+            until: until.map(String::from),
+            fail_on: fail_on.iter().map(ToString::to_string).collect(),
+            timeout: limit.map(Duration::from_millis),
+            clock,
+        }
+    }
+
+    /// End conditions without a time limit.
+    fn texts(until: Option<&str>, fail_on: &[&str]) -> EndConditions {
+        conditions(until, fail_on, None, ScriptedClock::new(&[]))
+    }
+
+    fn found(text: &str, line: &str) -> Found {
+        Found {
+            text: text.to_string(),
+            line: line.to_string(),
+        }
+    }
+
+    use end::Found;
+
+    /// Replays `transcript` with `end`. Returns the ending and what the console showed.
+    fn ended(
+        transcript: &str,
+        end: EndConditions,
+        json: bool,
+        decoder: Option<DefmtDecoder>,
+    ) -> (Ending, String, Vec<String>) {
+        let transcript = Transcript::parse(&format!(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n{transcript}"
+        ))
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![]);
+        let mut settings = options(json, false, false);
+        settings.end = end;
+        let ending = block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+            decoder,
+        ))
+        .unwrap();
+        (ending, console.text(), console.notes)
+    }
+
+    #[test]
+    fn without_end_conditions_a_replay_stops_without_a_result() {
+        let (ending, text, notes) = ended("< \"a\\n\"", EndConditions::default(), false, None);
+        assert_eq!(ending, Ending::Stopped);
+        assert_eq!(text, "a\n");
+        assert_eq!(notes, ["connected to 2341:805a"]);
+    }
+
+    #[test]
+    fn the_until_text_passes_the_run() {
+        let (ending, text, notes) = ended(
+            "< \"boot\\r\\n\"\n< \"all tests passed (3)\\r\\n\"\n< \"later\\r\\n\"",
+            texts(Some("all tests passed"), &["panicked"]),
+            false,
+            None,
+        );
+        assert_eq!(
+            ending,
+            Ending::Passed(Some(found("all tests passed", "all tests passed (3)")))
+        );
+        assert_eq!(text, "boot\r\nall tests passed (3)\r\n");
+        assert_eq!(
+            notes.last().unwrap(),
+            "result: passed, found \"all tests passed\""
+        );
+    }
+
+    #[test]
+    fn a_fail_on_text_fails_the_run() {
+        let (ending, text, notes) = ended(
+            "< \"boot\\r\\n\"\n< \"thread main panicked at src/main.rs\\r\\n\"\n< \"all tests passed\\r\\n\"",
+            texts(Some("all tests passed"), &["error", "panicked"]),
+            false,
+            None,
+        );
+        assert_eq!(
+            ending,
+            Ending::Failed(found("panicked", "thread main panicked at src/main.rs"))
+        );
+        assert_eq!(text, "boot\r\nthread main panicked at src/main.rs\r\n");
+        assert_eq!(notes.last().unwrap(), "result: failed, found \"panicked\"");
+    }
+
+    #[test]
+    fn fail_on_comes_before_until_on_the_same_line() {
+        let (ending, _, _) = ended(
+            "< \"all tests passed, 1 error\\n\"",
+            texts(Some("all tests passed"), &["error"]),
+            false,
+            None,
+        );
+        assert_eq!(
+            ending,
+            Ending::Failed(found("error", "all tests passed, 1 error"))
+        );
+    }
+
+    #[test]
+    fn a_text_that_a_read_splits_is_found() {
+        let (ending, _, _) = ended(
+            "< \"all tests pa\"\n< \"ssed\\n\"",
+            texts(Some("all tests passed"), &[]),
+            false,
+            None,
+        );
+        assert_eq!(
+            ending,
+            Ending::Passed(Some(found("all tests passed", "all tests passed")))
+        );
+    }
+
+    #[test]
+    fn a_text_is_not_a_pattern() {
+        let (ending, _, _) = ended("< \"abc\\n\"", texts(Some("a.c"), &[]), false, None);
+        // The replay ends before the text appears: the time ran out.
+        assert_eq!(ending, Ending::TimedOut);
+        let (ending, _, _) = ended("< \"a.c\\n\"", texts(Some("a.c"), &[]), false, None);
+        assert_eq!(ending, Ending::Passed(Some(found("a.c", "a.c"))));
+    }
+
+    #[test]
+    fn an_unfinished_line_is_checked_when_the_replay_ends() {
+        let (ending, _, _) = ended(
+            "< \"all tests passed\"",
+            texts(Some("all tests passed"), &[]),
+            false,
+            None,
+        );
+        assert_eq!(
+            ending,
+            Ending::Passed(Some(found("all tests passed", "all tests passed")))
+        );
+    }
+
+    #[test]
+    fn a_replay_that_ends_is_the_end_of_the_time() {
+        let (ending, _, notes) = ended(
+            "< \"boot\\n\"",
+            texts(Some("all tests passed"), &["panicked"]),
+            false,
+            None,
+        );
+        assert_eq!(ending, Ending::TimedOut);
+        assert_eq!(
+            notes.last().unwrap(),
+            "result: timed-out, did not find \"all tests passed\""
+        );
+        let (ending, _, notes) = ended("< \"boot\\n\"", texts(None, &["panicked"]), false, None);
+        assert_eq!(ending, Ending::Passed(None));
+        assert_eq!(
+            notes.last().unwrap(),
+            "result: passed, the run ended without a failure text"
+        );
+    }
+
+    /// Runs the port of `StubbornPort` that sends `chunk`, then nothing, with `end`.
+    fn idle(
+        chunk: &str,
+        end: EndConditions,
+        json: bool,
+        inputs: Vec<Input>,
+    ) -> (Ending, String, Vec<String>) {
+        let mut ports = StubbornPorts;
+        let port = StubbornPort {
+            chunk: Some(chunk.as_bytes().to_vec()),
+        };
+        let mut console = ScriptedConsole::new(inputs);
+        let mut settings = options(json, false, false);
+        settings.end = end;
+        let ending = block_on(monitor(
+            &mut ports,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+            None,
+        ))
+        .unwrap();
+        (ending, console.text(), console.notes)
+    }
+
+    #[test]
+    fn the_time_limit_fails_a_run_that_waits_for_a_text() {
+        // The clock gives 0 at the start and after the first reads, then 2 s.
+        let clock = ScriptedClock::new(&[0, 0, 0, 2000]);
+        let (ending, text, notes) = idle(
+            "booting\n",
+            conditions(Some("all tests passed"), &["panicked"], Some(1000), clock),
+            false,
+            vec![],
+        );
+        assert_eq!(ending, Ending::TimedOut);
+        assert_eq!(text, "booting\n");
+        assert_eq!(
+            notes.last().unwrap(),
+            "result: timed-out, did not find \"all tests passed\" within 1 s"
+        );
+    }
+
+    #[test]
+    fn the_time_limit_passes_a_run_without_an_until_text() {
+        let clock = ScriptedClock::new(&[0, 0, 0, 2000]);
+        let (ending, text, notes) = idle(
+            "fine\n",
+            conditions(None, &["panicked"], Some(1000), clock),
+            false,
+            vec![],
+        );
+        assert_eq!(ending, Ending::Passed(None));
+        assert_eq!(text, "fine\n");
+        assert_eq!(
+            notes.last().unwrap(),
+            "result: passed, the time limit of 1 s passed"
+        );
+    }
+
+    #[test]
+    fn the_time_limit_is_read_after_the_first_read() {
+        // The limit has passed at once, but the first chunk still comes through.
+        let clock = ScriptedClock::new(&[0, 5000]);
+        let (ending, text, _) = idle(
+            "all tests passed\n",
+            conditions(Some("all tests passed"), &[], Some(1000), clock),
+            false,
+            vec![],
+        );
+        assert!(matches!(ending, Ending::Passed(Some(_))), "{ending:?}");
+        assert_eq!(text, "all tests passed\n");
+    }
+
+    #[test]
+    fn a_line_before_the_time_limit_wins_over_the_limit() {
+        let clock = ScriptedClock::new(&[0, 5000]);
+        let (ending, _, _) = idle(
+            "panicked\n",
+            conditions(None, &["panicked"], Some(1000), clock),
+            false,
+            vec![],
+        );
+        assert_eq!(ending, Ending::Failed(found("panicked", "panicked")));
+    }
+
+    #[test]
+    fn an_unfinished_line_is_checked_when_the_time_limit_passes() {
+        let clock = ScriptedClock::new(&[0, 0, 5000]);
+        let (ending, _, _) = idle(
+            "all tests passed",
+            conditions(Some("all tests passed"), &[], Some(1000), clock),
+            false,
+            vec![],
+        );
+        assert_eq!(
+            ending,
+            Ending::Passed(Some(found("all tests passed", "all tests passed")))
+        );
+    }
+
+    #[test]
+    fn a_quit_before_the_end_is_not_a_pass() {
+        let quit = || vec![Input::Nothing, Input::Quit];
+        let (ending, _, notes) = idle("a\n", texts(Some("done"), &[]), false, quit());
+        assert_eq!(ending, Ending::Interrupted);
+        assert_eq!(
+            notes.last().unwrap(),
+            "result: interrupted, the run was not complete"
+        );
+        let clock: Rc<dyn end::Clock> = ScriptedClock::new(&[]);
+        let (ending, _, _) = idle(
+            "a\n",
+            conditions(None, &["x"], Some(60_000), clock),
+            false,
+            quit(),
+        );
+        assert_eq!(ending, Ending::Interrupted);
+        // With only failure texts, the quit is the end that the user expects.
+        let (ending, _, _) = idle("a\n", texts(None, &["panicked"]), false, quit());
+        assert_eq!(ending, Ending::Passed(None));
+        // Without end conditions, nothing is reported.
+        let (ending, _, notes) = idle("a\n", EndConditions::default(), false, quit());
+        assert_eq!(ending, Ending::Stopped);
+        assert!(!notes.iter().any(|note| note.starts_with("result")));
+    }
+
+    #[test]
+    fn a_device_that_does_not_come_back_is_an_error_with_end_conditions() {
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"a\\n\"\n! disconnect\n! open-fails not-found",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![]);
+        let mut settings = options(true, false, false);
+        settings.end = texts(Some("done"), &["panicked"]);
+        let error = block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+            None,
+        ))
+        .unwrap_err();
+        assert!(error.to_string().contains("2341:805a"), "{error}");
+        let text = console.text();
+        let last = text.lines().last().unwrap();
+        assert!(last.contains("\"event\":\"disconnected\""), "{last}");
+        assert!(!text.contains("\"event\":\"result\""));
+    }
+
+    #[test]
+    fn the_time_limit_ends_the_wait_for_a_device_that_left() {
+        let (mut ports, port, seen) = leaving(true);
+        let mut console = ScriptedConsole::new(vec![]);
+        let mut settings = options(true, false, false);
+        settings.reconnect_timeout = Duration::from_secs(30);
+        // The start and the check after the failed read are early, the wait is late.
+        settings.end = conditions(
+            Some("done"),
+            &[],
+            Some(1000),
+            ScriptedClock::new(&[0, 0, 10_000]),
+        );
+        let started = Instant::now();
+        let ending = block_on(monitor(
+            &mut ports,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(ending, Ending::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(seen.get(), Some(false));
+        let output = console.text();
+        let kinds = kinds(&output);
+        assert_eq!(kinds, ["connected", "disconnected", "result"]);
+    }
+
+    #[test]
+    fn the_result_is_the_last_json_record() {
+        let (ending, text, notes) = ended(
+            "< \"boot\\n\"\n< \"all tests passed\\n\"\n< \"later\\n\"",
+            texts(Some("all tests passed"), &["panicked"]),
+            true,
+            None,
+        );
+        assert!(matches!(ending, Ending::Passed(Some(_))));
+        assert_eq!(
+            kinds(&text),
+            ["connected", "line boot", "line all tests passed", "result"]
+        );
+        let last: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(last["result"], "passed");
+        assert_eq!(last["matched"], "all tests passed");
+        assert_eq!(last["line"], "all tests passed");
+        assert!(last["timestamp"].as_str().unwrap().ends_with('Z'));
+        // In JSON mode the notes are not the result.
+        assert_eq!(notes, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_failure_is_a_json_result_too() {
+        let (_, text, _) = ended(
+            "< \"panicked\\n\"",
+            texts(Some("done"), &["panicked"]),
+            true,
+            None,
+        );
+        let last: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(last["event"], "result");
+        assert_eq!(last["result"], "failed");
+        assert_eq!(last["matched"], "panicked");
+        let (_, text, _) = ended("< \"boot\\n\"", texts(Some("done"), &[]), true, None);
+        let last: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        assert_eq!(last["result"], "timed-out");
+        assert!(last.get("matched").is_none());
+        assert!(last.get("line").is_none());
+    }
+
+    #[test]
+    fn defmt_frames_are_checked_with_their_level_and_message() {
+        let frame = "< \"boot\\r\\n\" ff 00 01 15 7a 00 \"after\\r\\n\"";
+        let (ending, text, _) = ended(frame, texts(Some("temperature 21"), &[]), false, defmt());
+        assert_eq!(
+            ending,
+            Ending::Passed(Some(found("temperature 21", "[INFO ] temperature 21")))
+        );
+        // The read that holds the frame is shown whole.
+        assert_eq!(text, "boot\r\n[INFO ] temperature 21\nafter\r\n");
+        let (ending, _, _) = ended(frame, texts(None, &["[INFO ]"]), true, defmt());
+        assert_eq!(
+            ending,
+            Ending::Failed(found("[INFO ]", "[INFO ] temperature 21"))
+        );
+        // The location of the statement is not part of the line.
+        let (ending, _, _) = ended(frame, texts(None, &["fixture"]), false, defmt());
+        assert_eq!(ending, Ending::Passed(None));
+    }
+
+    #[test]
+    fn a_line_that_a_frame_interrupts_is_checked() {
+        let (ending, _, _) = ended(
+            "< \"all tests passed\" ff 00 01 15 7a 00",
+            texts(Some("all tests passed"), &[]),
+            false,
+            defmt(),
+        );
+        assert!(matches!(ending, Ending::Passed(Some(_))), "{ending:?}");
+    }
 }
