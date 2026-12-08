@@ -1,0 +1,126 @@
+! baud 115200
+! timeout
+> 1b 01 00 01 0e 01 14
+< 1b 01 00 0b 0e 01
+< 00
+< 08 41 56 52 49 53 50 5f 32
+< 74
+> 1b 02 00 06 0e 1b 04 30 00 00 00 3e
+< 1b 02 00 04 0e
+< 1b 00 1e 00 16
+> 1b 03 00 06 0e 1b 04 30 00 01 00 3e
+< 1b 03 00 04 0e
+< 1b 00 98 00 91
+> 1b 04 00 06 0e 1b 04 30 00 02 00 3a
+< 1b 04 00 04 0e
+< 1b 00 01 00 0f
+> 1b 05 00 05 0e 06 80 01 ef 80 fd
+< 1b 05 00 02 0e
+< 06 00 14
+> 1b 06 00 04 0e 14 01 00 20 22
+< 1b 06
+< 01 03 0e
+< 14 00 ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff
+< ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff ff ff
+< ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff
+< ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff ff ff
+< ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff 00 05
+> 1b 07 00 05 0e 06 80 01 f0 00 60
+< 1b 07 00 02 0e
+< 06 00 16
+> 1b 08 00 04 0e 14 01 00 20 2c
+< 1b 08
+< 01 03 0e
+< 14 00 0d 94 89 f1 0d
+< 94 b2 f1 0d 94 b2 f1 0d 94 b2 f1
+< 0d 94 b2 f1 0d 94 b2 f1 0d 94
+< b2 f1 0d 94 b2 f1 0d 94 b2 f1 0d
+< 94 b2 f1 0d 94 b2 f1 0d 94 b2
+< f1 0d 94 b2
+< f1 0d 94 b2 f1 0d 94
+< b2 f1 0d 94 b2 f1 0d 94 b2 f1 0d
+< 94 b2 f1 0d 94 b2 f1 0d 94 b2
+< f1 0d 94 b2 f1 0d 94 b2 f1 0d 94
+< b2 f1 0d 94 b2 f1 0d 94 b2 f1
+< 0d 94 b2 f1 0d 94 b2 f1 0d
+< 94 b2
+< f1 0d 94 b2 f1 0d 94 b2 f1 0d
+< 94 b2 f1 0d 94 b2 f1 0d 94 b2 f1
+< 0d 94 b2 f1 0d 94 b2 f1
+< 0d 94
+< b2 f1 0d 94 b2 f1 0d 94 b2 f1 0d
+< 94 b2 f1 0d 94 b2 f1 0d 94 b2
+< f1 0d 94 b2 f1 0d 94 b2 f1 0d 94
+< b2 f1 0d 94 b2 f1 0d 94 b2 f1 0d
+< 94 b2 f1 0d 94 b2 f1 0d 94 b2
+< f1 0d 94 b2 f1 0d 94 b2 f1 0d 94
+< b2 f1 0d 94 b2 f1 0d 94 b2 f1
+< 0d 94 b2 f1 0d 94 b2 f1 0d 94 b2
+< f1 41 54 6d 65 67 61 32 35 36
+< 30 00 41 72 64 75 69 6e 6f 20 65
+< 78 70 6c 6f 72 65 72 20 00 b1
+> 1b 09 00 05 0e 06 80 01 f0 80 ee
+< 1b 09 00 02 0e
+< 06 00 18
+> 1b 0a 00 04 0e 14 01 00 20 2e
+< 1b 0a
+< 01 03 0e
+< 14 00 73 74 6b 35 30
+< 30 56 32 20 62 79 20 4d 4c 53 00
+< 42 6f 6f 74 6c 6f 61 64 65 72
+< 3e 00 48 75 68 3f 00 43 6f
+< 6d 70
+< 69 6c 65 64 20 6f 6e 20 3d 20
+< 00 43 50 55 20 54 79 70 65 20 20
+< 20 20 3d
+< 20 00 5f 5f 41 56 52 5f
+< 41 52 43 48 5f 5f 3d 20 00 41
+< 56 52 20 4c 69 62 43 20 56 65 72
+< 3d 20 00 47 43 43 20 56 65 72
+< 73 69 6f 6e 20 3d 20 00 43 50 55
+< 20 49 44 20 20 20 20 20 20 3d
+< 20 00 4c 6f 77 20 66 75 73 65 20
+< 20 20 20 3d 20 00 48 69 67 68
+< 20 66 75 73 65 20 20 20 3d 20 00
+< 45 78 74 20 66 75 73 65 20 20
+< 20 20
+< 3d 20 00 4c 6f 63 6b 20 66
+< 75 73 65 20 20 20 3d 20 00 4d 61
+< 72 20 20 37 20 32 30 31 33 00
+< 31 2e 36 2e
+< 38 00 34 2e 33 2e 35
+< 00 56 23 20 20 20 41 44 44 52
+< 20 20 20 6f 70 20 63 6f 64 65 20
+< 20 20 20 20 69 6e 73 74 72 75
+< 63 74 69 6f 6e 20 61 64 64 72
+< 20
+< 20 20 49 6e 74 65 72 72 00 65
+> 1b 0b 00 03 0e 11 01 01 0c
+< 1b 0b 00 02 0e 11
+< 00 0d

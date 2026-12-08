@@ -1,0 +1,8 @@
+# Read from the SAMD21 bootloader of ArduinoCore-samd, modelled by hardware/samba-emulator/emulate.py:
+# no reset and no USB identity, the emulator answers on a pseudo-terminal.
+[[board]]
+identifier = "arduino-mkr-wifi-1010-emulated"
+name = "Arduino MKR WiFi 1010 (emulated)"
+protocol = "samba"
+chip = "samd21g18a"
+reset = "none"

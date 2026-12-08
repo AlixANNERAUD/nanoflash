@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
 // Runs an Arduino bootloader in simavr with UART0 on a pseudo-terminal, for hardware/simavr/run.sh.
-// Usage: harness <mcu> <bootloader.hex> <dump file>
+// Usage: harness <mcu> <bootloader.hex> <dump file> [application.hex]
 //
 // Prints `port <path>` once the pseudo-terminal is open, holds the reset button while the
 // application flash is blank, and when the program counter first runs below the bootloader with a
 // programmed flash writes the whole flash to the dump file, prints `application started` and
 // stops simulating. SIGTERM writes the dump (if not written yet) and exits 0. It never outlives
 // its script: it gets SIGTERM when its parent exits, and SIGALRM ends it after 120 s.
+//
+// With an application image, the flash holds it from the start and the harness holds the reset
+// button for good: the bootloader stays in control, whatever the host sends, until SIGTERM. The
+// dump then holds the flash as the host left it. That serves the tests that read the flash.
 //
 // simavr is GPL-3.0-or-later: this file is written from its public headers only and calls its
 // exported functions. The binary links simavr statically, is built locally into target/ and is
@@ -92,8 +96,8 @@ static double now(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) {
-        fprintf(stderr, "usage: harness <mcu> <bootloader.hex> <dump file>\n");
+    if (argc != 4 && argc != 5) {
+        fprintf(stderr, "usage: harness <mcu> <bootloader.hex> <dump file> [application.hex]\n");
         return 2;
     }
     dump_path = argv[3];
@@ -123,6 +127,25 @@ int main(int argc, char **argv) {
             boot_start = chunks[index].baseaddr;
     }
     free_ihex_chunks(chunks);
+    // An application image: it is in the flash from the start, and the bootloader is held.
+    int hold = argc == 5;
+    if (hold) {
+        ihex_chunk_p application;
+        int application_count = read_ihex_chunks(argv[4], &application);
+        if (application_count <= 0) {
+            fprintf(stderr, "cannot read %s\n", argv[4]);
+            return 1;
+        }
+        for (int index = 0; index < application_count; index++) {
+            if (application[index].baseaddr + application[index].size > boot_start) {
+                fprintf(stderr, "%s does not fit below the bootloader\n", argv[4]);
+                return 1;
+            }
+            memcpy(avr->flash + application[index].baseaddr, application[index].data,
+                   application[index].size);
+        }
+        free_ihex_chunks(application);
+    }
     avr->pc = avr->reset_pc = boot_start;
     avr->codeend = avr->flashend;
 
@@ -155,9 +178,9 @@ int main(int argc, char **argv) {
     avr_cycle_count_t next_check = THROTTLE_CYCLES;
     uint32_t previous_pc = avr->pc;
     while (!terminated && !dumped) {
-        if (avr->pc == boot_start && application_blank())
+        if (avr->pc == boot_start && (hold || application_blank()))
             avr_regbit_set(avr, avr->reset_flags.extrf); // the reset button
-        if (avr->pc < boot_start && previous_pc >= boot_start && !application_blank()) {
+        if (!hold && avr->pc < boot_start && previous_pc >= boot_start && !application_blank()) {
             dump();
             printf("application started\n");
             fflush(stdout);

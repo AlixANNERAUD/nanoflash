@@ -1,7 +1,9 @@
 #!/bin/sh
 # Flashes Arduino's STK500 bootloaders (Optiboot, the old Nano bootloader ATmegaBOOT and the Mega
 # 2560's wiring bootloader) emulated by simavr through nanoflash, checks that the flash holds the
-# expected image, then replays the recorded traffic.
+# expected image, then replays the recorded traffic. Then reads a range of the flash of each of
+# them with `nanoflash read`, which crosses the end of the application and the bootloader, and
+# compares it with the flash simavr holds.
 # Usage: hardware/simavr/run.sh
 # Needs Linux, curl, a C compiler and simavr's static libraries: libsimavr-dev (Debian, Ubuntu),
 # installed or, without root, fetched with apt-get download. simavr and the bootloaders are GPL:
@@ -154,3 +156,65 @@ scenario optiboot atmega328p optiboot_atmega328.hex uno.toml $((0x7E00))
 scenario atmegaboot atmega328p ATmegaBOOT_168_atmega328.hex nano.toml $((0x7800)) \
     --baud-rate 57600
 scenario mega2560 atmega2560 stk500boot_v2_mega2560.hex mega2560.toml $((0x3E000))
+
+# read_scenario <name> <mcu> <bootloader image> <board file> <application image> <address> <size>
+# <read arguments>...: `nanoflash read` with the read arguments must give the <size> bytes at
+# <address> that simavr holds. The harness starts with the application in its flash and keeps the
+# bootloader in control.
+read_scenario() {
+    name=$1
+    mcu=$2
+    bootloader=$directory/$3
+    board=hardware/simavr/$4
+    application=$5
+    address=$6
+    size=$7
+    shift 7
+    log=$directory/$name.log
+    rm -f "$directory/$name.dump" "$directory/$name.transcript" "$directory/$name.bin" \
+        "$directory/$name-replay.bin" "$log"
+
+    "$directory/harness" "$mcu" "$bootloader" "$directory/$name.dump" "$application" \
+        >"$log" 2>&1 &
+    harness_process=$!
+    if ! wait_for '^port ' 100 "$log"; then
+        echo "$name: the harness did not open its pseudo-terminal:" >&2
+        cat "$log" >&2
+        exit 1
+    fi
+    port=$(sed -n 's/^port //p' "$log")
+
+    if ! "$nanoflash" read --board "$board" --port "$port" "$@" \
+        --output "$directory/$name.bin" --record "$directory/$name.transcript" --json \
+        >"$directory/$name.json"; then
+        echo "$name: the read failed:" >&2
+        cat "$directory/$name.json" "$log" >&2
+        exit 1
+    fi
+    stop
+
+    # The dump holds the whole flash at the end of the session: the bytes read are its range.
+    cmp -i "$((address)):0" -n "$((size))" "$directory/$name.dump" "$directory/$name.bin"
+
+    # Recording and replaying must agree on the traffic of the real bootloader.
+    if ! "$nanoflash" read --board "$board" --replay "$directory/$name.transcript" "$@" \
+        --output "$directory/$name-replay.bin" >"$directory/$name-replay.log" 2>&1; then
+        echo "$name: the replay failed:" >&2
+        cat "$directory/$name-replay.log" >&2
+        exit 1
+    fi
+    cmp "$directory/$name.bin" "$directory/$name-replay.bin"
+    echo "$name: read, bytes identical to the flash of simavr, transcript replayed"
+}
+
+# Ranges that cross the end of the application and the start of the bootloader, and the
+# bootloader partition of the layout of the Uno.
+application=crates/nanoflash/tests/images/avr-application.hex
+read_scenario optiboot-read atmega328p optiboot_atmega328.hex uno.toml $application \
+    0x7d40 0x100 --address 0x7d40 --size 0x100
+read_scenario optiboot-read-partition atmega328p optiboot_atmega328.hex uno.toml $application \
+    0x7e00 0x200 --partition bootloader
+read_scenario atmegaboot-read atmega328p ATmegaBOOT_168_atmega328.hex nano.toml $application \
+    0x7740 0x100 --address 0x7740 --size 0x100 --baud-rate 57600
+read_scenario mega2560-read atmega2560 stk500boot_v2_mega2560.hex mega2560.toml $application \
+    0x3df40 0x200 --address 0x3df40 --size 0x200

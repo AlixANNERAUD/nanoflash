@@ -1,0 +1,105 @@
+! baud 57600
+! timeout
+> 30 20
+< 14 10
+! timeout
+> 75 20
+< 14 1e 95 0f 10
+> 55 80 3b 20
+< 14 10
+> 74 00 80 46 20
+< 14 ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff
+< ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff
+< ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff
+< ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff
+< ff ff
+< ff ff ff ff ff ff
+< ff ff ff 10
+> 55 c0 3b 20
+< 14 10
+> 74 00 80 46 20
+< 14 ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff
+< ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff
+< ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff ff
+< ff
+< ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff
+< 10
+> 55 00 3c 20
+< 14 10
+> 74 00 80 46 20
+< 14 0c 94
+< 34 3c 0c 94 51
+< 3c 0c 94 51 3c 0c
+< 94 51 3c 0c
+< 94
+< 51 3c 0c 94 51
+< 3c 0c 94 51 3c 0c
+< 94
+< 51 3c 0c 94
+< 51 3c 0c 94 51
+< 3c 0c 94 51 3c 0c
+< 94 51 3c 0c 94
+< 51 3c 0c 94 51
+< 3c 0c 94 51 3c 0c
+< 94 51 3c 0c 94
+< 51 3c
+< 0c 94 51
+< 3c 0c 94 51 3c 0c
+< 94 51 3c 0c 94
+< 51 3c 0c 94 51
+< 3c 0c 94 51 3c 0c
+< 94 51 3c 0c 94
+< 51 3c 0c 94 51
+< 3c 11 24 1f be cf
+< ef d8 e0 de bf
+< cd bf 11 e0 a0
+< e0 b1 e0 ec e9
+< ff
+< e7 02 c0 10
+> 51 20
+< 14 10

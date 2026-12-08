@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Flash arduino/BOSSA's emulated SAM-BA bootloader with nanoflash and with bossac.
+"""Flash arduino/BOSSA's emulated SAM-BA bootloader with nanoflash and with bossac, and read the
+flash of an emulated SAMD21 bootloader.
 
 Usage: emulate.py --bossa DIRECTORY --nanoflash BINARY --directory DIRECTORY
 
@@ -12,6 +13,7 @@ with 1 if any failed.
 
 import argparse
 import json
+import random
 import select
 import subprocess
 import sys
@@ -21,6 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 BOARD = HERE / "nano33ble.toml"
+SAMD21_BOARD = HERE / "samd21.toml"
 APPLICATION = ROOT / "crates/nanoflash/tests/images/application.bin"
 
 # The Nano 33 BLE as the emulator models it: commands address the flash from 0x10000, the
@@ -47,6 +50,55 @@ class Failure(Exception):
     pass
 
 
+# The device identifier of the SAMD21G18A, revision D (0x10010305), as the bootloader sends the
+# word: little-endian.
+SAMD21_IDENTIFIER = bytes([0x05, 0x03, 0x01, 0x10])
+# The longest reply to `R` that the SAMD21 bootloaders of Arduino send intact over USB.
+SAMD21_READ_LIMIT = 63
+SAMD21_FLASH_SIZE = 0x40000
+
+
+def samd21_class(samba):
+    """The SAMD21 bootloader of ArduinoCore-samd (bootloaders/zero), as its source describes it:
+    no `I`, the device identifier by `w`, flash addressed from 0, the command `R` that answers
+    the raw bytes of memory, and the bug that corrupts a reply of 64 bytes or more over USB. A
+    SambaDevice of BOSSA's tests with these commands added; none of its code is copied."""
+
+    class Samd21Device(samba.SambaDevice):
+        def __init__(self, corrupt_read_at=None, **options):
+            super().__init__(base=0, flash_size=SAMD21_FLASH_SIZE, erase_block=256, **options)
+            self.corrupt_read_at = corrupt_read_at
+            self.memory[:] = random.Random(2026).randbytes(SAMD21_FLASH_SIZE)
+
+        def command(self, command):
+            kind = command[:1]
+            arguments = [int(a, 16) for a in command[1:-1].split(b",") if a]
+            if kind == b"V":
+                self.trace.append(command.decode("ascii", "replace"))
+                return b"v2.0 [Arduino:XYZP] Nov 23 2026 12:00:00\n\r"
+            if kind == b"w" and arguments[:1] == [0x41002018]:
+                self.trace.append(command.decode("ascii", "replace"))
+                return SAMD21_IDENTIFIER
+            if kind == b"W" and arguments[:1] == [0xE000ED0C]:
+                self.trace.append(command.decode("ascii", "replace"))
+                self.event("reset")
+                return None
+            if kind == b"R":
+                self.trace.append(command.decode("ascii", "replace"))
+                address, size = arguments
+                self.event("read:0x%x:%d" % (address, size))
+                data = bytearray(self.memory[address : address + size])
+                broken = size > SAMD21_READ_LIMIT
+                if self.corrupt_read_at is not None and address <= self.corrupt_read_at < address + size:
+                    broken = True
+                if broken and data:
+                    data[0] ^= 0xFF
+                return bytes(data)
+            return super().command(command)
+
+    return Samd21Device
+
+
 def check(condition, why):
     if not condition:
         raise Failure(why)
@@ -71,8 +123,8 @@ def run(arguments):
 class Emulator:
     """One emulated bootloader, stopped when the scenario ends."""
 
-    def __init__(self, samba, **options):
-        self.device = samba.SambaDevice(**dict(DEVICE, **options))
+    def __init__(self, samba, device=None, **options):
+        self.device = device or samba.SambaDevice(**dict(DEVICE, **options))
 
     def __enter__(self):
         self.device.attach()
@@ -96,6 +148,33 @@ class Context:
 
     def emulator(self, **options):
         return Emulator(self.samba, **options)
+
+    def samd21(self, **options):
+        return Emulator(self.samba, device=samd21_class(self.samba)(**options))
+
+    def read(self, device, board, output, *extra):
+        """Read with nanoflash from `device`; returns the exit code and the document."""
+        code, text, errors = run(
+            [
+                self.nanoflash,
+                "read",
+                "--board",
+                str(board),
+                "--port",
+                device.port,
+                "--output",
+                str(output),
+                "--json",
+            ]
+            + list(extra)
+        )
+        try:
+            document = json.loads(text)
+        except ValueError:
+            raise Failure(
+                "nanoflash exited with %d without a JSON document: %s%s" % (code, text, errors)
+            )
+        return code, document
 
     def flash(self, device, board, *extra):
         """Flash `board` with nanoflash on `device`; returns the exit code and the document."""
@@ -248,12 +327,109 @@ def below_the_application(context):
     )
 
 
+def read_a_samd21(context):
+    # The whole flash, which holds the bootloader below 0x2000 too.
+    output = context.directory / "samd21.bin"
+    output.unlink(missing_ok=True)
+    with context.samd21() as device:
+        code, document = context.read(device, SAMD21_BOARD, output)
+    exits(code, 0, document)
+    report = document.get("report") or {}
+    check(
+        (report.get("offset"), report.get("size")) == (0, SAMD21_FLASH_SIZE),
+        "the report does not say the whole flash: %s" % report,
+    )
+    check(output.read_bytes() == bytes(device.memory), "the file is not the flash")
+    reads = [event for event in device.events if event.startswith("read:")]
+    check(
+        all(int(event.split(":")[2]) <= SAMD21_READ_LIMIT for event in reads),
+        "a read asked for more than %d bytes: %s" % (SAMD21_READ_LIMIT, reads[:3]),
+    )
+    check(device.events[-1:] == ["reset"], "the last event is not reset: %s" % device.events[-3:])
+    # A range that crosses the end of the bootloader, as it is in the recorded transcript.
+    small = context.directory / "samd21-range.bin"
+    small.unlink(missing_ok=True)
+    with context.samd21() as device:
+        code, document = context.read(
+            device,
+            SAMD21_BOARD,
+            small,
+            "--address",
+            "0x1fc0",
+            "--size",
+            "0x100",
+            "--record",
+            str(context.directory / "samd21-read.transcript"),
+        )
+    exits(code, 0, document)
+    check(small.read_bytes() == bytes(device.memory[0x1FC0:0x20C0]), "the range differs")
+
+
+def read_checks_what_it_reads(context):
+    # The bootloader hands over a changed byte: the CRC-16 it computes over the flash disagrees,
+    # and no file is left behind.
+    output = context.directory / "samd21-corrupt.bin"
+    output.unlink(missing_ok=True)
+    with context.samd21(corrupt_read_at=0x3000) as device:
+        code, document = context.read(device, SAMD21_BOARD, output)
+    exits(code, 3, document)
+    check(
+        error_kind(document) == "read-checksum-mismatch",
+        "the error is %s, not read-checksum-mismatch" % error_kind(document),
+    )
+    check(not output.exists(), "a file was left behind")
+    left = [path.name for path in context.directory.glob(".tmp*")]
+    check(not left, "temporary files were left behind: %s" % left)
+    check(device.events[-1:] == ["reset"], "the board was not reset: %s" % device.events[-3:])
+
+
+def read_is_refused_on_the_nrf52840(context):
+    # The bootloader of the Nano 33 BLE has no read command: nothing is asked of it, and the board
+    # is reset into its application.
+    output = context.directory / "nano33ble-read.bin"
+    output.unlink(missing_ok=True)
+    with context.emulator() as device:
+        code, document = context.read(
+            device,
+            BOARD,
+            output,
+            "--record",
+            str(context.directory / "nano33ble-read.transcript"),
+        )
+    exits(code, 1, document)
+    check(
+        error_kind(document) == "read-not-supported",
+        "the error is %s, not read-not-supported" % error_kind(document),
+    )
+    check(not output.exists(), "a file was left behind")
+    check(
+        not any(command.startswith("R") for command in device.trace),
+        "the emulator saw an R: %s" % device.trace,
+    )
+    check(device.events[-1:] == ["reset"], "the board was not reset: %s" % device.events)
+
+
+def read_keeps_an_existing_file(context):
+    # Nothing is sent to the device when the output exists and --force is missing.
+    output = context.directory / "existing.bin"
+    output.write_bytes(b"keep me")
+    with context.samd21() as device:
+        code, document = context.read(device, SAMD21_BOARD, output)
+    exits(code, 1, document)
+    check(output.read_bytes() == b"keep me", "the file was replaced")
+    check(device.trace == [], "the device was used: %s" % device.trace)
+
+
 SCENARIOS = [
     ("nanoflash", nanoflash),
     ("same-flash-as-bossac", same_flash_as_bossac),
     ("crc-mismatch", crc_mismatch),
     ("no-bootloader", no_bootloader),
     ("below-the-application", below_the_application),
+    ("read-a-samd21", read_a_samd21),
+    ("read-checks-what-it-reads", read_checks_what_it_reads),
+    ("read-is-refused-on-the-nrf52840", read_is_refused_on_the_nrf52840),
+    ("read-keeps-an-existing-file", read_keeps_an_existing_file),
 ]
 
 

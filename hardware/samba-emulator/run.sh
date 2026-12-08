@@ -1,8 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Flashes arduino/BOSSA's emulated Arduino SAM-BA bootloader (tests/samba.py) with nanoflash and
-# with bossac, checks the flash and the errors (hardware/samba-emulator/emulate.py), then replays
-# the traffic nanoflash recorded.
+# with bossac, checks the flash and the errors (hardware/samba-emulator/emulate.py), reads the flash
+# of an emulated SAMD21 bootloader, then replays the traffic nanoflash recorded.
 # BOSSA is BSD-3-Clause: it is fetched at a pinned commit into target/ and only built and run as a
 # test tool; none of its code is copied into nanoflash.
 # Needs git, python3, make and a C++ compiler, on Linux or macOS (the emulator uses a
@@ -60,4 +60,16 @@ python3 -I hardware/samba-emulator/emulate.py --bossa "$directory/BOSSA" \
 # Recording and replaying must agree on the traffic of the emulated bootloader.
 "$nanoflash" flash --board hardware/samba-emulator/nano33ble.toml \
     --replay "$directory/nano33ble.transcript"
-echo "samba emulator: flashed with nanoflash and bossac, images identical, transcript replayed"
+
+# The reads replay too: the SAMD21 range gives the bytes it gave, and the Nano 33 BLE refuses.
+"$nanoflash" read --board hardware/samba-emulator/samd21.toml \
+    --replay "$directory/samd21-read.transcript" --address 0x1fc0 --size 0x100 --force \
+    --output "$directory/samd21-replay.bin"
+cmp "$directory/samd21-range.bin" "$directory/samd21-replay.bin"
+if "$nanoflash" read --board hardware/samba-emulator/nano33ble.toml \
+    --replay "$directory/nano33ble-read.transcript" --force \
+    --output "$directory/nano33ble-replay.bin" 2>/dev/null; then
+    echo "the replay of the read of the Nano 33 BLE did not fail" >&2
+    exit 1
+fi
+echo "samba emulator: flashed with nanoflash and bossac, images identical, reads checked, transcripts replayed"
