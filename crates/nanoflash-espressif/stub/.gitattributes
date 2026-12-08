@@ -1,0 +1,2 @@
+# The flasher stubs are machine code: no end-of-line conversion and no text diff.
+*.bin binary

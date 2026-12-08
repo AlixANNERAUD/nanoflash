@@ -83,6 +83,12 @@ mod feature_espressif {
     use nanoflash::espressif::{EspressifBackend as _, EspressifOptions as _};
 }
 
+// The stubs add no public path: only the backend uses them.
+#[cfg(feature = "espressif-stub")]
+mod feature_espressif_stub {
+    use nanoflash::espressif::{EspressifBackend as _, EspressifOptions as _};
+}
+
 #[cfg(feature = "samba")]
 mod feature_samba {
     use nanoflash::samba as _;

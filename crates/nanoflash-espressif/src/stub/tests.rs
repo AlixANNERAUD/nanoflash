@@ -204,3 +204,34 @@ fn a_stub_needs_a_connection() {
     );
     provider.finish().unwrap();
 }
+
+#[cfg(feature = "stub")]
+mod embedded {
+    use crate::Chip;
+    use crate::stub::embedded::for_chip;
+
+    #[test]
+    fn every_chip_but_the_esp32_p4_has_a_stub() {
+        let chips = [
+            Chip::Esp32,
+            Chip::Esp32S2,
+            Chip::Esp32S3,
+            Chip::Esp32C2,
+            Chip::Esp32C3,
+            Chip::Esp32C5,
+            Chip::Esp32C6,
+            Chip::Esp32H2,
+        ];
+        for chip in chips {
+            let stub = for_chip(chip).unwrap();
+            assert!(!stub.text.bytes.is_empty(), "{chip:?}");
+            assert!(!stub.data.bytes.is_empty(), "{chip:?}");
+            let text_end = stub.text.address as usize + stub.text.bytes.len();
+            assert!(
+                (stub.text.address..text_end as u32).contains(&stub.entry),
+                "{chip:?}: the entry point is outside the text"
+            );
+        }
+        assert_eq!(for_chip(Chip::Esp32P4), None);
+    }
+}

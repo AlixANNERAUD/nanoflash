@@ -29,6 +29,10 @@ use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::PortProvider;
 
+/// The stubs of esp-flasher-stub, written by `hardware/stub/update.sh`.
+#[cfg(feature = "stub")]
+pub(crate) mod embedded;
+
 /// The largest block a `MEM_DATA` command carries, as esptool and espflash send it.
 const RAM_BLOCK_SIZE: u32 = 0x1800;
 /// The frame the stub sends once it runs.

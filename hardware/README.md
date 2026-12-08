@@ -8,6 +8,7 @@ tests](../docs/src/how-to/run-hardware-tests.md).
 | --- | --- |
 | `qemu/` | `run.sh` flashes Espressif's QEMU (ESP32, ESP32-C3) in download mode: `mise run test-qemu`. |
 | `samba-emulator/` | `run.sh` flashes arduino/BOSSA's emulated SAM-BA bootloader with nanoflash and bossac: `mise run test-samba-emulator`. |
+| `stub/` | `update.sh` downloads Espressif's flasher stubs (esp-flasher-stub), checks their digests and writes them to `crates/nanoflash-espressif/stub/`: `mise run stub-update`. |
 | `simavr/` | `run.sh` flashes Optiboot, ATmegaBOOT and the Mega 2560's bootloader in simavr: `mise run test-simavr`. |
 | `esp32-s3/`, `nano33ble/`, `uno/`, `nano/`, `mega2560/`, `leonardo/` | The layout and the board manifest (TOML, and its JSON twin for the browser) of each board in the loop. Each manifest names `firmware/`, which you build and which git ignores. |
 | `nano33ble/hello`, `avr-hello/` | The sketches that print `Hello world!` for the boards. |

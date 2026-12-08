@@ -45,6 +45,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features testing",
   "cargo test -p nanoflash --no-default-features --features flash",
   "cargo test -p nanoflash --no-default-features --features espressif",
+  "cargo test -p nanoflash --no-default-features --features espressif-stub",
   "cargo test -p nanoflash --no-default-features --features samba",
   "cargo test -p nanoflash --no-default-features --features avr",
   "cargo test -p nanoflash --no-default-features --features elf",
@@ -63,6 +64,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features table-linker --test api",
   "cargo test -p nanoflash --no-default-features --features flash --test api",
   "cargo test -p nanoflash --no-default-features --features espressif --test api",
+  "cargo test -p nanoflash --no-default-features --features espressif-stub --test api",
   "cargo test -p nanoflash --no-default-features --features samba --test api",
   "cargo test -p nanoflash --no-default-features --features avr --test api",
   "cargo test -p nanoflash --no-default-features --features elf --test api",
@@ -84,6 +86,7 @@ run = [
   "cargo test -p nanoflash-backend --no-default-features --features elf",
   "cargo test -p nanoflash-backend --no-default-features --features touch",
   "cargo test -p nanoflash-espressif",
+  "cargo test -p nanoflash-espressif --features stub",
   "cargo test -p nanoflash-samba",
   "cargo test -p nanoflash-avr",
   "cargo test -p nanoflash-flash --no-default-features",
@@ -112,8 +115,8 @@ run = [
 description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature"
 env.RUSTFLAGS = "-D warnings"
 run = [
-  "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,samba,avr,elf",
-  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,samba,avr,elf,web",
+  "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf",
+  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,web",
 ]
 
 [tasks.deny]
@@ -306,6 +309,10 @@ run = [
   "hardware/qemu/run.sh esp32",
   "hardware/qemu/run.sh esp32c3",
 ]
+
+[tasks.stub-update]
+description = "Download Espressif's flasher stubs (esp-flasher-stub), check their SHA-256 digests and write them to crates/nanoflash-espressif/stub/"
+run = "hardware/stub/update.sh"
 
 [tasks.test-hardware]
 description = "Flash the boards listed in hardware/boards.toml (see hardware/README.md)"

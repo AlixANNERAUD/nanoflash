@@ -26,6 +26,9 @@ table-linker = ["nanoflash-layout/table-linker"]
 flash = ["toml", "table-espressif", "dep:nanoflash-backend", "dep:nanoflash-flash"]
 # The Espressif ROM loader backend.
 espressif = ["table-espressif", "flash", "dep:nanoflash-espressif", "nanoflash-flash/espressif"]
+# Espressif's flasher stubs (esp-flasher-stub v1.4.1, Apache-2.0 OR MIT) in the Espressif
+# backend: about 57 KB of binaries, which the WebAssembly modules leave out.
+espressif-stub = ["espressif", "nanoflash-espressif/stub"]
 # The SAM-BA bootloader backend of the Arduino Nano 33 BLE and SAMD21 boards.
 samba = ["flash", "dep:nanoflash-samba", "nanoflash-flash/samba"]
 # The AVR bootloaders of Arduino's boards: STK500v1 (Optiboot), STK500v2 (the Mega 2560) and
