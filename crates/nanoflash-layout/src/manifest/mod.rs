@@ -53,8 +53,8 @@ impl fmt::Display for Protocol {
 /// bootloaders write whole pages: the largest page of the chips of each protocol.
 ///
 /// The match is exhaustive: a new protocol must say its erase unit, because a wrong unit lets an
-/// erase wipe the neighbour of a partition. The flash checks and the AVR backend share this
-/// function. It is not a part of the interface of the library.
+/// erase wipe the neighbour of a partition. The flash checks use this function. It is not a
+/// part of the interface of the library.
 #[doc(hidden)]
 pub fn erase_unit(protocol: Protocol) -> u64 {
     match protocol {
@@ -67,8 +67,8 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
 /// The end of what a protocol can address: its offsets and sizes are 32-bit words, except for
 /// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB.
 ///
-/// The match is exhaustive, as the match of [`erase_unit`]. It is not a part of the interface of
-/// the library.
+/// The match is exhaustive, as the match of [`erase_unit`]. The flash checks and the AVR backend
+/// share this function. It is not a part of the interface of the library.
 #[doc(hidden)]
 pub fn address_limit(protocol: Protocol) -> u64 {
     match protocol {
