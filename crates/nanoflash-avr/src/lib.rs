@@ -211,7 +211,8 @@ impl<'p, P: PortProvider> AvrBackend<'p, P> {
             Protocol::Stk500v1 => Dialect::Stk500v1,
             Protocol::Stk500v2 => Dialect::Stk500v2,
             Protocol::Avr109 => Dialect::Avr109,
-            Protocol::Espressif | Protocol::Samba => {
+            // Espressif, SAM-BA and a protocol that this match does not know yet.
+            _ => {
                 return Err(Error::ProtocolNotEnabled { protocol });
             }
         };
@@ -220,15 +221,9 @@ impl<'p, P: PortProvider> AvrBackend<'p, P> {
             (_, None) => None,
             (_, Some(sequence @ (ResetSequence::None | ResetSequence::Custom(_))))
             | (Dialect::Avr109, Some(sequence @ ResetSequence::Touch1200)) => Some(sequence),
-            (
-                _,
-                Some(
-                    sequence @ (ResetSequence::Touch1200
-                    | ResetSequence::Uf2Touch1200
-                    | ResetSequence::EspressifClassic
-                    | ResetSequence::EspressifUsbSerialJtag),
-                ),
-            ) => {
+            // `Touch1200` on STK500v1 and STK500v2, `Uf2Touch1200`, `EspressifClassic`,
+            // `EspressifUsbSerialJtag`, and a sequence that this match does not know yet.
+            (_, Some(sequence)) => {
                 return Err(Error::UnsupportedReset {
                     protocol,
                     reset: sequence.name().into(),

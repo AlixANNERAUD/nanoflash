@@ -12,6 +12,8 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
         Protocol::Espressif | Protocol::Samba => 0x1000,
         Protocol::Stk500v1 | Protocol::Avr109 => 0x80,
         Protocol::Stk500v2 => 0x100,
+        // A protocol that this match does not know yet: the largest unit, which is the safest.
+        _ => 0x1000,
     }
 }
 
@@ -21,5 +23,7 @@ pub fn address_limit(protocol: Protocol) -> u64 {
     match protocol {
         Protocol::Espressif | Protocol::Samba | Protocol::Stk500v2 => 1 << 32,
         Protocol::Stk500v1 | Protocol::Avr109 => 1 << 17,
+        // A protocol that this match does not know yet: the smallest limit, which is the safest.
+        _ => 1 << 17,
     }
 }

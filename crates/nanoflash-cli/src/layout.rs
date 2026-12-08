@@ -87,7 +87,8 @@ fn image_size(
                     message,
                 }
                 .to_string(),
-                ElfError::OutOfMemory { .. } => format!("cannot read image {file}: {error}"),
+                // `OutOfMemory`, and an error that this match does not know yet.
+                _ => format!("cannot read image {file}: {error}"),
             })
         })?;
         // An unknown partition is reported with the others by the layout's report.
@@ -124,7 +125,8 @@ fn image_size(
                     message,
                 }
                 .to_string(),
-                IntelHexError::OutOfMemory { .. } => format!("cannot read image {file}: {error}"),
+                // `OutOfMemory`, and an error that this match does not know yet.
+                _ => format!("cannot read image {file}: {error}"),
             })
         })?;
         // An unknown partition is reported with the others by the layout's report.

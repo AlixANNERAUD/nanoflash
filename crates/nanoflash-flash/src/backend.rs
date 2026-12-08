@@ -17,6 +17,7 @@ use nanoflash_layout::transport::PortProvider;
 use nanoflash_samba::{SambaBackend, SambaOptions};
 
 /// The backends compiled in, chosen by protocol.
+#[non_exhaustive]
 pub enum Backends<'p, P: PortProvider> {
     /// The Espressif ROM loader.
     #[cfg(feature = "espressif")]
@@ -67,9 +68,7 @@ impl<'p, P: PortProvider> Backends<'p, P> {
                 };
                 AvrBackend::new(protocol, port, provider, reset, options).map(Backends::Avr)
             }
-            // With every backend compiled in, every protocol is matched above and this arm would
-            // be unreachable.
-            #[cfg(not(all(feature = "espressif", feature = "samba", feature = "avr")))]
+            // A protocol whose backend is not compiled in, or that this version does not know.
             protocol => {
                 let _ = (port, provider, reset, options);
                 Err(Error::ProtocolNotEnabled { protocol })

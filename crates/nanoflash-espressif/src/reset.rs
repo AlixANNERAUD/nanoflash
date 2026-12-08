@@ -82,7 +82,8 @@ pub(crate) async fn enter_download_mode<S: SerialPort>(
                 }
             }
         }
-        ResetSequence::Touch1200 | ResetSequence::Uf2Touch1200 => {
+        // `Touch1200` and `Uf2Touch1200`, and a sequence that this match does not know yet.
+        _ => {
             return Err(unsupported(sequence));
         }
     }
@@ -101,7 +102,8 @@ pub(crate) async fn reset_to_application<S: SerialPort>(
         ResetSequence::EspressifClassic => &CLASSIC_APPLICATION,
         ResetSequence::EspressifUsbSerialJtag => &USB_SERIAL_JTAG_APPLICATION,
         ResetSequence::None | ResetSequence::Custom(_) => return Ok(false),
-        ResetSequence::Touch1200 | ResetSequence::Uf2Touch1200 => {
+        // `Touch1200` and `Uf2Touch1200`, and a sequence that this match does not know yet.
+        _ => {
             return Err(unsupported(sequence));
         }
     };

@@ -36,6 +36,7 @@ pub struct PackageBoard {
 
 /// Why the metadata of a package could not be read.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PackageError {
     /// The `Cargo.toml` could not be read.
     Io {

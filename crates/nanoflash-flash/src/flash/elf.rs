@@ -43,6 +43,7 @@ pub struct ElfImage {
 
 /// Why an ELF file cannot be decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ElfError {
     /// The file is not valid, or cannot be written to the flash as it is.
     Invalid {

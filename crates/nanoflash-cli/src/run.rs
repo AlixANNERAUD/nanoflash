@@ -141,6 +141,8 @@ fn describe_image(image: &Image) -> String {
             format!("\"{}\" for the partition \"{name}\"", image.path)
         }
         ImageTarget::Offset(offset) => format!("\"{}\" for the offset {offset:#x}", image.path),
+        // A kind of target that this version of the command does not know.
+        _ => format!("\"{}\"", image.path),
     }
 }
 
@@ -170,6 +172,8 @@ pub fn with_application(
             let replaced = |image: &Image| match &image.target {
                 ImageTarget::Partition(partition) => *partition == name,
                 ImageTarget::Offset(at) => *at == offset,
+                // A kind of target that this version of the command does not know.
+                _ => false,
             };
             let application = Image {
                 target: ImageTarget::Partition(name.clone()),

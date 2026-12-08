@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize, Serializer};
 /// The wire protocol a board speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Protocol {
     /// The Espressif ROM and stub loader.
     Espressif,
@@ -49,6 +50,7 @@ impl fmt::Display for Protocol {
 /// How to put a board in its bootloader and back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum ResetSequence {
     /// DTR and RTS through a UART bridge.
     EspressifClassic,
@@ -174,6 +176,7 @@ fn deserialize_duration<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Du
 /// Where an image goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum ImageTarget {
     /// A partition of the board's layout.
     Partition(String),
@@ -212,6 +215,7 @@ fn serialize_sha256<S: Serializer>(
 /// A region to erase before writing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", try_from = "RawErase")]
+#[non_exhaustive]
 pub enum EraseTarget {
     /// A partition of the board's layout.
     Partition(String),
@@ -313,6 +317,7 @@ pub struct Manifest {
 /// A manifest that could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum ManifestError {
     /// The text is not a valid manifest; the message has the line and column.
     Parse {

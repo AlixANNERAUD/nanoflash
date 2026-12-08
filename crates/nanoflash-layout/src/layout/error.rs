@@ -9,6 +9,7 @@ use serde::Serialize;
 /// One problem found in a layout.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum LayoutError {
     /// The layout has no partition.
     EmptyLayout,

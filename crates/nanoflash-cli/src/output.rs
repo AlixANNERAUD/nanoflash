@@ -57,6 +57,8 @@ impl Failure {
                 ErrorClass::Input => 1,
                 ErrorClass::Device => 2,
                 ErrorClass::Verification => 3,
+                // A class that this version of the command does not know: the input exit code.
+                _ => 1,
             },
             _ => 1,
         }

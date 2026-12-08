@@ -191,10 +191,9 @@ async fn touch<S: SerialPort>(
         ResetSequence::Custom(steps) => run_steps(port, steps).await?,
         // The board sits in its bootloader already.
         ResetSequence::None => {}
-        // Refused by the backends' constructors.
-        sequence @ (ResetSequence::Uf2Touch1200
-        | ResetSequence::EspressifClassic
-        | ResetSequence::EspressifUsbSerialJtag) => {
+        // `Uf2Touch1200`, `EspressifClassic` and `EspressifUsbSerialJtag` are refused by the
+        // backends' constructors. A sequence that this match does not know yet is refused too.
+        sequence => {
             return Err(Error::UnsupportedReset {
                 protocol,
                 reset: sequence.to_string(),

@@ -14,6 +14,7 @@ use nanoflash_layout::transport::{TransportError, UsbIdentity};
 /// What can go wrong while connecting to a board and writing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Error {
     /// The serial port failed.
     Transport {
@@ -569,6 +570,7 @@ pub enum Error {
 /// written data did not read back (3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum ErrorClass {
     /// The manifest, the layout, the images or the options.
     Input,
@@ -1161,6 +1163,8 @@ impl fmt::Display for Error {
                         )
                     }
                 }
+                // A protocol that this match does not know yet: the generic message.
+                _ => write!(formatter, "no {protocol} bootloader answered on the port"),
             },
             Error::NotConnected { protocol } => write!(
                 formatter,

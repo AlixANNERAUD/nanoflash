@@ -164,6 +164,7 @@ fn default_alignment() -> u64 {
 /// What a partition is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Role {
     /// Second-stage bootloader.
     Bootloader,
@@ -203,6 +204,7 @@ impl Role {
 /// The size of a partition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Size {
     /// A fixed number of bytes.
     Bytes(u64),

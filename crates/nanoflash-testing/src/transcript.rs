@@ -20,6 +20,7 @@ pub enum HostToken {
 
 /// Why a `PortProvider::open` fails in a transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum OpenFailure {
     /// No port matches the filter.
     NotFound,
@@ -29,6 +30,7 @@ pub enum OpenFailure {
 
 /// One thing that happened on the port.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Event {
     /// Bytes the host writes.
     Host(Vec<HostToken>),

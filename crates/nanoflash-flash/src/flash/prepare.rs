@@ -19,7 +19,9 @@ use nanoflash_backend::protocol::{address_limit, erase_unit};
 use nanoflash_layout::layout::{
     GrownPartition, Layout, LayoutChanges, MovedPartition, ResolvedLayout, Role,
 };
-use nanoflash_layout::manifest::{Board, EraseTarget, ImageTarget, Manifest, Protocol};
+use nanoflash_layout::manifest::{
+    Board, EraseTarget, ImageTarget, Manifest, ManifestError, Protocol,
+};
 use nanoflash_layout::table::espressif::{TABLE_SIZE, write};
 
 /// An image ready to write.
@@ -41,6 +43,7 @@ pub struct PreparedImage {
 
 /// What the bytes of an image were made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SourceFormat {
     /// The file as it is, or an image nanoflash generated.
     Binary,
@@ -66,6 +69,7 @@ pub enum ImagePlacement {
 /// Something the user may want to know, which does not stop the flash.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Warning {
     /// An image of the manifest replaces the partition table nanoflash generates from the layout,
     /// and differs from it.
@@ -838,6 +842,16 @@ pub async fn prepare<S: ImageSource>(
                     origin,
                 }
             }
+            // A kind of target that this version of nanoflash does not know.
+            _ => {
+                return Err(Error::Manifest {
+                    error: ManifestError::InvalidImage {
+                        board: board.identifier.clone(),
+                        path: image.path.clone(),
+                        message: "the target of the image is of a kind that this version of nanoflash does not know".to_string(),
+                    },
+                });
+            }
         });
     }
 
@@ -1015,6 +1029,17 @@ pub async fn prepare<S: ImageSource>(
                         size: partition.size,
                     },
                 }
+            }
+            // A kind of erase entry that this version of nanoflash does not know.
+            _ => {
+                return Err(Error::Manifest {
+                    error: ManifestError::Parse {
+                        message: format!(
+                            "the board \"{}\" has an erase entry of a kind that this version of nanoflash does not know",
+                            board.identifier
+                        ),
+                    },
+                });
             }
         };
         check_erase(board.protocol, &layout, &entry)?;

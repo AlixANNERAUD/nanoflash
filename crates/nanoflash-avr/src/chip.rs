@@ -57,7 +57,8 @@ pub(crate) fn bootloader_size(protocol: Protocol, baud_rate: u32) -> u64 {
         Protocol::Stk500v1 => 0x800,
         Protocol::Stk500v2 => 0x2000,
         Protocol::Avr109 => 0x1000,
-        Protocol::Espressif | Protocol::Samba => 0,
+        // Espressif, SAM-BA and a protocol that this match does not know yet.
+        _ => 0,
     }
 }
 
@@ -69,7 +70,7 @@ pub(crate) fn writable_to(chip: &Chip, protocol: Protocol, baud_rate: u32) -> u6
     let size = bootloader_size(protocol, baud_rate);
     let reserved = match protocol {
         Protocol::Stk500v2 => size.saturating_mul(2),
-        Protocol::Stk500v1 | Protocol::Avr109 | Protocol::Espressif | Protocol::Samba => size,
+        _ => size,
     };
     chip.flash_size.saturating_sub(reserved)
 }

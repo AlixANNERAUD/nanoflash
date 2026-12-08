@@ -124,6 +124,7 @@ impl fmt::Display for DeviceFilter {
 /// What can go wrong when talking to a serial port.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum TransportError {
     /// The operating system or the browser reported an error.
     Io {

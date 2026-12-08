@@ -67,6 +67,7 @@ pub struct Generated {
 ///
 /// `Debug` prints the same text as `Display`, so a build script that unwraps the error, or returns
 /// it from `main`, shows the message of `nanoflash layout check`.
+#[non_exhaustive]
 pub enum BuildError {
     /// A file could not be read or written.
     Io {

@@ -24,6 +24,7 @@ pub struct IntelHexImage {
 
 /// Why Intel HEX text cannot be decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IntelHexError {
     /// The text is not a valid image.
     Invalid {

@@ -103,6 +103,8 @@ impl Progress for Reporter {
                         event.offset.saturating_add(event.total)
                     ),
                     Stage::Resetting => "resetting".to_string(),
+                    // A stage that this version of the command does not know.
+                    _ => "working".to_string(),
                 };
                 stderr_line(&line);
             }

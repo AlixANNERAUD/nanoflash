@@ -58,6 +58,7 @@ pub fn deliver_chunk(sink: &mut dyn ReadSink, offset: u64, chunk: &[u8]) -> Resu
 /// What a backend is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum Stage {
     /// Resetting into the bootloader and detecting the chip.
     Connecting,

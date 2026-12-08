@@ -726,7 +726,7 @@ fn session(protocol: Protocol, image: &[u8], page_size: usize) -> String {
             }
             text.push_str("> \"E\"\n< \"\\r\"\n");
         }
-        Protocol::Espressif | Protocol::Samba => unreachable!("not an AVR protocol"),
+        _ => unreachable!("not an AVR protocol"),
     }
     text
 }

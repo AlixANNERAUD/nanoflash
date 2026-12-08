@@ -16,6 +16,7 @@ use serde::Serialize;
 /// Shared by every writer, so a variant may only be produced by some of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
+#[non_exhaustive]
 pub enum TableError {
     /// An attribute the writer needs is neither given nor implied by the role.
     MissingAttribute {
