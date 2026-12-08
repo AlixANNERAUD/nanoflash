@@ -624,6 +624,58 @@ fn the_nano_33_ble_bootloader_has_no_read_command() {
     outcome.provider.finish().unwrap();
 }
 
+/// The recorded reads of the ROM loaders that Espressif's QEMU emulates (`READ_FLASH_SLOW`,
+/// checked with `SPI_FLASH_MD5`): the application image that `flash` wrote, which is the content
+/// of `tests/images/application.bin`.
+#[test]
+fn reads_the_application_from_the_rom_loaders_of_qemu() {
+    let region = Region {
+        offset: 0x1_0000,
+        size: 0x2000,
+    };
+    for (name, chip, baud_rate) in [
+        ("read-esp32c3-qemu", "esp32-c3", 460_800),
+        ("read-esp32-qemu", "esp32", 115_200),
+    ] {
+        let outcome = run(
+            &emulated_board("espressif", chip, None),
+            &transcript("espressif", name),
+            &mut MemorySource::default(),
+            &options(ReadRange::Region(region), Some(baud_rate)),
+        );
+        let report_chip = outcome.result.as_ref().unwrap().chip.chip.clone();
+        assert_eq!(report_chip, chip);
+        // One chunk of 64 KiB at most: the whole range is checked with one `SPI_FLASH_MD5`.
+        assert_eq!(
+            assert_read(outcome, region, &bytes("images/application.bin")),
+            [0x2000],
+            "{name}"
+        );
+    }
+}
+
+/// A range that starts and ends inside a word, and crosses the partition table: the ROM loader
+/// reads whole words, and the sink gets only the bytes asked for.
+#[test]
+fn reads_a_range_that_starts_and_ends_inside_a_word() {
+    let region = Region {
+        offset: 0x7FF5,
+        size: 0x2013,
+    };
+    let outcome = run(
+        &emulated_board("espressif", "esp32-c3", None),
+        &transcript("espressif", "read-unaligned-esp32c3-qemu"),
+        &mut MemorySource::default(),
+        &options(ReadRange::Region(region), Some(460_800)),
+    );
+    let sizes = assert_read(
+        outcome,
+        region,
+        &bytes("transcripts/espressif/read-unaligned-qemu.bin"),
+    );
+    assert_eq!(sizes, [0x2013]);
+}
+
 /// A read that the boards of the manifest already refuse never touches the device: the
 /// transcript is empty, so any byte sent to the device would diverge from it.
 #[test]

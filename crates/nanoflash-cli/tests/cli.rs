@@ -3697,6 +3697,41 @@ fn read_writes_a_range_of_a_samd21() {
 }
 
 #[test]
+fn read_an_espressif_flash_through_the_rom_loader() {
+    let directory = scratch();
+    let output_path = directory.path().join("application.bin");
+    let board = boards("esp32c3-emulated.toml");
+    let transcript = transcript_path("read-esp32c3-qemu.transcript");
+    let output = run(&[
+        "read",
+        "--board",
+        path_text(&board),
+        "--replay",
+        path_text(&transcript),
+        "--baud-rate",
+        "460800",
+        "--address",
+        "0x10000",
+        "--size",
+        "8192",
+        "--output",
+        path_text(&output_path),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        fs::read(&output_path).unwrap(),
+        fs::read(images("application.bin")).unwrap()
+    );
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout
+            .starts_with("read flash 0x10000..0x12000 (8 KiB) of esp32c3-emulated (esp32-c3) to "),
+        "{stdout}"
+    );
+    assert_eq!(names(directory.path()), ["application.bin"]);
+}
+
+#[test]
 fn read_json_is_one_document() {
     let directory = scratch();
     let output_path = directory.path().join("range.bin");

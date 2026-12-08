@@ -1,6 +1,7 @@
 #!/bin/sh
-# Flashes a chip emulated by Espressif's QEMU in download mode through nanoflash, checks that the
-# flash holds the expected image, then replays the recorded traffic.
+# Flashes a chip emulated by Espressif's QEMU in download mode through nanoflash, reads parts of
+# the flash back through the ROM loader and compares them with the image, checks that the flash
+# holds the expected image, then replays the recorded traffic.
 # Usage: hardware/qemu/run.sh <esp32|esp32c3>
 # Needs curl, tar, sha256sum and an x86-64 or AArch64 Linux host with libslirp (Debian:
 # libslirp0), which QEMU links against.
@@ -68,7 +69,8 @@ nanoflash=target/debug/nanoflash
 
 # A blank 4 MiB flash.
 head -c 4194304 /dev/zero | tr '\000' '\377' >"$qemu_directory/flash.bin"
-rm -f "$qemu_directory/$chip.transcript" "$qemu_directory/qemu.log"
+rm -f "$qemu_directory/$chip.transcript" "$qemu_directory/$chip-read.transcript" \
+    "$qemu_directory/$chip-read-unaligned.transcript" "$qemu_directory/qemu.log"
 
 qemu_process=
 stop() {
@@ -92,50 +94,85 @@ trap 'exit 143' TERM
 # Flags of the esp32 and esp32c3 pages of https://github.com/espressif/esp-toolchain-docs/tree/main/qemu
 # (strap modes: 0x0f UART download on the ESP32, 0x02 UART0 download on the ESP32-C3). The serial
 # port is a pseudo-terminal, whose path QEMU prints.
-case "$chip" in
-esp32)
-    "$binary" -nographic -monitor none -machine esp32 \
-        -drive "file=$qemu_directory/flash.bin,if=mtd,format=raw" \
-        -global driver=esp32.gpio,property=strap_mode,value=0x0f \
-        -serial pty </dev/null >"$qemu_directory/qemu.log" 2>&1 &
-    # The emulated ESP32 stops answering after CHANGE_BAUDRATE; the ESP32-C3 does not.
-    baud_rate=115200
-    ;;
-esp32c3)
-    head -c 1024 /dev/zero >"$qemu_directory/efuse.bin"
-    "$binary" -nographic -monitor none -icount 3 -machine esp32c3 \
-        -drive "file=$qemu_directory/flash.bin,if=mtd,format=raw" \
-        -drive "file=$qemu_directory/efuse.bin,if=none,format=raw,id=efuse" \
-        -global driver=nvram.esp32c3.efuse,property=drive,value=efuse \
-        -global driver=esp32c3.gpio,property=strap_mode,value=0x02 \
-        -serial pty </dev/null >"$qemu_directory/qemu.log" 2>&1 &
-    baud_rate=460800
-    ;;
-esac
-qemu_process=$!
+start_qemu() {
+    case "$chip" in
+    esp32)
+        "$binary" -nographic -monitor none -machine esp32 \
+            -drive "file=$qemu_directory/flash.bin,if=mtd,format=raw" \
+            -global driver=esp32.gpio,property=strap_mode,value=0x0f \
+            -serial pty </dev/null >"$qemu_directory/qemu.log" 2>&1 &
+        # The emulated ESP32 stops answering after CHANGE_BAUDRATE; the ESP32-C3 does not.
+        baud_rate=115200
+        ;;
+    esp32c3)
+        head -c 1024 /dev/zero >"$qemu_directory/efuse.bin"
+        "$binary" -nographic -monitor none -icount 3 -machine esp32c3 \
+            -drive "file=$qemu_directory/flash.bin,if=mtd,format=raw" \
+            -drive "file=$qemu_directory/efuse.bin,if=none,format=raw,id=efuse" \
+            -global driver=nvram.esp32c3.efuse,property=drive,value=efuse \
+            -global driver=esp32c3.gpio,property=strap_mode,value=0x02 \
+            -serial pty </dev/null >"$qemu_directory/qemu.log" 2>&1 &
+        baud_rate=460800
+        ;;
+    esac
+    qemu_process=$!
 
-port=
-waited=0
-while [ -z "$port" ]; do
-    port=$(sed -n 's|.*redirected to \(/dev/pts/[0-9]*\).*|\1|p' "$qemu_directory/qemu.log")
-    waited=$((waited + 1))
-    if [ -z "$port" ] && [ "$waited" -gt 60 ]; then
-        echo "QEMU did not open its serial port:" >&2
-        cat "$qemu_directory/qemu.log" >&2
-        exit 1
-    fi
-    [ -n "$port" ] || sleep 1
-done
+    port=
+    waited=0
+    while [ -z "$port" ]; do
+        port=$(sed -n 's|.*redirected to \(/dev/pts/[0-9]*\).*|\1|p' "$qemu_directory/qemu.log")
+        waited=$((waited + 1))
+        if [ -z "$port" ] && [ "$waited" -gt 60 ]; then
+            echo "QEMU did not open its serial port:" >&2
+            cat "$qemu_directory/qemu.log" >&2
+            exit 1
+        fi
+        [ -n "$port" ] || sleep 1
+    done
+}
+
+start_qemu
 
 "$nanoflash" flash --board "$board" --port "$port" --baud-rate "$baud_rate" \
     --record "$qemu_directory/$chip.transcript" --json
 
-stop
-
+# What the flash must hold, written with 0xff where no image goes.
 "$nanoflash" image build --board "$board" --fill --output "$qemu_directory/expected.bin"
+
+stop
 cmp "$qemu_directory/flash.bin" "$qemu_directory/expected.bin"
+
+# Read the flash back through the ROM loader (READ_FLASH_SLOW, checked with SPI_FLASH_MD5): the
+# application image, then a range that starts and ends inside a word and crosses the partition
+# table. 0x7ff5 and 8211 are not multiples of four. Each read starts QEMU again on the flash
+# that it holds: a command that ends leaves the ROM loader to run the application, which is not a
+# valid one, and the loader does not answer after that.
+read_back() {
+    name=$1
+    address=$2
+    size=$3
+    start_qemu
+    rm -f "$qemu_directory/$name.bin"
+    "$nanoflash" read --board "$board" --port "$port" --baud-rate "$baud_rate" \
+        --address "$address" --size "$size" --output "$qemu_directory/$name.bin" \
+        --record "$qemu_directory/$chip-$name.transcript"
+    stop
+    tail -c +$((address + 1)) "$qemu_directory/expected.bin" | head -c "$size" |
+        cmp - "$qemu_directory/$name.bin"
+}
+read_back read 0x10000 8192
+read_back read-unaligned 0x7ff5 8211
 
 # Recording and replaying must agree on the traffic of the real ROM.
 "$nanoflash" flash --board "$board" --replay "$qemu_directory/$chip.transcript" \
     --baud-rate "$baud_rate"
-echo "$chip: flashed, flash content identical, transcript replayed"
+replay_back() {
+    name=$1
+    "$nanoflash" read --board "$board" --replay "$qemu_directory/$chip-$name.transcript" \
+        --baud-rate "$baud_rate" --address "$2" --size "$3" --force \
+        --output "$qemu_directory/$name-replayed.bin"
+    cmp "$qemu_directory/$name.bin" "$qemu_directory/$name-replayed.bin"
+}
+replay_back read 0x10000 8192
+replay_back read-unaligned 0x7ff5 8211
+echo "$chip: flashed, flash content identical, read back through the ROM loader, transcripts replayed"

@@ -1,0 +1,7 @@
+# An ESP32-C3 in the ROM loader without a reset sequence and a USB identity, as the transcripts
+# that Espressif's QEMU recorded have it.
+[[board]]
+identifier = "esp32c3-emulated"
+protocol = "espressif"
+chip = "esp32-c3"
+reset = "none"

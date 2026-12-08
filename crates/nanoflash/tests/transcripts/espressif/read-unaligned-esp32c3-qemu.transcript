@@ -1,0 +1,482 @@
+# Recorded from the ESP32-C3 ROM loader in Espressif's QEMU (esp-develop-9.2.2-20261109, strap
+# mode 0x02, UART0 download) with hardware/qemu/run.sh: nanoflash read of 0x7ff5..0xa008, which
+# starts and ends inside a word. The reads cover 0x7ff4..0xa008. The bytes are in
+# read-unaligned-qemu.bin.
+> c0 00 08 24 00 00 00 00 00 07 07 12 20 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 c0
+< c0 01 08 04 00 07 07 12 20 00 00 00 00 c0
+< c0 01 08 04 00 07 07 12 20 00 00 00 00 c0 c0 01 08 04 00 07 07 12 20 00 00 00 00 c0 c0 01 08 04 00 07 07 12 20 00 00 00 00 c0 c0 01 08 04 00 07 07 12 20 00 00 00 00 c0 c0 01 08 04 00 07 07 12
+< 20 00 00 00 00 c0 c0 01 08 04 00 07 07 12 20 00 00 00 00 c0 c0 01 08 04 00 07 07 12 20 00 00 00 00 c0
+! timeout
+> c0 00 14 00 00 00 00 00 00 c0
+< c0 01 14 18 00 07 07 12 20 00 00 00 00 00 00 00 00 00 00 00 0c 05 00 00 00 03 00 00 00 00 00 00 00 c0
+> c0 00 0d 08 00 00 00 00 00 00 00 00 00 00 00 00 00 c0
+< c0 01 0d 04 00 07 07 12 20 00 00 00 00 c0
+> c0 00 0a 04 00 00 00 00 00 18 20 00 60 c0
+< c0 01 0a 04 00
+< db dc
+< 00 00 80 00 00 00 00 c0
+> c0 00 0a 04 00 00 00 00 00 20 20 00 60 c0
+< c0 01 0a 04 00 00 00 00 70 00 00 00 00 c0
+> c0 00 09 10 00 00 00 00 00 18 20 00 60 00 00 00 90 ff ff ff ff 00 00 00 00 c0
+< c0 01 09 04 00 00 00 00 70 00 00 00 00 c0
+> c0 00 09 10 00 00 00 00 00 20 20 00 60 9f 00 00 70 ff ff ff ff 00 00 00 00 c0
+< c0 01 09 04 00 00 00 00 70 00 00 00 00 c0
+> c0 00 09 10 00 00 00 00 00 28 20 00 60 17 00 00 00 ff ff ff ff 00 00 00 00 c0
+< c0 01 09 04 00 00 00 00 70 00 00 00 00 c0
+> c0 00 09 10 00 00 00 00 00 58 20 00 60 00 00 00 00 ff ff ff ff 00 00 00 00 c0
+< c0 01 09 04 00 00 00 00 70 00 00 00 00 c0
+> c0 00 09 10 00 00 00 00 00 00 20 00 60 00 00 04 00 ff ff ff ff 00 00 00 00 c0
+< c0 01 09 04 00 00 00 00 70 00 00 00 00 c0
+! sleep 1
+> c0 00 0a 04 00 00 00 00 00 00 20 00 60 c0
+< c0 01 0a 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 0a 04 00 00 00 00 00 58 20 00 60 c0
+< c0 01 0a 04 00 c8 40 16 00 00 00 00 00 c0
+> c0 00 09 10 00 00 00 00 00 18 20 00 60 db dc 00 00 80 ff ff ff ff 00 00 00 00 c0
+< c0 01 09 04 00 c8 40 16 00 00 00 00 00 c0
+> c0 00 09 10 00 00 00 00 00 20 20 00 60 00 00 00 70 ff ff ff ff 00 00 00 00 c0
+< c0 01 09 04 00 c8 40 16 00 00 00 00 00 c0
+> c0 00 0b 18 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 01 00 00 10 00 00 00 01 00 00 ff ff 00 00 c0
+< c0 01 0b 04 00 c8 40 16 00 00 00 00 00 c0
+> c0 00 0f 08 00 00 00 00 00 00 08 07 00 00 00 00 00 c0
+< c0 01 0f 04 00 c8 40 16 00 00 00 00 00 c0 c0 c0
+! baud 460800
+! sleep 50
+> c0 00 0e 08 00 00 00 00 00 f4 7f 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff aa 50 00 00 00 00 01 00 00 00 10 00 61 70 70 6c 69 63 61 74 69 6f 6e 00 00 00 00 00 00 00 00 00 eb eb ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff 95 ef e7 08 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 80 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 76 01 b2 03 c2 aa e2 bd a9 12 b3 e0 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff
+< ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 80 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 80 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 80 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 81 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 81 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 81 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 81 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 82 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 82 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 82 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 82 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 83 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 83 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 83 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 83 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 84 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 84 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 84 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 84 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 85 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 85 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 85 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 85 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 86 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 86 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 86 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 86 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 87 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 87 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 87 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 87 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 88 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 88 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 88 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 88 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 89 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 89 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00
+< c0
+> c0 00 0e 08 00 00 00 00 00 b4 89 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00
+< c0
+> c0 00 0e 08 00 00 00 00 00 f4 89 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 8a 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 8a 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 8a 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 8a 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 8b 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 8b 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 8b 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 8b 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 8c 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 8c 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 8c 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 8c 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00
+< 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 8d 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 8d 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 8d 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 8d 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 8e 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 8e 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 8e 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 8e 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 8f 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff
+< ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 8f 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 8f 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 8f 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 90 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 90 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 90 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 90 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 91 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 91 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 91 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 91 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 92 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 92 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff
+< ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 92 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 92 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 93 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 93 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 93 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 93 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 94 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff
+< ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 94 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00
+< 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 94 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 94 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 95 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 95 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 95 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 95 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00
+< 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 96 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 96 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 96 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 96 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 97 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 97 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 97 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 97 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 98 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 98 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 98 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 98 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 99 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff
+< ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 99 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 99 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 99 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 9a 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 9a 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 9a 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 9a 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 9b 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 9b 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 9b 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff
+< ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 9b 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 9c 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 9c 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 9c 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 9c 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 9d 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 9d 00 00 40 00 00 00 c0
+< c0 01
+< 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 9d 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 9d 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 9e 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 9e 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 9e 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 9e 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 34 9f 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff
+< ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 74 9f 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 b4 9f 00 00 40 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff
+< ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 0e 08 00 00 00 00 00 f4 9f 00 00 14 00 00 00 c0
+< c0 01 0e 44 00 c8 40 16 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+< ff ff ff ff ff ff ff ff ff 00 00 00 00 c0
+> c0 00 13 10 00 00 00 00 00 f4 7f 00 00 14 20 00 00 00 00 00 00 00 00 00 00 c0
+< c0 01 13 24 00 c8 40 16 00 39 37 36 37 64 37 62 33 39 64 37 62 38
+< 62 65 66 61 64 30 61 62 64 33 34 32 61 61 61 66 37 65 37 00 00 ff ff c0
+> c0 00 02 14 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00 00 00 00 c0
+< c0 01 02 04 00 c8 40 16 00 00 00 36 37 c0
+> c0 00 04 04 00 00 00 00 00 01 00 00 00 c0
