@@ -118,18 +118,6 @@ impl<'p, P: PortProvider> Backends<'p, P> {
 }
 
 impl<P: PortProvider> Backend for Backends<'_, P> {
-    fn protocol(&self) -> Protocol {
-        match self {
-            #[cfg(feature = "espressif")]
-            Backends::Espressif(backend) => backend.protocol(),
-            #[cfg(feature = "samba")]
-            Backends::Samba(backend) => backend.protocol(),
-            #[cfg(feature = "avr")]
-            Backends::Avr(backend) => backend.protocol(),
-            Backends::Unavailable(never, _) => match *never {},
-        }
-    }
-
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
         Backends::connect(self, &mut ()).await
     }

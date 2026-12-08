@@ -628,8 +628,7 @@ fn reading_the_flash_is_not_supported_yet() {
         Error::ReadNotSupported {
             protocol: Protocol::Espressif,
             chip: None,
-            start: 0x1000,
-            end: 0x3000,
+            range: Some((0x1000, 0x3000)),
         }
     );
     assert_eq!(error.class(), ErrorClass::Input);

@@ -1,4 +1,4 @@
-// Command sequences, timeouts, the pause after the data of `S` and the limit of 63 bytes of a read come from observing bossac (arduino/BOSSA, BSD-3-Clause, behaviour reference only) and the Arduino bootloaders (protocol reference only); no code is taken from either.
+// Command sequences, timeouts, the pause after the data of `S` and the limit of 63 bytes of a read come from observing bossac (arduino/BOSSA, BSD-3-Clause, behaviour reference only; `Samba::init` in `src/Samba.cpp`) and the Arduino bootloaders (protocol reference only); no code is taken from either.
 //! Erasing, writing, checking, reading and resetting through Arduino's SAM-BA bootloaders.
 
 use alloc::format;
@@ -28,8 +28,12 @@ const CHECKSUM_TIMEOUT: Duration = Duration::from_secs(5);
 const DATA_PAUSE: Duration = Duration::from_millis(10);
 /// The longest reply to `X`, `Y` and `Z`.
 const REPLY_BUDGET: usize = 64;
-/// The most bytes one `R` asks for. The SAMD21 bootloaders of Arduino corrupt a reply of 64 bytes
-/// or more over USB, and bossac limits its reads to 63 bytes for that reason.
+/// The most bytes one `R` asks for. A comment of bossac says that the SAMD-based Arduino bootloaders
+/// corrupt the data when a read of 64 bytes or more goes over USB, and bossac then limits its reads
+/// to 63 bytes (`_readBufferSize`, in the commit that the emulator test pins). It does not say
+/// where the limit starts for sizes in between, nor why. 63 is below every size that the
+/// comment names, so it is safe under that comment. The `Z` check of every block of 4 KiB
+/// catches any corruption that the limit does not prevent.
 const READ_LIMIT: usize = 63;
 /// How long the bootloader may stay silent while it sends the bytes of an `R`.
 const READ_TIMEOUT: Duration = Duration::from_secs(1);
@@ -374,10 +378,6 @@ impl<P: PortProvider> SambaBackend<'_, P> {
 }
 
 impl<P: PortProvider> Backend for SambaBackend<'_, P> {
-    fn protocol(&self) -> Protocol {
-        Protocol::Samba
-    }
-
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
         // The orchestration reports `Connecting` itself.
         SambaBackend::connect(self, &mut ()).await
@@ -487,8 +487,7 @@ impl<P: PortProvider> Backend for SambaBackend<'_, P> {
             return Err(Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some(family.chip.into()),
-                start: region.offset,
-                end,
+                range: Some((region.offset, end)),
             });
         }
         if end > family.flash_size {

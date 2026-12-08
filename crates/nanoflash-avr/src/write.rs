@@ -476,10 +476,6 @@ impl<P: PortProvider> AvrBackend<'_, P> {
 }
 
 impl<P: PortProvider> Backend for AvrBackend<'_, P> {
-    fn protocol(&self) -> Protocol {
-        self.dialect.protocol()
-    }
-
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
         // The orchestration reports `Connecting` itself.
         AvrBackend::connect(self, &mut ()).await
@@ -618,7 +614,14 @@ impl<P: PortProvider> Backend for AvrBackend<'_, P> {
                 .ok()
                 .zip(usize::try_from(to).ok())
                 .and_then(|(from, to)| flash.get(from..to))
-                .unwrap_or_default();
+                .ok_or_else(|| Error::InvalidResponse {
+                    command: "page read",
+                    message: format!(
+                        "0x{:x} bytes of the page at 0x{page:x} are needed, from 0x{from:x} to 0x{to:x}, and the answer has 0x{:x}",
+                        bounds.page_size,
+                        flash.len()
+                    ),
+                })?;
             deliver_chunk(sink, page.saturating_add(from), bytes)?;
             done = done.saturating_add(size_of(bytes));
             report(progress, Stage::Reading, region.offset, done, region.size);

@@ -19,7 +19,7 @@ use miniz_oxide::{DataFormat, MZError, MZFlush};
 use super::command::{self, opcode, words};
 use super::{Chip, EspressifBackend, reset};
 use nanoflash_backend::backend::{
-    Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage,
+    Backend, ChipInformation, Progress, ProgressEvent, ReadSink, Region, Segment, Stage,
 };
 use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::Protocol;
@@ -304,10 +304,6 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
 }
 
 impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
-    fn protocol(&self) -> Protocol {
-        Protocol::Espressif
-    }
-
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
         // The orchestration reports `Connecting` itself.
         EspressifBackend::connect(self, &mut ()).await
@@ -353,6 +349,21 @@ impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
             self.verify_segment(&segment, progress).await?;
         }
         Ok(())
+    }
+
+    /// The ROM loader has no command that reads the flash, so nothing is sent.
+    async fn read(
+        &mut self,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        let _ = (sink, progress);
+        Err(Error::ReadNotSupported {
+            protocol: Protocol::Espressif,
+            chip: None,
+            range: Some((region.offset, region.offset.saturating_add(region.size))),
+        })
     }
 
     async fn reset_to_application(&mut self) -> Result<(), Error> {

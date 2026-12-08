@@ -136,9 +136,6 @@ pub struct ChipInformation {
 // (docs/src/explanation/design-decisions.md, Constraints).
 #[allow(async_fn_in_trait)]
 pub trait Backend {
-    /// The protocol the backend speaks.
-    fn protocol(&self) -> Protocol;
-
     /// Resets the board into its bootloader and detects the chip.
     async fn connect(&mut self) -> Result<ChipInformation, Error>;
 
@@ -162,22 +159,15 @@ pub trait Backend {
     /// Reads `region` and hands its bytes to `sink` in order, reporting `Stage::Reading`.
     ///
     /// Reading is not limited to the flash the bootloader writes: the bootloader itself can be
-    /// read. The caller checks that `region` lies in the flash. The default refuses with
-    /// [`Error::ReadNotSupported`], for a protocol with no command that reads the flash.
+    /// read. The caller checks that `region` lies in the flash. A backend whose protocol has no
+    /// command that reads the flash refuses with [`Error::ReadNotSupported`], which names its
+    /// protocol.
     async fn read(
         &mut self,
         region: Region,
         sink: &mut dyn ReadSink,
         progress: &mut dyn Progress,
-    ) -> Result<(), Error> {
-        let _ = (sink, progress);
-        Err(Error::ReadNotSupported {
-            protocol: self.protocol(),
-            chip: None,
-            start: region.offset,
-            end: region.offset.saturating_add(region.size),
-        })
-    }
+    ) -> Result<(), Error>;
 
     /// Leaves the bootloader and starts the application.
     async fn reset_to_application(&mut self) -> Result<(), Error>;
