@@ -75,7 +75,8 @@ nanoflash connects, finds the chip, and then refuses; it resets the board into i
 An Espressif chip in secure download mode is refused after the connection, because the chip tells
 its mode only then. Such a chip does not report its flash size: a read of the whole flash or of an
 address range on a board without a layout gets this refusal, not `unknown-flash-size`. A partition
-read needs a layout, so a board without one is refused for that reason before the connection.
+read needs a layout: when only one board suits the device and it has no layout, nanoflash refuses
+for that reason before the connection.
 No tool can read the flash of such a chip through the serial port.
 
 ### Why the Nano 33 BLE cannot read
