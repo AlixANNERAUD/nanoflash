@@ -1,0 +1,14 @@
+# The Nano 33 BLE and a SAMD21 board without a reset sequence and a USB identity: the chip that the
+# emulated bootloader reports picks the board. A read is refused by the bootloader of the Nano 33
+# BLE after the connection, not before it, because a board of another chip could answer.
+[[board]]
+identifier = "arduino-nano-33-ble-emulated"
+protocol = "samba"
+chip = "nrf52840"
+reset = "none"
+
+[[board]]
+identifier = "arduino-mkr-wifi-1010-emulated"
+protocol = "samba"
+chip = "samd21g18a"
+reset = "none"

@@ -24,6 +24,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 BOARD = HERE / "nano33ble.toml"
 SAMD21_BOARD = HERE / "samd21.toml"
+PAIR_BOARD = HERE / "pair.toml"
 APPLICATION = ROOT / "crates/nanoflash/tests/images/application.bin"
 
 # The Nano 33 BLE as the emulator models it: commands address the flash from 0x10000, the
@@ -383,15 +384,33 @@ def read_checks_what_it_reads(context):
     check(device.events[-1:] == ["reset"], "the board was not reset: %s" % device.events[-3:])
 
 
+def read_is_refused_before_connecting(context):
+    # The board of the manifest has the chip whose bootloader has no read command: the refusal
+    # comes before the connection, so the device sees nothing.
+    output = context.directory / "refused-early.bin"
+    output.unlink(missing_ok=True)
+    with context.emulator() as device:
+        code, document = context.read(device, BOARD, output)
+    exits(code, 1, document)
+    check(
+        error_kind(document) == "read-not-supported",
+        "the error is %s, not read-not-supported" % error_kind(document),
+    )
+    check(not output.exists(), "a file was left behind")
+    check(not device.trace, "the emulator saw commands: %s" % device.trace)
+    check(not device.events, "the emulator saw events: %s" % device.events)
+
+
 def read_is_refused_on_the_nrf52840(context):
-    # The bootloader of the Nano 33 BLE has no read command: nothing is asked of it, and the board
-    # is reset into its application.
+    # The bootloader of the Nano 33 BLE has no read command: when the manifest cannot tell the
+    # chip beforehand, the board connects, nothing is asked of the bootloader, and the board is
+    # reset into its application.
     output = context.directory / "nano33ble-read.bin"
     output.unlink(missing_ok=True)
     with context.emulator() as device:
         code, document = context.read(
             device,
-            BOARD,
+            PAIR_BOARD,
             output,
             "--record",
             str(context.directory / "nano33ble-read.transcript"),
@@ -428,6 +447,7 @@ SCENARIOS = [
     ("below-the-application", below_the_application),
     ("read-a-samd21", read_a_samd21),
     ("read-checks-what-it-reads", read_checks_what_it_reads),
+    ("read-is-refused-before-connecting", read_is_refused_before_connecting),
     ("read-is-refused-on-the-nrf52840", read_is_refused_on_the_nrf52840),
     ("read-keeps-an-existing-file", read_keeps_an_existing_file),
 ]

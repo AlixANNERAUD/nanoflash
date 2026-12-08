@@ -66,7 +66,7 @@ python3 -I hardware/samba-emulator/emulate.py --bossa "$directory/BOSSA" \
     --replay "$directory/samd21-read.transcript" --address 0x1fc0 --size 0x100 --force \
     --output "$directory/samd21-replay.bin"
 cmp "$directory/samd21-range.bin" "$directory/samd21-replay.bin"
-if "$nanoflash" read --board hardware/samba-emulator/nano33ble.toml \
+if "$nanoflash" read --board hardware/samba-emulator/pair.toml \
     --replay "$directory/nano33ble-read.transcript" --force \
     --output "$directory/nano33ble-replay.bin" 2>/dev/null; then
     echo "the replay of the read of the Nano 33 BLE did not fail" >&2
