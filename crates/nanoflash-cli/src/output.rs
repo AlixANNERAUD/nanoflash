@@ -1,7 +1,7 @@
 //! What the command prints: the human table, the errors and the JSON documents.
 
 use nanoflash::backend::ChipInformation;
-use nanoflash::flash::{FlashReport, Warning};
+use nanoflash::flash::{FlashReport, ReadReport, Warning};
 use nanoflash::layout::{LayoutError, PartitionReport, Report, Role};
 use nanoflash::quantity;
 use nanoflash::table::TableError;
@@ -173,6 +173,20 @@ pub fn flash_value(report: &FlashReport) -> Value {
         *warnings = report.warnings.iter().map(warning_json).collect();
     }
     value
+}
+
+/// The JSON document of a successful `read`: the report, each warning with its `message`, and the
+/// file the flash was written to.
+pub fn read_json(report: &ReadReport, output: &str) -> String {
+    let mut value = serde_json::to_value(report).unwrap_or(Value::Null);
+    if let Value::Object(map) = &mut value {
+        map.insert(
+            "warnings".into(),
+            Value::Array(report.warnings.iter().map(warning_json).collect()),
+        );
+        map.insert("output".into(), Value::String(output.into()));
+    }
+    render(&json!({"ok": true, "report": value}))
 }
 
 /// The JSON document of a successful `detect`.

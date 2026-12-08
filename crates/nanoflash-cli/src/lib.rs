@@ -14,6 +14,7 @@ mod image;
 mod layout;
 mod monitor;
 mod output;
+mod read;
 mod remote;
 mod run;
 mod source;
@@ -60,6 +61,46 @@ enum Command {
         #[arg(long)]
         no_verify: bool,
         /// The baud rate to flash at [default: 460800 through a UART bridge, 115200 on USB-Serial-JTAG; ignored on SAM-BA; the bootloader's rate on STK500v1 (default 115200, then 57600) and STK500v2 (115200), ignored on AVR109].
+        #[arg(long)]
+        baud_rate: Option<u32>,
+        /// How to report progress on standard error; quiet with --json.
+        #[arg(long, value_enum)]
+        progress: Option<ProgressFormat>,
+        /// Print one JSON document instead of sentences.
+        #[arg(long)]
+        json: bool,
+        #[arg(long, hide)]
+        record: Option<PathBuf>,
+        #[arg(long, hide)]
+        replay: Option<PathBuf>,
+    },
+    /// Read the flash of the device on a serial port into a file: a backup before flashing.
+    Read {
+        /// The board manifest (TOML or JSON); by default the board of the Cargo package.
+        #[arg(long, value_name = "MANIFEST")]
+        board: Option<PathBuf>,
+        /// The serial port; by default the only one that suits the board.
+        #[arg(long, conflicts_with = "replay")]
+        port: Option<String>,
+        /// The board of the manifest to read, when the device cannot tell; by default the one the Cargo package names.
+        #[arg(long)]
+        board_identifier: Option<String>,
+        /// Read this partition of the layout of the board, placed for the flash of the chip; by default the whole flash.
+        #[arg(long, value_name = "NAME", conflicts_with = "address")]
+        partition: Option<String>,
+        /// The flash offset to start reading at, such as 0x7000; needs --size.
+        #[arg(long, value_name = "OFFSET", requires = "size")]
+        address: Option<String>,
+        /// The number of bytes to read, such as 4096 or 32 KiB; needs --address.
+        #[arg(long, value_name = "SIZE", requires = "address")]
+        size: Option<String>,
+        /// The file to write; it is written whole or not at all.
+        #[arg(long, value_name = "FILE")]
+        output: PathBuf,
+        /// Replace the output file when it exists.
+        #[arg(long)]
+        force: bool,
+        /// The baud rate to read at, as --baud-rate of flash.
         #[arg(long)]
         baud_rate: Option<u32>,
         /// How to report progress on standard error; quiet with --json.
@@ -471,6 +512,42 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                         board_identifier: choice.board_identifier.as_deref(),
                         erase_all,
                         no_verify,
+                        baud_rate,
+                        progress,
+                        json,
+                        record: record.as_deref(),
+                        replay: replay.as_deref(),
+                    })
+                },
+            ),
+        ),
+        Command::Read {
+            board,
+            port,
+            board_identifier,
+            partition,
+            address,
+            size,
+            output,
+            force,
+            baud_rate,
+            progress,
+            json,
+            record,
+            replay,
+        } => (
+            Mode::document(json),
+            board::choose("--board", board.as_deref(), board_identifier.as_deref()).and_then(
+                |choice| {
+                    read::read_command(&read::ReadArguments {
+                        board: &choice.manifest,
+                        port: port.as_deref(),
+                        board_identifier: choice.board_identifier.as_deref(),
+                        partition: partition.as_deref(),
+                        address: address.as_deref(),
+                        size: size.as_deref(),
+                        output: &output,
+                        force,
                         baud_rate,
                         progress,
                         json,

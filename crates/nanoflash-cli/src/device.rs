@@ -41,7 +41,7 @@ pub struct Connection<'a> {
 }
 
 /// What to do once a port is open.
-trait Operation {
+pub(crate) trait Operation {
     type Output;
 
     async fn run<P: PortProvider>(
@@ -79,9 +79,9 @@ impl Progress for Reporter {
                 }
             }
             ProgressFormat::Human => {
-                // One line per stage change; erasing and writing also change with the offset.
+                // One line per stage change; erasing, writing and reading also change with the offset.
                 let key = match event.stage {
-                    Stage::Erasing | Stage::Writing => (event.stage, event.offset),
+                    Stage::Erasing | Stage::Writing | Stage::Reading => (event.stage, event.offset),
                     _ => (event.stage, 0),
                 };
                 if self.last == Some(key) {
@@ -97,6 +97,11 @@ impl Progress for Reporter {
                     ),
                     Stage::Writing => format!("writing at {:#x}", event.offset),
                     Stage::Verifying => "verifying".to_string(),
+                    Stage::Reading => format!(
+                        "reading {:#x}..{:#x}",
+                        event.offset,
+                        event.offset.saturating_add(event.total)
+                    ),
                     Stage::Resetting => "resetting".to_string(),
                 };
                 stderr_line(&line);
@@ -205,7 +210,10 @@ fn drive<P: PortProvider, O: Operation>(
     Ok(value)
 }
 
-fn connect<O: Operation>(connection: &Connection<'_>, operation: O) -> Result<O::Output, Failure> {
+pub(crate) fn connect<O: Operation>(
+    connection: &Connection<'_>,
+    operation: O,
+) -> Result<O::Output, Failure> {
     if let Some(file) = connection.replay {
         let text = fs::read_to_string(file)
             .map_err(|error| input(format!("cannot read {}: {error}", file.display())))?;
