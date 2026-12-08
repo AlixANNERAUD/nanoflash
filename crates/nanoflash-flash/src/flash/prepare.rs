@@ -56,6 +56,7 @@ pub enum SourceFormat {
 
 /// How the offset of an image was chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImagePlacement {
     /// The manifest names its partition: it goes where the partition is on the chip.
     Partition,

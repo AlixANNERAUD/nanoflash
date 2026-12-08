@@ -18,6 +18,7 @@ use nanoflash_layout::transport::{PortProvider, SerialPort};
 
 /// What to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ReadRange {
     /// The whole flash: the size the chip reports, else the flash size of the layout.
     Flash,
