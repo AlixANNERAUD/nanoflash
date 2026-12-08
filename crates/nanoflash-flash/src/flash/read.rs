@@ -193,14 +193,18 @@ pub async fn read<P: PortProvider, S: ImageSource>(
     // The layout of a single candidate board gives the addresses of a partition for a refusal,
     // and names a partition that the board lacks, before the device is touched.
     let early = match (&options.range, selection.boards.as_slice()) {
-        (ReadRange::Partition(_), [board]) => read_layout(board, source).await?,
-        _ => None,
+        (ReadRange::Partition(_), [board]) => read_layout(board, source).await,
+        _ => Ok(None),
     };
-    let early_resolved = early.as_ref().map(|(_, resolved)| resolved);
-    // A board that cannot read at all is the first thing to tell, before a missing partition.
-    if let Some(error) = refused_before_connecting(&selection, &options.range, early_resolved) {
+    // A board that cannot read at all is the first thing to tell, before a layout that does not
+    // load and before a missing partition.
+    let placed = early.as_ref().ok().and_then(Option::as_ref);
+    let placed = placed.map(|(_, resolved)| resolved);
+    if let Some(error) = refused_before_connecting(&selection, &options.range, placed) {
         return Err(error);
     }
+    let early = early?;
+    let early_resolved = early.as_ref().map(|(_, resolved)| resolved);
     if let (ReadRange::Partition(name), [board]) = (&options.range, selection.boards.as_slice())
         && early_resolved.is_none_or(|resolved| resolved.partition(name).is_none())
     {
