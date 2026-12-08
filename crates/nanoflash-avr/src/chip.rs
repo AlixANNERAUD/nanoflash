@@ -4,7 +4,7 @@
 
 //! The AVR chips the bootloaders flash: what their signature says about the flash.
 
-use nanoflash_layout::manifest::Protocol;
+use crate::Dialect;
 
 /// An AVR chip, found by the signature its bootloader reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,30 +47,30 @@ pub fn from_signature(signature: [u8; 3]) -> Option<&'static Chip> {
     CHIPS.iter().find(|chip| chip.signature == signature)
 }
 
-/// The bytes at the top of the flash that the bootloader of a protocol may occupy. The size
+/// The bytes at the top of the flash that the bootloader of a dialect may occupy. The size
 /// cannot be read back: Optiboot (512 bytes) answers at 115200 baud, ATmegaBOOT (2 KiB) at the
-/// slower rates; the wiring bootloader of the Mega 2560 takes 8 KiB and Caterina 4 KiB. The
-/// bootloaders of the other protocols do not sit at the top of the flash.
-pub(crate) fn bootloader_size(protocol: Protocol, baud_rate: u32) -> u64 {
-    match protocol {
-        Protocol::Stk500v1 if baud_rate == 115_200 => 0x200,
-        Protocol::Stk500v1 => 0x800,
-        Protocol::Stk500v2 => 0x2000,
-        Protocol::Avr109 => 0x1000,
-        // Espressif, SAM-BA and a protocol that this match does not know yet.
-        _ => 0,
+/// slower rates; the wiring bootloader of the Mega 2560 takes 8 KiB and Caterina 4 KiB.
+///
+/// The match is exhaustive: a new dialect must say where its bootloader sits, because a wrong
+/// answer lets a write or an erase reach the bootloader.
+pub(crate) fn bootloader_size(dialect: Dialect, baud_rate: u32) -> u64 {
+    match dialect {
+        Dialect::Stk500v1 if baud_rate == 115_200 => 0x200,
+        Dialect::Stk500v1 => 0x800,
+        Dialect::Stk500v2 => 0x2000,
+        Dialect::Avr109 => 0x1000,
     }
 }
 
-/// The end of the flash the bootloader of `protocol` leaves to the application: below the
+/// The end of the flash the bootloader of `dialect` leaves to the application: below the
 /// bootloader, and on STK500v2 below the last page the wiring bootloader erases, its `APP_END`,
 /// twice its size under the end of flash (16 KiB on the ATmega2560): it programs the pages
 /// above without erasing them.
-pub(crate) fn writable_to(chip: &Chip, protocol: Protocol, baud_rate: u32) -> u64 {
-    let size = bootloader_size(protocol, baud_rate);
-    let reserved = match protocol {
-        Protocol::Stk500v2 => size.saturating_mul(2),
-        _ => size,
+pub(crate) fn writable_to(chip: &Chip, dialect: Dialect, baud_rate: u32) -> u64 {
+    let size = bootloader_size(dialect, baud_rate);
+    let reserved = match dialect {
+        Dialect::Stk500v2 => size.saturating_mul(2),
+        Dialect::Stk500v1 | Dialect::Avr109 => size,
     };
     chip.flash_size.saturating_sub(reserved)
 }
@@ -101,31 +101,30 @@ mod tests {
 
     #[test]
     fn bootloader_sizes() {
-        assert_eq!(bootloader_size(Protocol::Stk500v1, 115_200), 0x200);
-        assert_eq!(bootloader_size(Protocol::Stk500v1, 57_600), 0x800);
-        assert_eq!(bootloader_size(Protocol::Stk500v2, 115_200), 0x2000);
-        assert_eq!(bootloader_size(Protocol::Avr109, 57_600), 0x1000);
-        assert_eq!(bootloader_size(Protocol::Samba, 115_200), 0);
+        assert_eq!(bootloader_size(Dialect::Stk500v1, 115_200), 0x200);
+        assert_eq!(bootloader_size(Dialect::Stk500v1, 57_600), 0x800);
+        assert_eq!(bootloader_size(Dialect::Stk500v2, 115_200), 0x2000);
+        assert_eq!(bootloader_size(Dialect::Avr109, 57_600), 0x1000);
     }
 
     #[test]
     fn writable_flash_ends_below_the_bootloader() {
         let chip = |name| *CHIPS.iter().find(|chip| chip.name == name).unwrap();
         assert_eq!(
-            writable_to(&chip("atmega328p"), Protocol::Stk500v1, 115_200),
+            writable_to(&chip("atmega328p"), Dialect::Stk500v1, 115_200),
             0x7E00
         );
         assert_eq!(
-            writable_to(&chip("atmega328p"), Protocol::Stk500v1, 57_600),
+            writable_to(&chip("atmega328p"), Dialect::Stk500v1, 57_600),
             0x7800
         );
         // The wiring bootloader erases nothing from 0x3C000, 16 KiB under the end of flash.
         assert_eq!(
-            writable_to(&chip("atmega2560"), Protocol::Stk500v2, 115_200),
+            writable_to(&chip("atmega2560"), Dialect::Stk500v2, 115_200),
             0x3_C000
         );
         assert_eq!(
-            writable_to(&chip("atmega32u4"), Protocol::Avr109, 57_600),
+            writable_to(&chip("atmega32u4"), Dialect::Avr109, 57_600),
             0x7000
         );
     }
@@ -134,9 +133,9 @@ mod tests {
     fn bootloaders_leave_whole_pages() {
         // The page loop pads the last page of an image up to `writable_to`, never past it.
         for chip in CHIPS {
-            for protocol in [Protocol::Stk500v1, Protocol::Stk500v2, Protocol::Avr109] {
+            for dialect in [Dialect::Stk500v1, Dialect::Stk500v2, Dialect::Avr109] {
                 for rate in [57_600, 115_200] {
-                    let end = writable_to(&chip, protocol, rate);
+                    let end = writable_to(&chip, dialect, rate);
                     assert_eq!(end % chip.page_size, 0, "{}", chip.name);
                 }
             }

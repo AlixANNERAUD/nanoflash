@@ -124,9 +124,9 @@ struct Session {
 }
 
 impl Session {
-    /// The end of the flash the bootloader of `protocol` leaves to the application.
-    fn writable_to(&self, protocol: Protocol) -> u64 {
-        chip::writable_to(self.chip, protocol, self.baud_rate)
+    /// The end of the flash the bootloader of `dialect` leaves to the application.
+    fn writable_to(&self, dialect: Dialect) -> u64 {
+        chip::writable_to(self.chip, dialect, self.baud_rate)
     }
 }
 
@@ -280,7 +280,7 @@ impl<'p, P: PortProvider> AvrBackend<'p, P> {
             secure_download_mode: false,
             usb,
             writable_from: None,
-            writable_to: Some(session.writable_to(protocol)),
+            writable_to: Some(session.writable_to(self.dialect)),
             erases_to_end: false,
         })
     }

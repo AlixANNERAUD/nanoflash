@@ -230,7 +230,7 @@ impl<P: PortProvider> AvrBackend<'_, P> {
         Ok(Bounds {
             protocol,
             page_size: session.chip.page_size,
-            writable_to: session.writable_to(protocol),
+            writable_to: session.writable_to(self.dialect),
             flash_size: session.chip.flash_size,
             address_limit: address_limit(protocol),
         })
