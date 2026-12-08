@@ -487,6 +487,7 @@ impl<P: PortProvider> Backend for SambaBackend<'_, P> {
             return Err(Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some(family.chip.into()),
+                partition: None,
                 range: Some((region.offset, end)),
             });
         }

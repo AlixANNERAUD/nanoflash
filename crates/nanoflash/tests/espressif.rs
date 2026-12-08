@@ -628,6 +628,7 @@ fn reading_the_flash_is_not_supported_yet() {
         Error::ReadNotSupported {
             protocol: Protocol::Espressif,
             chip: None,
+            partition: None,
             range: Some((0x1000, 0x3000)),
         }
     );

@@ -114,17 +114,33 @@ fn missing_partition(board: &Board, layout: Option<&ResolvedLayout>, name: &str)
 /// The refusal of a read that the boards of the selection already tell: the protocol has no read
 /// command (Espressif), or every candidate board has a chip whose bootloader has none (the
 /// Nano 33 BLE). Connecting would reset the board into its bootloader and back to say the same.
-fn refused_before_connecting(selection: &Selection<'_>, range: &ReadRange) -> Option<Error> {
-    let range = match range {
-        ReadRange::Region(region) => {
-            Some((region.offset, region.offset.saturating_add(region.size)))
+///
+/// `layout` is the layout of the only candidate board, read for a partition. It gives the
+/// addresses of the partition when they do not depend on the flash of the device.
+fn refused_before_connecting(
+    selection: &Selection<'_>,
+    range: &ReadRange,
+    layout: Option<&ResolvedLayout>,
+) -> Option<Error> {
+    let (partition, range) = match range {
+        ReadRange::Region(region) => (
+            None,
+            Some((region.offset, region.offset.saturating_add(region.size))),
+        ),
+        ReadRange::Partition(name) => {
+            let fixed = layout
+                .and_then(|layout| layout.partition(name))
+                .filter(|found| !found.moves_with_flash && !found.grows_with_flash)
+                .and_then(|found| Some((found.offset, found.offset.checked_add(found.size)?)));
+            (Some(name.clone()), fixed)
         }
-        ReadRange::Flash | ReadRange::Partition(_) => None,
+        ReadRange::Flash => (None, None),
     };
     if selection.protocol == Protocol::Espressif {
         return Some(Error::ReadNotSupported {
             protocol: Protocol::Espressif,
             chip: None,
+            partition,
             range,
         });
     }
@@ -140,6 +156,7 @@ fn refused_before_connecting(selection: &Selection<'_>, range: &ReadRange) -> Op
             return Some(Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some(chip.into()),
+                partition,
                 range,
             });
         }
@@ -173,24 +190,22 @@ pub async fn read<P: PortProvider, S: ImageSource>(
         identity.as_ref(),
         options.board_identifier.as_deref(),
     )?;
-    if let Some(error) = refused_before_connecting(&selection, &options.range) {
-        return Err(error);
-    }
-    // A single candidate board names a partition that it lacks before the device is touched.
+    // The layout of a single candidate board gives the addresses of a partition for a refusal,
+    // and names a partition that the board lacks, before the device is touched.
     let early = match (&options.range, selection.boards.as_slice()) {
-        (ReadRange::Partition(name), [board]) => {
-            let layout = read_layout(board, source).await?;
-            let known = layout
-                .as_ref()
-                .is_some_and(|(_, resolved)| resolved.partition(name).is_some());
-            if !known {
-                let resolved = layout.as_ref().map(|(_, resolved)| resolved);
-                return Err(missing_partition(board, resolved, name));
-            }
-            layout
-        }
+        (ReadRange::Partition(_), [board]) => read_layout(board, source).await?,
         _ => None,
     };
+    let early_resolved = early.as_ref().map(|(_, resolved)| resolved);
+    // A board that cannot read at all is the first thing to tell, before a missing partition.
+    if let Some(error) = refused_before_connecting(&selection, &options.range, early_resolved) {
+        return Err(error);
+    }
+    if let (ReadRange::Partition(name), [board]) = (&options.range, selection.boards.as_slice())
+        && early_resolved.is_none_or(|resolved| resolved.partition(name).is_none())
+    {
+        return Err(missing_partition(board, early_resolved, name));
+    }
     let mut backend_options = options.backend.clone();
     if backend_options.bootloader_devices.is_empty() {
         backend_options.bootloader_devices = bootloader_devices(&selection.boards);
@@ -313,7 +328,21 @@ async fn read_connected<P: PortProvider, S: ImageSource>(
     backend
         .read(Region { offset, size }, sink, progress)
         .await
-        .map_err(|error| error.during(|| format!("reading 0x{offset:x}..0x{end:x}")))?;
+        .map_err(|error| match error {
+            // The backend refuses a range; the read named a partition, which the message names.
+            Error::ReadNotSupported {
+                protocol,
+                chip,
+                partition: None,
+                range,
+            } => Error::ReadNotSupported {
+                protocol,
+                chip,
+                partition: partition.clone(),
+                range,
+            },
+            other => other.during(|| format!("reading 0x{offset:x}..0x{end:x}")),
+        })?;
     report(progress, Stage::Reading, offset, size, size);
     Ok(ReadReport {
         board: board.identifier.clone(),

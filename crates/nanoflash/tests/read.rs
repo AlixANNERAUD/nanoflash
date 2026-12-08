@@ -612,6 +612,7 @@ fn the_nano_33_ble_bootloader_has_no_read_command() {
         Error::ReadNotSupported {
             protocol: Protocol::Samba,
             chip: Some("nrf52840".into()),
+            partition: None,
             range: Some((0, 0x10_0000)),
         }
     );
@@ -633,6 +634,7 @@ fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
             Error::ReadNotSupported {
                 protocol: Protocol::Espressif,
                 chip: None,
+                partition: None,
                 range: None,
             },
         ),
@@ -641,6 +643,7 @@ fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
             Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some("nrf52840".into()),
+                partition: None,
                 range: None,
             },
         ),
@@ -650,12 +653,20 @@ fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
             Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some("nrf52840".into()),
+                partition: None,
                 range: None,
             },
         ),
     ];
     for (manifest, expected) in cases {
         for range in [ReadRange::Flash, ReadRange::Partition("application".into())] {
+            // A partition read names the partition; these boards have no layout to place it.
+            let mut expected = expected.clone();
+            if let (ReadRange::Partition(name), Error::ReadNotSupported { partition, .. }) =
+                (&range, &mut expected)
+            {
+                *partition = Some(name.clone());
+            }
             let outcome = run(
                 &manifest,
                 "",
@@ -685,6 +696,35 @@ fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
         "the espressif protocol cannot read the flash at 0x1000..0x3000: the ROM loader has no command that reads the flash, and reading needs a stub in RAM that nanoflash does not load yet: read it with espflash read-flash or esptool read-flash"
     );
     outcome.provider.finish().unwrap();
+}
+
+/// A partition read that the board refuses before connecting names the partition, and its
+/// addresses when the layout places it at fixed addresses. A partition that the layout lacks is
+/// still refused for the protocol first: the board cannot read anything.
+#[test]
+fn a_refused_partition_read_names_the_partition() {
+    let manifest = emulated_board("samba", "nrf52840", Some("uno.toml"));
+    for (name, range) in [("bootloader", Some((0x7E00, 0x8000))), ("missing", None)] {
+        let outcome = run(
+            &manifest,
+            "",
+            &mut layouts(),
+            &options(ReadRange::Partition(name.into()), None),
+        );
+        let error = outcome.result.unwrap_err();
+        assert_eq!(
+            error,
+            Error::ReadNotSupported {
+                protocol: Protocol::Samba,
+                chip: Some("nrf52840".into()),
+                partition: Some(name.into()),
+                range,
+            }
+        );
+        assert!(error.to_string().contains(name), "{error}");
+        assert!(outcome.recorder.events.is_empty());
+        outcome.provider.finish().unwrap();
+    }
 }
 
 /// A board that does not leave its bootloader after a complete read is a warning, and the bytes

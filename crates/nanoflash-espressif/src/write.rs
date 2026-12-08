@@ -362,6 +362,7 @@ impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
         Err(Error::ReadNotSupported {
             protocol: Protocol::Espressif,
             chip: None,
+            partition: None,
             range: Some((region.offset, region.offset.saturating_add(region.size))),
         })
     }

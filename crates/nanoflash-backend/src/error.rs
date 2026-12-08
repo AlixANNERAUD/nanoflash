@@ -518,9 +518,11 @@ pub enum Error {
         /// The chip, when the answer depends on it (the SAM-BA bootloader of the nRF52840 has no
         /// read command, the one of the SAMD21 has).
         chip: Option<String>,
+        /// The partition asked for, when the read names one.
+        partition: Option<String>,
         /// The flash offsets of the first byte asked for and of the end of the range (exclusive),
         /// when they are known: a refusal before the connection, for the whole flash or for a
-        /// partition, comes before the flash size is.
+        /// partition that moves or grows with the flash, comes before the flash size is.
         range: Option<(u64, u64)>,
     },
     /// A range to read ends after the end of the flash.
@@ -1237,9 +1239,13 @@ impl fmt::Display for Error {
             Error::ReadNotSupported {
                 protocol,
                 chip,
+                partition,
                 range,
             } => {
                 write!(formatter, "the {protocol} protocol cannot read the flash")?;
+                if let Some(partition) = partition {
+                    write!(formatter, " of the partition \"{partition}\"")?;
+                }
                 if let Some((start, end)) = range {
                     write!(formatter, " at 0x{start:x}..0x{end:x}")?;
                 }
@@ -1487,6 +1493,7 @@ mod tests {
         let espressif = Error::ReadNotSupported {
             protocol: Protocol::Espressif,
             chip: None,
+            partition: None,
             range: Some((0, 0x40_0000)),
         };
         assert_eq!(espressif.class(), ErrorClass::Input);
@@ -1497,6 +1504,7 @@ mod tests {
         let samba = Error::ReadNotSupported {
             protocol: Protocol::Samba,
             chip: Some("nrf52840".into()),
+            partition: None,
             range: Some((0x1_0000, 0x2_0000)),
         };
         assert_eq!(
@@ -1506,6 +1514,7 @@ mod tests {
         let other = Error::ReadNotSupported {
             protocol: Protocol::Avr109,
             chip: None,
+            partition: None,
             range: Some((0, 0x100)),
         };
         assert_eq!(
@@ -1515,11 +1524,22 @@ mod tests {
         let unknown_range = Error::ReadNotSupported {
             protocol: Protocol::Avr109,
             chip: None,
+            partition: None,
             range: None,
         };
         assert_eq!(
             unknown_range.to_string(),
             "the avr109 protocol cannot read the flash: the bootloader has no command that reads the flash"
+        );
+        let partition = Error::ReadNotSupported {
+            protocol: Protocol::Samba,
+            chip: Some("nrf52840".into()),
+            partition: Some("application".into()),
+            range: Some((0x1_0000, 0xE_0000)),
+        };
+        assert_eq!(
+            partition.to_string(),
+            "the samba protocol cannot read the flash of the partition \"application\" at 0x10000..0xe0000: the bootloader of the nrf52840 has no command that reads the flash, it only computes a CRC-16 of it: read it with a debug probe"
         );
         let outside = Error::ReadOutsideFlash {
             start: 0x7F00,
