@@ -617,8 +617,7 @@ impl<P: PortProvider> Backend for AvrBackend<'_, P> {
                 .ok_or_else(|| Error::InvalidResponse {
                     command: "page read",
                     message: format!(
-                        "0x{:x} bytes of the page at 0x{page:x} are needed, from 0x{from:x} to 0x{to:x}, and the answer has 0x{:x}",
-                        bounds.page_size,
+                        "0x{to:x} bytes of the page at 0x{page:x} are needed (0x{from:x} to 0x{to:x}), and the answer has 0x{:x}",
                         flash.len()
                     ),
                 })?;

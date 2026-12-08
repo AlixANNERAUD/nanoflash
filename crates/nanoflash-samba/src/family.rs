@@ -78,16 +78,19 @@ pub(crate) const BUFFER_SIZE: usize = 4096;
 
 /// The family of the chip `name` as a manifest writes it: ASCII case and `-` or `_` do not count.
 pub(crate) fn from_chip_name(name: &str) -> Option<&'static Family> {
-    let significant = |text: &str| {
+    let significant = |text: &'static str| {
         text.bytes()
             .filter(|byte| !matches!(byte, b'-' | b'_'))
             .map(|byte| byte.to_ascii_lowercase())
-            .collect::<alloc::vec::Vec<u8>>()
     };
-    let wanted = significant(name);
+    let wanted = || {
+        name.bytes()
+            .filter(|byte| !matches!(byte, b'-' | b'_'))
+            .map(|byte| byte.to_ascii_lowercase())
+    };
     [&NRF52840, &SAMD21J18A, &SAMD21G18A, &SAMD21E18A]
         .into_iter()
-        .find(|family| significant(family.chip) == wanted)
+        .find(|family| significant(family.chip).eq(wanted()))
 }
 
 /// The family of an identification line (`I`), or `None` when it is not an nRF52840.
