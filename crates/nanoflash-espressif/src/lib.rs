@@ -10,6 +10,7 @@ pub(crate) mod chip;
 pub(crate) mod command;
 pub(crate) mod reset;
 pub(crate) mod slip;
+mod stub;
 mod write;
 
 pub use chip::Chip;

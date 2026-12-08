@@ -1,0 +1,206 @@
+use super::{Segment, Stub};
+use crate::command::{opcode, request, words};
+use crate::{Chip, EspressifBackend, EspressifOptions, slip};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use nanoflash_backend::error::Error;
+use nanoflash_layout::manifest::{Protocol, ResetSequence};
+use nanoflash_testing::{ReplayProvider, Transcript, replay};
+use pollster::block_on;
+
+fn hex(bytes: &[u8]) -> String {
+    let parts: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    parts.join(" ")
+}
+
+/// Eight bytes of text and four bytes of data, two of which SLIP escapes.
+const STUB: Stub<'static> = Stub {
+    entry: 0x4038_0004,
+    text: Segment {
+        address: 0x4038_0000,
+        bytes: &[1, 2, 3, 4, 5, 6, 7, 8],
+    },
+    data: Segment {
+        address: 0x3FC8_0000,
+        bytes: &[0xC0, 0xDB, 0x11, 0x22],
+    },
+};
+
+/// The requests and answers that load `STUB`, up to `MEM_END`.
+const LOAD: &str = "
+> c0 00 05 10 00 00 00 00 00 08 00 00 00 01 00 00 00 00 18 00 00 00 00 38 40 c0
+< c0 01 05 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 07 18 00 e7 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 02 03 04 05 06 07 08 c0
+< c0 01 07 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 05 10 00 00 00 00 00 04 00 00 00 01 00 00 00 00 18 00 00 00 00 c8 3f c0
+< c0 01 05 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 07 14 00 c7 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 db dc db dd 11 22 c0
+< c0 01 07 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 06 08 00 00 00 00 00 00 00 00 00 04 00 38 40 c0
+";
+
+const MEM_END_ANSWER: &str = "< c0 01 06 04 00 00 00 00 00 00 00 00 00 c0\n";
+const GREETING: &str = "< c0 4f 48 41 49 c0\n";
+
+/// Loads `stub` on a chip that `connect` found, over a replay of `text`.
+fn load(text: &str, stub: &Stub<'_>, chip: Option<Chip>) -> (Result<(), Error>, ReplayProvider) {
+    let (port, mut provider) = replay(Transcript::parse(text).unwrap());
+    let result = {
+        let mut backend = EspressifBackend::new(
+            port,
+            &mut provider,
+            Some(ResetSequence::None),
+            EspressifOptions::default(),
+        )
+        .unwrap();
+        backend.chip = chip;
+        block_on(backend.load_stub(stub))
+    };
+    (result, provider)
+}
+
+#[test]
+fn encodes_the_memory_commands() {
+    let encoded = |code, data: &[u8]| hex(&slip::encode(&request(code, data, 0)));
+    assert_eq!(
+        encoded(opcode::MEM_BEGIN, &words(&[0x1938, 2, 0x1800, 0x400A_8000])),
+        "c0 00 05 10 00 00 00 00 00 38 19 00 00 02 00 00 00 00 18 00 00 00 80 0a 40 c0"
+    );
+    assert_eq!(
+        encoded(opcode::MEM_END, &words(&[0, 0x400A_902C])),
+        "c0 00 06 08 00 00 00 00 00 00 00 00 00 2c 90 0a 40 c0"
+    );
+}
+
+#[test]
+fn loads_and_starts_a_stub() {
+    let (result, provider) = load(
+        &format!("{LOAD}{MEM_END_ANSWER}{GREETING}"),
+        &STUB,
+        Some(Chip::Esp32C3),
+    );
+    result.unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn the_greeting_counts_without_an_answer_to_mem_end() {
+    // The ROM loader can jump to the stub before its answer is out: a broken frame, then the
+    // greeting.
+    let (result, provider) = load(
+        &format!("{LOAD}< c0 01 06 04 c0\n{GREETING}"),
+        &STUB,
+        Some(Chip::Esp32C3),
+    );
+    result.unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_stub_without_a_greeting_fails() {
+    let (result, provider) = load(
+        &format!("{LOAD}{MEM_END_ANSWER}! timeout\n"),
+        &STUB,
+        Some(Chip::Esp32C3),
+    );
+    let error = result.unwrap_err();
+    assert!(
+        matches!(&error, Error::InvalidResponse { command: "MEM_END", message } if message.contains("0x40380004") && message.contains("OHAI")),
+        "{error:?}"
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_silent_chip_after_mem_end_fails() {
+    let (result, provider) = load(&format!("{LOAD}! timeout\n"), &STUB, Some(Chip::Esp32C3));
+    assert_eq!(
+        result.unwrap_err(),
+        Error::NoResponse { command: "MEM_END" }
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn refusals_of_the_rom_loader_stop_the_load() {
+    // In secure download mode, the ROM loader refuses MEM_BEGIN: nothing reaches the RAM.
+    let refused_begin = "
+> c0 00 05 10 00 00 00 00 00 08 00 00 00 01 00 00 00 00 18 00 00 00 00 38 40 c0
+< c0 01 05 04 00 00 00 00 00 01 05 00 00 c0
+";
+    let (result, provider) = load(refused_begin, &STUB, Some(Chip::Esp32S3));
+    assert_eq!(
+        result.unwrap_err(),
+        Error::Rom {
+            command: "MEM_BEGIN",
+            code: 0x05
+        }
+    );
+    provider.finish().unwrap();
+
+    let refused_end = format!("{LOAD}< c0 01 06 04 00 00 00 00 00 01 06 00 00 c0\n");
+    let (result, provider) = load(&refused_end, &STUB, Some(Chip::Esp32C3));
+    assert_eq!(
+        result.unwrap_err(),
+        Error::Rom {
+            command: "MEM_END",
+            code: 0x06
+        }
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn segments_are_checked_before_the_first_command() {
+    // The data would end after 0xffffffff: not even the text is sent.
+    let stub = Stub {
+        data: Segment {
+            address: 0xFFFF_FFFE,
+            bytes: &[0; 4],
+        },
+        ..STUB
+    };
+    let (result, provider) = load("", &stub, Some(Chip::Esp32C3));
+    assert_eq!(
+        result.unwrap_err(),
+        Error::OutOfRange {
+            what: "end of the flasher stub data at 0xfffffffe".into(),
+            value: 0x1_0000_0002,
+        }
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn an_empty_segment_sends_nothing() {
+    let stub = Stub {
+        data: Segment {
+            address: 0x3FC8_0000,
+            bytes: &[],
+        },
+        ..STUB
+    };
+    let text = "
+> c0 00 05 10 00 00 00 00 00 08 00 00 00 01 00 00 00 00 18 00 00 00 00 38 40 c0
+< c0 01 05 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 07 18 00 e7 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 02 03 04 05 06 07 08 c0
+< c0 01 07 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 06 08 00 00 00 00 00 00 00 00 00 04 00 38 40 c0
+";
+    let (result, provider) = load(&format!("{text}{GREETING}"), &stub, Some(Chip::Esp32C3));
+    result.unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_stub_needs_a_connection() {
+    let (result, provider) = load("", &STUB, None);
+    assert_eq!(
+        result.unwrap_err(),
+        Error::NotConnected {
+            protocol: Protocol::Espressif
+        }
+    );
+    provider.finish().unwrap();
+}

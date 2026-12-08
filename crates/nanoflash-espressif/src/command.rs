@@ -7,6 +7,9 @@ pub(crate) mod opcode {
     pub const FLASH_BEGIN: u8 = 0x02;
     pub const FLASH_DATA: u8 = 0x03;
     pub const FLASH_END: u8 = 0x04;
+    pub const MEM_BEGIN: u8 = 0x05;
+    pub const MEM_END: u8 = 0x06;
+    pub const MEM_DATA: u8 = 0x07;
     pub const SYNC: u8 = 0x08;
     pub const WRITE_REG: u8 = 0x09;
     pub const READ_REG: u8 = 0x0A;
@@ -25,6 +28,9 @@ pub(crate) fn name(opcode: u8) -> &'static str {
         opcode::FLASH_BEGIN => "FLASH_BEGIN",
         opcode::FLASH_DATA => "FLASH_DATA",
         opcode::FLASH_END => "FLASH_END",
+        opcode::MEM_BEGIN => "MEM_BEGIN",
+        opcode::MEM_END => "MEM_END",
+        opcode::MEM_DATA => "MEM_DATA",
         opcode::SYNC => "SYNC",
         opcode::WRITE_REG => "WRITE_REG",
         opcode::READ_REG => "READ_REG",
