@@ -24,8 +24,8 @@ The bootloader area is part of the flash, so it is part of the file.
   refuses a file, or a symbolic link, that exists, also one that points nowhere. Pass `--force`
   to replace a file or a link. A link is replaced by the new file, not followed.
 - **Interruption.** Ctrl-C, or a termination signal, stops the read at the next chunk (one page,
-  one block of 4 KiB, or on an Espressif chip one chunk of 64 KiB, which takes up to 9 seconds at
-  115200 baud), removes the temporary file and exits with the code 6.
+  one block of 4 KiB, or on an Espressif chip one chunk of 64 KiB, which takes about 10 seconds at
+  115200 baud, more with an FTDI bridge or after a retry), removes the temporary file and exits with the code 6.
 - **Port and board.** The options are those of [`flash`](flash-a-board.md): `--port`, `--board`,
   `--board-identifier` and `--baud-rate`. `read` uses the baud rate that `flash` uses: on an
   Espressif chip, 460800 baud through a UART bridge, and 115200 baud on USB-Serial-JTAG and on the
@@ -72,7 +72,9 @@ the connection: the board is not reset into its bootloader. This is the case whe
 suits the device has an nRF52840. When the boards that suit the device do not all have one,
 nanoflash connects, finds the chip, and then refuses; it resets the board into its application.
 An Espressif chip in secure download mode is refused after the connection, because the chip tells
-its mode only then. No tool can read the flash of such a chip through the serial port.
+its mode only then. The refusal comes before nanoflash asks for a layout or for the flash size, which
+such a chip does not report: a board without a layout gets this refusal, not `unknown-flash-size`.
+No tool can read the flash of such a chip through the serial port.
 
 ### Why the Nano 33 BLE cannot read
 
@@ -105,8 +107,9 @@ The speed depends on the number of commands, because each command waits for its 
 
   An FTDI bridge with its default latency timer of 16 ms is in the last column. To save time,
   read a partition or a range instead of the whole flash. The browser package has no read. A
-  faster read is planned: it will load Espressif's flasher stub into the RAM of the chip. It is
-  not part of nanoflash yet.
+  faster read through Espressif's flasher stub is the next step. The library can load the stub into
+  the RAM of the chip, behind the feature `espressif-stub`, but nothing calls it yet: every read
+  uses `READ_FLASH_SLOW`.
 
 - **AVR.** One command reads one page: 128 bytes on an Uno and on a Leonardo, 256 bytes on a Mega 2560. The whole flash of an Uno takes 256 reads.
 - **SAMD21.** One `R` command reads at most 63 bytes. A comment in the source of bossac says that

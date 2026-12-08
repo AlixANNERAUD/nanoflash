@@ -28,7 +28,7 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
   rate. The ESP32-C2 ROM loader computes its rates for a 40 MHz crystal, which many boards replace
   with a 26 MHz one. A request for 115200 baud gives no note.
 - Writes are compressed, except on the ESP32. No flasher stub is used: the ROM supports compressed
-  writes and MD5.
+  writes and MD5. The library can load a stub (feature `espressif-stub`), but nothing calls it yet.
 - In secure download mode, the ROM refuses `SPI_FLASH_MD5`, so what was written is not read back
   (`not-verified-in-secure-download-mode`).
 - An ELF image goes to a `firmware` or `update` partition at a multiple of `0x10000`. The command
@@ -39,7 +39,7 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
   time, and checks every chunk of 64 KiB with `SPI_FLASH_MD5`. A read of 4 MiB takes about 3.4
   minutes at 460800 baud and 10 minutes at 115200 baud (computed, see [Back up the
   flash](../how-to/back-up-the-flash.md#speed)). It is refused in secure download mode. A faster
-  read through a flasher stub is planned.
+  read through a flasher stub is the next step: nothing calls the stub yet.
 
 ## SAM-BA (Arduino Nano 33 BLE, SAMD21)
 
