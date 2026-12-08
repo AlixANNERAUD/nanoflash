@@ -15,6 +15,7 @@ pub(crate) mod opcode {
     pub const READ_REG: u8 = 0x0A;
     pub const SPI_SET_PARAMS: u8 = 0x0B;
     pub const SPI_ATTACH: u8 = 0x0D;
+    pub const READ_FLASH_SLOW: u8 = 0x0E;
     pub const CHANGE_BAUDRATE: u8 = 0x0F;
     pub const FLASH_DEFL_BEGIN: u8 = 0x10;
     pub const FLASH_DEFL_DATA: u8 = 0x11;
@@ -36,6 +37,7 @@ pub(crate) fn name(opcode: u8) -> &'static str {
         opcode::READ_REG => "READ_REG",
         opcode::SPI_SET_PARAMS => "SPI_SET_PARAMS",
         opcode::SPI_ATTACH => "SPI_ATTACH",
+        opcode::READ_FLASH_SLOW => "READ_FLASH_SLOW",
         opcode::CHANGE_BAUDRATE => "CHANGE_BAUDRATE",
         opcode::FLASH_DEFL_BEGIN => "FLASH_DEFL_BEGIN",
         opcode::FLASH_DEFL_DATA => "FLASH_DEFL_DATA",

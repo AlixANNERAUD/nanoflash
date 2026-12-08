@@ -52,6 +52,11 @@ fn encodes_requests() {
         "c0 00 0d 08 00 00 00 00 00 00 00 00 00 00 00 00 00 c0"
     );
     assert_eq!(
+        encoded(opcode::READ_FLASH_SLOW, &words(&[0x1000, 64])),
+        "c0 00 0e 08 00 00 00 00 00 00 10 00 00 40 00 00 00 c0"
+    );
+    assert_eq!(name(opcode::READ_FLASH_SLOW), "READ_FLASH_SLOW");
+    assert_eq!(
         encoded(
             opcode::SPI_SET_PARAMS,
             &words(&[0, 0x80_0000, 0x1_0000, 0x1000, 0x100, 0xFFFF])
