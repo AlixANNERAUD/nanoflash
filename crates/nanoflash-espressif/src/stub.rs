@@ -91,9 +91,17 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
     /// greeting. Both segments are checked before the first command. After a success, the chip
     /// answers with the protocol of the stub, not of the ROM loader.
     ///
-    /// esptool and espflash load the stub at the 115200 baud the ROM loader starts at, and
-    /// change the baud rate through the stub afterwards. In secure download mode, the ROM loader
-    /// refuses `MEM_BEGIN`, which returns [`Error::Rom`] before anything reaches the RAM.
+    /// The load runs at the baud rate the port has when it is called, and does not change it.
+    /// After [`connect`](Self::connect), that is the rate `connect` switched to: 460800 through
+    /// a UART bridge when [`baud_rate`](crate::EspressifOptions::baud_rate) is `None`. After
+    /// [`identify`](Self::identify), it is 115200. esptool and espflash load the stub at 115200
+    /// baud and change the baud rate through the stub afterwards. Only loads at 115200 baud are
+    /// tested, in QEMU. A caller that wants the order of esptool connects with `identify`, or
+    /// with `baud_rate` set to 115200, loads the stub, and then changes the baud rate through
+    /// the stub.
+    ///
+    /// In secure download mode, the ROM loader refuses `MEM_BEGIN`, which returns
+    /// [`Error::Rom`] before anything reaches the RAM.
     pub(crate) async fn load_stub(&mut self, stub: &Stub<'_>) -> Result<(), Error> {
         if self.chip.is_none() {
             return Err(Error::NotConnected {
@@ -133,7 +141,10 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
 
     /// Sends `MEM_END` with the entry point, and waits for the greeting of the stub. The ROM
     /// loader can jump to the stub before its answer to `MEM_END` is out, so a missing or broken
-    /// answer is not an error; a refusal is.
+    /// answer is not an error; a refusal is. A known case is not handled and not tested: an
+    /// answer cut before its closing `0xc0`. The decoder then takes the opening `0xc0` of the
+    /// greeting as the end of that answer, and the greeting is lost. A run on the hardware will
+    /// tell whether the ROM loader cuts its answer.
     async fn start_stub(&mut self, entry: u32) -> Result<(), Error> {
         let code = opcode::MEM_END;
         self.send(code, &words(&[RUN, entry]), 0).await?;
