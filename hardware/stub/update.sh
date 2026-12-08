@@ -7,9 +7,10 @@
 # (default target/stub).
 #
 # The script changes no file of the repository until every download has the expected digest
-# and every output is written: the binaries and the address table always come from the same
-# release. It writes the outputs into a staging directory first, then moves them into place.
-# It uses no pipe: `set -e` sees every failing step and stops it.
+# and every output is written. It writes the outputs into a staging directory first, then moves
+# them into place. Each move is a separate step: if a move fails, the binaries and the address
+# table can come from different releases, so run the script again until it succeeds, and do not
+# commit before that. It uses no pipe: `set -e` sees every failing step and stops it.
 #
 # The ESP32-P4 has two stubs, one for each chip revision, and nanoflash does not read the
 # revision: the P4 stays on the ROM loader, and its stubs are not written.
