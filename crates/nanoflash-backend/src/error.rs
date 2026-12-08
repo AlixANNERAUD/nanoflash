@@ -517,7 +517,8 @@ pub enum Error {
         /// The protocol of the board.
         protocol: Protocol,
         /// The chip, when the answer depends on it (the SAM-BA bootloader of the nRF52840 has no
-        /// read command, the one of the SAMD21 has).
+        /// read command, the one of the SAMD21 has; an Espressif chip in secure download mode has
+        /// none).
         chip: Option<String>,
         /// The partition asked for, when the read names one.
         partition: Option<String>,
@@ -1255,8 +1256,12 @@ impl fmt::Display for Error {
                 }
                 formatter.write_str(": ")?;
                 match (protocol, chip) {
-                    (Protocol::Espressif, _) => formatter.write_str(
-                        "the ROM loader has no command that reads the flash, and reading needs a stub in RAM that nanoflash does not load yet: read it with espflash read-flash or esptool read-flash",
+                    (Protocol::Espressif, Some(chip)) => write!(
+                        formatter,
+                        "the {chip} is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port"
+                    ),
+                    (Protocol::Espressif, None) => formatter.write_str(
+                        "the chip is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port",
                     ),
                     (_, Some(chip)) => write!(
                         formatter,
@@ -1496,14 +1501,24 @@ mod tests {
     fn reads_that_cannot_happen_are_input_errors() {
         let espressif = Error::ReadNotSupported {
             protocol: Protocol::Espressif,
-            chip: None,
+            chip: Some("esp32-s3".into()),
             partition: None,
             range: Some((0, 0x40_0000)),
         };
         assert_eq!(espressif.class(), ErrorClass::Input);
         assert_eq!(
             espressif.to_string(),
-            "the espressif protocol cannot read the flash at 0x0..0x400000: the ROM loader has no command that reads the flash, and reading needs a stub in RAM that nanoflash does not load yet: read it with espflash read-flash or esptool read-flash"
+            "the espressif protocol cannot read the flash at 0x0..0x400000: the esp32-s3 is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port"
+        );
+        let espressif_unknown_chip = Error::ReadNotSupported {
+            protocol: Protocol::Espressif,
+            chip: None,
+            partition: None,
+            range: None,
+        };
+        assert_eq!(
+            espressif_unknown_chip.to_string(),
+            "the espressif protocol cannot read the flash: the chip is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port"
         );
         let samba = Error::ReadNotSupported {
             protocol: Protocol::Samba,

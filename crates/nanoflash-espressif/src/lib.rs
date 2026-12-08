@@ -1,5 +1,5 @@
 //! The Espressif ROM loader backend: reset into download mode, synchronise, detect the chip and
-//! its flash, over SLIP-framed commands.
+//! its flash, write, check and read the flash, over SLIP-framed commands.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -8,6 +8,7 @@ extern crate alloc;
 
 pub(crate) mod chip;
 pub(crate) mod command;
+mod read;
 pub(crate) mod reset;
 pub(crate) mod slip;
 mod stub;
@@ -94,6 +95,9 @@ pub struct EspressifBackend<'p, P: PortProvider> {
     /// Frames decoded and not yet examined.
     frames: VecDeque<Vec<u8>>,
     chip: Option<Chip>,
+    /// The flash size and the secure download mode flag that the last connection found.
+    flash_size: Option<u64>,
+    secure_download_mode: bool,
 }
 
 fn is_usb_serial_jtag(identity: &UsbIdentity) -> bool {
@@ -184,6 +188,8 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             decoder: slip::Decoder::new(),
             frames: VecDeque::new(),
             chip: None,
+            flash_size: None,
+            secure_download_mode: false,
         })
     }
 
@@ -214,6 +220,8 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         change_baud_rate: bool,
     ) -> Result<ChipInformation, Error> {
         self.chip = None;
+        self.flash_size = None;
+        self.secure_download_mode = false;
         let mut reopened = false;
         let mut synced = false;
         for attempt in 0..self.options.connect_attempts {
@@ -464,6 +472,8 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             }
         }
         self.chip = Some(chip);
+        self.flash_size = flash_size;
+        self.secure_download_mode = secure_download_mode;
         Ok(ChipInformation {
             protocol: Protocol::Espressif,
             chip: chip.name().into(),

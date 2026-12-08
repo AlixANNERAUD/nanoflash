@@ -13,7 +13,9 @@ use crate::backend::{
 };
 use nanoflash_backend::error::Error;
 use nanoflash_layout::layout::{Layout, ResolvedLayout};
-use nanoflash_layout::manifest::{Board, Manifest, Protocol};
+#[cfg(feature = "samba")]
+use nanoflash_layout::manifest::Protocol;
+use nanoflash_layout::manifest::{Board, Manifest};
 use nanoflash_layout::transport::{PortProvider, SerialPort};
 
 /// What to read.
@@ -112,12 +114,14 @@ fn missing_partition(board: &Board, layout: Option<&ResolvedLayout>, name: &str)
     }
 }
 
-/// The refusal of a read that the boards of the selection already tell: the protocol has no read
-/// command (Espressif), or every candidate board has a chip whose bootloader has none (the
-/// Nano 33 BLE). Connecting would reset the board into its bootloader and back to say the same.
+/// The refusal of a read that the boards of the selection already tell: every candidate board has
+/// a chip whose bootloader has no read command (the Nano 33 BLE). Connecting would reset the board
+/// into its bootloader and back to say the same. A chip in secure download mode is refused by its
+/// backend after the connection: the mode is not known before.
 ///
 /// `layout` is the layout of the only candidate board, read for a partition. It gives the
 /// addresses of the partition when they do not depend on the flash of the device.
+#[cfg(feature = "samba")]
 fn refused_before_connecting(
     selection: &Selection<'_>,
     range: &ReadRange,
@@ -137,15 +141,6 @@ fn refused_before_connecting(
         }
         ReadRange::Flash => (None, None),
     };
-    if selection.protocol == Protocol::Espressif {
-        return Some(Error::ReadNotSupported {
-            protocol: Protocol::Espressif,
-            chip: None,
-            partition,
-            range,
-        });
-    }
-    #[cfg(feature = "samba")]
     if selection.protocol == Protocol::Samba {
         let mut chips = selection
             .boards
@@ -199,10 +194,13 @@ pub async fn read<P: PortProvider, S: ImageSource>(
     };
     // A board that cannot read at all is the first thing to tell, before a layout that does not
     // load and before a missing partition.
-    let placed = early.as_ref().ok().and_then(Option::as_ref);
-    let placed = placed.map(|(_, resolved)| resolved);
-    if let Some(error) = refused_before_connecting(&selection, &options.range, placed) {
-        return Err(error);
+    #[cfg(feature = "samba")]
+    {
+        let placed = early.as_ref().ok().and_then(Option::as_ref);
+        let placed = placed.map(|(_, resolved)| resolved);
+        if let Some(error) = refused_before_connecting(&selection, &options.range, placed) {
+            return Err(error);
+        }
     }
     let early = early?;
     let early_resolved = early.as_ref().map(|(_, resolved)| resolved);

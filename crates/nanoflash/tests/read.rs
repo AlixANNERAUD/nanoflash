@@ -630,15 +630,6 @@ fn the_nano_33_ble_bootloader_has_no_read_command() {
 fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
     let cases = [
         (
-            emulated_board("espressif", "esp32-s3", None),
-            Error::ReadNotSupported {
-                protocol: Protocol::Espressif,
-                chip: None,
-                partition: None,
-                range: None,
-            },
-        ),
-        (
             emulated_board("samba", "nrf52840", None),
             Error::ReadNotSupported {
                 protocol: Protocol::Samba,
@@ -680,7 +671,7 @@ fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
     }
     // The range is in the error when the caller gave one.
     let outcome = run(
-        &emulated_board("espressif", "esp32-s3", None),
+        &emulated_board("samba", "nrf52840", None),
         "",
         &mut MemorySource::default(),
         &options(
@@ -693,7 +684,7 @@ fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
     );
     assert_eq!(
         outcome.result.unwrap_err().to_string(),
-        "the espressif protocol cannot read the flash at 0x1000..0x3000: the ROM loader has no command that reads the flash, and reading needs a stub in RAM that nanoflash does not load yet: read it with espflash read-flash or esptool read-flash"
+        "the samba protocol cannot read the flash at 0x1000..0x3000: the bootloader of the nrf52840 has no command that reads the flash, it only computes a CRC-16 of it: read it with a debug probe"
     );
     outcome.provider.finish().unwrap();
 }

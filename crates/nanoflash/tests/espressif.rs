@@ -604,30 +604,378 @@ fn erases_a_region() {
     provider.finish().unwrap();
 }
 
+/// What a read hands to its sink, in order.
+type Chunks = Vec<(u64, Vec<u8>)>;
+
+/// Records the progress events of a read.
+#[derive(Default)]
+struct Events(Vec<ProgressEvent>);
+
+impl nanoflash::backend::Progress for Events {
+    fn report(&mut self, event: ProgressEvent) {
+        self.0.push(event);
+    }
+}
+
+/// Reads `region` through the `Backend` interface over a replay of the connection and `exchanges`.
+fn read_session(
+    connection: &str,
+    exchanges: &str,
+    region: Region,
+) -> (Result<(), Error>, Chunks, Events, ReplayProvider) {
+    let ((result, chunks, events), provider) = session(
+        &format!("{}{exchanges}", transcript(connection)),
+        None,
+        |backend| {
+            let mut chunks = Chunks::new();
+            let mut sink = |offset: u64, chunk: &[u8]| -> Result<(), String> {
+                chunks.push((offset, chunk.to_vec()));
+                Ok(())
+            };
+            let mut events = Events::default();
+            let result =
+                block_on(backend.read(region, &mut sink as &mut dyn ReadSink, &mut events));
+            (result, chunks, events)
+        },
+    );
+    (result, chunks, events, provider)
+}
+
+/// Bytes with every value, `0xc0` and `0xdb` (the SLIP special bytes) included.
+fn pseudo_random_flash(size: usize) -> Vec<u8> {
+    let mut state: u32 = 0x2545_F491;
+    (0..size)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state.to_le_bytes()[1]
+        })
+        .collect()
+}
+
+/// A line of a transcript that carries `packet` as a SLIP frame.
+fn frame_line(direction: char, packet: &[u8]) -> String {
+    let mut line = format!("{direction} c0");
+    for &byte in packet {
+        match byte {
+            0xC0 => line.push_str(" db dc"),
+            0xDB => line.push_str(" db dd"),
+            _ => write!(line, " {byte:02x}").unwrap(),
+        }
+    }
+    line.push_str(" c0\n");
+    line
+}
+
+/// The lines of the chunk of `length` bytes at `offset` as the ROM loader answers a read: one
+/// `READ_FLASH_SLOW` for each block of 64 bytes, then `SPI_FLASH_MD5`. The first block carries
+/// a wrong byte when `corrupt` is true.
+fn chunk_exchange(flash: &[u8], offset: u32, length: u32, corrupt: bool) -> String {
+    let mut lines = String::new();
+    for block in (0..length).step_by(64) {
+        let count = (length - block).min(64);
+        let address = offset + block;
+        let mut request = vec![0x00, 0x0E, 0x08, 0x00, 0, 0, 0, 0];
+        request.extend_from_slice(&address.to_le_bytes());
+        request.extend_from_slice(&count.to_le_bytes());
+        lines.push_str(&frame_line('>', &request));
+        let start = address as usize;
+        let mut data = flash[start..start + count as usize].to_vec();
+        data.resize(64, 0);
+        if corrupt && block == 0 {
+            data[0] ^= 0x01;
+        }
+        let mut response = vec![0x01, 0x0E, 0x44, 0x00, 0xC8, 0x40, 0x16, 0x00];
+        response.extend_from_slice(&data);
+        response.extend_from_slice(&[0, 0, 0, 0]);
+        lines.push_str(&frame_line('<', &response));
+    }
+    let mut request = vec![0x00, 0x13, 0x10, 0x00, 0, 0, 0, 0];
+    request.extend_from_slice(&offset.to_le_bytes());
+    request.extend_from_slice(&length.to_le_bytes());
+    request.extend_from_slice(&[0; 8]);
+    lines.push_str(&frame_line('>', &request));
+    let start = offset as usize;
+    let digest = Md5::digest(&flash[start..start + length as usize]);
+    lines.push_str(&md5_answer(&hexadecimal(&digest)));
+    lines
+}
+
+/// The chunks of 64 KiB that a read of `region` asks for: the range widened to whole words, in
+/// chunks counted from its start.
+fn chunk_plan(region: Region) -> Vec<(u32, u32)> {
+    let first = u32::try_from(region.offset & !3).unwrap();
+    let last = u32::try_from((region.offset + region.size + 3) & !3).unwrap();
+    let mut plan = Vec::new();
+    let mut start = first;
+    while start < last {
+        let length = (last - start).min(0x1_0000);
+        plan.push((start, length));
+        start += length;
+    }
+    plan
+}
+
+/// The lines of a read of `region` in which `corrupt[i]` is how many times the board's answers
+/// for the chunk `i` are wrong before they are right.
+fn read_exchanges(flash: &[u8], region: Region, corrupt: &[u32]) -> String {
+    let mut lines = String::new();
+    for (index, (start, length)) in chunk_plan(region).into_iter().enumerate() {
+        for _ in 0..corrupt.get(index).copied().unwrap_or(0) {
+            lines.push_str(&chunk_exchange(flash, start, length, true));
+        }
+        lines.push_str(&chunk_exchange(flash, start, length, false));
+    }
+    lines
+}
+
+fn joined(chunks: &Chunks) -> Vec<u8> {
+    let mut next = chunks.first().map_or(0, |(offset, _)| *offset);
+    let mut all = Vec::new();
+    for (offset, chunk) in chunks {
+        assert_eq!(*offset, next, "a chunk does not follow the one before");
+        next += chunk.len() as u64;
+        all.extend_from_slice(chunk);
+    }
+    all
+}
+
 #[test]
-fn reading_the_flash_is_not_supported_yet() {
-    // Only the connection is in the transcript: a read must send nothing to the device.
-    let mut delivered = 0_usize;
-    let (result, provider) = session(&transcript("connect-esp32s3-usb"), None, |backend| {
-        let mut sink = |_offset: u64, chunk: &[u8]| -> Result<(), String> {
-            delivered += chunk.len();
-            Ok(())
-        };
-        block_on(backend.read(
-            Region {
-                offset: 0x1000,
-                size: 0x2000,
-            },
-            &mut sink as &mut dyn ReadSink,
-            &mut (),
-        ))
-    });
+fn reads_chunks_of_64_kib_that_the_range_cuts_in_the_middle_of_words() {
+    // The range starts one byte into a word and ends two bytes into another: three chunks, cut at
+    // 64 KiB from the first word.
+    let flash = pseudo_random_flash(200_008);
+    let region = Region {
+        offset: 60_001,
+        size: 140_001,
+    };
+    assert_eq!(
+        chunk_plan(region),
+        [(60_000, 0x1_0000), (125_536, 0x1_0000), (191_072, 8_932)]
+    );
+    let (result, chunks, events, provider) = read_session(
+        "connect-esp32s3-usb",
+        &read_exchanges(&flash, region, &[]),
+        region,
+    );
+    result.unwrap();
+    provider.finish().unwrap();
+    assert_eq!(
+        chunks.iter().map(|(offset, _)| *offset).collect::<Vec<_>>(),
+        [60_001, 125_536, 191_072]
+    );
+    assert_eq!(
+        chunks
+            .iter()
+            .map(|(_, chunk)| chunk.len())
+            .collect::<Vec<_>>(),
+        [65_535, 65_536, 8_930]
+    );
+    assert_eq!(joined(&chunks), flash[60_001..200_002]);
+    // Progress never goes back, never reaches the total before the last chunk is checked, and
+    // ends on the end of the last chunk.
+    let done: Vec<u64> = events.0.iter().map(|event| event.done).collect();
+    assert!(done.windows(2).all(|pair| pair[0] < pair[1]), "{done:?}");
+    assert!(events.0.iter().all(|event| {
+        event.stage == Stage::Reading && event.offset == 60_001 && event.total == 140_001
+    }));
+    assert_eq!(done.last(), Some(&140_001));
+    assert_eq!(done.iter().filter(|&&done| done == 140_001).count(), 1);
+}
+
+#[test]
+fn reads_a_range_of_whole_words_in_one_chunk() {
+    let flash = pseudo_random_flash(0x2000);
+    let region = Region {
+        offset: 0x100,
+        size: 0x80,
+    };
+    let (result, chunks, _, provider) = read_session(
+        "connect-esp32s3-usb",
+        &read_exchanges(&flash, region, &[]),
+        region,
+    );
+    result.unwrap();
+    provider.finish().unwrap();
+    assert_eq!(chunks, [(0x100, flash[0x100..0x180].to_vec())]);
+}
+
+#[test]
+fn reads_a_chunk_again_when_its_digest_differs() {
+    let flash = pseudo_random_flash(0x4000);
+    let region = Region {
+        offset: 0x2000,
+        size: 0x1000,
+    };
+    // One wrong answer, and three: the third read again still counts.
+    for wrong in [1, 3] {
+        let (result, chunks, events, provider) = read_session(
+            "connect-esp32s3-usb",
+            &read_exchanges(&flash, region, &[wrong]),
+            region,
+        );
+        result.unwrap();
+        provider.finish().unwrap();
+        assert_eq!(
+            chunks,
+            [(0x2000, flash[0x2000..0x3000].to_vec())],
+            "{wrong}"
+        );
+        let done: Vec<u64> = events.0.iter().map(|event| event.done).collect();
+        assert!(done.windows(2).all(|pair| pair[0] < pair[1]), "{done:?}");
+    }
+}
+
+#[test]
+fn stops_when_the_digest_of_a_chunk_keeps_differing() {
+    // The second of three chunks is wrong for the first read and for the three reads again that
+    // follow. The transcript ends there: a fifth read would diverge from it.
+    let flash = pseudo_random_flash(0x2_0100);
+    let region = Region {
+        offset: 0,
+        size: 0x2_0100,
+    };
+    let plan = chunk_plan(region);
+    let right = chunk_exchange(&flash, plan[0].0, plan[0].1, false);
+    let wrong = chunk_exchange(&flash, plan[1].0, plan[1].1, true);
+    let text = format!("{right}{}", wrong.repeat(4));
+    let (result, chunks, _, provider) = read_session("connect-esp32s3-usb", &text, region);
+    provider.finish().unwrap();
+    let error = result.unwrap_err();
+    let mut corrupted = flash[0x1_0000..0x2_0000].to_vec();
+    corrupted[0] ^= 0x01;
+    assert_eq!(
+        error,
+        Error::ReadChecksumMismatch {
+            offset: 0x1_0000,
+            size: 0x1_0000,
+            read: hexadecimal(&Md5::digest(&corrupted)),
+            computed: hexadecimal(&Md5::digest(&flash[0x1_0000..0x2_0000])),
+            checksum: "MD5",
+        }
+    );
+    assert_eq!(error.class(), ErrorClass::Verification);
+    // The chunk before the wrong one was checked and delivered, the wrong one was not.
+    assert_eq!(chunks, [(0, flash[..0x1_0000].to_vec())]);
+}
+
+#[test]
+fn a_short_answer_to_a_read_is_an_invalid_response() {
+    let flash = pseudo_random_flash(0x100);
+    let region = Region {
+        offset: 0,
+        size: 0x40,
+    };
+    let mut request = vec![0x00, 0x0E, 0x08, 0x00, 0, 0, 0, 0];
+    request.extend_from_slice(&0_u32.to_le_bytes());
+    request.extend_from_slice(&64_u32.to_le_bytes());
+    // 32 bytes of data where 64 are due.
+    let mut response = vec![0x01, 0x0E, 0x24, 0x00, 0, 0, 0, 0];
+    response.extend_from_slice(&flash[..32]);
+    response.extend_from_slice(&[0, 0, 0, 0]);
+    let text = frame_line('>', &request) + &frame_line('<', &response);
+    let (result, chunks, _, provider) = read_session("connect-esp32s3-usb", &text, region);
+    provider.finish().unwrap();
+    assert_eq!(
+        result.unwrap_err(),
+        Error::InvalidResponse {
+            command: "READ_FLASH_SLOW",
+            message: "expected 64 bytes of flash at 0x0, got 32".into(),
+        }
+    );
+    assert!(chunks.is_empty());
+}
+
+#[test]
+fn a_rom_error_and_a_silence_stop_a_read() {
+    let region = Region {
+        offset: 0x1000,
+        size: 0x40,
+    };
+    let mut request = vec![0x00, 0x0E, 0x08, 0x00, 0, 0, 0, 0];
+    request.extend_from_slice(&0x1000_u32.to_le_bytes());
+    request.extend_from_slice(&64_u32.to_le_bytes());
+    let request = frame_line('>', &request);
+    // Status 1 and the error 5 of the ROM loader.
+    let mut response = vec![0x01, 0x0E, 0x44, 0x00, 0, 0, 0, 0];
+    response.extend_from_slice(&[0; 64]);
+    response.extend_from_slice(&[1, 5, 0, 0]);
+    let text = request.clone() + &frame_line('<', &response);
+    let (result, _, _, provider) = read_session("connect-esp32s3-usb", &text, region);
+    provider.finish().unwrap();
+    assert_eq!(
+        result.unwrap_err(),
+        Error::Rom {
+            command: "READ_FLASH_SLOW",
+            code: 5,
+        }
+    );
+    let text = request + "! timeout\n";
+    let (result, chunks, _, provider) = read_session("connect-esp32s3-usb", &text, region);
+    provider.finish().unwrap();
+    assert_eq!(
+        result.unwrap_err(),
+        Error::NoResponse {
+            command: "READ_FLASH_SLOW",
+        }
+    );
+    assert!(chunks.is_empty());
+}
+
+/// A read that is refused sends nothing: only the connection is in the transcript.
+#[test]
+fn a_refused_read_sends_nothing() {
+    // The flash of this board has 8 MiB.
+    let outside = Region {
+        offset: 0x7F_FFF0,
+        size: 0x20,
+    };
+    let (result, chunks, events, provider) = read_session("connect-esp32s3-usb", "", outside);
+    let error = result.unwrap_err();
+    assert_eq!(
+        error,
+        Error::ReadOutsideFlash {
+            start: 0x7F_FFF0,
+            end: 0x80_0010,
+            flash_size: 8 * MEBIBYTE,
+        }
+    );
+    assert_eq!(error.class(), ErrorClass::Input);
+    let overflow = Region {
+        offset: u64::MAX - 1,
+        size: 10,
+    };
+    let (result, _, _, _) = read_session("connect-esp32s3-usb", "", overflow);
+    assert!(
+        matches!(result, Err(Error::OutOfRange { value: 10, .. })),
+        "{result:?}"
+    );
+    // A read of nothing is done at once.
+    let empty = Region {
+        offset: 0x100,
+        size: 0,
+    };
+    let (result, empty_chunks, empty_events, _) = read_session("connect-esp32s3-usb", "", empty);
+    result.unwrap();
+    assert!(chunks.is_empty() && empty_chunks.is_empty());
+    assert!(events.0.is_empty() && empty_events.0.is_empty());
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_chip_in_secure_download_mode_cannot_read() {
+    let region = Region {
+        offset: 0x1000,
+        size: 0x2000,
+    };
+    let (result, chunks, _, provider) = read_session("connect-secure-download", "", region);
     let error = result.unwrap_err();
     assert_eq!(
         error,
         Error::ReadNotSupported {
             protocol: Protocol::Espressif,
-            chip: None,
+            chip: Some("esp32-s3".into()),
             partition: None,
             range: Some((0x1000, 0x3000)),
         }
@@ -635,9 +983,34 @@ fn reading_the_flash_is_not_supported_yet() {
     assert_eq!(error.class(), ErrorClass::Input);
     let message = error.to_string();
     assert!(message.contains("0x1000..0x3000"), "{message}");
-    assert!(message.contains("espflash read-flash"), "{message}");
-    assert!(message.contains("esptool read-flash"), "{message}");
-    assert_eq!(delivered, 0);
+    assert!(message.contains("secure download mode"), "{message}");
+    assert!(chunks.is_empty());
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_read_before_the_connection_is_refused() {
+    let (port, mut provider) = replay(Transcript::parse("").unwrap());
+    let mut backend = EspressifBackend::new(
+        port,
+        &mut provider,
+        Some(ResetSequence::None),
+        EspressifOptions::default(),
+    )
+    .unwrap();
+    let mut sink = |_offset: u64, _chunk: &[u8]| -> Result<(), String> { Ok(()) };
+    let result = block_on(backend.read(
+        Region { offset: 0, size: 4 },
+        &mut sink as &mut dyn ReadSink,
+        &mut (),
+    ));
+    assert_eq!(
+        result.unwrap_err(),
+        Error::NotConnected {
+            protocol: Protocol::Espressif,
+        }
+    );
+    drop(backend);
     provider.finish().unwrap();
 }
 

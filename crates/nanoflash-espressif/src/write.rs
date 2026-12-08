@@ -22,7 +22,6 @@ use nanoflash_backend::backend::{
     Backend, ChipInformation, Progress, ProgressEvent, ReadSink, Region, Segment, Stage,
 };
 use nanoflash_backend::error::Error;
-use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::{Duration, PortProvider};
 
 /// The size of the blocks `FLASH_BEGIN` and `FLASH_DEFL_DATA` announce.
@@ -96,7 +95,7 @@ impl Checked<'_> {
     }
 }
 
-fn out_of_range(label: &str, what: &str, value: u64) -> Error {
+pub(super) fn out_of_range(label: &str, what: &str, value: u64) -> Error {
     Error::OutOfRange {
         what: format!("{label} {what}"),
         value,
@@ -359,20 +358,13 @@ impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
         Ok(())
     }
 
-    /// The ROM loader has no command that reads the flash, so nothing is sent.
     async fn read(
         &mut self,
         region: Region,
         sink: &mut dyn ReadSink,
         progress: &mut dyn Progress,
     ) -> Result<(), Error> {
-        let _ = (sink, progress);
-        Err(Error::ReadNotSupported {
-            protocol: Protocol::Espressif,
-            chip: None,
-            partition: None,
-            range: Some((region.offset, region.offset.saturating_add(region.size))),
-        })
+        self.read_flash(region, sink, progress).await
     }
 
     async fn reset_to_application(&mut self) -> Result<(), Error> {
