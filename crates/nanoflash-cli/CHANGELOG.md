@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0](https://github.com/AlixANNERAUD/nanoflash/compare/nanoflash-cli-v0.1.4...nanoflash-cli-v0.2.0) - 2026-12-08
+
+### Added
+
+- *(cli)* add the read command
+- [**breaking**] mark the enums that grow as non_exhaustive
+
+### Fixed
+
+- *(cli)* leave no file after a signal and check the output first
+- *(cli)* name the temporary file of a read .nanoflash-read-*
+- *(cli)* exit 2 for an error class that the command does not know
+
+### Miscellaneous
+
+- replay the recorded reads
+- *(qemu)* read the flash back through the ROM loader
+
 ## [0.1.4](https://github.com/AlixANNERAUD/nanoflash/compare/nanoflash-cli-v0.1.3...nanoflash-cli-v0.1.4) - 2026-12-07
 
 ### Added
