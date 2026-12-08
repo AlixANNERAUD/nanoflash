@@ -1,11 +1,12 @@
-//! Flashing a board from its manifest and detecting a chip, through one code path for every
-//! backend: choosing the board a device is, preparing its images, then connecting, erasing,
-//! writing, verifying and resetting.
+//! Flashing a board from its manifest, reading its flash and detecting a chip, through one code
+//! path for every backend: choosing the board a device is, preparing its images, then connecting,
+//! erasing, writing, verifying, reading and resetting.
 
 #[cfg(feature = "elf")]
 pub(crate) mod elf;
 mod intel_hex;
 pub(crate) mod prepare;
+mod read;
 mod select;
 
 use alloc::format;
@@ -29,6 +30,7 @@ pub use prepare::{
     ImagePlacement, Prepared, PreparedErase, PreparedImage, SourceFormat, Warning, image_build,
     image_build_for_flash, is_elf_image, prepare,
 };
+pub use read::{ReadHooks, ReadOptions, ReadRange, ReadReport, read};
 pub use select::{Selection, protocol_for_identity, select};
 
 /// Whether `bytes` start with the magic of an ELF file (`7f 45 4c 46`).

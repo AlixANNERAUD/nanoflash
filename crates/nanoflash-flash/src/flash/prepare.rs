@@ -521,7 +521,7 @@ fn hexadecimal(bytes: &[u8]) -> String {
 
 /// The layout of the board as written, and resolved for its flash size (the minimum of a
 /// `detect` layout).
-async fn read_layout<S: ImageSource>(
+pub(super) async fn read_layout<S: ImageSource>(
     board: &Board,
     source: &mut S,
 ) -> Result<Option<(Layout, ResolvedLayout)>, Error> {
@@ -541,7 +541,7 @@ async fn read_layout<S: ImageSource>(
 }
 
 /// Resolves `layout` for `flash_size`, or for its own flash size.
-fn resolve(layout: &Layout, flash_size: Option<u64>) -> Result<ResolvedLayout, Error> {
+pub(super) fn resolve(layout: &Layout, flash_size: Option<u64>) -> Result<ResolvedLayout, Error> {
     layout
         .resolve_for(flash_size)
         .map_err(|errors| Error::Layout { errors: errors.0 })

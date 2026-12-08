@@ -1,0 +1,279 @@
+//! Reading the flash of a board: a backup before flashing.
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use serde::Serialize;
+
+use super::prepare::{Warning, read_layout, resolve};
+use super::{ImageSource, Selection, bootloader_devices, connect, report, reset, select};
+use crate::backend::{
+    Backend, BackendOptions, Backends, ChipInformation, Progress, ReadSink, Region, Stage,
+};
+use nanoflash_backend::error::Error;
+use nanoflash_layout::layout::{Layout, ResolvedLayout};
+use nanoflash_layout::manifest::{Board, Manifest};
+use nanoflash_layout::transport::{PortProvider, SerialPort};
+
+/// What to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadRange {
+    /// The whole flash: the size the chip reports, else the flash size of the layout.
+    Flash,
+    /// A partition of the layout of the board, placed for the flash the chip reports.
+    Partition(String),
+    /// A range by flash offset and size.
+    Region(Region),
+}
+
+/// How to read the flash of a board.
+#[derive(Debug, Clone)]
+pub struct ReadOptions {
+    /// The board of the manifest, when the device cannot tell.
+    pub board_identifier: Option<String>,
+    /// What to read.
+    pub range: ReadRange,
+    /// How to connect.
+    pub backend: BackendOptions,
+}
+
+/// What [`read`] reads the layout through, reports to and stores the bytes in.
+pub struct ReadHooks<'h, S: ImageSource> {
+    /// Reads the layout the manifest names; asked only when the range is a partition, or when
+    /// the chip does not report the size of its flash.
+    pub source: &'h mut S,
+    /// Receives progress events and messages.
+    pub progress: &'h mut dyn Progress,
+    /// Receives the bytes read, in order of offset.
+    pub sink: &'h mut dyn ReadSink,
+}
+
+/// What [`read`] did.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReadReport {
+    /// The identifier of the board read.
+    pub board: String,
+    /// What the backend found out about the chip.
+    pub chip: ChipInformation,
+    /// The partition read, when the range was one.
+    pub partition: Option<String>,
+    /// The flash offset of the first byte read.
+    pub offset: u64,
+    /// The number of bytes read.
+    pub size: u64,
+    /// What the user may want to know.
+    pub warnings: Vec<Warning>,
+}
+
+/// The layout of `board` and its places on the flash `chip` reports, with the warning for a chip
+/// that reports no flash size.
+fn layout_for_chip(
+    definition: &Layout,
+    resolved: ResolvedLayout,
+    chip: &ChipInformation,
+) -> Result<(ResolvedLayout, Vec<Warning>), Error> {
+    let Some(minimum) = resolved.minimum_flash_size else {
+        return Ok((resolved, Vec::new()));
+    };
+    let Some(detected) = chip.flash_size else {
+        let warning = Warning::FlashSizeNotDetected {
+            minimum_flash_size: minimum,
+        };
+        return Ok((resolved, alloc::vec![warning]));
+    };
+    if detected < minimum {
+        return Err(Error::FlashTooSmall {
+            layout: minimum,
+            detected,
+        });
+    }
+    if detected == minimum {
+        return Ok((resolved, Vec::new()));
+    }
+    Ok((resolve(definition, Some(detected))?, Vec::new()))
+}
+
+/// The error of a partition that the layout of `board` does not have.
+fn missing_partition(board: &Board, layout: Option<&ResolvedLayout>, name: &str) -> Error {
+    Error::ReadPartition {
+        board: board.identifier.clone(),
+        partition: name.into(),
+        known: layout
+            .map(|layout| {
+                layout
+                    .partitions
+                    .iter()
+                    .map(|partition| partition.definition.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// Reads the flash of the board `manifest` has for the device on `port`, which `provider` can
+/// reopen, and hands the bytes to `hooks.sink`.
+///
+/// The board is chosen as [`flash`](super::flash) chooses it. The range is checked against the
+/// flash the chip reports, and a partition of a layout with `size = "detect"` is placed for that
+/// flash. The bootloader area can be read: the limits of the flash the bootloader writes do not
+/// apply. Once connected, the board is reset into its application whether the read succeeds or
+/// not. Nothing is erased or written.
+pub async fn read<P: PortProvider, S: ImageSource>(
+    manifest: &Manifest,
+    port: P::Port,
+    provider: &mut P,
+    hooks: ReadHooks<'_, S>,
+    options: &ReadOptions,
+) -> Result<ReadReport, Error> {
+    let ReadHooks {
+        source,
+        progress,
+        sink,
+    } = hooks;
+    let identity = port.identity();
+    let selection = select(
+        manifest,
+        identity.as_ref(),
+        options.board_identifier.as_deref(),
+    )?;
+    // A single candidate board names a partition that it lacks before the device is touched.
+    let early = match (&options.range, selection.boards.as_slice()) {
+        (ReadRange::Partition(name), [board]) => {
+            let layout = read_layout(board, source).await?;
+            let known = layout
+                .as_ref()
+                .is_some_and(|(_, resolved)| resolved.partition(name).is_some());
+            if !known {
+                let resolved = layout.as_ref().map(|(_, resolved)| resolved);
+                return Err(missing_partition(board, resolved, name));
+            }
+            layout
+        }
+        _ => None,
+    };
+    let mut backend_options = options.backend.clone();
+    if backend_options.bootloader_devices.is_empty() {
+        backend_options.bootloader_devices = bootloader_devices(&selection.boards);
+    }
+    let mut backend = Backends::new(
+        selection.protocol,
+        port,
+        provider,
+        selection.reset.clone(),
+        &backend_options,
+    )?;
+    let chip = connect(&mut backend, progress).await?;
+    let outcome = read_connected(
+        &mut backend,
+        &selection,
+        early,
+        chip,
+        ReadHooks {
+            source,
+            progress: &mut *progress,
+            sink,
+        },
+        options,
+    )
+    .await;
+    match outcome {
+        Ok(read) => {
+            reset(&mut backend, progress).await?;
+            Ok(read)
+        }
+        Err(error) => {
+            // The first error is the one to fix; the failed reset is only told.
+            if let Err(reset_error) = reset(&mut backend, progress).await {
+                progress.message(&format!(
+                    "could not reset into the application: {reset_error}; press the board's reset button"
+                ));
+            }
+            Err(error)
+        }
+    }
+}
+
+/// The part of [`read`] between connecting and resetting into the application.
+async fn read_connected<P: PortProvider, S: ImageSource>(
+    backend: &mut Backends<'_, P>,
+    selection: &Selection<'_>,
+    early: Option<(Layout, ResolvedLayout)>,
+    chip: ChipInformation,
+    hooks: ReadHooks<'_, S>,
+    options: &ReadOptions,
+) -> Result<ReadReport, Error> {
+    let ReadHooks {
+        source,
+        progress,
+        sink,
+    } = hooks;
+    let board = selection.pick(&chip.chip)?;
+    let needs_layout =
+        matches!(options.range, ReadRange::Partition(_)) || chip.flash_size.is_none();
+    let layout = match early {
+        Some(layout) => Some(layout),
+        None if needs_layout => read_layout(board, source).await?,
+        None => None,
+    };
+    let mut warnings = Vec::new();
+    let layout = match layout {
+        Some((definition, resolved)) => {
+            let (resolved, found) = layout_for_chip(&definition, resolved, &chip)?;
+            for warning in &found {
+                progress.message(&warning.to_string());
+            }
+            warnings = found;
+            Some(resolved)
+        }
+        None => None,
+    };
+    if let (Some(layout), Some(detected)) = (&layout, chip.flash_size)
+        && layout.flash.size > detected
+    {
+        return Err(Error::FlashTooSmall {
+            layout: layout.flash.size,
+            detected,
+        });
+    }
+    let flash_size = chip
+        .flash_size
+        .or(layout.as_ref().map(|layout| layout.flash.size))
+        .ok_or(Error::UnknownFlashSize)?;
+    let (offset, size, partition) = match &options.range {
+        ReadRange::Flash => (0, flash_size, None),
+        ReadRange::Partition(name) => {
+            let found = layout
+                .as_ref()
+                .and_then(|layout| layout.partition(name))
+                .ok_or_else(|| missing_partition(board, layout.as_ref(), name))?;
+            (found.offset, found.size, Some(name.clone()))
+        }
+        ReadRange::Region(region) => (region.offset, region.size, None),
+    };
+    let end = offset.checked_add(size).ok_or(Error::OutOfRange {
+        what: "read size".into(),
+        value: size,
+    })?;
+    if end > flash_size {
+        return Err(Error::ReadOutsideFlash {
+            start: offset,
+            end,
+            flash_size,
+        });
+    }
+    report(progress, Stage::Reading, offset, 0, size);
+    backend
+        .read(Region { offset, size }, sink, progress)
+        .await
+        .map_err(|error| error.during(|| format!("reading 0x{offset:x}..0x{end:x}")))?;
+    report(progress, Stage::Reading, offset, size, size);
+    Ok(ReadReport {
+        board: board.identifier.clone(),
+        chip,
+        partition,
+        offset,
+        size,
+        warnings,
+    })
+}
