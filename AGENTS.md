@@ -56,7 +56,7 @@ Modules of the library (the crate of each one is in the table above):
 | `layout`, `table`, `quantity` | Layout files, their resolution and report, the table writers. |
 | `manifest` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
 | `transport` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
-| `backend`, `error` | The `Backend` trait (`connect`, `erase`, `write`, `verify`, `read` into a `ReadSink`, `reset_to_application`), progress events, the errors and their class (`flash`). Only AVR and SAM-BA (SAMD21) implement `read`; the default refuses with `ReadNotSupported`. |
+| `backend`, `error` | The `Backend` trait (`connect`, `erase`, `write`, `verify`, `read` into a `ReadSink`, `reset_to_application`), progress events, the errors and their class (`flash`). Only AVR and SAM-BA (SAMD21) read; the Espressif backend and the SAM-BA backend of the nRF52840 refuse with `ReadNotSupported`, and `flash::read` refuses before it connects when the manifest already tells. |
 | `flash` | Board selection, image preparation and checks (Intel HEX images decoded for every protocol, ELF images decoded into flat segments, or built into Espressif application images by the image source (`elf`)), the flash, read and detect orchestration, `image_build` (`flash`). |
 | `espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes (`espressif`). |
 | `touch` | The 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it (`samba` or `avr`; in `nanoflash-backend`, not re-exported). |

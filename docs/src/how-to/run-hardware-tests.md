@@ -65,8 +65,15 @@ python3, make and a C++ compiler (no package to install, no root). The script
      bytes at a time,
    - `read-checks-what-it-reads`: the emulator corrupts the reply of one `R` command; exit code 3,
      `read-checksum-mismatch`, no output file,
-   - `read-is-refused-on-the-nrf52840`: the emulated Nano 33 BLE bootloader has no `R` command;
-     exit code 1, `read-not-supported`, no output file,
+   - `read-is-refused-before-connecting`: the manifest names the Nano 33 BLE (nRF52840), so the
+     refusal comes before the connection; exit code 1, `read-not-supported`, no output file, and
+     the emulator sees no command and no reset,
+   - `read-is-refused-on-the-nrf52840`: a manifest with two boards (`pair.toml`) cannot tell the
+     chip beforehand, so the board connects; the emulated Nano 33 BLE bootloader has no `R`
+     command; exit code 1, `read-not-supported`, no output file, the emulator saw no `R` and the
+     board was reset. The emulator models the missing command after the binary of the bootloader
+     (see [Back up the flash](back-up-the-flash.md#why-the-nano-33-ble-cannot-read)): it proves
+     what nanoflash does, not what the board does,
    - `read-keeps-an-existing-file`: without `--force`, an existing output file stays and the
      emulator sees no command,
 3. replays the recording with `--replay`, which must succeed. It also replays the recordings of

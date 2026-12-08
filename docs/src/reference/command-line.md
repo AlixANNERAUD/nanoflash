@@ -50,7 +50,7 @@ prints the version.
 | 3 | Verification failure: the flash does not read back as written. |
 | 4 | A line of output contained a `--fail-on` text. Only `monitor` and `run` give it. |
 | 5 | The `--timeout` passed before the `--until` text appeared. Only `monitor` and `run` give it. |
-| 6 | A signal, Ctrl-C or a closed standard output stopped a run that had `--until`, `--fail-on` or `--timeout`, before the run was complete. Only `monitor` and `run` give it. |
+| 6 | A signal, Ctrl-C or a closed standard output stopped a run that had `--until`, `--fail-on` or `--timeout`, before the run was complete. Also a signal that stopped `read`: it removed its temporary file and wrote no output. Only `monitor`, `run` and `read` give it. |
 
 `nanoflash run --remote` has more exit codes: see [Exit codes of the remote
 mode](#exit-codes-of-the-remote-mode).
@@ -173,8 +173,12 @@ flash](../how-to/back-up-the-flash.md) tells which protocols can read.
 
 Without `--partition` and `--address`, the command reads the whole flash. nanoflash writes the
 bytes to a temporary file in the directory of the output file and renames it at the end, so a
-failed read leaves no file. An existing output file is refused before the device is touched, unless
-`--force` is given. The bootloader area can be read. The board is reset into its application at
+failed or interrupted read leaves no file. nanoflash checks the output before it touches the
+device: a directory is refused, also with `--force`, and so is an existing file or symbolic link
+(also one that points nowhere), unless `--force` is given. When the read is complete and the reset
+into the application fails, the file stays, the exit code is 0 and the warning `reset-failed`
+tells to press the reset button. A read that the manifest already refuses (Espressif, an nRF52840)
+does not connect. The bootloader area can be read. The board is reset into its application at
 the end, also after a failure.
 
 ```console

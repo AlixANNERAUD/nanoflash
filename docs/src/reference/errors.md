@@ -72,7 +72,7 @@ The exit codes 4, 5 and 6 are not error classes. A run of `monitor` or `run` wit
 | `image-below-written` | An image comes after an image written above it, and the bootloader erases from the start of an image to the end of flash before it writes it (SAMD21). |
 | `page-out-of-erase-order` | A page would be programmed where the bootloader does not erase it first. The wiring bootloader of the Mega 2560 erases one page per page programmed, in order from `0x0`, wherever the programmed page goes. |
 | `not-connected` | A backend was asked to erase, write, verify, read or reset before a successful `connect`. |
-| `read-not-supported` | The protocol, or the bootloader of the chip, has no command that reads the flash. The message names the protocol, the range and what to use instead. |
+| `read-not-supported` | The protocol, or the bootloader of the chip, has no command that reads the flash. The message names the protocol, the range when it is known (`range` is `null` before the connection, for the whole flash or a partition) and what to use instead. |
 | `read-outside-flash` | A range to read ends after the end of the flash. |
 | `read-partition` | `--partition` names a partition that the layout does not define, or the board has no layout. |
 | `read-output` | The place that receives the bytes of a read refused them, for example a full disk. |
@@ -141,6 +141,7 @@ the warnings of a `detect` layout, then `erases-to-end`, then
 | `partitions-grew` | The chip has more flash than the minimum of a `detect` layout, and the partitions that grow with the flash are larger than on the minimum. On Espressif, the bootloader image must be built for this flash size or with flash size detection. |
 | `partitions-moved` | The chip has more flash than the minimum of a `detect` layout, and the partitions that move with the flash start elsewhere than on the minimum. |
 | `flash-size-not-detected` | The chip did not report its flash size: a `detect` layout stays resolved for its minimum. |
+| `reset-failed` | A read is complete and its bytes are kept, and the board did not leave its bootloader: press its reset button. Only `read` gives it. |
 | `elf-segments-not-written` | An ELF image has loadable segments that are not part of the program memory of the chip (on AVR, the data, EEPROM, fuse and lock spaces from `0x800000`). They are not written. |
 
 `layout check` also warns when a manifest image of the partition table differs from the generated

@@ -105,8 +105,8 @@ pub trait Backend {
     async fn write(&mut self, segments: &[Segment<'_>], progress: &mut dyn Progress) -> Result<(), Error>;
     async fn verify(&mut self, segments: &[Segment<'_>], progress: &mut dyn Progress) -> Result<(), Error>;
     async fn reset_to_application(&mut self) -> Result<(), Error>;
-    fn protocol(&self) -> Protocol;
-    /// Streams a region of the flash to the sink, chunk by chunk; `ReadNotSupported` by default.
+    /// Streams a region of the flash to the sink, chunk by chunk; a backend without a read command
+    /// returns `ReadNotSupported`, which names its protocol.
     async fn read(&mut self, region: Region, sink: &mut dyn ReadSink, progress: &mut dyn Progress) -> Result<(), Error>;
     /// The whole flash in the order that `flash` sends it, before the first erase; `Ok` by default.
     fn check_plan(&self, erase_all: Option<Region>, erases: &[Region], segments: &[Segment<'_>]) -> Result<(), Error>;

@@ -17,13 +17,21 @@ nanoflash connects to the bootloader, reads the flash, and resets the board into
 The bootloader area is part of the flash, so it is part of the file.
 
 - **File.** `--output` is required. nanoflash writes the bytes to a temporary file in the same
-  directory and renames it when the read is complete. A failed read leaves no file. When the file
-  exists, nanoflash refuses before it connects. Pass `--force` to replace it.
+  directory and renames it when the read is complete. A failed or interrupted read leaves no file.
+  nanoflash checks the output before it connects. It refuses a directory, also with `--force`. It
+  refuses a file, or a symbolic link, that exists, also one that points nowhere. Pass `--force`
+  to replace a file or a link. A link is replaced by the new file, not followed.
+- **Interruption.** Ctrl-C, or a termination signal, stops the read at the next chunk (one page
+  or one block of 4 KiB), removes the temporary file and exits with the code 6.
 - **Port and board.** The options are those of [`flash`](flash-a-board.md): `--port`, `--board`,
   `--board-identifier` and `--baud-rate`.
+- **Reset.** After a complete read, nanoflash resets the board into its application. When the reset
+  fails, the file is kept, the exit code is 0 and nanoflash prints the warning `reset-failed`
+  ("the board did not leave its bootloader"). Press the reset button of the board. The bytes are
+  complete: only the board stays in its bootloader.
 - **Scripts.** `--json` prints one JSON document. The exit code is 0 on success, 1 for an input
-  error (also a protocol that cannot read), 2 for a device or connection error and 3 when the
-  device contradicts its own checksum.
+  error (also a protocol that cannot read), 2 for a device or connection error, 3 when the
+  device contradicts its own checksum and 6 when a signal stopped the read.
 
 ## Read a part of the flash
 
@@ -50,19 +58,35 @@ needs no alignment: nanoflash reads whole pages and keeps the bytes that you ask
 | --- | --- | --- |
 | `stk500v1`, `stk500v2`, `avr109` | The whole flash, the bootloader included. | One read command for each page. |
 | `samba`, SAMD21 chips | The whole flash, the bootloader included. | The `R` command, 63 bytes at a time. A CRC-16 (`Z`) of every block of 4 KiB checks the bytes. |
-| `samba`, `nrf52840` (Nano 33 BLE) | Nothing. | The bootloader has no command that reads the flash. Read it with a debug probe. |
+| `samba`, `nrf52840` (Nano 33 BLE) | Nothing. | The bootloader has no command that reads the flash, as far as its binary shows (see below). Read it with a debug probe. |
 | `espressif` | Nothing yet. | Read it with `espflash read-flash` or `esptool read-flash`. |
 
-The command refuses a protocol that cannot read with the error kind `read-not-supported`, before it
-sends a read command. The board is reset into its application all the same.
+The command refuses a protocol that cannot read with the error kind `read-not-supported`. When the
+board of the manifest already tells (an Espressif board, or a board whose chip is an nRF52840),
+the refusal comes before the connection: the board is not reset into its bootloader. When the
+manifest has several boards, nanoflash connects, finds the chip, and then refuses; it resets the
+board into its application.
+
+### Why the Nano 33 BLE cannot read
+
+The claim rests on one disassembly, not on a test with a board. The binary is
+`bootloaders/nano33ble/bootloader.bin` of the repository `arduino/ArduinoCore-nRF528x-mbedos`,
+commit `d29121b43ea4cdf4108f5bf41dc71135d805432c` (35768 bytes, SHA-256
+`e9797f7ffc43a0dcfa856f0445bebbc16c6d4519216da8d5b6822b37521a4f7a`). Its version line is
+`Arduino Bootloader (SAM-BA extended) 2.0 [Arduino:IKXYZ]`. In `main`, after a `#`, the first byte of
+the command minus `I` indexes a table of 18 entries for the letters `I` to `Z`. Only `I`, `K`, `N`,
+`S`, `V`, `X`, `Y` and `Z` have a handler. `R` and every other letter drop the command without an
+answer, and a lowercase letter is out of the table. The version line does not prove it: it lists
+only the extensions of Arduino. This was **not checked on a real board**, and a board can carry
+another version of the bootloader. If you have one that answers `R`, report it.
 
 ### Speed
 
 The speed depends on the number of commands, because each command waits for its answer.
 
 - **AVR.** One command reads one page: 128 bytes on an Uno and on a Leonardo, 256 bytes on a Mega 2560. The whole flash of an Uno takes 256 reads.
-- **SAMD21.** One `R` command reads at most 63 bytes, because the bootloader answers with a longer
-  block wrongly. A SAMD21G18A with 256 KiB of flash takes about 4200 `R` commands and 64 `Z`
+- **SAMD21.** One `R` command reads at most 63 bytes. A comment in the source of bossac says that
+  the SAMD-based Arduino bootloaders corrupt a read of 64 bytes or more over USB. 63 is below that. A SAMD21G18A with 256 KiB of flash takes about 4200 `R` commands and 64 `Z`
   commands.
 
 These are counts of commands. No throughput was measured on a real board. The tests run against

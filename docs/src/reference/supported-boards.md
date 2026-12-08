@@ -48,7 +48,9 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
 - The SAMD21 bootloader erases more than it writes. [What `flash` erases](../explanation/checks-before-erase.md#sam-ba) describes it.
 - `--baud-rate` is ignored.
 - `nanoflash read` reads the flash of the SAMD21 boards with the `R` command and checks every block
-  of 4 KiB with `Z`. The bootloader of the Nano 33 BLE has no read command: `read` refuses it.
+  of 4 KiB with `Z`. The bootloader of the Nano 33 BLE has no read command, as the disassembly of
+  its binary shows (not checked on a real board, see [Back up the
+  flash](../how-to/back-up-the-flash.md#why-the-nano-33-ble-cannot-read)): `read` refuses it.
 
 ## AVR (Arduino Uno, Nano, Mega 2560, Leonardo)
 
