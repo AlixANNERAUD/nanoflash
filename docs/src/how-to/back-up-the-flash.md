@@ -18,6 +18,8 @@ The bootloader area is part of the flash, so it is part of the file.
 
 - **File.** `--output` is required. nanoflash writes the bytes to a temporary file in the same
   directory and renames it when the read is complete. A failed or interrupted read leaves no file.
+  A process that is killed without a chance to clean up (`SIGKILL`, or a closed console window
+  on Windows) can leave a hidden file `.nanoflash-read-*` next to the output. Delete it.
   nanoflash checks the output before it connects. It refuses a directory, also with `--force`. It
   refuses a file, or a symbolic link, that exists, also one that points nowhere. Pass `--force`
   to replace a file or a link. A link is replaced by the new file, not followed.
@@ -63,9 +65,10 @@ needs no alignment: nanoflash reads whole pages and keeps the bytes that you ask
 
 The command refuses a protocol that cannot read with the error kind `read-not-supported`. When the
 board of the manifest already tells (an Espressif board, or a board whose chip is an nRF52840),
-the refusal comes before the connection: the board is not reset into its bootloader. When the
-manifest has several boards, nanoflash connects, finds the chip, and then refuses; it resets the
-board into its application.
+the refusal comes before the connection: the board is not reset into its bootloader. This is the
+case when every board that suits the device has an nRF52840. When the boards that suit the device
+do not all have one, nanoflash connects, finds the chip, and then refuses; it resets the board
+into its application.
 
 ### Why the Nano 33 BLE cannot read
 

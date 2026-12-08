@@ -173,7 +173,8 @@ flash](../how-to/back-up-the-flash.md) tells which protocols can read.
 
 Without `--partition` and `--address`, the command reads the whole flash. nanoflash writes the
 bytes to a temporary file in the directory of the output file and renames it at the end, so a
-failed or interrupted read leaves no file. nanoflash checks the output before it touches the
+failed or interrupted read leaves no file (a killed process can leave a hidden
+`.nanoflash-read-*` file). nanoflash checks the output before it touches the
 device: a directory is refused, also with `--force`, and so is an existing file or symbolic link
 (also one that points nowhere), unless `--force` is given. When the read is complete and the reset
 into the application fails, the file stays, the exit code is 0 and the warning `reset-failed`

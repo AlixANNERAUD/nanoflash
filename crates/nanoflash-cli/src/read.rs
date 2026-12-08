@@ -130,9 +130,11 @@ fn directory_of(output: &Path) -> PathBuf {
 }
 
 /// A new temporary file in `directory`. It gets the permissions a new file gets (the creation
-/// mode 0o666 less the umask), not the 0o600 that `tempfile` gives by default.
+/// mode 0o666 less the umask), not the 0o600 that `tempfile` gives by default. Its name starts
+/// with `.nanoflash-read-`, so that a file left by a killed process is easy to recognise.
 fn temporary_file(directory: &Path) -> std::io::Result<NamedTempFile> {
     let mut builder = tempfile::Builder::new();
+    builder.prefix(".nanoflash-read-");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
