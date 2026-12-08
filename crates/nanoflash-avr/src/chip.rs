@@ -78,7 +78,7 @@ pub(crate) fn writable_to(chip: &Chip, protocol: Protocol, baud_rate: u32) -> u6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nanoflash_backend::protocol::{address_limit, erase_unit};
+    use nanoflash_layout::manifest::{Protocol, address_limit, erase_unit};
 
     #[test]
     fn finds_chips_by_signature() {

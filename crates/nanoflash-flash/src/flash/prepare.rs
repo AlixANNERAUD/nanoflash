@@ -15,12 +15,11 @@ use super::is_elf;
 use super::{ImageSource, ImageVerifier};
 use crate::backend::Region;
 use nanoflash_backend::error::Error;
-use nanoflash_backend::protocol::{address_limit, erase_unit};
 use nanoflash_layout::layout::{
     GrownPartition, Layout, LayoutChanges, MovedPartition, ResolvedLayout, Role,
 };
 use nanoflash_layout::manifest::{
-    Board, EraseTarget, ImageTarget, Manifest, ManifestError, Protocol,
+    Board, EraseTarget, ImageTarget, Manifest, ManifestError, Protocol, address_limit, erase_unit,
 };
 use nanoflash_layout::table::espressif::{TABLE_SIZE, write};
 

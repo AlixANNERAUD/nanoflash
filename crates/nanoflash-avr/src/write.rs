@@ -30,8 +30,7 @@ use nanoflash_backend::backend::{
     deliver_chunk,
 };
 use nanoflash_backend::error::Error;
-use nanoflash_backend::protocol::address_limit;
-use nanoflash_layout::manifest::Protocol;
+use nanoflash_layout::manifest::{Protocol, address_limit};
 use nanoflash_layout::transport::{Duration, PortProvider, SerialPort, TransportError};
 
 /// How long programming a page may take: the bootloader erases the page first.

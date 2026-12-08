@@ -64,12 +64,9 @@ The facade `nanoflash` re-exports each module at its path. Each feature of `nano
 crates it needs and the same feature of each crate. The crates have the version of `nanoflash`.
 [How it works](../explanation/how-it-works.md#the-crates) gives the reason for each boundary.
 
-Two parts of the crates are not re-exported:
-
-- The module `touch` of `nanoflash-backend` (its feature `touch`, which `samba` and `avr` enable):
-  the 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it.
-- The module `protocol` of `nanoflash-backend`: the erase unit and the address limit of each
-  protocol, which the flash checks and the AVR backend share.
+One part of the crates is not re-exported: the module `touch` of `nanoflash-backend` (its feature
+`touch`, which `samba` and `avr` enable). It has the 1200-baud touch that SAM-BA and AVR109 share,
+and the bootloader device to wait for after it.
 
 ## Transport traits
 
