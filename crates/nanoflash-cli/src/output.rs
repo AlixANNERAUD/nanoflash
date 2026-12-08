@@ -41,6 +41,8 @@ pub enum Failure {
     Error(Error),
     /// A run ended with a result that the monitor already printed. Only the exit code is left.
     Ended { code: u8 },
+    /// A signal stopped the command before it finished, and it left nothing behind.
+    Interrupted(String),
 }
 
 impl Failure {
@@ -50,6 +52,7 @@ impl Failure {
     pub fn code(&self) -> u8 {
         match self {
             Failure::Ended { code } => *code,
+            Failure::Interrupted(_) => crate::monitor::end::EXIT_INTERRUPTED,
             Failure::Error(error) => match error.class() {
                 ErrorClass::Input => 1,
                 ErrorClass::Device => 2,
@@ -62,7 +65,7 @@ impl Failure {
     /// The errors as one line each.
     fn messages(&self) -> Vec<String> {
         match self {
-            Failure::Input(message) => vec![message.clone()],
+            Failure::Input(message) | Failure::Interrupted(message) => vec![message.clone()],
             Failure::Layout(errors) => errors.iter().map(ToString::to_string).collect(),
             Failure::Table(error) => vec![error.to_string()],
             Failure::Error(error) => error.to_string().lines().map(String::from).collect(),
@@ -80,6 +83,9 @@ impl Failure {
         match self {
             Failure::Input(message) => {
                 vec![json!({"kind": "input", "class": "input", "message": message})]
+            }
+            Failure::Interrupted(message) => {
+                vec![json!({"kind": "interrupted", "class": "interrupted", "message": message})]
             }
             Failure::Layout(errors) => errors
                 .iter()

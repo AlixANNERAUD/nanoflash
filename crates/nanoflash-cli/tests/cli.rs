@@ -3841,8 +3841,8 @@ fn read_names_the_boards_that_cannot_read() {
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
     let document = document(&output);
     assert_eq!(document["errors"][0]["kind"], "read-not-supported");
-    assert_eq!(document["errors"][0]["start"], 0);
-    assert_eq!(document["errors"][0]["end"], 0x10_0000);
+    assert_eq!(document["errors"][0]["range"], Value::Null);
+    assert_eq!(document["errors"][0]["chip"], "nrf52840");
     assert!(!output_path.exists());
     assert!(names(directory.path()).is_empty());
 }
@@ -3898,4 +3898,150 @@ fn read_checks_its_arguments() {
         text(&output.stderr)
     );
     assert!(names(directory.path()).is_empty());
+}
+
+#[test]
+fn read_keeps_the_file_when_the_board_does_not_reset() {
+    let directory = scratch();
+    let output_path = directory.path().join("range.bin");
+    // The recording without the write that resets the board: the reset fails after a whole read.
+    let recorded_text =
+        fs::read_to_string(recorded("samba", "emulator-samd21-read.transcript")).unwrap();
+    let reset = recorded_text.trim_end().rfind('\n').unwrap() + 1;
+    assert!(recorded_text[reset..].starts_with("> 57"));
+    let transcript = directory.path().join("no-reset.transcript");
+    fs::write(&transcript, &recorded_text[..reset]).unwrap();
+    let board = boards("samd21-emulated.toml");
+    let arguments = [
+        "read",
+        "--board",
+        path_text(&board),
+        "--replay",
+        path_text(&transcript),
+        "--address",
+        "0x1fc0",
+        "--size",
+        "0x100",
+        "--output",
+        path_text(&output_path),
+    ];
+    let output = run(&arguments);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        fs::read(&output_path).unwrap(),
+        expected_bytes("samba", "emulator-samd21-read")
+    );
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("warning: the board did not leave its bootloader"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("press its reset button"), "{stderr}");
+    let mut json_arguments = arguments.to_vec();
+    json_arguments.extend(["--json", "--force"]);
+    let output = run(&json_arguments);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let report = &document(&output)["report"];
+    assert_eq!(report["warnings"][0]["kind"], "reset-failed");
+    assert!(
+        report["warnings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("press its reset button")
+    );
+    assert_eq!(
+        names(directory.path()),
+        ["no-reset.transcript", "range.bin"]
+    );
+}
+
+#[test]
+fn read_refuses_a_directory_and_a_dangling_link_before_the_device_is_touched() {
+    let directory = scratch();
+    let folder = directory.path().join("folder");
+    fs::create_dir(&folder).unwrap();
+    // The transcript does not exist: the refusal comes before it is opened.
+    for force in [false, true] {
+        let mut extra = vec!["--output", path_text(&folder)];
+        if force {
+            extra.push("--force");
+        }
+        let output = read_replaying("samd21-emulated.toml", "samba", "missing", &extra);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains("is a directory"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+    #[cfg(unix)]
+    {
+        let link = directory.path().join("dangling.bin");
+        std::os::unix::fs::symlink(directory.path().join("nowhere"), &link).unwrap();
+        let output = read_replaying(
+            "samd21-emulated.toml",
+            "samba",
+            "missing",
+            &["--output", path_text(&link)],
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            text(&output.stderr).contains("pass --force"),
+            "{}",
+            text(&output.stderr)
+        );
+        // With --force the link is replaced by the file.
+        let output = read_replaying(
+            "samd21-emulated.toml",
+            "samba",
+            "emulator-samd21-read",
+            &[
+                "--address",
+                "0x1fc0",
+                "--size",
+                "0x100",
+                "--output",
+                path_text(&link),
+                "--force",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert!(
+            !fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read(&link).unwrap(),
+            expected_bytes("samba", "emulator-samd21-read")
+        );
+    }
+}
+
+#[test]
+fn read_refuses_a_chip_without_a_read_command_before_connecting() {
+    // The transcript is empty: any byte sent to the device would diverge from it, and the
+    // manifest already tells.
+    let directory = scratch();
+    let output_path = directory.path().join("flash.bin");
+    let transcript = directory.path().join("empty.transcript");
+    fs::write(&transcript, "").unwrap();
+    let board = boards("nrf52840-emulated.toml");
+    let output = run(&[
+        "read",
+        "--board",
+        path_text(&board),
+        "--replay",
+        path_text(&transcript),
+        "--output",
+        path_text(&output_path),
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("the bootloader of the nrf52840 has no command that reads the flash"),
+        "{stderr}"
+    );
+    assert_eq!(names(directory.path()), ["empty.transcript"]);
 }
