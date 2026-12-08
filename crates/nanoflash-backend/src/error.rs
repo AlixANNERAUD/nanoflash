@@ -520,6 +520,10 @@ pub enum Error {
         /// read command, the one of the SAMD21 has; an Espressif chip in secure download mode has
         /// none).
         chip: Option<String>,
+        /// Whether the reason is the secure download mode of an Espressif chip, whose ROM loader
+        /// has no command that reads the flash in this mode. The message states this reason only
+        /// when the field is `true`.
+        secure_download_mode: bool,
         /// The partition asked for, when the read names one.
         partition: Option<String>,
         /// The flash offsets of the first byte asked for and of the end of the range (exclusive),
@@ -1244,6 +1248,7 @@ impl fmt::Display for Error {
             Error::ReadNotSupported {
                 protocol,
                 chip,
+                secure_download_mode,
                 partition,
                 range,
             } => {
@@ -1255,19 +1260,23 @@ impl fmt::Display for Error {
                     write!(formatter, " at 0x{start:x}..0x{end:x}")?;
                 }
                 formatter.write_str(": ")?;
-                match (protocol, chip) {
-                    (Protocol::Espressif, Some(chip)) => write!(
+                match (*secure_download_mode, protocol, chip) {
+                    (true, _, Some(chip)) => write!(
                         formatter,
                         "the {chip} is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port"
                     ),
-                    (Protocol::Espressif, None) => formatter.write_str(
+                    (true, _, None) => formatter.write_str(
                         "the chip is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port",
                     ),
-                    (_, Some(chip)) => write!(
+                    (false, Protocol::Samba, Some(chip)) => write!(
                         formatter,
                         "the bootloader of the {chip} has no command that reads the flash, it only computes a CRC-16 of it: read it with a debug probe"
                     ),
-                    (_, None) => formatter
+                    (false, _, Some(chip)) => write!(
+                        formatter,
+                        "the bootloader of the {chip} has no command that reads the flash"
+                    ),
+                    (false, _, None) => formatter
                         .write_str("the bootloader has no command that reads the flash"),
                 }
             }
@@ -1502,6 +1511,7 @@ mod tests {
         let espressif = Error::ReadNotSupported {
             protocol: Protocol::Espressif,
             chip: Some("esp32-s3".into()),
+            secure_download_mode: true,
             partition: None,
             range: Some((0, 0x40_0000)),
         };
@@ -1513,6 +1523,7 @@ mod tests {
         let espressif_unknown_chip = Error::ReadNotSupported {
             protocol: Protocol::Espressif,
             chip: None,
+            secure_download_mode: true,
             partition: None,
             range: None,
         };
@@ -1520,9 +1531,22 @@ mod tests {
             espressif_unknown_chip.to_string(),
             "the espressif protocol cannot read the flash: the chip is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port"
         );
+        // The message follows the stated reason, not the protocol or the absence of a chip.
+        let espressif_other_reason = Error::ReadNotSupported {
+            protocol: Protocol::Espressif,
+            chip: Some("esp8266".into()),
+            secure_download_mode: false,
+            partition: None,
+            range: None,
+        };
+        assert_eq!(
+            espressif_other_reason.to_string(),
+            "the espressif protocol cannot read the flash: the bootloader of the esp8266 has no command that reads the flash"
+        );
         let samba = Error::ReadNotSupported {
             protocol: Protocol::Samba,
             chip: Some("nrf52840".into()),
+            secure_download_mode: false,
             partition: None,
             range: Some((0x1_0000, 0x2_0000)),
         };
@@ -1533,6 +1557,7 @@ mod tests {
         let other = Error::ReadNotSupported {
             protocol: Protocol::Avr109,
             chip: None,
+            secure_download_mode: false,
             partition: None,
             range: Some((0, 0x100)),
         };
@@ -1543,6 +1568,7 @@ mod tests {
         let unknown_range = Error::ReadNotSupported {
             protocol: Protocol::Avr109,
             chip: None,
+            secure_download_mode: false,
             partition: None,
             range: None,
         };
@@ -1553,6 +1579,7 @@ mod tests {
         let partition = Error::ReadNotSupported {
             protocol: Protocol::Samba,
             chip: Some("nrf52840".into()),
+            secure_download_mode: false,
             partition: Some("application".into()),
             range: Some((0x1_0000, 0xE_0000)),
         };

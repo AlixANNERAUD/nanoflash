@@ -86,6 +86,7 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
             return Err(Error::ReadNotSupported {
                 protocol: Protocol::Espressif,
                 chip: Some(chip.name().into()),
+                secure_download_mode: true,
                 partition: None,
                 range: Some((region.offset, end)),
             });

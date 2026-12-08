@@ -612,6 +612,7 @@ fn the_nano_33_ble_bootloader_has_no_read_command() {
         Error::ReadNotSupported {
             protocol: Protocol::Samba,
             chip: Some("nrf52840".into()),
+            secure_download_mode: false,
             partition: None,
             range: Some((0, 0x10_0000)),
         }
@@ -686,6 +687,7 @@ fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
             Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some("nrf52840".into()),
+                secure_download_mode: false,
                 partition: None,
                 range: None,
             },
@@ -696,6 +698,7 @@ fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
             Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some("nrf52840".into()),
+                secure_download_mode: false,
                 partition: None,
                 range: None,
             },
@@ -760,6 +763,7 @@ fn a_refused_partition_read_names_the_partition() {
             Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some("nrf52840".into()),
+                secure_download_mode: false,
                 partition: Some(name.into()),
                 range,
             }

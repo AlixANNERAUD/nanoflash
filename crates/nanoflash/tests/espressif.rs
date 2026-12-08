@@ -976,6 +976,7 @@ fn a_chip_in_secure_download_mode_cannot_read() {
         Error::ReadNotSupported {
             protocol: Protocol::Espressif,
             chip: Some("esp32-s3".into()),
+            secure_download_mode: true,
             partition: None,
             range: Some((0x1000, 0x3000)),
         }

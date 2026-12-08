@@ -152,6 +152,7 @@ fn refused_before_connecting(
             return Some(Error::ReadNotSupported {
                 protocol: Protocol::Samba,
                 chip: Some(chip.into()),
+                secure_download_mode: false,
                 partition,
                 range,
             });
@@ -336,11 +337,13 @@ async fn read_connected<P: PortProvider, S: ImageSource>(
             Error::ReadNotSupported {
                 protocol,
                 chip,
+                secure_download_mode,
                 partition: None,
                 range,
             } => Error::ReadNotSupported {
                 protocol,
                 chip,
+                secure_download_mode,
                 partition: partition.clone(),
                 range,
             },
