@@ -25,7 +25,8 @@ The bootloader area is part of the flash, so it is part of the file.
   to replace a file or a link. A link is replaced by the new file, not followed.
 - **Interruption.** Ctrl-C, or a termination signal, stops the read at the next chunk (one page,
   one block of 4 KiB, or on an Espressif chip one chunk of 64 KiB, which takes about 10 seconds at
-  115200 baud, more with an FTDI bridge or after a retry), removes the temporary file and exits with the code 6.
+  115200 baud, more with an FTDI bridge or after a retry), removes the temporary file and exits
+  with the code 6.
 - **Port and board.** The options are those of [`flash`](flash-a-board.md): `--port`, `--board`,
   `--board-identifier` and `--baud-rate`. `read` uses the baud rate that `flash` uses: on an
   Espressif chip, 460800 baud through a UART bridge, and 115200 baud on USB-Serial-JTAG and on the
@@ -72,8 +73,9 @@ the connection: the board is not reset into its bootloader. This is the case whe
 suits the device has an nRF52840. When the boards that suit the device do not all have one,
 nanoflash connects, finds the chip, and then refuses; it resets the board into its application.
 An Espressif chip in secure download mode is refused after the connection, because the chip tells
-its mode only then. The refusal comes before nanoflash asks for a layout or for the flash size, which
-such a chip does not report: a board without a layout gets this refusal, not `unknown-flash-size`.
+its mode only then. Such a chip does not report its flash size: a read of the whole flash or of an
+address range on a board without a layout gets this refusal, not `unknown-flash-size`. A partition
+read needs a layout, so a board without one is refused for that reason before the connection.
 No tool can read the flash of such a chip through the serial port.
 
 ### Why the Nano 33 BLE cannot read
