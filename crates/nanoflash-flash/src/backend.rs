@@ -1,4 +1,5 @@
-//! What every flashing backend offers: connect, erase, write, verify and reset, with progress.
+//! What every flashing backend offers: connect, erase, write, verify, read and reset, with
+//! progress.
 
 use core::convert::Infallible;
 use core::marker::PhantomData;
@@ -117,6 +118,18 @@ impl<'p, P: PortProvider> Backends<'p, P> {
 }
 
 impl<P: PortProvider> Backend for Backends<'_, P> {
+    fn protocol(&self) -> Protocol {
+        match self {
+            #[cfg(feature = "espressif")]
+            Backends::Espressif(backend) => backend.protocol(),
+            #[cfg(feature = "samba")]
+            Backends::Samba(backend) => backend.protocol(),
+            #[cfg(feature = "avr")]
+            Backends::Avr(backend) => backend.protocol(),
+            Backends::Unavailable(never, _) => match *never {},
+        }
+    }
+
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
         Backends::connect(self, &mut ()).await
     }
@@ -169,6 +182,26 @@ impl<P: PortProvider> Backend for Backends<'_, P> {
             Backends::Avr(backend) => backend.verify(segments, progress).await,
             Backends::Unavailable(never, _) => {
                 let _ = (segments, progress);
+                match *never {}
+            }
+        }
+    }
+
+    async fn read(
+        &mut self,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        match self {
+            #[cfg(feature = "espressif")]
+            Backends::Espressif(backend) => backend.read(region, sink, progress).await,
+            #[cfg(feature = "samba")]
+            Backends::Samba(backend) => backend.read(region, sink, progress).await,
+            #[cfg(feature = "avr")]
+            Backends::Avr(backend) => backend.read(region, sink, progress).await,
+            Backends::Unavailable(never, _) => {
+                let _ = (region, sink, progress);
                 match *never {}
             }
         }

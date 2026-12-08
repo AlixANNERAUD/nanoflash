@@ -26,7 +26,8 @@ use super::{
     AvrBackend, COMMAND_TIMEOUT, Dialect, avr109, excerpt, hexadecimal, stk500v1, stk500v2,
 };
 use nanoflash_backend::backend::{
-    Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage,
+    Backend, ChipInformation, Progress, ProgressEvent, ReadSink, Region, Segment, Stage,
+    deliver_chunk,
 };
 use nanoflash_backend::error::Error;
 use nanoflash_backend::protocol::address_limit;
@@ -135,6 +136,8 @@ struct Bounds {
     page_size: u64,
     /// The end of the flash the bootloader leaves to the application.
     writable_to: u64,
+    /// The end of the flash of the chip.
+    flash_size: u64,
     /// The end of what the protocol can address.
     address_limit: u64,
 }
@@ -229,6 +232,7 @@ impl<P: PortProvider> AvrBackend<'_, P> {
             protocol,
             page_size: session.chip.page_size,
             writable_to: session.writable_to(protocol),
+            flash_size: session.chip.flash_size,
             address_limit: address_limit(protocol),
         })
     }
@@ -472,6 +476,10 @@ impl<P: PortProvider> AvrBackend<'_, P> {
 }
 
 impl<P: PortProvider> Backend for AvrBackend<'_, P> {
+    fn protocol(&self) -> Protocol {
+        self.dialect.protocol()
+    }
+
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
         // The orchestration reports `Connecting` itself.
         AvrBackend::connect(self, &mut ()).await
@@ -558,6 +566,63 @@ impl<P: PortProvider> Backend for AvrBackend<'_, P> {
                 done = done.saturating_add(size_of(chunk));
                 report(progress, Stage::Verifying, segment.offset, done, total);
             }
+        }
+        Ok(())
+    }
+
+    /// Reads `region` page by page, the whole pages that cover it, and hands the bytes of the
+    /// region to `sink`. The bootloader at the top of the flash can be read: only the end of the
+    /// flash of the chip and what the protocol addresses limit the region.
+    async fn read(
+        &mut self,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        let bounds = self.bounds()?;
+        let end = region
+            .offset
+            .checked_add(region.size)
+            .ok_or_else(|| out_of_range("read", region.offset))?;
+        if end > bounds.flash_size {
+            return Err(Error::ReadOutsideFlash {
+                start: region.offset,
+                end,
+                flash_size: bounds.flash_size,
+            });
+        }
+        if end > bounds.address_limit {
+            return Err(Error::OutsideAddressRange {
+                what: format!("read of 0x{:x}..0x{end:x}", region.offset),
+                end,
+                limit: bounds.address_limit,
+                protocol: bounds.protocol,
+            });
+        }
+        if region.size == 0 {
+            return Ok(());
+        }
+        let page_length = bounds.page_length()?;
+        let mut page = region
+            .offset
+            .checked_div(bounds.page_size)
+            .and_then(|pages| pages.checked_mul(bounds.page_size))
+            .ok_or_else(|| out_of_range("read", region.offset))?;
+        let mut done: u64 = 0;
+        while page < end {
+            let flash = self.read_page(page, page_length).await?;
+            // The part of the page inside the region.
+            let from = region.offset.saturating_sub(page);
+            let to = end.saturating_sub(page).min(bounds.page_size);
+            let bytes = usize::try_from(from)
+                .ok()
+                .zip(usize::try_from(to).ok())
+                .and_then(|(from, to)| flash.get(from..to))
+                .unwrap_or_default();
+            deliver_chunk(sink, page.saturating_add(from), bytes)?;
+            done = done.saturating_add(size_of(bytes));
+            report(progress, Stage::Reading, region.offset, done, region.size);
+            page = page.saturating_add(bounds.page_size);
         }
         Ok(())
     }

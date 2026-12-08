@@ -428,7 +428,7 @@ pub enum Error {
         /// the 1200-baud touch, whose USB port ignores the baud rate.
         rates: Vec<u32>,
     },
-    /// A backend was asked to erase, write, verify or reset before a successful `connect`.
+    /// A backend was asked to erase, write, verify, read or reset before a successful `connect`.
     NotConnected {
         /// The protocol of the backend.
         protocol: Protocol,
@@ -511,6 +511,56 @@ pub enum Error {
         /// The flash offset of the page the bootloader erases next.
         erases_next: u64,
     },
+    /// The protocol has no way to read the flash.
+    ReadNotSupported {
+        /// The protocol of the board.
+        protocol: Protocol,
+        /// The chip, when the answer depends on it (the SAM-BA bootloader of the nRF52840 has no
+        /// read command, the one of the SAMD21 has).
+        chip: Option<String>,
+        /// The flash offset of the first byte asked for.
+        start: u64,
+        /// The exclusive end of the range asked for.
+        end: u64,
+    },
+    /// A range to read ends after the end of the flash.
+    ReadOutsideFlash {
+        /// The flash offset of the first byte asked for.
+        start: u64,
+        /// The exclusive end of the range asked for.
+        end: u64,
+        /// The size of the flash.
+        flash_size: u64,
+    },
+    /// A partition to read is not in the layout of the board.
+    ReadPartition {
+        /// The board.
+        board: String,
+        /// The partition asked for.
+        partition: String,
+        /// The partitions of the layout; empty when the board has no layout.
+        known: Vec<String>,
+    },
+    /// The destination of a read refused the bytes.
+    ReadOutput {
+        /// The flash offset of the chunk that failed.
+        offset: u64,
+        /// What went wrong, as the destination says.
+        message: String,
+    },
+    /// The bytes of a read do not match the checksum the board computes over the same flash.
+    ReadChecksumMismatch {
+        /// The flash offset of the part checked.
+        offset: u64,
+        /// The number of bytes of the part checked.
+        size: u64,
+        /// The checksum of the bytes read, in lowercase hexadecimal.
+        read: String,
+        /// The checksum the board computed over the flash, in lowercase hexadecimal.
+        computed: String,
+        /// The checksum, such as `CRC-16`.
+        checksum: &'static str,
+    },
 }
 
 /// Who can fix an error: the input (exit code 1), the device or its connection (2), or the
@@ -573,6 +623,10 @@ impl Error {
             | Error::EraseShortOfFlashEnd { .. }
             | Error::ImageBelowWritten { .. }
             | Error::PageOutOfEraseOrder { .. }
+            | Error::ReadNotSupported { .. }
+            | Error::ReadOutsideFlash { .. }
+            | Error::ReadPartition { .. }
+            | Error::ReadOutput { .. }
             | Error::NotConnected { .. } => ErrorClass::Input,
             #[cfg(feature = "elf")]
             Error::Elf { .. }
@@ -591,9 +645,9 @@ impl Error {
             | Error::WrongChip { .. }
             | Error::NoBootloader { .. }
             | Error::UnsupportedBootloader { .. } => ErrorClass::Device,
-            Error::VerificationFailed { .. } | Error::ReadBackDiffers { .. } => {
-                ErrorClass::Verification
-            }
+            Error::VerificationFailed { .. }
+            | Error::ReadBackDiffers { .. }
+            | Error::ReadChecksumMismatch { .. } => ErrorClass::Verification,
         }
     }
 }
@@ -1108,7 +1162,7 @@ impl fmt::Display for Error {
             },
             Error::NotConnected { protocol } => write!(
                 formatter,
-                "the {protocol} backend was asked to erase, write, verify or reset before it connected, so nothing was sent to the board: call connect first"
+                "the {protocol} backend was asked to erase, write, verify, read or reset before it connected, so nothing was sent to the board: call connect first"
             ),
             Error::UnsupportedBootloader { version } => write!(
                 formatter,
@@ -1179,6 +1233,67 @@ impl fmt::Display for Error {
             } => write!(
                 formatter,
                 "the {what} programs the page at 0x{offset:x}, but the STK500v2 bootloader of the Mega 2560 erases one page per page programmed, in order from 0x0 wherever the page goes, and erases 0x{erases_next:x} next: the page at 0x{offset:x} would not be erased, or another would be; nothing was written: write the images as one run from 0x0 in order of offset and erase only from 0x0, or first erase every page the bootloader erases (--erase-all)"
+            ),
+            Error::ReadNotSupported {
+                protocol,
+                chip,
+                start,
+                end,
+            } => {
+                write!(
+                    formatter,
+                    "the {protocol} protocol cannot read the flash at 0x{start:x}..0x{end:x}: "
+                )?;
+                match (protocol, chip) {
+                    (Protocol::Espressif, _) => formatter.write_str(
+                        "the ROM loader has no command that reads the flash, and reading needs a stub in RAM that nanoflash does not load yet: read it with espflash read-flash or esptool read-flash",
+                    ),
+                    (_, Some(chip)) => write!(
+                        formatter,
+                        "the bootloader of the {chip} has no command that reads the flash, it only computes a CRC-16 of it: read it with a debug probe"
+                    ),
+                    (_, None) => formatter
+                        .write_str("the bootloader has no command that reads the flash"),
+                }
+            }
+            Error::ReadOutsideFlash {
+                start,
+                end,
+                flash_size,
+            } => write!(
+                formatter,
+                "the range 0x{start:x}..0x{end:x} ends past the end of the 0x{flash_size:x} bytes of flash: choose a range inside the flash"
+            ),
+            Error::ReadPartition {
+                board,
+                partition,
+                known,
+            } if known.is_empty() => write!(
+                formatter,
+                "the board \"{board}\" has no layout, so it has no partition \"{partition}\": add a \"layout\" to the board, or read a range of flash"
+            ),
+            Error::ReadPartition {
+                board,
+                partition,
+                known,
+            } => write!(
+                formatter,
+                "the layout of the board \"{board}\" has no partition \"{partition}\": the partitions are {}",
+                known.join(", ")
+            ),
+            Error::ReadOutput { offset, message } => write!(
+                formatter,
+                "the bytes read from the flash at 0x{offset:x} could not be stored: {message}"
+            ),
+            Error::ReadChecksumMismatch {
+                offset,
+                size,
+                read,
+                computed,
+                checksum,
+            } => write!(
+                formatter,
+                "the 0x{size:x} bytes read at 0x{offset:x} have the {checksum} {read}, but the board computed {computed} over the same flash: the transfer is corrupt, or the bootloader hides its flash, so the read was stopped: try again, and check the cable"
             ),
         }
     }
@@ -1260,7 +1375,7 @@ mod tests {
         assert_eq!(early.class(), ErrorClass::Input);
         assert_eq!(
             early.to_string(),
-            "the samba backend was asked to erase, write, verify or reset before it connected, so nothing was sent to the board: call connect first"
+            "the samba backend was asked to erase, write, verify, read or reset before it connected, so nothing was sent to the board: call connect first"
         );
         let unsupported = Error::UnsupportedBootloader {
             version: "v1.1 [Arduino:IKXYZ]".into(),
@@ -1364,6 +1479,95 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "the image \"application\" does not read back as written: the byte at 0x85 is 0xff instead of 0x0f: flash again; if it fails at the same place, the lock bits of the chip protect that part of the flash"
+        );
+    }
+
+    #[test]
+    fn reads_that_cannot_happen_are_input_errors() {
+        let espressif = Error::ReadNotSupported {
+            protocol: Protocol::Espressif,
+            chip: None,
+            start: 0,
+            end: 0x40_0000,
+        };
+        assert_eq!(espressif.class(), ErrorClass::Input);
+        assert_eq!(
+            espressif.to_string(),
+            "the espressif protocol cannot read the flash at 0x0..0x400000: the ROM loader has no command that reads the flash, and reading needs a stub in RAM that nanoflash does not load yet: read it with espflash read-flash or esptool read-flash"
+        );
+        let samba = Error::ReadNotSupported {
+            protocol: Protocol::Samba,
+            chip: Some("nrf52840".into()),
+            start: 0x1_0000,
+            end: 0x2_0000,
+        };
+        assert_eq!(
+            samba.to_string(),
+            "the samba protocol cannot read the flash at 0x10000..0x20000: the bootloader of the nrf52840 has no command that reads the flash, it only computes a CRC-16 of it: read it with a debug probe"
+        );
+        let other = Error::ReadNotSupported {
+            protocol: Protocol::Avr109,
+            chip: None,
+            start: 0,
+            end: 0x100,
+        };
+        assert_eq!(
+            other.to_string(),
+            "the avr109 protocol cannot read the flash at 0x0..0x100: the bootloader has no command that reads the flash"
+        );
+        let outside = Error::ReadOutsideFlash {
+            start: 0x7F00,
+            end: 0x8100,
+            flash_size: 0x8000,
+        };
+        assert_eq!(outside.class(), ErrorClass::Input);
+        assert_eq!(
+            outside.to_string(),
+            "the range 0x7f00..0x8100 ends past the end of the 0x8000 bytes of flash: choose a range inside the flash"
+        );
+        let no_layout = Error::ReadPartition {
+            board: "uno".into(),
+            partition: "application".into(),
+            known: Vec::new(),
+        };
+        assert_eq!(no_layout.class(), ErrorClass::Input);
+        assert_eq!(
+            no_layout.to_string(),
+            "the board \"uno\" has no layout, so it has no partition \"application\": add a \"layout\" to the board, or read a range of flash"
+        );
+        let unknown = Error::ReadPartition {
+            board: "uno".into(),
+            partition: "data".into(),
+            known: alloc::vec!["bootloader".into(), "application".into()],
+        };
+        assert_eq!(
+            unknown.to_string(),
+            "the layout of the board \"uno\" has no partition \"data\": the partitions are bootloader, application"
+        );
+        let output = Error::ReadOutput {
+            offset: 0x80,
+            message: "no space left on device".into(),
+        };
+        assert_eq!(output.class(), ErrorClass::Input);
+        assert_eq!(
+            output.to_string(),
+            "the bytes read from the flash at 0x80 could not be stored: no space left on device"
+        );
+    }
+
+    #[test]
+    fn a_read_that_does_not_match_its_checksum_is_a_verification_failure() {
+        let error = Error::ReadChecksumMismatch {
+            offset: 0x2000,
+            size: 0x1000,
+            read: "d5b0".into(),
+            computed: "d5b1".into(),
+            checksum: "CRC-16",
+        };
+        assert_eq!(error.class(), ErrorClass::Verification);
+        assert_eq!(
+            error.to_string(),
+            "the 0x1000 bytes read at 0x2000 have the CRC-16 d5b0, but the board computed d5b1 over the same flash: the transfer is corrupt, or the bootloader hides its flash, so the read was stopped: try again, and check the cable"
         );
     }
 

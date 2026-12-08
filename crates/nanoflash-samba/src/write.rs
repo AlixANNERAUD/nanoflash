@@ -1,5 +1,5 @@
-// Command sequences, timeouts and the pause after the data of `S` come from observing bossac (arduino/BOSSA, BSD-3-Clause, behaviour reference only) and the Arduino bootloaders (protocol reference only); no code is taken from either.
-//! Erasing, writing, checking and resetting through Arduino's SAM-BA bootloaders.
+// Command sequences, timeouts, the pause after the data of `S` and the limit of 63 bytes of a read come from observing bossac (arduino/BOSSA, BSD-3-Clause, behaviour reference only) and the Arduino bootloaders (protocol reference only); no code is taken from either.
+//! Erasing, writing, checking, reading and resetting through Arduino's SAM-BA bootloaders.
 
 use alloc::format;
 use alloc::string::String;
@@ -9,7 +9,8 @@ use alloc::vec::Vec;
 use super::family::{self, Family};
 use super::{LINE_END, SambaBackend, Session, command};
 use nanoflash_backend::backend::{
-    Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage,
+    Backend, ChipInformation, Progress, ProgressEvent, ReadSink, Region, Segment, Stage,
+    deliver_chunk,
 };
 use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::Protocol;
@@ -27,6 +28,11 @@ const CHECKSUM_TIMEOUT: Duration = Duration::from_secs(5);
 const DATA_PAUSE: Duration = Duration::from_millis(10);
 /// The longest reply to `X`, `Y` and `Z`.
 const REPLY_BUDGET: usize = 64;
+/// The most bytes one `R` asks for. The SAMD21 bootloaders of Arduino corrupt a reply of 64 bytes
+/// or more over USB, and bossac limits its reads to 63 bytes for that reason.
+const READ_LIMIT: usize = 63;
+/// How long the bootloader may stay silent while it sends the bytes of an `R`.
+const READ_TIMEOUT: Duration = Duration::from_secs(1);
 
 fn not_connected() -> Error {
     Error::NotConnected {
@@ -270,6 +276,34 @@ impl<P: PortProvider> SambaBackend<'_, P> {
         Ok(())
     }
 
+    /// Asks the bootloader for the CRC-16 of `length` bytes of flash at the offset `offset` of
+    /// `name`.
+    async fn flash_checksum(
+        &mut self,
+        family: &Family,
+        name: &str,
+        offset: u64,
+        length: usize,
+    ) -> Result<u16, Error> {
+        let address = address(family, name, offset)?;
+        let length = u32::try_from(length).map_err(|_| out_of_range(name, offset))?;
+        self.port()?
+            .write(&command::checksum(address, length))
+            .await?;
+        let reply = self.reply("Z", CHECKSUM_TIMEOUT).await?;
+        let complete = reply.len() <= REPLY_BUDGET && reply.ends_with(LINE_END);
+        complete
+            .then(|| command::parse_checksum(&reply))
+            .flatten()
+            .ok_or_else(|| Error::InvalidResponse {
+                command: "Z",
+                message: format!(
+                    "expected Z, eight hexadecimal digits of a 16-bit value and #\\n\\r, got {}",
+                    command::line(&reply)
+                ),
+            })
+    }
+
     /// Checks `segment` one buffer at a time against the CRC-16 the bootloader computes.
     async fn verify_segment(
         &mut self,
@@ -281,25 +315,10 @@ impl<P: PortProvider> SambaBackend<'_, P> {
         let mut offset = segment.offset;
         let mut done: u64 = 0;
         for chunk in segment.data.chunks(family::BUFFER_SIZE) {
-            let address = address(family, segment.label, offset)?;
             let size = size_of(chunk);
-            let length =
-                u32::try_from(chunk.len()).map_err(|_| out_of_range(segment.label, offset))?;
-            self.port()?
-                .write(&command::checksum(address, length))
+            let actual = self
+                .flash_checksum(family, segment.label, offset, chunk.len())
                 .await?;
-            let reply = self.reply("Z", CHECKSUM_TIMEOUT).await?;
-            let complete = reply.len() <= REPLY_BUDGET && reply.ends_with(LINE_END);
-            let actual = complete
-                .then(|| command::parse_checksum(&reply))
-                .flatten()
-                .ok_or_else(|| Error::InvalidResponse {
-                    command: "Z",
-                    message: format!(
-                        "expected Z, eight hexadecimal digits of a 16-bit value and #\\n\\r, got {}",
-                        command::line(&reply)
-                    ),
-                })?;
             let expected = command::crc16(chunk);
             if actual != expected {
                 return Err(Error::VerificationFailed {
@@ -317,9 +336,48 @@ impl<P: PortProvider> SambaBackend<'_, P> {
         }
         Ok(())
     }
+
+    /// Reads `length` bytes of flash at the offset `offset` with `R`, at most [`READ_LIMIT`] at
+    /// a time, into `block`.
+    async fn read_bytes(
+        &mut self,
+        family: &Family,
+        offset: u64,
+        block: &mut Vec<u8>,
+        length: usize,
+    ) -> Result<(), Error> {
+        let mut done: usize = 0;
+        while done < length {
+            let count = READ_LIMIT.min(length.saturating_sub(done));
+            let start = offset.saturating_add(size_of(block));
+            let address = address(family, "read", start)?;
+            let wanted = u32::try_from(count).map_err(|_| out_of_range("read", start))?;
+            self.port()?
+                .write(&command::read_block(address, wanted))
+                .await?;
+            let mut chunk = [0_u8; READ_LIMIT];
+            let mut received: usize = 0;
+            while received < count {
+                let rest = chunk.get_mut(received..count).unwrap_or_default();
+                let wanted_now = rest.len();
+                let got = self.port()?.read(rest, READ_TIMEOUT).await?.min(wanted_now);
+                if got == 0 {
+                    return Err(Error::NoResponse { command: "R" });
+                }
+                received = received.saturating_add(got);
+            }
+            block.extend_from_slice(chunk.get(..count).unwrap_or_default());
+            done = done.saturating_add(count);
+        }
+        Ok(())
+    }
 }
 
 impl<P: PortProvider> Backend for SambaBackend<'_, P> {
+    fn protocol(&self) -> Protocol {
+        Protocol::Samba
+    }
+
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
         // The orchestration reports `Connecting` itself.
         SambaBackend::connect(self, &mut ()).await
@@ -405,6 +463,76 @@ impl<P: PortProvider> Backend for SambaBackend<'_, P> {
         }
         for segment in segments {
             self.verify_segment(family, segment, progress).await?;
+        }
+        Ok(())
+    }
+
+    /// Reads `region` with `R`, 63 bytes at a time, and checks every block of 4 KiB against the
+    /// CRC-16 that `Z` computes over the same flash before it hands the block to `sink`. The
+    /// bootloader area is read too. The bootloader of the nRF52840 has no `R`: the read is
+    /// refused before anything is sent. A read takes one command per 63 bytes, so 256 KiB take
+    /// about 4200 commands, plus one `Z` per 4 KiB.
+    async fn read(
+        &mut self,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        let family = self.session()?.family;
+        let end = region
+            .offset
+            .checked_add(region.size)
+            .ok_or_else(|| out_of_range("read", region.offset))?;
+        if !family.reads_flash {
+            return Err(Error::ReadNotSupported {
+                protocol: Protocol::Samba,
+                chip: Some(family.chip.into()),
+                start: region.offset,
+                end,
+            });
+        }
+        if end > family.flash_size {
+            return Err(Error::ReadOutsideFlash {
+                start: region.offset,
+                end,
+                flash_size: family.flash_size,
+            });
+        }
+        address(family, "read", region.offset)?;
+        address(family, "read", end)?;
+        let mut offset = region.offset;
+        while offset < end {
+            let length = usize::try_from(end.saturating_sub(offset))
+                .unwrap_or(usize::MAX)
+                .min(family::BUFFER_SIZE);
+            let mut block = Vec::new();
+            block
+                .try_reserve_exact(length)
+                .map_err(|_| Error::OutOfMemory {
+                    what: "flash read buffer".into(),
+                    size: u64::try_from(length).unwrap_or(u64::MAX),
+                })?;
+            self.read_bytes(family, offset, &mut block, length).await?;
+            let computed = self.flash_checksum(family, "read", offset, length).await?;
+            let read = command::crc16(&block);
+            if read != computed {
+                return Err(Error::ReadChecksumMismatch {
+                    offset,
+                    size: size_of(&block),
+                    read: format!("{read:04x}"),
+                    computed: format!("{computed:04x}"),
+                    checksum: "CRC-16",
+                });
+            }
+            deliver_chunk(sink, offset, &block)?;
+            offset = offset.saturating_add(size_of(&block));
+            report(
+                progress,
+                Stage::Reading,
+                region.offset,
+                offset.saturating_sub(region.offset),
+                region.size,
+            );
         }
         Ok(())
     }

@@ -38,6 +38,12 @@ pub(crate) fn checksum(address: u32, size: u32) -> Vec<u8> {
     format!("Z{address:08X},{size:08X}#").into_bytes()
 }
 
+/// Read `size` bytes of memory at `address`; the bootloader answers the raw bytes (Arduino's
+/// SAMD21 bootloader).
+pub(crate) fn read_block(address: u32, size: u32) -> Vec<u8> {
+    format!("R{address:08X},{size:08X}#").into_bytes()
+}
+
 /// Read the 32-bit word at `address`.
 pub(crate) fn read_word(address: u32) -> Vec<u8> {
     format!("w{address:08X},4#").into_bytes()
@@ -129,6 +135,7 @@ mod tests {
         assert_eq!(select_buffer(0x34), b"Y00000034,0#");
         assert_eq!(copy(0x1A000, 0x1000), b"Y0001A000,00001000#");
         assert_eq!(checksum(0x25000, 0x800), b"Z00025000,00000800#");
+        assert_eq!(read_block(0x2000, 63), b"R00002000,0000003F#");
         assert_eq!(read_word(0x4100_2018), b"w41002018,4#");
         assert_eq!(write_word(0xE000_ED0C, 0x05FA_0004), b"WE000ED0C,05FA0004#");
     }

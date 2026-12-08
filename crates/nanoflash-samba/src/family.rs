@@ -1,4 +1,4 @@
-// Flash geometry, buffer addresses, device identifiers and command formats come from observing bossac (arduino/BOSSA, BSD-3-Clause, behaviour reference only) and the ArduinoCore-samd bootloader (LGPL-2.1, protocol reference only); no code is taken from either.
+// Flash geometry, buffer addresses, device identifiers and command formats come from observing bossac (arduino/BOSSA, BSD-3-Clause, behaviour reference only) and the ArduinoCore-samd bootloader (LGPL-2.1, protocol reference only); no code is taken from either. That the SAMD21 bootloader has the read command `R` and the nRF52840 bootloader has not comes from the source of the first and from the command table of the binary of the second.
 //! The boards behind SAM-BA bootloaders and what differs between them.
 
 /// What differs between the boards behind SAM-BA bootloaders.
@@ -19,6 +19,10 @@ pub(crate) struct Family {
     /// Whether `X` erases from its address to the end of flash (otherwise `Y` erases the pages
     /// it programs and `X` erases nothing).
     pub erase_to_end: bool,
+    /// Whether the bootloader has the command `R`, which reads memory: the SAMD21's has it, the
+    /// nRF52840's ignores it. `R` takes the address of the memory map, which for the flash of
+    /// the SAMD21 is the flash offset.
+    pub reads_flash: bool,
 }
 
 /// The nRF52840 behind Arduino's mbed bootloader (Arduino Nano 33 BLE).
@@ -30,6 +34,7 @@ const NRF52840: Family = Family {
     buffer: 0x34,
     write_unit: 0x1000,
     erase_to_end: false,
+    reads_flash: false,
 };
 
 const fn samd21(chip: &'static str) -> Family {
@@ -41,6 +46,7 @@ const fn samd21(chip: &'static str) -> Family {
         buffer: 0x2000_4034,
         write_unit: 0x40,
         erase_to_end: true,
+        reads_flash: true,
     }
 }
 

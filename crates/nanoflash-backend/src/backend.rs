@@ -1,4 +1,5 @@
-//! What every flashing backend offers: connect, erase, write, verify and reset, with progress.
+//! What every flashing backend offers: connect, erase, write, verify, read and reset, with
+//! progress.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -29,6 +30,31 @@ pub struct Region {
     pub size: u64,
 }
 
+/// Receives the bytes of a flash read, chunk by chunk.
+///
+/// The library never holds a whole flash in memory: a backend hands each chunk to the sink as it
+/// arrives, and the sink decides what to do with it (write it to a file, for example).
+pub trait ReadSink {
+    /// Takes `chunk`, whose first byte is at the flash offset `offset`.
+    ///
+    /// Chunks come in order of offset and cover the region of the read once, without gaps. A sink
+    /// that fails returns what went wrong; the read stops.
+    fn write(&mut self, offset: u64, chunk: &[u8]) -> Result<(), String>;
+}
+
+impl<F: FnMut(u64, &[u8]) -> Result<(), String>> ReadSink for F {
+    fn write(&mut self, offset: u64, chunk: &[u8]) -> Result<(), String> {
+        self(offset, chunk)
+    }
+}
+
+/// Hands `chunk` at the flash offset `offset` to `sink`; a failure of the sink becomes
+/// [`Error::ReadOutput`].
+pub fn deliver_chunk(sink: &mut dyn ReadSink, offset: u64, chunk: &[u8]) -> Result<(), Error> {
+    sink.write(offset, chunk)
+        .map_err(|message| Error::ReadOutput { offset, message })
+}
+
 /// What a backend is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -41,6 +67,8 @@ pub enum Stage {
     Writing,
     /// Checking what was written.
     Verifying,
+    /// Reading flash.
+    Reading,
     /// Resetting into the application.
     Resetting,
 }
@@ -108,6 +136,9 @@ pub struct ChipInformation {
 // (docs/src/explanation/design-decisions.md, Constraints).
 #[allow(async_fn_in_trait)]
 pub trait Backend {
+    /// The protocol the backend speaks.
+    fn protocol(&self) -> Protocol;
+
     /// Resets the board into its bootloader and detects the chip.
     async fn connect(&mut self) -> Result<ChipInformation, Error>;
 
@@ -127,6 +158,26 @@ pub trait Backend {
         segments: &[Segment<'_>],
         progress: &mut dyn Progress,
     ) -> Result<(), Error>;
+
+    /// Reads `region` and hands its bytes to `sink` in order, reporting `Stage::Reading`.
+    ///
+    /// Reading is not limited to the flash the bootloader writes: the bootloader itself can be
+    /// read. The caller checks that `region` lies in the flash. The default refuses with
+    /// [`Error::ReadNotSupported`], for a protocol with no command that reads the flash.
+    async fn read(
+        &mut self,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        let _ = (sink, progress);
+        Err(Error::ReadNotSupported {
+            protocol: self.protocol(),
+            chip: None,
+            start: region.offset,
+            end: region.offset.saturating_add(region.size),
+        })
+    }
 
     /// Leaves the bootloader and starts the application.
     async fn reset_to_application(&mut self) -> Result<(), Error>;

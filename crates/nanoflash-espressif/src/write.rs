@@ -22,6 +22,7 @@ use nanoflash_backend::backend::{
     Backend, ChipInformation, Progress, ProgressEvent, Region, Segment, Stage,
 };
 use nanoflash_backend::error::Error;
+use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::{Duration, PortProvider};
 
 /// The size of the blocks `FLASH_BEGIN` and `FLASH_DEFL_DATA` announce.
@@ -303,6 +304,10 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
 }
 
 impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
+    fn protocol(&self) -> Protocol {
+        Protocol::Espressif
+    }
+
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
         // The orchestration reports `Connecting` itself.
         EspressifBackend::connect(self, &mut ()).await
