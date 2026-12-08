@@ -370,6 +370,13 @@ pub enum ManifestError {
         /// What is wrong.
         message: String,
     },
+    /// An erase entry has no usable target.
+    InvalidErase {
+        /// The board.
+        board: String,
+        /// What is wrong.
+        message: String,
+    },
     /// An esp-web-tools manifest with ESP8266 builds only.
     OnlyEsp8266,
 }
@@ -392,6 +399,10 @@ impl fmt::Display for ManifestError {
             } => write!(
                 formatter,
                 "the image \"{path}\" of the board \"{board}\" is invalid: {message}"
+            ),
+            ManifestError::InvalidErase { board, message } => write!(
+                formatter,
+                "an erase entry of the board \"{board}\" is invalid: {message}"
             ),
             ManifestError::OnlyEsp8266 => formatter
                 .write_str("ESP8266 is not supported: nanoflash flashes the ESP32 family only"),

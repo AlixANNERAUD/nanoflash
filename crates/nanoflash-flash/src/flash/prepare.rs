@@ -1033,11 +1033,9 @@ pub async fn prepare<S: ImageSource>(
             // A kind of erase entry that this version of nanoflash does not know.
             _ => {
                 return Err(Error::Manifest {
-                    error: ManifestError::Parse {
-                        message: format!(
-                            "the board \"{}\" has an erase entry of a kind that this version of nanoflash does not know",
-                            board.identifier
-                        ),
+                    error: ManifestError::InvalidErase {
+                        board: board.identifier.clone(),
+                        message: "the target of the erase entry is of a kind that this version of nanoflash does not know".to_string(),
                     },
                 });
             }
