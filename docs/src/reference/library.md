@@ -24,6 +24,7 @@ No feature is enabled by default. Every feature only adds code.
 | `table-linker` | The linker regions and Rust constants writer. | no |
 | `flash` | The backend interface, its errors and progress events, image preparation and checks, shared by every protocol. Implies `toml` and `table-espressif`. | no |
 | `espressif` | The Espressif ROM loader backend. Implies `flash`. | no |
+| `espressif-stub` | Espressif's flasher stubs (esp-flasher-stub v1.4.1, Apache-2.0 OR MIT, about 57 KB) for every supported chip except the ESP32-P4, and their loading into RAM. Nothing uses them yet. The WebAssembly modules of the browser package leave them out. Implies `espressif`. | no |
 | `samba` | The SAM-BA backend of the Arduino Nano 33 BLE and SAMD21 boards. Implies `flash`. | no |
 | `avr` | The STK500v1, STK500v2 and AVR109 backends of Arduino's AVR boards. Implies `flash`. | no |
 | `elf` | Reading the loadable segments of ELF images, over the `object` crate. Implies `flash`. | no |
@@ -48,7 +49,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `transport` | | `nanoflash-layout` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
 | `backend`, `error` | `flash` | `nanoflash-backend`, `nanoflash-flash` | The `Backend` trait, progress events, the errors and their class. `Backends` is in `nanoflash-flash`. |
 | `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash, read and detect orchestration, `image_build`. |
-| `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes. |
+| `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, the loading of a flasher stub into RAM (the stubs with `espressif-stub`). |
 | `samba` | `samba` | `nanoflash-samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
 | `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
