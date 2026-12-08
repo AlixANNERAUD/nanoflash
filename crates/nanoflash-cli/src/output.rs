@@ -57,8 +57,9 @@ impl Failure {
                 ErrorClass::Input => 1,
                 ErrorClass::Device => 2,
                 ErrorClass::Verification => 3,
-                // A class that this version of the command does not know: the input exit code.
-                _ => 1,
+                // A class that this version of the command does not know: the device exit code,
+                // so that the server of hardware tests recovers the board.
+                _ => 2,
             },
             _ => 1,
         }
