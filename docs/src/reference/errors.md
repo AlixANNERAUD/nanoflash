@@ -71,7 +71,11 @@ The exit codes 4, 5 and 6 are not error classes. A run of `monitor` or `run` wit
 | `erase-short-of-flash-end` | An erase region stops before the end of flash, and the bootloader only erases from an offset to the end of flash (SAMD21). |
 | `image-below-written` | An image comes after an image written above it, and the bootloader erases from the start of an image to the end of flash before it writes it (SAMD21). |
 | `page-out-of-erase-order` | A page would be programmed where the bootloader does not erase it first. The wiring bootloader of the Mega 2560 erases one page per page programmed, in order from `0x0`, wherever the programmed page goes. |
-| `not-connected` | A backend was asked to erase, write, verify or reset before a successful `connect`. |
+| `not-connected` | A backend was asked to erase, write, verify, read or reset before a successful `connect`. |
+| `read-not-supported` | The protocol, or the bootloader of the chip, has no command that reads the flash. The message names the protocol, the range and what to use instead. |
+| `read-outside-flash` | A range to read ends after the end of the flash. |
+| `read-partition` | `--partition` names a partition that the layout does not define, or the board has no layout. |
+| `read-output` | The place that receives the bytes of a read refused them, for example a full disk. |
 
 ### Device
 
@@ -95,6 +99,7 @@ The exit codes 4, 5 and 6 are not error classes. A run of `monitor` or `run` wit
 | --- | --- |
 | `verification-failed` | The flash does not hold what was written (MD5 or CRC-16). |
 | `read-back-differs` | The flash read back differs from what was written (AVR). |
+| `read-checksum-mismatch` | Bytes that a read returned do not have the CRC-16 that the bootloader computes over the same range (SAMD21). |
 
 ### Transport errors
 

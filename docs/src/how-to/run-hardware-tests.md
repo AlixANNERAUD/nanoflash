@@ -59,10 +59,22 @@ python3, make and a C++ compiler (no package to install, no root). The script
    - `no-bootloader`: the emulator never answers; exit code 2, `no-bootloader`, nothing written,
    - `below-the-application`: an image at `0x0`; exit code 1, `below-writable-flash`, nothing
      erased or written,
-3. replays the recording with `--replay`, which must succeed.
+   - `read-a-samd21`: `nanoflash read` of a range from an emulated SAMD21 bootloader that has the
+     `R` command (`hardware/samba-emulator/samd21.toml`; its flash holds pseudo-random bytes). The
+     file holds the bytes of the emulator, and the emulator saw one `R` command of at most 63
+     bytes at a time,
+   - `read-checks-what-it-reads`: the emulator corrupts the reply of one `R` command; exit code 3,
+     `read-checksum-mismatch`, no output file,
+   - `read-is-refused-on-the-nrf52840`: the emulated Nano 33 BLE bootloader has no `R` command;
+     exit code 1, `read-not-supported`, no output file,
+   - `read-keeps-an-existing-file`: without `--force`, an existing output file stays and the
+     emulator sees no command,
+3. replays the recording with `--replay`, which must succeed. It also replays the recordings of
+   the read scenarios.
 
-`crates/nanoflash/tests/transcripts/samba/recorded/emulator-nano33ble.transcript` is a copy of
-the recording, replayed by `cargo test`.
+`crates/nanoflash/tests/transcripts/samba/recorded/emulator-nano33ble.transcript` and the
+`emulator-samd21-read` and `emulator-nano33ble-read` files in the same directory are copies of
+the recordings, replayed by `cargo test`.
 
 The `samba-emulator` job of `.github/workflows/ci.yml` runs this and is allowed to fail: BOSSA is
 fetched from GitHub, and the emulator is not the real bootloader. If it fails while nanoflash did
@@ -100,14 +112,25 @@ flashes three of Arduino's STK500 bootloaders, run unmodified by simavr 1.6. The
      ignores the host's baud rate, so this checks the explicit rate and the 2 KiB bootloader),
      `0x7800` bytes,
    - `mega2560`: an ATmega2560 with the wiring bootloader, `mega2560.toml`, `0x3E000` bytes,
-5. prints `<name>: flashed, flash content identical, transcript replayed` for each.
+5. prints `<name>: flashed, flash content identical, transcript replayed` for each,
+6. for each of four read scenarios, loads the application hex file into the flash of the emulated
+   chip (an optional fourth argument of the harness), reads a range with `nanoflash read`, and
+   compares the file with the flash that the harness dumps, byte for byte:
+   - `optiboot-read`: `--address 0x7d40 --size 0x100` (the range ends in Optiboot),
+   - `optiboot-read-partition`: `--partition bootloader` of `uno.toml`,
+   - `atmegaboot-read`: `--address 0x7740 --size 0x100` with `--baud-rate 57600`,
+   - `mega2560-read`: `--address 0x3df40 --size 0x200`,
+
+   then replays each recording with `--replay`, which must give the same file.
 
 The emulator cannot check the DTR reset pulse (a pseudo-terminal has none), the fallback from
 115200 to 57600 baud (any rate works) nor Caterina (USB): the transcripts of
 `crates/nanoflash/tests/transcripts/avr/` and the boards cover those.
 
 `crates/nanoflash/tests/transcripts/avr/recorded/simavr-{optiboot,atmegaboot,mega2560}.transcript`
-are copies of the recordings, replayed by `cargo test`.
+and the `simavr-*-read*` files (the transcripts and the bytes that the read must give) are copies
+of the recordings, replayed by `cargo test`. Caterina has no emulator: a transcript that is
+written by hand covers its read.
 
 simavr (GPL-3.0-or-later) and the bootloaders (GPL) are only downloaded or installed and run:
 none of their code is in this repository, the harness is written from simavr's public headers,

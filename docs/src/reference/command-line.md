@@ -7,6 +7,7 @@ the serial output of a board. It has these subcommands:
 nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <manifest>] [--board-identifier <identifier>] [--flash-size <size>] [--json]
 nanoflash layout write <layout> --format espressif|mbr|linker|constants --output <file> [--flash-size <size>] [--json]
 nanoflash flash [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
+nanoflash read [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--progress <format>] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--progress <format>] [--json]
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--fill] [--flash-size <size>] [--json]
 nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <identifier>] [--baud-rate <rate>] [--raw] [--reset] [--elf <file>] [--progress <format>] [--json]
@@ -31,8 +32,8 @@ prints the version.
   JSON object per event, or nothing. It is quiet with `--json` unless given.
 - **Sizes** such as `--flash-size` take an integer, hexadecimal or a number with a binary unit
   (`"16 MiB"`).
-- Hidden options record and replay transcripts for the test suite: `--record <file>` on `flash`
-  and `detect` records the session with real hardware, and `--replay <file>` replays one. With
+- Hidden options record and replay transcripts for the test suite: `--record <file>` on `flash`,
+  `read` and `detect` records the session with real hardware, and `--replay <file>` replays one. With
   [end conditions](#end-conditions), a replayed session that is used up counts as the end of the
   time, and the result says that the replay ended, not that the time limit passed. This holds for
   a replay only. A replay that a run leaves unread is an error, shown instead of the result.
@@ -56,7 +57,7 @@ mode](#exit-codes-of-the-remote-mode).
 
 ### The board of the Cargo package
 
-`--board` is optional on `flash`, `image build`, `monitor` and `run`. Without it, the board is the
+`--board` is optional on `flash`, `read`, `image build`, `monitor` and `run`. Without it, the board is the
 one that `[package.metadata.nanoflash]` of the `Cargo.toml` of the package names, and
 `--board-identifier` replaces its `board-identifier`. `layout check` without a layout file checks
 the layout of that board. See [Build and cargo features](build-and-cargo.md#the-board-of-the-package)
@@ -150,6 +151,42 @@ $ nanoflash flash --board boards/esp32-s3-detect.toml
 warning: the chip has 0x800000 bytes of flash, more than the minimum of 0x400000 of the layout, so partitions grew: "storage" from 0xe0000 to 0x4e0000 bytes; the bootloader image must be built for this flash size or with flash size detection
 flashed esp32-s3-devkitc-detect (esp32-s3, 8 MiB)
 ```
+
+## `nanoflash read`
+
+Reads the flash of the device on a serial port into a file. [Back up the
+flash](../how-to/back-up-the-flash.md) tells which protocols can read.
+
+| Option | Meaning |
+| --- | --- |
+| `--board <manifest>` | The board manifest (TOML or JSON). By default the board of the Cargo package. |
+| `--port <port>` | The serial port. By default the only one that suits the board. |
+| `--board-identifier <identifier>` | The board of the manifest to read, when the device cannot tell. By default the one that the Cargo package names. |
+| `--partition <name>` | Read this partition of the layout of the board, placed for the flash of the chip. Excludes `--address`. |
+| `--address <offset>` | The flash offset to start at, such as `0x7e00`. Needs `--size`. |
+| `--size <size>` | The number of bytes to read, such as `4096` or `"32 KiB"`. Needs `--address`. |
+| `--output <file>` | The file to write. Required. |
+| `--force` | Replace the output file when it exists. |
+| `--baud-rate <rate>` | The baud rate, as for `flash`. |
+| `--progress <format>` | `human`, `json` or `quiet`. |
+| `--json` | Print one JSON document instead of sentences. |
+
+Without `--partition` and `--address`, the command reads the whole flash. nanoflash writes the
+bytes to a temporary file in the directory of the output file and renames it at the end, so a
+failed read leaves no file. An existing output file is refused before the device is touched, unless
+`--force` is given. The bootloader area can be read. The board is reset into its application at
+the end, also after a failure.
+
+```console
+$ nanoflash read --board boards/uno.toml --partition bootloader --output bootloader.bin
+connecting
+reading 0x7e00..0x8000
+resetting
+read partition "bootloader" 0x7e00..0x8000 (512 B) of arduino-uno-r3 (atmega328p) to bootloader.bin
+```
+
+With `--json`, the document is `{"ok": true, "report": {...}}`. The report has `board`, `chip`,
+`partition` (`null` for a range), `offset`, `size`, `warnings` and `output`.
 
 ## `nanoflash detect`
 

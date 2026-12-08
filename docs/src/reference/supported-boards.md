@@ -35,6 +35,8 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
   turns it into an application image with `espflash` 4.7. The library and the browser package
   refuse ELF images on Espressif.
 - With a `detect` layout, build the bootloader for the flash size or with flash size detection.
+- `nanoflash read` is not supported: the ROM loader has no command that reads the flash. Use
+  `espflash read-flash` or `esptool read-flash`.
 
 ## SAM-BA (Arduino Nano 33 BLE, SAMD21)
 
@@ -45,6 +47,8 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
   33 BLE and `0x2000` on the SAMD21 boards.
 - The SAMD21 bootloader erases more than it writes. [What `flash` erases](../explanation/checks-before-erase.md#sam-ba) describes it.
 - `--baud-rate` is ignored.
+- `nanoflash read` reads the flash of the SAMD21 boards with the `R` command and checks every block
+  of 4 KiB with `Z`. The bootloader of the Nano 33 BLE has no read command: `read` refuses it.
 
 ## AVR (Arduino Uno, Nano, Mega 2560, Leonardo)
 
@@ -61,6 +65,7 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
 - Pages are written whole and read back to check them. The bootloader at the top of the flash is
   never written: `writable_to` is `0x7E00` on an Uno with Optiboot.
 - The bootloaders have no usable chip erase, so "erased" means "programmed with `0xFF`".
+- `nanoflash read` reads the whole flash page by page, the bootloader included.
 
 ## USB identities that `detect` knows
 

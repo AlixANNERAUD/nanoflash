@@ -22,7 +22,7 @@ explanation). The design is in `docs/src/explanation/design-decisions.md`.
 | `nanoflash-native`, `nanoflash-web-serial` (`crates/nanoflash-native`, `crates/nanoflash-web-serial`) | The transports, re-exported as `nanoflash::native` (`std`) and `nanoflash::web` (`no_std`). |
 | `nanoflash-testing` (`crates/nanoflash-testing`) | Transcripts, re-exported in `nanoflash::testing`, which adds `MemorySource` with `flash` (`no_std`). |
 | `nanoflash-build` (`crates/nanoflash-build`) | `build` (feature `build`) and `cargo` (`std`). |
-| `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `detect`, `image build`, `monitor`, `run`. Its code is the library of the crate (`src/lib.rs`, `main_with`); the binaries `nanoflash` (`src/main.rs`) and `cargo-nanoflash` (`src/bin/cargo-nanoflash.rs`, the Cargo subcommand: it drops a leading `nanoflash` argument) only call it. `run --remote` (the default feature `remote`; `src/remote.rs` and the HTTP client `src/remote/client.rs`) sends the image to a hardware test server and prints the records that the server streams. The client uses ureq with the TLS provider `ring` (the crate `rustls` with the feature `ring`, not aws-lc-rs, which needs cmake). `ring` is the only crate that may build C code: the step "Check that no crate builds C code for the target, except ring" of `binaries.yml` fails when another crate depends on `cc`, or when any crate depends on `cmake` or `pkg-config`, for a release target. The same workflow installs the C compiler that `ring` needs (`musl-gcc` for the musl targets, `clang` for aarch64-pc-windows-msvc). |
+| `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command: `layout check`, `layout write`, `flash`, `read`, `detect`, `image build`, `monitor`, `run`. Its code is the library of the crate (`src/lib.rs`, `main_with`); the binaries `nanoflash` (`src/main.rs`) and `cargo-nanoflash` (`src/bin/cargo-nanoflash.rs`, the Cargo subcommand: it drops a leading `nanoflash` argument) only call it. `run --remote` (the default feature `remote`; `src/remote.rs` and the HTTP client `src/remote/client.rs`) sends the image to a hardware test server and prints the records that the server streams. The client uses ureq with the TLS provider `ring` (the crate `rustls` with the feature `ring`, not aws-lc-rs, which needs cmake). `ring` is the only crate that may build C code: the step "Check that no crate builds C code for the target, except ring" of `binaries.yml` fails when another crate depends on `cc`, or when any crate depends on `cmake` or `pkg-config`, for a release target. The same workflow installs the C compiler that `ring` needs (`musl-gcc` for the musl targets, `clang` for aarch64-pc-windows-msvc). |
 | `nanoflash-web` (`crates/nanoflash-web`) | The WebAssembly modules of the browser package (`publish = false`): `core` (layouts), and one module per backend feature (`espressif`, `samba`, `avr`) that adds `flash` and `detect`. |
 | `nanoflash-server` (`crates/nanoflash-server`) | The hardware test server, binary `nanoflash-server` (`publish = false`, `release = false` in `release-plz.toml`): it takes an image over HTTP (hyper on tokio), runs `nanoflash run --json` on one board of its configuration, and streams the output back. Its tests start the binary with `tests/fake-nanoflash` as the command, and `tests/nanoflash.rs` (`harness = false`) runs it with the real `nanoflash` in replay mode: that test program is its own command. The contract of its HTTP interface is fixed: the client `nanoflash run --remote` depends on it. Guide: `docs/src/how-to/run-a-hardware-test-server.md`. |
 
@@ -56,8 +56,8 @@ Modules of the library (the crate of each one is in the table above):
 | `layout`, `table`, `quantity` | Layout files, their resolution and report, the table writers. |
 | `manifest` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
 | `transport` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
-| `backend`, `error` | The `Backend` trait, progress events, the errors and their class (`flash`). |
-| `flash` | Board selection, image preparation and checks (Intel HEX images decoded for every protocol, ELF images decoded into flat segments, or built into Espressif application images by the image source (`elf`)), the flash and detect orchestration, `image_build` (`flash`). |
+| `backend`, `error` | The `Backend` trait (`connect`, `erase`, `write`, `verify`, `read` into a `ReadSink`, `reset_to_application`), progress events, the errors and their class (`flash`). Only AVR and SAM-BA (SAMD21) implement `read`; the default refuses with `ReadNotSupported`. |
+| `flash` | Board selection, image preparation and checks (Intel HEX images decoded for every protocol, ELF images decoded into flat segments, or built into Espressif application images by the image source (`elf`)), the flash, read and detect orchestration, `image_build` (`flash`). |
 | `espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes (`espressif`). |
 | `touch` | The 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it (`samba` or `avr`; in `nanoflash-backend`, not re-exported). |
 | `samba` | The SAM-BA backend of Arduino's bootloaders (Nano 33 BLE, SAMD21 boards): the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks (`samba`). |
@@ -97,11 +97,11 @@ change `web/package.json`: after release-plz writes the release pull request, a 
 
 Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
 transcripts of `nanoflash monitor` and `nanoflash run` are in `crates/nanoflash-cli/tests/transcripts`);
-`hardware/qemu/run.sh` flashes Espressif's QEMU, `hardware/samba-emulator/run.sh` flashes
+`hardware/qemu/run.sh` flashes Espressif's QEMU, `hardware/samba-emulator/run.sh` flashes and reads
 arduino/BOSSA's emulated SAM-BA bootloader with nanoflash and bossac, `hardware/simavr/run.sh`
-(`mise run test-simavr`) flashes Optiboot, ATmegaBOOT and the Mega 2560's bootloader running in
-simavr (GPL-3.0, fetched into `target/` at test time, never committed) and records their
-transcripts, and `docs/src/how-to/run-hardware-tests.md` describes the emulators and the boards in
+(`mise run test-simavr`) flashes and reads Optiboot, ATmegaBOOT and the Mega 2560's bootloader
+running in simavr (GPL-3.0, fetched into `target/` at test time, never committed) and records
+their transcripts, and `docs/src/how-to/run-hardware-tests.md` describes the emulators and the boards in
 the loop.
 
 ## Invariants

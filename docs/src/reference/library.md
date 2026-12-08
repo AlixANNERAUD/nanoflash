@@ -47,7 +47,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `manifest` | | `nanoflash-layout` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
 | `transport` | | `nanoflash-layout` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
 | `backend`, `error` | `flash` | `nanoflash-backend`, `nanoflash-flash` | The `Backend` trait, progress events, the errors and their class. `Backends` is in `nanoflash-flash`. |
-| `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash and detect orchestration, `image_build`. |
+| `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash, read and detect orchestration, `image_build`. |
 | `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes. |
 | `samba` | `samba` | `nanoflash-samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
@@ -105,6 +105,9 @@ pub trait Backend {
     async fn write(&mut self, segments: &[Segment<'_>], progress: &mut dyn Progress) -> Result<(), Error>;
     async fn verify(&mut self, segments: &[Segment<'_>], progress: &mut dyn Progress) -> Result<(), Error>;
     async fn reset_to_application(&mut self) -> Result<(), Error>;
+    fn protocol(&self) -> Protocol;
+    /// Streams a region of the flash to the sink, chunk by chunk; `ReadNotSupported` by default.
+    async fn read(&mut self, region: Region, sink: &mut dyn ReadSink, progress: &mut dyn Progress) -> Result<(), Error>;
     /// The whole flash in the order that `flash` sends it, before the first erase; `Ok` by default.
     fn check_plan(&self, erase_all: Option<Region>, erases: &[Region], segments: &[Segment<'_>]) -> Result<(), Error>;
 }
@@ -121,6 +124,7 @@ writes), `writable_to` (the end of the flash that the bootloader writes) and `er
 | `ImageSource` | Reads the bytes of an image: files natively, `fetch` in the browser. With the `elf` feature, `application_image` builds the Espressif application image of an ELF file; the default refuses (`application-image`). |
 | `ImageVerifier` | Called after the SHA-256 check, for signatures or anything else. `()` accepts every image. |
 | `Progress` | Receives the progress events: stage, offset, bytes done and total. |
+| `ReadSink` | Receives the chunks of a flash read, with their offsets. A closure `FnMut(u64, &[u8]) -> Result<(), String>` is one. A refusal stops the read (`read-output`). |
 
 ## Invariants
 

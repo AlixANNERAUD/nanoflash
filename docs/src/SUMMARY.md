@@ -16,6 +16,7 @@
 - [Check a layout and write its table](how-to/check-a-layout.md)
 - [Flash a board](how-to/flash-a-board.md)
 - [Erase the flash](how-to/erase-the-flash.md)
+- [Back up the flash](how-to/back-up-the-flash.md)
 - [Build one flash image](how-to/build-a-flash-image.md)
 - [Monitor the serial output](how-to/monitor-the-serial-output.md)
 - [Decode defmt logs](how-to/decode-defmt.md)
