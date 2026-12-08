@@ -6,6 +6,11 @@
 # Needs curl, jq, base64 and sha256sum. STUB_DIRECTORY overrides where the downloads go
 # (default target/stub).
 #
+# The script changes no file of the repository until every download has the expected digest
+# and every output is written: the binaries and the address table always come from the same
+# release. It writes the outputs into a staging directory first, then moves them into place.
+# It uses no pipe: `set -e` sees every failing step and stops it.
+#
 # The ESP32-P4 has two stubs, one for each chip revision, and nanoflash does not read the
 # revision: the P4 stays on the ROM loader, and its stubs are not written.
 set -eu
@@ -20,7 +25,7 @@ cd "$root"
 download=${STUB_DIRECTORY:-target/stub}
 output=crates/nanoflash-espressif/stub
 table=crates/nanoflash-espressif/src/stub/embedded.rs
-mkdir -p "$download" "$output" "$(dirname "$table")"
+staging=$download/staging
 
 # The release name of each chip, its name in nanoflash, its variant of `Chip`, and the SHA-256
 # digest of its release file, as GitHub reports it for the release assets.
@@ -35,41 +40,74 @@ esp32c6 esp32-c6 Esp32C6 66a943da9d4ed0da631b2c1fe62d30a64afafcab6202e78de9a8224
 esp32h2 esp32-h2 Esp32H2 9d075440137dd7c71ed185bb933b69d54aadf5a08b714e03831cec77d80990f9
 "
 
-# An address as Rust writes it: 0x4038_0000.
+fail() {
+    echo "$1" >&2
+    exit 1
+}
+
+# An address of a release file as Rust writes it: 0x4038_0000.
 address() {
-    value=$(jq --raw-output ".$2" "$1")
+    value=$(jq --exit-status --raw-output ".$2 | numbers" "$1") ||
+        fail "$1 has no number $2"
+    [ "$value" -ge 0 ] && [ "$value" -le 4294967295 ] ||
+        fail "$1 has $2 = $value, outside the 32-bit address space"
     printf '0x%04X_%04X' $((value >> 16)) $((value & 0xFFFF))
 }
 
-echo "$chips" | while read -r release name variant digest; do
+# Writes the base64 field `$2` of the release file `$1` as the binary file `$3`.
+decode() {
+    jq --exit-status --raw-output ".$2 | strings" "$1" >"$3.base64" ||
+        fail "$1 has no text field $2"
+    base64 --decode "$3.base64" >"$3" || fail "the field $2 of $1 is not base64"
+    rm -f "$3.base64"
+    [ -s "$3" ] || fail "the field $2 of $1 is empty"
+}
+
+rm -rf "$staging"
+mkdir -p "$download" "$staging/stub"
+
+# 1. Download every release file and check every digest.
+while read -r release name variant digest; do
     [ -n "$release" ] || continue
     file=$download/$release.json
     curl --fail --silent --show-error --location --output "$file" \
         "https://github.com/espressif/esp-flasher-stub/releases/download/$RELEASE/$release.json"
-    if ! echo "$digest  $file" | sha256sum --check --status; then
-        echo "$file does not have the SHA-256 digest $digest" >&2
+    actual=$(sha256sum "$file")
+    if [ "${actual%% *}" != "$digest" ]; then
         rm -f "$file"
-        exit 1
+        fail "$file does not have the SHA-256 digest $digest"
     fi
-    jq --raw-output .text "$file" | base64 --decode >"$output/$name.text.bin"
-    jq --raw-output .data "$file" | base64 --decode >"$output/$name.data.bin"
-    cat <<EOF
+done <<EOF
+$chips
+EOF
+
+# 2. Write every output into the staging directory.
+while read -r release name variant digest; do
+    [ -n "$release" ] || continue
+    file=$download/$release.json
+    decode "$file" text "$staging/stub/$name.text.bin"
+    decode "$file" data "$staging/stub/$name.data.bin"
+    entry=$(address "$file" entry)
+    text_start=$(address "$file" text_start)
+    data_start=$(address "$file" data_start)
+    cat >>"$staging/arms.rs" <<ARM
         Chip::$variant => Some(Stub {
-            entry: $(address "$file" entry),
+            entry: $entry,
             text: Segment {
-                address: $(address "$file" text_start),
+                address: $text_start,
                 bytes: include_bytes!("../../stub/$name.text.bin"),
             },
             data: Segment {
-                address: $(address "$file" data_start),
+                address: $data_start,
                 bytes: include_bytes!("../../stub/$name.data.bin"),
             },
         }),
+ARM
+done <<EOF
+$chips
 EOF
-done >"$download/arms.rs"
 
-{
-    cat <<EOF
+cat >"$staging/embedded.rs" <<EOF
 // Written by hardware/stub/update.sh from esp-flasher-stub $RELEASE: do not edit.
 
 //! The flasher stubs of esp-flasher-stub $RELEASE (Apache-2.0 OR MIT), from
@@ -83,12 +121,16 @@ use crate::Chip;
 pub(crate) fn for_chip(chip: Chip) -> Option<Stub<'static>> {
     match chip {
 EOF
-    cat "$download/arms.rs"
-    cat <<EOF
+cat "$staging/arms.rs" >>"$staging/embedded.rs"
+cat >>"$staging/embedded.rs" <<EOF
         Chip::Esp32P4 => None,
     }
 }
 EOF
-} >"$table"
-rm -f "$download/arms.rs"
+
+# 3. Move the outputs into place.
+mkdir -p "$output" "$(dirname "$table")"
+mv -f "$staging"/stub/*.bin "$output/"
+mv -f "$staging/embedded.rs" "$table"
+rm -rf "$staging"
 echo "wrote $output and $table from esp-flasher-stub $RELEASE"
