@@ -6,7 +6,9 @@ use std::path::Path;
 use std::rc::Rc;
 
 use md5::{Digest, Md5};
-use nanoflash::backend::{Backend, ChipInformation, ProgressEvent, Region, Segment, Stage};
+use nanoflash::backend::{
+    Backend, ChipInformation, ProgressEvent, ReadSink, Region, Segment, Stage,
+};
 use nanoflash::espressif::{Chip, EspressifBackend, EspressifOptions};
 use nanoflash::manifest::{Protocol, ResetSequence};
 use nanoflash::testing::{Event, HostToken, ReplayProvider, Transcript, record, replay};
@@ -599,6 +601,43 @@ fn erases_a_region() {
         ))
     });
     result.unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn reading_the_flash_is_not_supported_yet() {
+    // Only the connection is in the transcript: a read must send nothing to the device.
+    let mut delivered = 0_usize;
+    let (result, provider) = session(&transcript("connect-esp32s3-usb"), None, |backend| {
+        let mut sink = |_offset: u64, chunk: &[u8]| -> Result<(), String> {
+            delivered += chunk.len();
+            Ok(())
+        };
+        block_on(backend.read(
+            Region {
+                offset: 0x1000,
+                size: 0x2000,
+            },
+            &mut sink as &mut dyn ReadSink,
+            &mut (),
+        ))
+    });
+    let error = result.unwrap_err();
+    assert_eq!(
+        error,
+        Error::ReadNotSupported {
+            protocol: Protocol::Espressif,
+            chip: None,
+            start: 0x1000,
+            end: 0x3000,
+        }
+    );
+    assert_eq!(error.class(), ErrorClass::Input);
+    let message = error.to_string();
+    assert!(message.contains("0x1000..0x3000"), "{message}");
+    assert!(message.contains("espflash read-flash"), "{message}");
+    assert!(message.contains("esptool read-flash"), "{message}");
+    assert_eq!(delivered, 0);
     provider.finish().unwrap();
 }
 

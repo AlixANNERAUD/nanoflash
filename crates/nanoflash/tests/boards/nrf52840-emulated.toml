@@ -1,0 +1,7 @@
+# The bootloader of the Nano 33 BLE without a reset sequence and a USB identity, as the transcript
+# that the SAM-BA emulator recorded has it.
+[[board]]
+identifier = "nrf52840-emulated"
+protocol = "samba"
+chip = "nrf52840"
+reset = "none"

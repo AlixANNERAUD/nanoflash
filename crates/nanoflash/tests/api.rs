@@ -61,16 +61,18 @@ mod feature_table_linker {
 mod feature_flash {
     use nanoflash::backend::{
         Backend as _, BackendOptions as _, Backends as _, ChipInformation as _, Progress as _,
-        ProgressEvent as _, Region as _, Segment as _, Stage as _,
+        ProgressEvent as _, ReadSink as _, Region as _, Segment as _, Stage as _,
+        deliver_chunk as _,
     };
     use nanoflash::error::{Error as _, ErrorClass as _};
     use nanoflash::flash::{
         BackendOptions as _, FlashOptions as _, FlashReport as _, Hooks as _, ImagePlacement as _,
         ImageSource as _, ImageVerifier as _, IntelHexError as _, IntelHexImage as _,
-        Prepared as _, PreparedErase as _, PreparedImage as _, Selection as _, SourceFormat as _,
-        Warning as _, WrittenImage as _, decode_intel_hex as _, detect as _, flash as _,
-        image_build as _, image_build_for_flash as _, is_elf as _, is_elf_image as _,
-        is_intel_hex as _, prepare as _, protocol_for_identity as _, select as _,
+        Prepared as _, PreparedErase as _, PreparedImage as _, ReadHooks as _, ReadOptions as _,
+        ReadRange as _, ReadReport as _, Selection as _, SourceFormat as _, Warning as _,
+        WrittenImage as _, decode_intel_hex as _, detect as _, flash as _, image_build as _,
+        image_build_for_flash as _, is_elf as _, is_elf_image as _, is_intel_hex as _,
+        prepare as _, protocol_for_identity as _, read as _, select as _,
     };
     use nanoflash::{Error as _, ErrorClass as _, backend as _, error as _, flash as _};
 }

@@ -1,0 +1,7 @@
+# A SAMD21 bootloader without a reset sequence and a USB identity, as the transcripts that the
+# SAM-BA emulator recorded have it.
+[[board]]
+identifier = "samd21-emulated"
+protocol = "samba"
+chip = "samd21g18a"
+reset = "none"

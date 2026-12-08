@@ -1,0 +1,8 @@
+# Optiboot without a reset sequence and a USB identity, as the transcripts that simavr recorded
+# have it. The layout names the bootloader partition.
+[[board]]
+identifier = "uno-emulated"
+protocol = "stk500v1"
+chip = "atmega328p"
+reset = "none"
+layout = "../layouts/uno.toml"

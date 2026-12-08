@@ -92,3 +92,7 @@ required-features = ["samba", "testing"]
 [[test]]
 name = "avr"
 required-features = ["avr", "testing"]
+
+[[test]]
+name = "read"
+required-features = ["avr", "samba", "testing"]

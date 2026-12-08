@@ -3625,3 +3625,277 @@ fn cargo_subcommand_reads_the_package() {
     assert_eq!(document["ok"], true);
     assert_eq!(document["report"]["board"], "arduino-nano-33-ble");
 }
+
+// Reading the flash into a file.
+
+fn recorded(group: &str, name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../nanoflash/tests/transcripts")
+        .join(group)
+        .join("recorded")
+        .join(name)
+}
+
+/// Runs `nanoflash read` over the recorded `transcript` of `group` for `board`.
+fn read_replaying(board: &str, group: &str, transcript: &str, extra: &[&str]) -> Output {
+    let board = boards(board);
+    let transcript = recorded(group, &format!("{transcript}.transcript"));
+    let mut arguments = vec![
+        "read",
+        "--board",
+        path_text(&board),
+        "--replay",
+        path_text(&transcript),
+    ];
+    arguments.extend_from_slice(extra);
+    run(&arguments)
+}
+
+fn expected_bytes(group: &str, name: &str) -> Vec<u8> {
+    fs::read(recorded(group, &format!("{name}.bin"))).unwrap()
+}
+
+/// The names in `directory`, to see that no temporary file stays.
+fn names(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn read_writes_a_range_of_a_samd21() {
+    let directory = scratch();
+    let output_path = directory.path().join("range.bin");
+    let output = read_replaying(
+        "samd21-emulated.toml",
+        "samba",
+        "emulator-samd21-read",
+        &[
+            "--address",
+            "0x1fc0",
+            "--size",
+            "0x100",
+            "--output",
+            path_text(&output_path),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        fs::read(&output_path).unwrap(),
+        expected_bytes("samba", "emulator-samd21-read")
+    );
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.starts_with("read flash 0x1fc0..0x20c0 (256 B) of samd21-emulated (samd21g18a) to "),
+        "{stdout}"
+    );
+    assert!(stdout.trim_end().ends_with("range.bin"), "{stdout}");
+    assert_eq!(names(directory.path()), ["range.bin"]);
+}
+
+#[test]
+fn read_json_is_one_document() {
+    let directory = scratch();
+    let output_path = directory.path().join("range.bin");
+    let output = read_replaying(
+        "samd21-emulated.toml",
+        "samba",
+        "emulator-samd21-read",
+        &[
+            "--address",
+            "8128",
+            "--size",
+            "256",
+            "--output",
+            path_text(&output_path),
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty());
+    let document = document(&output);
+    assert_eq!(document["ok"], true);
+    let report = &document["report"];
+    assert_eq!(report["board"], "samd21-emulated");
+    assert_eq!(report["offset"], 0x1fc0);
+    assert_eq!(report["size"], 0x100);
+    assert_eq!(report["partition"], Value::Null);
+    assert_eq!(report["warnings"].as_array().unwrap().len(), 0);
+    assert_eq!(report["output"], path_text(&output_path));
+}
+
+#[test]
+fn read_a_partition_of_an_avr_board() {
+    let directory = scratch();
+    let output_path = directory.path().join("bootloader.bin");
+    let output = read_replaying(
+        "uno-emulated.toml",
+        "avr",
+        "simavr-optiboot-read-partition",
+        &[
+            "--partition",
+            "bootloader",
+            "--output",
+            path_text(&output_path),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        fs::read(&output_path).unwrap(),
+        expected_bytes("avr", "simavr-optiboot-read-partition")
+    );
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.starts_with("read partition \"bootloader\" 0x7e00..0x8000 (512 B) of uno-emulated"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn read_refuses_an_existing_file_unless_forced() {
+    let directory = scratch();
+    let output_path = directory.path().join("range.bin");
+    fs::write(&output_path, b"old").unwrap();
+    let arguments = [
+        "--address",
+        "0x1fc0",
+        "--size",
+        "0x100",
+        "--output",
+        path_text(&output_path),
+    ];
+    // The transcript is not opened: the refusal comes before the device is touched.
+    let output = read_replaying("samd21-emulated.toml", "samba", "missing", &arguments);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("pass --force"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(fs::read(&output_path).unwrap(), b"old");
+    assert_eq!(names(directory.path()), ["range.bin"]);
+
+    let mut forced = arguments.to_vec();
+    forced.push("--force");
+    let output = read_replaying(
+        "samd21-emulated.toml",
+        "samba",
+        "emulator-samd21-read",
+        &forced,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        fs::read(&output_path).unwrap(),
+        expected_bytes("samba", "emulator-samd21-read")
+    );
+    assert_eq!(names(directory.path()), ["range.bin"]);
+}
+
+#[test]
+fn a_failed_read_leaves_no_file() {
+    let directory = scratch();
+    let output_path = directory.path().join("range.bin");
+    // The device contradicts its own checksum: a verification failure, exit code 3.
+    let transcript = directory.path().join("corrupt.transcript");
+    let recorded_text =
+        fs::read_to_string(recorded("samba", "emulator-samd21-read.transcript")).unwrap();
+    let corrupt = recorded_text.replace("35 46 33 32 23", "35 46 33 33 23");
+    assert_ne!(corrupt, recorded_text);
+    fs::write(&transcript, corrupt).unwrap();
+    let board = boards("samd21-emulated.toml");
+    let output = run(&[
+        "read",
+        "--board",
+        path_text(&board),
+        "--replay",
+        path_text(&transcript),
+        "--address",
+        "0x1fc0",
+        "--size",
+        "0x100",
+        "--output",
+        path_text(&output_path),
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["ok"], false);
+    assert_eq!(document["errors"][0]["kind"], "read-checksum-mismatch");
+    assert!(!output_path.exists());
+    assert_eq!(names(directory.path()), ["corrupt.transcript"]);
+}
+
+#[test]
+fn read_names_the_boards_that_cannot_read() {
+    let directory = scratch();
+    let output_path = directory.path().join("flash.bin");
+    let output = read_replaying(
+        "nrf52840-emulated.toml",
+        "samba",
+        "emulator-nano33ble-read",
+        &["--output", path_text(&output_path), "--json"],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["errors"][0]["kind"], "read-not-supported");
+    assert_eq!(document["errors"][0]["start"], 0);
+    assert_eq!(document["errors"][0]["end"], 0x10_0000);
+    assert!(!output_path.exists());
+    assert!(names(directory.path()).is_empty());
+}
+
+#[test]
+fn read_checks_its_arguments() {
+    let directory = scratch();
+    let output_path = directory.path().join("flash.bin");
+    let output_text = path_text(&output_path);
+    let board = boards("samd21-emulated.toml");
+    let base = [
+        "read",
+        "--board",
+        path_text(&board),
+        "--output",
+        output_text,
+    ];
+    let with = |extra: &[&str]| {
+        let mut arguments = base.to_vec();
+        arguments.extend_from_slice(extra);
+        run(&arguments)
+    };
+    // The parser refuses these with the input exit code: a partition and an address, an address
+    // without a size, a size without an address, no output.
+    for extra in [
+        &["--partition", "a", "--address", "0", "--size", "1"][..],
+        &["--address", "0"][..],
+        &["--size", "1"][..],
+    ] {
+        let output = with(extra);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{extra:?}: {}",
+            text(&output.stderr)
+        );
+    }
+    let output = run(&["read", "--board", path_text(&board)]);
+    assert_eq!(output.status.code(), Some(1));
+    // A value that is not a quantity is an input failure that names the option.
+    let output = with(&["--address", "banana", "--size", "1"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("bad --address"),
+        "{}",
+        text(&output.stderr)
+    );
+    let output = with(&["--address", "0", "--size", "1 Qux"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("bad --size"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(names(directory.path()).is_empty());
+}
