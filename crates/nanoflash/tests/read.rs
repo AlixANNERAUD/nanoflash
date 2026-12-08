@@ -716,7 +716,7 @@ fn a_chip_in_secure_download_mode_is_refused_before_the_flash_size_is_needed() {
             ReadRange::Partition("nvs".into()),
             Some("esp32-s3-8mb.toml"),
             Some("nvs"),
-            None,
+            Some((0x9000, 0xF000)),
         ),
     ];
     for (range, layout, partition, span) in cases {

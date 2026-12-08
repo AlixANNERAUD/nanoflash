@@ -114,6 +114,29 @@ fn missing_partition(board: &Board, layout: Option<&ResolvedLayout>, name: &str)
     }
 }
 
+/// The partition and the range that a refused read names. A region gives its range. A partition
+/// gives its addresses when `layout` has it and they do not depend on the flash of the device.
+/// The whole flash gives no range.
+fn refused_scope(
+    range: &ReadRange,
+    layout: Option<&ResolvedLayout>,
+) -> (Option<String>, Option<(u64, u64)>) {
+    match range {
+        ReadRange::Region(region) => (
+            None,
+            Some((region.offset, region.offset.saturating_add(region.size))),
+        ),
+        ReadRange::Partition(name) => {
+            let fixed = layout
+                .and_then(|layout| layout.partition(name))
+                .filter(|found| !found.moves_with_flash && !found.grows_with_flash)
+                .and_then(|found| Some((found.offset, found.offset.checked_add(found.size)?)));
+            (Some(name.clone()), fixed)
+        }
+        ReadRange::Flash => (None, None),
+    }
+}
+
 /// The refusal of a read that the boards of the selection already tell: every candidate board has
 /// a chip whose bootloader has no read command (the Nano 33 BLE). Connecting would reset the board
 /// into its bootloader and back to say the same. A chip in secure download mode is refused after
@@ -128,20 +151,7 @@ fn refused_before_connecting(
     range: &ReadRange,
     layout: Option<&ResolvedLayout>,
 ) -> Option<Error> {
-    let (partition, range) = match range {
-        ReadRange::Region(region) => (
-            None,
-            Some((region.offset, region.offset.saturating_add(region.size))),
-        ),
-        ReadRange::Partition(name) => {
-            let fixed = layout
-                .and_then(|layout| layout.partition(name))
-                .filter(|found| !found.moves_with_flash && !found.grows_with_flash)
-                .and_then(|found| Some((found.offset, found.offset.checked_add(found.size)?)));
-            (Some(name.clone()), fixed)
-        }
-        ReadRange::Flash => (None, None),
-    };
+    let (partition, range) = refused_scope(range, layout);
     if selection.protocol == Protocol::Samba {
         let mut chips = selection
             .boards
@@ -279,14 +289,8 @@ async fn read_connected<P: PortProvider, S: ImageSource>(
     // A chip in secure download mode reports no flash size, so the checks below would ask for a
     // layout first and refuse for another reason. No layout changes the answer: tell it now.
     if chip.secure_download_mode {
-        let (partition, range) = match &options.range {
-            ReadRange::Flash => (None, None),
-            ReadRange::Partition(name) => (Some(name.clone()), None),
-            ReadRange::Region(region) => (
-                None,
-                Some((region.offset, region.offset.saturating_add(region.size))),
-            ),
-        };
+        let layout = early.as_ref().map(|(_, resolved)| resolved);
+        let (partition, range) = refused_scope(&options.range, layout);
         return Err(Error::ReadNotSupported {
             protocol: chip.protocol,
             chip: Some(chip.chip),
