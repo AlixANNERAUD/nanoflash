@@ -207,8 +207,55 @@ fn a_stub_needs_a_connection() {
 
 #[cfg(feature = "stub")]
 mod embedded {
-    use crate::Chip;
     use crate::stub::embedded::for_chip;
+    use crate::{Chip, EspressifBackend, EspressifOptions};
+    use nanoflash_layout::manifest::ResetSequence;
+    use nanoflash_testing::{Transcript, replay};
+    use pollster::block_on;
+
+    struct Silent;
+
+    impl nanoflash_backend::backend::Progress for Silent {
+        fn report(&mut self, _event: nanoflash_backend::backend::ProgressEvent) {}
+    }
+
+    /// Connects at 115200 baud over a replay of `transcript`, then loads the stub of `chip`.
+    fn connect_and_load(transcript: &str, chip: Chip) {
+        let (port, mut provider) = replay(Transcript::parse(transcript).unwrap());
+        {
+            let options = EspressifOptions {
+                baud_rate: Some(115_200),
+                connect_attempts: 1,
+            };
+            let mut backend =
+                EspressifBackend::new(port, &mut provider, Some(ResetSequence::None), options)
+                    .unwrap();
+            block_on(backend.connect(&mut Silent)).unwrap();
+            assert_eq!(backend.chip(), Some(chip));
+            let stub = for_chip(chip).unwrap();
+            block_on(backend.load_stub(&stub)).unwrap();
+        }
+        provider.finish().unwrap();
+    }
+
+    #[test]
+    fn loads_the_esp32_c3_stub_in_qemu() {
+        // RISC-V; the text fits in one MEM_DATA block.
+        connect_and_load(
+            include_str!("../../tests/transcripts/stub-esp32c3-qemu.transcript"),
+            Chip::Esp32C3,
+        );
+    }
+
+    #[test]
+    fn loads_the_esp32_stub() {
+        // Xtensa; the text takes two MEM_DATA blocks. QEMU runs the ESP32 stub without a
+        // greeting, so the transcript ends with a greeting written by hand.
+        connect_and_load(
+            include_str!("../../tests/transcripts/stub-esp32.transcript"),
+            Chip::Esp32,
+        );
+    }
 
     #[test]
     fn every_chip_but_the_esp32_p4_has_a_stub() {
