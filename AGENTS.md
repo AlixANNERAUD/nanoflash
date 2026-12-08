@@ -148,9 +148,11 @@ the loop.
 - Never use em or en dashes in any text; use hyphens or commas.
 - Conventional commits; no co-author lines.
 - Features only add; never gate code on the absence of a feature. `default = []`. The one allowed
-  pattern is a refusal when a feature is missing, as `Backends::new` (`ProtocolNotEnabled`) and
-  the ELF images in `prepare` (`ElfNotEnabled`) do: a function with a `#[cfg(feature = ...)]`
-  body and a `#[cfg(not(feature = ...))]` body that returns the error.
+  pattern is a refusal when a feature is missing. `Backends::new` does it with arms behind
+  `#[cfg(feature = ...)]` and a last arm without a gate that returns `ProtocolNotEnabled` (the arm
+  is always there, because `Protocol` is `#[non_exhaustive]`). The ELF images in `prepare` do it
+  (`ElfNotEnabled`) with a function that has a `#[cfg(feature = ...)]` body and a
+  `#[cfg(not(feature = ...))]` body that returns the error.
 - Layouts with `size = "detect"`: fixed offsets ascend in file order (only the last segment
   depends on the flash). Offline outputs (`layout check`, constants, linker regions, `build`,
   `image build` without `--flash-size`) resolve at the minimum, and the constants and linker

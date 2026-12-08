@@ -138,13 +138,13 @@ These enums are `#[non_exhaustive]`:
 - Progress: `Stage`.
 - Formats of the layout file and of the manifest: `Role`, `Size`, `Protocol`, `ResetSequence`,
   `ImageTarget` and `EraseTarget`.
-- Images: `SourceFormat`.
-- Backends and chips: `Backends` and `Chip`.
+- Images and reads: `SourceFormat`, `ImagePlacement` and `ReadRange`.
+- Backends and chips: `Backends` and `espressif::Chip`.
 - Transcripts: `Event` and `OpenFailure`.
 
-These enums stay exhaustive, because the cases are fixed by their meaning: `HostToken`,
-`ImagePlacement`, `ReadRange` and `EspressifValue`. Structs stay exhaustive too: you can build
-them with a struct literal.
+These enums stay exhaustive, because the cases are fixed by their meaning: `HostToken` and
+`EspressifValue`. Structs stay exhaustive too, so you can build them with a struct literal. The one
+exception is `build::Generated`, which is `#[non_exhaustive]`.
 
 ## Invariants
 
