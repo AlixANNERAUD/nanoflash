@@ -202,17 +202,20 @@ a change of the files. Before you publish a version:
 
 ### Start the workflow
 
-Start the workflow on the branch `main` and name the tag of the library release:
+Start the workflow on the branch `main` and name the tag of the release. A release of the
+library has the tag `vX.Y.Z`. A release of the command alone (release-plz raises only the version
+of `nanoflash-cli` when only the command changed) has only the tag `nanoflash-cli-vX.Y.Z`:
 
 ```sh
 gh workflow run publish.yml --ref main -f tag=v0.1.1 -f npm=true
+gh workflow run publish.yml --ref main -f tag=nanoflash-cli-v0.1.4
 ```
 
 The workflow has three inputs:
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `tag` | none | The tag of the library release, `vX.Y.Z`. The jobs check out this tag and publish its sources. |
+| `tag` | none | The tag of the release, `vX.Y.Z` or `nanoflash-cli-vX.Y.Z`. The jobs check out this tag and publish its sources. The job `npm` accepts only `vX.Y.Z`. |
 | `crates` | `true` | Run the job `crates`: publish the crates of the library and `nanoflash-cli` to crates.io. |
 | `npm` | `false` | Run the job `npm`: stage the npm package `nanoflash`. |
 
@@ -222,28 +225,33 @@ workflow file of another branch. Runs of the workflow do not overlap, and a runn
 
 ### The job `crates`
 
-1. Checks that the tag has the form `vX.Y.Z` and that `version` in `crates/nanoflash/Cargo.toml`
-   is the version of the tag. The job fails otherwise.
+1. Checks the tag. For `vX.Y.Z`, `version` in `crates/nanoflash/Cargo.toml` must be the version
+   of the tag. For `nanoflash-cli-vX.Y.Z`, `version` in `crates/nanoflash-cli/Cargo.toml` must be
+   the version of the tag. The job fails otherwise.
 2. Runs `mise run package`, the same package check as `release.yml`: every crate is packed and
    built from its package.
-3. Runs `cargo publish --workspace --locked` with the secret `CARGO_REGISTRY_TOKEN`. Cargo
-   publishes the crates in the order of their dependencies: `nanoflash-layout`, then
-   `nanoflash-build`, `nanoflash-native`, `nanoflash-testing`, `nanoflash-web-serial` and
-   `nanoflash-backend`, then the backend crates, `nanoflash-flash`, `nanoflash` and last
-   `nanoflash-cli`. It skips `nanoflash-web` (`publish = false`).
+3. Reads the sparse index of crates.io (`https://index.crates.io`) for each crate that can be
+   published. A crate whose version is already on crates.io is excluded. When no crate is left,
+   the job ends without a publication.
+4. Runs `cargo publish --workspace --locked` with the secret `CARGO_REGISTRY_TOKEN` and one
+   `--exclude` for each excluded crate. Cargo publishes the crates in the order of their
+   dependencies: `nanoflash-layout`, then `nanoflash-build`, `nanoflash-native`,
+   `nanoflash-testing`, `nanoflash-web-serial` and `nanoflash-backend`, then the backend crates,
+   `nanoflash-flash`, `nanoflash` and last `nanoflash-cli`. It skips `nanoflash-web`
+   (`publish = false`).
 
-The repository secret `CARGO_REGISTRY_TOKEN` must exist. A version that is already on crates.io
-makes the publication fail. Start the next release instead.
+The repository secret `CARGO_REGISTRY_TOKEN` must exist. Because the job skips the versions that
+crates.io already has, a run that stops part-way continues where it stopped when you start it
+again with the same tag.
 
 The first publication after the split creates ten crate names on crates.io:
 
 - The token must have the scope `publish-new` as well as `publish-update`, and its crate name
   patterns (if it has any) must match the new names.
-- crates.io limits the rate of new crate names more than the rate of new versions. Before that
-  publication, check the current limit on crates.io or ask `help@crates.io` for a higher one. A
-  run that stops part-way has published some crates: a second run fails on the first crate that
-  is already there, so publish the remaining crates by hand, in the order above, with
-  `cargo publish -p <crate> --locked`.
+- crates.io limits the rate of new crate names more than the rate of new versions. When the run
+  stops at that limit, wait and start the workflow again with the same tag: it publishes only
+  the crates that are still missing. Wait a few minutes before you start it again, so that the
+  index shows the crates that the first run published.
 
 ### The job `npm`
 

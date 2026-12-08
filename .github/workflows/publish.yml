@@ -4,19 +4,23 @@ name: Publish
 # crates behind it) and `nanoflash-cli` to crates.io, and, when asked, the npm package
 # `nanoflash`. The release (its tag and GitHub
 # release) must exist first: release.yml creates it. Start the run on the default branch and
-# name the tag of the library release:
+# name the tag of the release: the tag of the library (`vX.Y.Z`), or the tag of the command
+# (`nanoflash-cli-vX.Y.Z`) for a release of the command alone:
 #
 #   gh workflow run publish.yml -f tag=v0.1.1
 #   gh workflow run publish.yml -f tag=v0.1.1 -f npm=true
+#   gh workflow run publish.yml -f tag=nanoflash-cli-v0.1.4
 #
 # A version on a registry cannot be replaced, so the jobs publish the sources of the tag only.
+# The job `crates` skips every crate whose version is already on crates.io, so a run that stops
+# part-way (for example at the rate limit of crates.io) continues when it runs again.
 # The npm job has no token: npm trusts this workflow file (trusted publishing) and lets it stage a
 # version only. The version is public after a maintainer approves it on npmjs.com.
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag of the library release, for example v0.1.0"
+        description: "Tag of the release: v0.1.0 (library) or nanoflash-cli-v0.1.0 (command)"
         type: string
         required: true
       crates:
@@ -46,17 +50,22 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
-      - name: Check the tag against the version of the library
+      - name: Check the tag against the version of its crate
         env:
           TAG: ${{ inputs.tag }}
         run: |
-          if ! [[ "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::${TAG} is not a tag of the library (vX.Y.Z)."
+          if [[ "${TAG}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            manifest=crates/nanoflash/Cargo.toml
+          elif [[ "${TAG}" =~ ^nanoflash-cli-v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            manifest=crates/nanoflash-cli/Cargo.toml
+          else
+            echo "::error::${TAG} is not a tag of the library (vX.Y.Z) or of the command (nanoflash-cli-vX.Y.Z)."
             exit 1
           fi
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/nanoflash/Cargo.toml | head -n 1)
-          if [ "v${version}" != "${TAG}" ]; then
-            echo "::error::crates/nanoflash/Cargo.toml has the version ${version}, but the tag is ${TAG}."
+          expected="${BASH_REMATCH[1]}"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "${manifest}" | head -n 1)
+          if [ "${version}" != "${expected}" ]; then
+            echo "::error::${manifest} has the version ${version}, but the tag is ${TAG}."
             exit 1
           fi
       - uses: jdx/mise-action@v5
@@ -66,13 +75,60 @@ jobs:
           cache-key-suffix: publish
       # The same package check as release.yml: every crate packs and builds from its package.
       - run: mise run package
+      # The sparse index of crates.io lists every published version of a crate. A crate whose
+      # version is in it is excluded from the publication, because crates.io refuses it again.
+      - name: Find the crates that crates.io does not have yet
+        id: missing
+        run: |
+          # A command of its own, so that a failure of `cargo metadata` fails the step.
+          cargo metadata --no-deps --format-version 1 --locked \
+            | jq --raw-output '.packages[] | select(.publish != []) | "\(.name) \(.version)"' \
+            > packages.txt
+          if [ ! -s packages.txt ]; then
+            echo "::error::The workspace has no crate to publish."
+            exit 1
+          fi
+          excluded=()
+          remaining=0
+          while IFS=' ' read -r name version; do
+            lower="${name,,}"
+            case ${#lower} in
+              1) path="1/${lower}" ;;
+              2) path="2/${lower}" ;;
+              3) path="3/${lower:0:1}/${lower}" ;;
+              *) path="${lower:0:2}/${lower:2:2}/${lower}" ;;
+            esac
+            status=$(curl --silent --show-error --output index.json --write-out '%{http_code}' \
+              "https://index.crates.io/${path}")
+            if [ "${status}" = 200 ] && jq --exit-status --arg version "${version}" \
+              'select(.vers == $version)' index.json > /dev/null; then
+              echo "${name} ${version} is already on crates.io."
+              excluded+=("--exclude" "${name}")
+            elif [ "${status}" = 200 ] || [ "${status}" = 404 ]; then
+              echo "${name} ${version} is to publish."
+              remaining=$((remaining + 1))
+            else
+              echo "::error::The index of crates.io answered ${status} for ${name}."
+              exit 1
+            fi
+          done < packages.txt
+          rm -f index.json packages.txt
+          echo "remaining=${remaining}" >> "${GITHUB_OUTPUT}"
+          echo "excluded=${excluded[*]}" >> "${GITHUB_OUTPUT}"
       # `cargo publish --workspace` publishes the crates in the order of their dependencies: the
       # crates behind the facade, then nanoflash, then the command. It skips nanoflash-web
-      # (`publish = false`). It builds each crate from its package before the upload.
+      # (`publish = false`) and the excluded crates. It builds each crate from its package before
+      # the upload.
       - name: Publish to crates.io
+        if: steps.missing.outputs.remaining != '0'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: cargo publish --workspace --locked
+          EXCLUDED: ${{ steps.missing.outputs.excluded }}
+        # EXCLUDED holds `--exclude <crate>` pairs without spaces in the names: word splitting is
+        # wanted here.
+        run: |
+          # shellcheck disable=SC2086
+          cargo publish --workspace --locked ${EXCLUDED}
 
   npm:
     if: github.repository_owner == 'AlixANNERAUD' && github.ref == 'refs/heads/main' && inputs.npm
