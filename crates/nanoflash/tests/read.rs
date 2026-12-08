@@ -585,13 +585,26 @@ fn a_samd21_range_past_the_end_of_the_flash_is_refused() {
 
 #[test]
 fn the_nano_33_ble_bootloader_has_no_read_command() {
-    // The whole flash by default: the chip reports 1 MiB. Nothing but the connection and the
-    // reset is in the recording.
+    // Two boards, so that the manifest cannot tell the chip before the connection: the board
+    // connects, the bootloader says it is an nRF52840, and the backend refuses. The recording
+    // holds the connection and the reset only, which a read must leave alone.
+    let manifest = Manifest::from_toml(
+        "[[board]]\nidentifier = \"nano\"\nprotocol = \"samba\"\nchip = \"nrf52840\"\nreset = \"none\"\n\
+         [[board]]\nidentifier = \"mkr\"\nprotocol = \"samba\"\nchip = \"samd21g18a\"\nreset = \"none\"\n",
+    )
+    .unwrap();
+    // The whole flash by default: the chip reports 1 MiB.
     let outcome = run(
-        &emulated_board("samba", "nrf52840", None),
+        &manifest,
         &transcript("samba", "recorded/emulator-nano33ble-read"),
         &mut MemorySource::default(),
-        &options(ReadRange::Flash, None),
+        &options(
+            ReadRange::Region(Region {
+                offset: 0,
+                size: 0x10_0000,
+            }),
+            None,
+        ),
     );
     let error = outcome.result.unwrap_err();
     assert_eq!(
@@ -599,8 +612,7 @@ fn the_nano_33_ble_bootloader_has_no_read_command() {
         Error::ReadNotSupported {
             protocol: Protocol::Samba,
             chip: Some("nrf52840".into()),
-            start: 0,
-            end: 0x10_0000,
+            range: Some((0, 0x10_0000)),
         }
     );
     assert_eq!(error.class(), ErrorClass::Input);
@@ -609,4 +621,124 @@ fn the_nano_33_ble_bootloader_has_no_read_command() {
     assert!(message.contains("nrf52840"), "{message}");
     assert!(outcome.chunks.0.is_empty());
     outcome.provider.finish().unwrap();
+}
+
+/// A read that the boards of the manifest already refuse never touches the device: the
+/// transcript is empty, so any byte sent to the device would diverge from it.
+#[test]
+fn a_read_that_the_protocol_refuses_is_refused_before_connecting() {
+    let cases = [
+        (
+            emulated_board("espressif", "esp32-s3", None),
+            Error::ReadNotSupported {
+                protocol: Protocol::Espressif,
+                chip: None,
+                range: None,
+            },
+        ),
+        (
+            emulated_board("samba", "nrf52840", None),
+            Error::ReadNotSupported {
+                protocol: Protocol::Samba,
+                chip: Some("nrf52840".into()),
+                range: None,
+            },
+        ),
+        // The chip is written as a manifest may write it.
+        (
+            emulated_board("samba", "NRF52840", None),
+            Error::ReadNotSupported {
+                protocol: Protocol::Samba,
+                chip: Some("nrf52840".into()),
+                range: None,
+            },
+        ),
+    ];
+    for (manifest, expected) in cases {
+        for range in [ReadRange::Flash, ReadRange::Partition("application".into())] {
+            let outcome = run(
+                &manifest,
+                "",
+                &mut MemorySource::default(),
+                &options(range, None),
+            );
+            assert_eq!(outcome.result.unwrap_err(), expected);
+            assert!(outcome.recorder.events.is_empty());
+            outcome.provider.finish().unwrap();
+        }
+    }
+    // The range is in the error when the caller gave one.
+    let outcome = run(
+        &emulated_board("espressif", "esp32-s3", None),
+        "",
+        &mut MemorySource::default(),
+        &options(
+            ReadRange::Region(Region {
+                offset: 0x1000,
+                size: 0x2000,
+            }),
+            None,
+        ),
+    );
+    assert_eq!(
+        outcome.result.unwrap_err().to_string(),
+        "the espressif protocol cannot read the flash at 0x1000..0x3000: the ROM loader has no command that reads the flash, and reading needs a stub in RAM that nanoflash does not load yet: read it with espflash read-flash or esptool read-flash"
+    );
+    outcome.provider.finish().unwrap();
+}
+
+/// A board that does not leave its bootloader after a complete read is a warning, and the bytes
+/// are kept.
+#[test]
+fn a_reset_that_fails_after_a_complete_read_is_a_warning() {
+    let recorded = transcript("samba", "recorded/emulator-samd21-read");
+    // Without its last line, the reset that the backend sends diverges from the transcript.
+    let reset = recorded.trim_end().rfind('\n').unwrap() + 1;
+    assert!(recorded[reset..].starts_with("> 57"));
+    let outcome = run(
+        &samd21(),
+        &recorded[..reset],
+        &mut MemorySource::default(),
+        &options(ReadRange::Region(SAMD21_RANGE), None),
+    );
+    let report = outcome.result.as_ref().unwrap();
+    assert_eq!(
+        outcome.chunks.contiguous_from(SAMD21_RANGE.offset),
+        expected("samba", "emulator-samd21-read")
+    );
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    let nanoflash::flash::Warning::ResetFailed { message } = &report.warnings[0] else {
+        panic!("{:?}", report.warnings);
+    };
+    assert!(
+        message.contains("resetting into the application"),
+        "{message}"
+    );
+    let text = report.warnings[0].to_string();
+    assert!(text.contains("press its reset button"), "{text}");
+    assert_eq!(outcome.recorder.messages, [text]);
+    assert_eq!(
+        outcome.recorder.stages(),
+        [Stage::Connecting, Stage::Reading, Stage::Resetting]
+    );
+}
+
+/// A read that fails keeps its own error when the reset fails too.
+#[test]
+fn a_reset_that_fails_after_a_failed_read_keeps_the_error_of_the_read() {
+    let recorded = transcript("samba", "recorded/emulator-samd21-read");
+    let changed = recorded.replace("35 46 33 32 23", "35 46 33 33 23");
+    let reset = changed.trim_end().rfind('\n').unwrap() + 1;
+    let outcome = run(
+        &samd21(),
+        &changed[..reset],
+        &mut MemorySource::default(),
+        &options(ReadRange::Region(SAMD21_RANGE), None),
+    );
+    assert!(matches!(
+        outcome.result.unwrap_err(),
+        Error::ReadChecksumMismatch { .. }
+    ));
+    assert_eq!(outcome.recorder.messages.len(), 1);
+    assert!(outcome.recorder.messages[0].contains("press the board's reset button"));
 }

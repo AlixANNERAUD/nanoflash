@@ -12,6 +12,17 @@ mod write;
 
 pub use command::crc16;
 
+/// The name of the chip, when the bootloader of the chip `chip` (as a manifest writes it) has no
+/// command that reads the flash; `None` for every other chip, known or not. For the callers that
+/// refuse a read before they connect.
+#[doc(hidden)]
+#[must_use]
+pub fn chip_without_flash_read(chip: &str) -> Option<&'static str> {
+    family::from_chip_name(chip)
+        .filter(|family| !family.reads_flash)
+        .map(|family| family.chip)
+}
+
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;

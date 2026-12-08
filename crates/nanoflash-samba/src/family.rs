@@ -1,4 +1,4 @@
-// Flash geometry, buffer addresses, device identifiers and command formats come from observing bossac (arduino/BOSSA, BSD-3-Clause, behaviour reference only) and the ArduinoCore-samd bootloader (LGPL-2.1, protocol reference only); no code is taken from either. That the SAMD21 bootloader has the read command `R` and the nRF52840 bootloader has not comes from the source of the first and from the command table of the binary of the second.
+// Flash geometry, buffer addresses, device identifiers and command formats come from observing bossac (arduino/BOSSA, BSD-3-Clause, behaviour reference only) and the ArduinoCore-samd bootloader (LGPL-2.1, protocol reference only); no code is taken from either. That the SAMD21 bootloader has the read command `R` comes from the source of the first. That the nRF52840 bootloader has none comes from the binary of the second (see `Family::reads_flash`).
 //! The boards behind SAM-BA bootloaders and what differs between them.
 
 /// What differs between the boards behind SAM-BA bootloaders.
@@ -19,9 +19,22 @@ pub(crate) struct Family {
     /// Whether `X` erases from its address to the end of flash (otherwise `Y` erases the pages
     /// it programs and `X` erases nothing).
     pub erase_to_end: bool,
-    /// Whether the bootloader has the command `R`, which reads memory: the SAMD21's has it, the
-    /// nRF52840's ignores it. `R` takes the address of the memory map, which for the flash of
-    /// the SAMD21 is the flash offset.
+    /// Whether the bootloader has the command `R`, which reads memory. `R` takes the address of
+    /// the memory map, which for the flash of the SAMD21 is the flash offset.
+    ///
+    /// The SAMD21 bootloader of ArduinoCore-samd (`bootloaders/zero`) has `R` in its source.
+    /// For the nRF52840, nothing but a binary was available: `main` of
+    /// `bootloaders/nano33ble/bootloader.bin` in arduino/ArduinoCore-nRF528x-mbedos (commit
+    /// `d29121b43ea4cdf4108f5bf41dc71135d805432c`, 35768 bytes, SHA-256
+    /// `e9797f7ffc43a0dcfa856f0445bebbc16c6d4519216da8d5b6822b37521a4f7a`, version line
+    /// `Arduino Bootloader (SAM-BA extended) 2.0 [Arduino:IKXYZ]`). Its disassembly, with the
+    /// debug information of the `bootloader.elf` beside it, shows that after a `#` the first byte
+    /// of the command minus `0x49` (`I`) indexes a table of 18 bytes for `I` to `Z`. The entries
+    /// of `I`, `K`, `N`, `S`, `V`, `X`, `Y` and `Z` lead to a handler. Every other letter,
+    /// `R` included, leads to the code that drops the command without an answer. A lowercase
+    /// command is out of the table and is dropped too. The version line lists only Arduino's
+    /// extensions, so it does not prove this: the disassembly does. It was not checked on a real
+    /// board, and a board can carry another version of the bootloader.
     pub reads_flash: bool,
 }
 
@@ -62,6 +75,20 @@ pub(crate) const AIRCR: u32 = 0xE000_ED0C;
 pub(crate) const SYSTEM_RESET: u32 = 0x05FA_0004;
 /// The size of the RAM buffer, and of each chunk written and checked.
 pub(crate) const BUFFER_SIZE: usize = 4096;
+
+/// The family of the chip `name` as a manifest writes it: ASCII case and `-` or `_` do not count.
+pub(crate) fn from_chip_name(name: &str) -> Option<&'static Family> {
+    let significant = |text: &str| {
+        text.bytes()
+            .filter(|byte| !matches!(byte, b'-' | b'_'))
+            .map(|byte| byte.to_ascii_lowercase())
+            .collect::<alloc::vec::Vec<u8>>()
+    };
+    let wanted = significant(name);
+    [&NRF52840, &SAMD21J18A, &SAMD21G18A, &SAMD21E18A]
+        .into_iter()
+        .find(|family| significant(family.chip) == wanted)
+}
 
 /// The family of an identification line (`I`), or `None` when it is not an nRF52840.
 pub(crate) fn from_identification(reply: &str) -> Option<&'static Family> {

@@ -121,6 +121,12 @@ pub enum Warning {
         /// The minimum flash size of the layout.
         minimum_flash_size: u64,
     },
+    /// The board could not be reset into its application after a read. The bytes read are
+    /// complete: only the board stays in its bootloader.
+    ResetFailed {
+        /// The error of the reset.
+        message: String,
+    },
     /// An ELF image has loadable segments that are not part of the program memory of the chip
     /// (for the AVR protocols, the data, EEPROM, fuse and lock spaces from `0x800000`). They are
     /// not written.
@@ -224,6 +230,10 @@ impl fmt::Display for Warning {
             Warning::FlashSizeNotDetected { minimum_flash_size } => write!(
                 formatter,
                 "the chip did not report its flash size, so the layout was resolved for its minimum of 0x{minimum_flash_size:x} bytes: the partitions that grow with the flash have their smallest size"
+            ),
+            Warning::ResetFailed { message } => write!(
+                formatter,
+                "the board did not leave its bootloader ({message}): press its reset button"
             ),
             #[cfg(feature = "elf")]
             Warning::ElfSegmentsNotWritten { path, segments } => {

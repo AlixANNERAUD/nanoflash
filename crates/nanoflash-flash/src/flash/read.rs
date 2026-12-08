@@ -13,7 +13,7 @@ use crate::backend::{
 };
 use nanoflash_backend::error::Error;
 use nanoflash_layout::layout::{Layout, ResolvedLayout};
-use nanoflash_layout::manifest::{Board, Manifest};
+use nanoflash_layout::manifest::{Board, Manifest, Protocol};
 use nanoflash_layout::transport::{PortProvider, SerialPort};
 
 /// What to read.
@@ -111,6 +111,42 @@ fn missing_partition(board: &Board, layout: Option<&ResolvedLayout>, name: &str)
     }
 }
 
+/// The refusal of a read that the boards of the selection already tell: the protocol has no read
+/// command (Espressif), or every candidate board has a chip whose bootloader has none (the
+/// Nano 33 BLE). Connecting would reset the board into its bootloader and back to say the same.
+fn refused_before_connecting(selection: &Selection<'_>, range: &ReadRange) -> Option<Error> {
+    let range = match range {
+        ReadRange::Region(region) => {
+            Some((region.offset, region.offset.saturating_add(region.size)))
+        }
+        ReadRange::Flash | ReadRange::Partition(_) => None,
+    };
+    if selection.protocol == Protocol::Espressif {
+        return Some(Error::ReadNotSupported {
+            protocol: Protocol::Espressif,
+            chip: None,
+            range,
+        });
+    }
+    #[cfg(feature = "samba")]
+    if selection.protocol == Protocol::Samba {
+        let mut chips = selection
+            .boards
+            .iter()
+            .map(|board| nanoflash_samba::chip_without_flash_read(&board.chip));
+        if let Some(Some(chip)) = chips.next()
+            && chips.all(|other| other == Some(chip))
+        {
+            return Some(Error::ReadNotSupported {
+                protocol: Protocol::Samba,
+                chip: Some(chip.into()),
+                range,
+            });
+        }
+    }
+    None
+}
+
 /// Reads the flash of the board `manifest` has for the device on `port`, which `provider` can
 /// reopen, and hands the bytes to `hooks.sink`.
 ///
@@ -137,6 +173,9 @@ pub async fn read<P: PortProvider, S: ImageSource>(
         identity.as_ref(),
         options.board_identifier.as_deref(),
     )?;
+    if let Some(error) = refused_before_connecting(&selection, &options.range) {
+        return Err(error);
+    }
     // A single candidate board names a partition that it lacks before the device is touched.
     let early = match (&options.range, selection.boards.as_slice()) {
         (ReadRange::Partition(name), [board]) => {
@@ -178,8 +217,16 @@ pub async fn read<P: PortProvider, S: ImageSource>(
     )
     .await;
     match outcome {
-        Ok(read) => {
-            reset(&mut backend, progress).await?;
+        Ok(mut read) => {
+            // The bytes are complete: a board that stays in its bootloader is a warning, not a
+            // failure that would make the caller drop them.
+            if let Err(reset_error) = reset(&mut backend, progress).await {
+                let warning = Warning::ResetFailed {
+                    message: reset_error.to_string(),
+                };
+                progress.message(&warning.to_string());
+                read.warnings.push(warning);
+            }
             Ok(read)
         }
         Err(error) => {
