@@ -95,6 +95,9 @@ trap 'exit 143' TERM
 # (strap modes: 0x0f UART download on the ESP32, 0x02 UART0 download on the ESP32-C3). The serial
 # port is a pseudo-terminal, whose path QEMU prints.
 start_qemu() {
+    # The redirection below truncates the file in the background child. A log of the session
+    # before would give the port of QEMU that has already stopped.
+    rm -f "$qemu_directory/qemu.log"
     case "$chip" in
     esp32)
         "$binary" -nographic -monitor none -machine esp32 \
