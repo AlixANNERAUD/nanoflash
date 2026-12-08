@@ -129,7 +129,7 @@ fn check_all<'a>(segments: &[Segment<'a>]) -> Result<Vec<Checked<'a>>, Error> {
     segments.iter().map(check).collect()
 }
 
-fn hexadecimal(bytes: &[u8]) -> String {
+pub(super) fn hexadecimal(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         let _ = write!(text, "{byte:02x}");
@@ -247,6 +247,26 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         Ok(())
     }
 
+    /// The MD5 digest that the board computes over `size` bytes of its flash at `offset`
+    /// (`SPI_FLASH_MD5`).
+    pub(super) async fn flash_md5(&mut self, offset: u32, size: u32) -> Result<[u8; 16], Error> {
+        let response = self
+            .command_with(
+                opcode::SPI_FLASH_MD5,
+                &words(&[offset, size, 0, 0]),
+                0,
+                scaled_timeout(MD5_SECONDS_PER_MEGABYTE, size),
+            )
+            .await?;
+        command::parse_md5(&response.data).ok_or_else(|| Error::InvalidResponse {
+            command: command::name(opcode::SPI_FLASH_MD5),
+            message: format!(
+                "expected 32 hexadecimal digits, got {} bytes",
+                response.data.len()
+            ),
+        })
+    }
+
     async fn verify_segment(
         &mut self,
         segment: &Checked<'_>,
@@ -262,21 +282,9 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
             });
         };
         report(0);
-        let response = self
-            .command_with(
-                opcode::SPI_FLASH_MD5,
-                &words(&[segment.offset, segment.padded_length, 0, 0]),
-                0,
-                scaled_timeout(MD5_SECONDS_PER_MEGABYTE, segment.padded_length),
-            )
+        let actual = self
+            .flash_md5(segment.offset, segment.padded_length)
             .await?;
-        let actual = command::parse_md5(&response.data).ok_or_else(|| Error::InvalidResponse {
-            command: command::name(opcode::SPI_FLASH_MD5),
-            message: format!(
-                "expected 32 hexadecimal digits, got {} bytes",
-                response.data.len()
-            ),
-        })?;
         let expected = Md5::digest(segment.padded());
         if expected.as_slice() != actual {
             return Err(Error::VerificationFailed {
