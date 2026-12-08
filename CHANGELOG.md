@@ -5,6 +5,51 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0](https://github.com/AlixANNERAUD/nanoflash/compare/v0.1.3...v0.2.0) - 2026-12-08
+
+### Added
+
+- *(flash)* add the read orchestration
+- [**breaking**] mark ImagePlacement and ReadRange as non_exhaustive
+- *(espressif)* load a flasher stub into RAM and wait for its greeting
+- *(espressif)* encode READ_FLASH_SLOW
+- *(backend)* read the flash through the Backend trait
+- *(flash)* refuse a read early and keep the bytes when the reset fails
+- *(espressif)* embed the esp-flasher-stub binaries behind the feature stub
+- [**breaking**] mark the enums that grow as non_exhaustive
+- *(espressif)* read the flash through the ROM loader
+
+### Changed
+
+- *(samba)* share the chip name normalisation
+- *(espressif)* share the SPI_FLASH_MD5 query
+- give the bytes a page read needs and compare chip names without allocation
+- move the erase unit and the address limit next to Protocol
+- *(backend)* remove Backend::protocol and name the limits of reads
+
+### Documentation
+
+- *(layout)* say which code calls erase_unit and address_limit
+- *(espressif)* state the baud rate of the stub load and the cut MEM_END answer
+
+### Fixed
+
+- *(flash)* tell a read refusal before a layout that does not load
+- *(flash)* refuse an unknown erase target with an erase error
+- *(avr)* find the bootloader by dialect, not by protocol
+- *(flash)* name the partition when a read is refused
+- *(backend)* state the reason of a refused read in the error
+- *(flash)* refuse a read in secure download mode before the flash size
+- *(flash)* name the addresses of a fixed partition in a secure download refusal
+
+### Miscellaneous
+
+- *(espressif)* replay the stub loads of an ESP32-C3 and of an ESP32
+- *(espressif)* cover a refused MEM_DATA, a refused second segment and the greeting budget
+- *(hardware)* record reads from simavr and the SAM-BA emulator
+- replay the recorded reads
+- *(qemu)* read the flash back through the ROM loader
+
 ## [0.1.3](https://github.com/AlixANNERAUD/nanoflash/compare/v0.1.2...v0.1.3) - 2026-12-07
 
 ### Changed
