@@ -1,6 +1,6 @@
 use super::{Segment, Stub};
 use crate::command::{opcode, request, words};
-use crate::{Chip, EspressifBackend, EspressifOptions, slip};
+use crate::{BYTE_BUDGET, Chip, EspressifBackend, EspressifOptions, slip};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -149,6 +149,70 @@ fn refusals_of_the_rom_loader_stop_the_load() {
         }
     );
     provider.finish().unwrap();
+}
+
+#[test]
+fn a_refused_block_stops_the_load() {
+    let refused_data = "
+> c0 00 05 10 00 00 00 00 00 08 00 00 00 01 00 00 00 00 18 00 00 00 00 38 40 c0
+< c0 01 05 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 07 18 00 e7 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 02 03 04 05 06 07 08 c0
+< c0 01 07 04 00 00 00 00 00 01 07 00 00 c0
+";
+    let (result, provider) = load(refused_data, &STUB, Some(Chip::Esp32C3));
+    assert_eq!(
+        result.unwrap_err(),
+        Error::Rom {
+            command: "MEM_DATA",
+            code: 0x07
+        }
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_refused_second_segment_stops_the_load() {
+    // The text is in RAM, but the data is refused: the stub does not start.
+    let refused_data_segment = "
+> c0 00 05 10 00 00 00 00 00 08 00 00 00 01 00 00 00 00 18 00 00 00 00 38 40 c0
+< c0 01 05 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 07 18 00 e7 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 02 03 04 05 06 07 08 c0
+< c0 01 07 04 00 00 00 00 00 00 00 00 00 c0
+> c0 00 05 10 00 00 00 00 00 04 00 00 00 01 00 00 00 00 18 00 00 00 00 c8 3f c0
+< c0 01 05 04 00 00 00 00 00 01 05 00 00 c0
+";
+    let (result, provider) = load(refused_data_segment, &STUB, Some(Chip::Esp32C3));
+    assert_eq!(
+        result.unwrap_err(),
+        Error::Rom {
+            command: "MEM_BEGIN",
+            code: 0x05
+        }
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn the_wait_for_the_greeting_stops_at_the_byte_budget() {
+    // After the answer to MEM_END, the chip sends frames that are not the greeting until the
+    // byte budget is spent, then the greeting: the wait stops at the budget and never reads it.
+    let answer = [0xC0, 0x01, 0x06, 0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xC0];
+    let noise = [0xC0, 0x55, 0xC0].repeat(BYTE_BUDGET.div_ceil(3));
+    let mut bytes = Vec::from(answer);
+    bytes.extend(noise.get(..BYTE_BUDGET - answer.len()).unwrap());
+    let mut text = String::from(LOAD);
+    for line in bytes.chunks(64) {
+        text.push_str(&format!("< {}\n", hex(line)));
+    }
+    text.push_str(GREETING);
+    let (result, provider) = load(&text, &STUB, Some(Chip::Esp32C3));
+    let error = result.unwrap_err();
+    assert!(
+        matches!(&error, Error::InvalidResponse { command: "MEM_END", message } if message.contains("OHAI")),
+        "{error:?}"
+    );
+    let unread = provider.finish().unwrap_err();
+    assert!(format!("{unread}").contains("4f 48 41 49"), "{unread}");
 }
 
 #[test]
