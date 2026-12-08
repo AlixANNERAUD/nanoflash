@@ -116,8 +116,9 @@ fn missing_partition(board: &Board, layout: Option<&ResolvedLayout>, name: &str)
 
 /// The refusal of a read that the boards of the selection already tell: every candidate board has
 /// a chip whose bootloader has no read command (the Nano 33 BLE). Connecting would reset the board
-/// into its bootloader and back to say the same. A chip in secure download mode is refused by its
-/// backend after the connection: the mode is not known before.
+/// into its bootloader and back to say the same. A chip in secure download mode is refused after
+/// the connection, because the chip tells the mode: `read_connected` refuses it before it asks for
+/// a layout or the flash size.
 ///
 /// `layout` is the layout of the only candidate board, read for a partition. It gives the
 /// addresses of the partition when they do not depend on the flash of the device.
@@ -275,6 +276,25 @@ async fn read_connected<P: PortProvider, S: ImageSource>(
         sink,
     } = hooks;
     let board = selection.pick(&chip.chip)?;
+    // A chip in secure download mode reports no flash size, so the checks below would ask for a
+    // layout first and refuse for another reason. No layout changes the answer: tell it now.
+    if chip.secure_download_mode {
+        let (partition, range) = match &options.range {
+            ReadRange::Flash => (None, None),
+            ReadRange::Partition(name) => (Some(name.clone()), None),
+            ReadRange::Region(region) => (
+                None,
+                Some((region.offset, region.offset.saturating_add(region.size))),
+            ),
+        };
+        return Err(Error::ReadNotSupported {
+            protocol: chip.protocol,
+            chip: Some(chip.chip),
+            secure_download_mode: true,
+            partition,
+            range,
+        });
+    }
     let needs_layout =
         matches!(options.range, ReadRange::Partition(_)) || chip.flash_size.is_none();
     let layout = match early {

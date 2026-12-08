@@ -677,6 +677,87 @@ fn reads_a_range_that_starts_and_ends_inside_a_word() {
     assert_eq!(sizes, [0x2013]);
 }
 
+/// The ESP32-S3 of `connect-secure-download`, over USB-Serial-JTAG, with or without a layout.
+fn secure_download_board(layout: Option<&str>) -> Manifest {
+    let mut text = String::from(
+        "[[board]]\nidentifier = \"esp32-s3-devkitc\"\nprotocol = \"espressif\"\nchip = \"esp32-s3\"\nreset = \"espressif-usb-serial-jtag\"\napplication-devices = [{ vendor = 0x303a, product = 0x1001 }]\nbootloader-devices = [{ vendor = 0x303a, product = 0x1001 }]\n",
+    );
+    if let Some(layout) = layout {
+        writeln!(text, "layout = \"{layout}\"").unwrap();
+    }
+    Manifest::from_toml(&text).unwrap()
+}
+
+/// A chip in secure download mode reports no flash size. A board without a layout would then be
+/// refused for the unknown flash size, and a layout would be asked for before the refusal that
+/// no layout changes: the refusal of the mode comes first, for every kind of range.
+#[test]
+fn a_chip_in_secure_download_mode_is_refused_before_the_flash_size_is_needed() {
+    let region = Region {
+        offset: 0x1000,
+        size: 0x2000,
+    };
+    let mut files = BTreeMap::new();
+    files.insert(
+        "esp32-s3-8mb.toml".to_string(),
+        bytes("layouts/esp32-s3-8mb.toml"),
+    );
+    // The range of the read, the layout of the board, and the partition and range that the error
+    // names. A partition needs a layout to be found before the connection.
+    let cases = [
+        (ReadRange::Flash, None, None, None),
+        (
+            ReadRange::Region(region),
+            None,
+            None,
+            Some((0x1000, 0x3000)),
+        ),
+        (
+            ReadRange::Partition("nvs".into()),
+            Some("esp32-s3-8mb.toml"),
+            Some("nvs"),
+            None,
+        ),
+    ];
+    for (range, layout, partition, span) in cases {
+        let outcome = run(
+            &secure_download_board(layout),
+            &transcript("espressif", "connect-secure-download"),
+            &mut MemorySource {
+                files: files.clone(),
+            },
+            &options(range.clone(), None),
+        );
+        let error = outcome.result.unwrap_err();
+        assert_eq!(
+            error,
+            Error::ReadNotSupported {
+                protocol: Protocol::Espressif,
+                chip: Some("esp32-s3".into()),
+                secure_download_mode: true,
+                partition: partition.map(Into::into),
+                range: span,
+            },
+            "{range:?}"
+        );
+        assert_eq!(error.class(), ErrorClass::Input);
+        assert!(
+            error.to_string().contains("secure download mode"),
+            "{error}"
+        );
+        assert!(outcome.chunks.0.is_empty());
+        assert!(
+            outcome
+                .recorder
+                .events
+                .iter()
+                .all(|event| event.stage != Stage::Reading),
+            "{:?}",
+            outcome.recorder.events
+        );
+    }
+}
+
 /// A read that the boards of the manifest already refuse never touches the device: the
 /// transcript is empty, so any byte sent to the device would diverge from it.
 #[test]
