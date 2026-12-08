@@ -35,8 +35,11 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
   turns it into an application image with `espflash` 4.7. The library and the browser package
   refuse ELF images on Espressif.
 - With a `detect` layout, build the bootloader for the flash size or with flash size detection.
-- `nanoflash read` is not supported: the ROM loader has no command that reads the flash. Use
-  `espflash read-flash` or `esptool read-flash`.
+- `nanoflash read` reads the whole flash with the ROM command `READ_FLASH_SLOW`, 64 bytes at a
+  time, and checks every chunk of 64 KiB with `SPI_FLASH_MD5`. A read of 4 MiB takes about 3.4
+  minutes at 460800 baud and 10 minutes at 115200 baud (computed, see [Back up the
+  flash](../how-to/back-up-the-flash.md#speed)). It is refused in secure download mode. A faster
+  read through a flasher stub is planned.
 
 ## SAM-BA (Arduino Nano 33 BLE, SAMD21)
 

@@ -40,8 +40,9 @@ esptool 5 writes its commands with hyphens (`write-flash`), and esptool 4 with u
 | `--baud` | `--baud-rate` (USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud, see [Espressif](../reference/supported-boards.md#espressif)) |
 | `--port` | `--port`, or nothing when only one port suits the board |
 
-These esptool commands have no equivalent: `read-flash`, `verify-flash`, `read-mac`, `image-info`
-and `elf2image`. nanoflash has no command that reads the flash. `erase-region` is an
+These esptool commands have no equivalent: `verify-flash`, `read-mac`, `image-info` and
+`elf2image`. `read-flash` is [`nanoflash read`](back-up-the-flash.md), which reads through the ROM
+loader only and takes about 3.4 minutes for 4 MiB at 460800 baud. `erase-region` is an
 `[[board.erase]]` entry of the manifest.
 
 With a layout, nanoflash also generates the partition table, so the manifest does not list it. Do

@@ -73,7 +73,7 @@ The exit codes 4 and 5 are not error classes. A run of `monitor` or `run` with e
 | `image-below-written` | An image comes after an image written above it, and the bootloader erases from the start of an image to the end of flash before it writes it (SAMD21). |
 | `page-out-of-erase-order` | A page would be programmed where the bootloader does not erase it first. The wiring bootloader of the Mega 2560 erases one page per page programmed, in order from `0x0`, wherever the programmed page goes. |
 | `not-connected` | A backend was asked to erase, write, verify, read or reset before a successful `connect`. |
-| `read-not-supported` | The protocol, or the bootloader of the chip, has no command that reads the flash. The message names the protocol, the partition when the read names one (`partition`, else `null`), the range when it is known (`range` is `null` before the connection for the whole flash, and for a partition that the layout does not place at fixed addresses) and what to use instead. |
+| `read-not-supported` | The protocol, the bootloader of the chip, or the mode of the chip (an Espressif chip in secure download mode) has no command that reads the flash. The message names the protocol, the partition when the read names one (`partition`, else `null`), the range when it is known (`range` is `null` before the connection for the whole flash, and for a partition that the layout does not place at fixed addresses) and what to use instead. |
 | `read-outside-flash` | A range to read ends after the end of the flash. |
 | `read-partition` | `--partition` names a partition that the layout does not define, or the board has no layout. |
 | `read-output` | The place that receives the bytes of a read refused them, for example a full disk. |
@@ -100,7 +100,7 @@ The exit codes 4 and 5 are not error classes. A run of `monitor` or `run` with e
 | --- | --- |
 | `verification-failed` | The flash does not hold what was written (MD5 or CRC-16). |
 | `read-back-differs` | The flash read back differs from what was written (AVR). |
-| `read-checksum-mismatch` | Bytes that a read returned do not have the CRC-16 that the bootloader computes over the same range (SAMD21). |
+| `read-checksum-mismatch` | Bytes that a read returned do not have the checksum that the bootloader computes over the same range: the CRC-16 of the SAMD21, or the MD5 digest of an Espressif chip, which nanoflash read again 3 times first. |
 
 ### Transport errors
 

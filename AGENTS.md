@@ -56,9 +56,9 @@ Modules of the library (the crate of each one is in the table above):
 | `layout`, `table`, `quantity` | Layout files, their resolution and report, the table writers. |
 | `manifest` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
 | `transport` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
-| `backend`, `error` | The `Backend` trait (`connect`, `erase`, `write`, `verify`, `read` into a `ReadSink`, `reset_to_application`), progress events, the errors and their class (`flash`). Only AVR and SAM-BA (SAMD21) read; the Espressif backend and the SAM-BA backend of the nRF52840 refuse with `ReadNotSupported`, and `flash::read` refuses before it connects when the manifest already tells. |
+| `backend`, `error` | The `Backend` trait (`connect`, `erase`, `write`, `verify`, `read` into a `ReadSink`, `reset_to_application`), progress events, the errors and their class (`flash`). AVR, SAM-BA (SAMD21) and Espressif read; the SAM-BA backend of the nRF52840 refuses with `ReadNotSupported`, and so does the Espressif backend of a chip in secure download mode. `flash::read` refuses before it connects when the manifest already tells (the nRF52840). |
 | `flash` | Board selection, image preparation and checks (Intel HEX images decoded for every protocol, ELF images decoded into flat segments, or built into Espressif application images by the image source (`elf`)), the flash, read and detect orchestration, `image_build` (`flash`). |
-| `espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, the loading of a flasher stub into RAM (`espressif`; the stubs themselves with `espressif-stub`). |
+| `espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, reads with `READ_FLASH_SLOW` (64 bytes for each command, whole words, chunks of 64 KiB checked with `SPI_FLASH_MD5` and read again up to 3 times), and the loading of a flasher stub into RAM (`espressif`; the stubs themselves with `espressif-stub`). Nothing calls the stub yet: a read through the stub is the next step. |
 | `touch` | The 1200-baud touch that SAM-BA and AVR109 share, and the bootloader device to wait for after it (`samba` or `avr`; in `nanoflash-backend`, not re-exported). |
 | `samba` | The SAM-BA backend of Arduino's bootloaders (Nano 33 BLE, SAMD21 boards): the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks (`samba`). |
 | `avr` | The AVR backend of Arduino's boards: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the Mega 2560's erase order (`avr`). |
@@ -97,7 +97,7 @@ change `web/package.json`: after release-plz writes the release pull request, a 
 
 Device sessions are tested by replaying transcripts (`crates/nanoflash/tests/transcripts`; the
 transcripts of `nanoflash monitor` and `nanoflash run` are in `crates/nanoflash-cli/tests/transcripts`);
-`hardware/qemu/run.sh` flashes Espressif's QEMU, `hardware/samba-emulator/run.sh` flashes and reads
+`hardware/qemu/run.sh` flashes Espressif's QEMU and reads the flash back, `hardware/samba-emulator/run.sh` flashes and reads
 arduino/BOSSA's emulated SAM-BA bootloader with nanoflash and bossac, `hardware/simavr/run.sh`
 (`mise run test-simavr`) flashes and reads Optiboot, ATmegaBOOT and the Mega 2560's bootloader
 running in simavr (GPL-3.0, fetched into `target/` at test time, never committed) and records

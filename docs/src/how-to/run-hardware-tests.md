@@ -22,7 +22,12 @@ x86-64 or AArch64 Linux machine with libslirp (Debian: `libslirp0`). For each ch
    after `CHANGE_BAUDRATE`, the ESP32-C3 at 460800 baud,
 4. stops QEMU, builds the expected image with `nanoflash image build --fill` and compares it with
    the emulated flash (`cmp`),
-5. replays the recording with `--replay`, which must succeed: the recorder and the replayer agree
+5. starts QEMU again on that flash, reads the application image with `nanoflash read` (the ROM
+   command `READ_FLASH_SLOW`) and compares the bytes with the expected image, then does the same
+   for a range that starts and ends inside a word. Each read has its own QEMU session: a command
+   that ends leaves the ROM loader to run the application, which is not valid, and the loader does
+   not answer after that,
+6. replays the recordings with `--replay`, which must succeed: the recorder and the replayer agree
    on the traffic of the real ROM.
 
 The `qemu` job of `.github/workflows/ci.yml` runs this and is allowed to fail: it is not a
@@ -182,8 +187,8 @@ the report is verified, reads the port for up to 15 seconds until `expect` appea
 `nanoflash detect` with `--record target/hardware/<name>-detect.transcript`, which must name the
 chip of the manifest. Transcripts worth keeping go next to the others in
 `crates/nanoflash/tests/transcripts/<protocol>/` (the QEMU recordings are
-`espressif/flash-esp32-qemu.transcript` and `espressif/flash-esp32c3-qemu.transcript`; the
-emulator's is `samba/recorded/emulator-nano33ble.transcript`).
+`espressif/flash-esp32-qemu.transcript`, `espressif/flash-esp32c3-qemu.transcript` and the
+`espressif/read-*-qemu.transcript` files; the emulator's is `samba/recorded/emulator-nano33ble.transcript`).
 
 The test is `#[ignore]`d: `cargo test` skips it, and it does nothing unless `NANOFLASH_HARDWARE`
 names the boards file.

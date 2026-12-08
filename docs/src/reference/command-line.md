@@ -178,7 +178,7 @@ failed or interrupted read leaves no file (a killed process can leave a hidden
 device: a directory is refused, also with `--force`, and so is an existing file or symbolic link
 (also one that points nowhere), unless `--force` is given. When the read is complete and the reset
 into the application fails, the file stays, the exit code is 0 and the warning `reset-failed`
-tells to press the reset button. A read that the manifest already refuses (Espressif, an nRF52840)
+tells to press the reset button. A read that the manifest already refuses (an nRF52840)
 does not connect. The bootloader area can be read. The board is reset into its application at
 the end, also after a failure.
 
