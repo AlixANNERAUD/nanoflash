@@ -127,6 +127,28 @@ writes), `writable_to` (the end of the flash that the bootloader writes) and `er
 | `Progress` | Receives the progress events: stage, offset, bytes done and total. |
 | `ReadSink` | Receives the chunks of a flash read, with their offsets. A closure `FnMut(u64, &[u8]) -> Result<(), String>` is one. A refusal stops the read (`read-output`). |
 
+## Enums that can grow
+
+A later release can add a variant to the enums that the library marks with `#[non_exhaustive]`.
+Such an addition is not a breaking change. A `match` on one of these enums in another crate needs
+a wildcard arm (`_ =>`). For an unknown error, use its `Display` text. The attribute is on the
+enum and not on its variants, so you can still build every variant.
+
+These enums are `#[non_exhaustive]`:
+
+- Errors and warnings: `Error`, `ErrorClass`, `TransportError`, `LayoutError`, `ManifestError`,
+  `TableError`, `IntelHexError`, `ElfError`, `BuildError`, `PackageError` and `Warning`.
+- Progress: `Stage`.
+- Formats of the layout file and of the manifest: `Role`, `Size`, `Protocol`, `ResetSequence`,
+  `ImageTarget` and `EraseTarget`.
+- Images: `SourceFormat`.
+- Backends and chips: `Backends` and `Chip`.
+- Transcripts: `Event` and `OpenFailure`.
+
+These enums stay exhaustive, because the cases are fixed by their meaning: `HostToken`,
+`ImagePlacement`, `ReadRange` and `EspressifValue`. Structs stay exhaustive too: you can build
+them with a struct literal.
+
 ## Invariants
 
 - No panic on any input or device answer: checked arithmetic for every offset and size (`u64`), no
