@@ -25,6 +25,8 @@ allow = [
     "ISC",
     # webpki-roots, the root certificates of the remote mode
     "CDLA-Permissive-2.0",
+    # foldhash, through jsonschema (the tests of nanoflash-server)
+    "Zlib",
 ]
 confidence-threshold = 0.9
 exceptions = [

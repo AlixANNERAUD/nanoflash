@@ -38,6 +38,8 @@ nix = { version = "0.31", default-features = false, features = ["signal"] }
 
 [dev-dependencies]
 hyper = { version = "1", features = ["client", "http1"] }
+# Checks the records of a stream against schemas/stream-records.schema.json (tests/records.rs).
+jsonschema = { version = "0.65.0", default-features = false }
 # The real nanoflash command, for the test that runs it in replay mode (tests/nanoflash.rs).
 nanoflash-cli = { path = "../nanoflash-cli" }
 
