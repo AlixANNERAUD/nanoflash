@@ -53,15 +53,16 @@ mod test {
             .unwrap();
         runtime.block_on(texts_reach_nanoflash());
         println!("test texts_reach_nanoflash ... ok");
+        runtime.block_on(records_match_the_schema());
+        println!("test records_match_the_schema ... ok");
     }
 
     fn workspace(path: &str) -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(path)
     }
 
-    /// The real command reads `--until` and `--fail-on` with option-like texts after `=`, and
-    /// its result record reaches the client before the `server-result` record.
-    async fn texts_reach_nanoflash() {
+    /// A server whose command is this program, in replay mode with `transcript`, and one target.
+    fn launch(transcript: &Path) -> Server {
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let configuration = format!(
             "listen = \"127.0.0.1:0\"
@@ -86,10 +87,19 @@ targets = [\"*\"]
         );
         let path = directory.path().join("server.toml");
         std::fs::write(&path, configuration).unwrap();
-        let transcript = workspace("nanoflash-cli/tests/transcripts/run-tests-passed.transcript");
         let mut command = server_command(&path);
-        command.env(TRANSCRIPT, &transcript);
-        let server = Server::launch(directory, command);
+        command.env(TRANSCRIPT, transcript);
+        Server::launch(directory, command)
+    }
+
+    fn transcript(name: &str) -> std::path::PathBuf {
+        workspace("nanoflash-cli/tests/transcripts").join(name)
+    }
+
+    /// The real command reads `--until` and `--fail-on` with option-like texts after `=`, and
+    /// its result record reaches the client before the `server-result` record.
+    async fn texts_reach_nanoflash() {
+        let server = launch(&transcript("run-tests-passed.transcript"));
         let image = std::fs::read(workspace("nanoflash/tests/images/application.elf")).unwrap();
 
         let records = run_image(
@@ -116,6 +126,100 @@ targets = [\"*\"]
             .unwrap_or_else(|| panic!("no result: {records:?}"));
         assert_eq!(result["result"], "timed-out", "{records:?}");
         assert_eq!(records.last().unwrap()["exit-code"], 5, "{records:?}");
+    }
+
+    /// Every line of the streams of the real command follows the schema of
+    /// `schemas/stream-records.schema.json`, and each record schema accepts at least one line.
+    ///
+    /// The server runs `nanoflash run` on each transcript of a run: its streams have the
+    /// records of `nanoflash` and the `server-log` and `server-result` records of the server.
+    /// The `defmt` records need the ELF file of a firmware with a defmt table, and no
+    /// transcript of a run has one: `nanoflash monitor --json`, which writes the same records,
+    /// runs on the transcripts of the monitor.
+    async fn records_match_the_schema() {
+        let mut lines = schema::Lines::new();
+        let image = std::fs::read(workspace("nanoflash/tests/images/application.elf")).unwrap();
+        let mut transcripts: Vec<_> = std::fs::read_dir(transcript(""))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("run-") && name.ends_with(".transcript"))
+            .collect();
+        transcripts.sort();
+        assert!(!transcripts.is_empty());
+        for name in &transcripts {
+            let server = launch(&transcript(name));
+            let records = run_image(
+                &server,
+                "?until=all%20tests%20passed&fail-on=panicked&timeout=3s",
+                &image,
+            )
+            .await;
+            for record in &records {
+                lines
+                    .check(record)
+                    .unwrap_or_else(|message| panic!("{name}: {message}"));
+            }
+            assert_eq!(records.last().unwrap()["record"], "server-result", "{name}");
+        }
+
+        // A frame without content is malformed, and a line without an end is incomplete.
+        let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let malformed = directory.path().join("monitor-malformed.transcript");
+        std::fs::write(
+            &malformed,
+            "! identity 2341:805a\n! signals dtr=1 rts=0\n< \"boot\\r\\n\"\n< ff 00 00\n< \"after\\r\\n\"\n< \"tail\"\n",
+        )
+        .unwrap();
+        let defmt_elf = workspace("nanoflash-cli/tests/images/defmt.elf");
+        let defmt_elf = defmt_elf.to_str().unwrap();
+        for (transcript, extra) in [
+            (
+                transcript("monitor-defmt.transcript"),
+                vec!["--elf", defmt_elf],
+            ),
+            (malformed, vec!["--elf", defmt_elf]),
+        ] {
+            for record in monitor(&transcript, &extra) {
+                lines
+                    .check(&record)
+                    .unwrap_or_else(|message| panic!("{}: {message}", transcript.display()));
+            }
+        }
+
+        let missing = lines.missing();
+        assert!(
+            missing.is_empty(),
+            "no test produces these records: {missing:?}"
+        );
+        let missing = lines.missing_members();
+        assert!(
+            missing.is_empty(),
+            "no test produces these members: {missing:?}"
+        );
+    }
+
+    /// The records of `nanoflash monitor --json` on `transcript`. This program is the command.
+    fn monitor(transcript: &Path, extra: &[&str]) -> Vec<Value> {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(TRANSCRIPT, transcript)
+            .args(["monitor", "--replay"])
+            .arg(transcript)
+            .args(extra)
+            .arg("--json")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}: {}",
+            transcript.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
     }
 
     async fn run_image(server: &Server, query: &str, image: &[u8]) -> Vec<Value> {
