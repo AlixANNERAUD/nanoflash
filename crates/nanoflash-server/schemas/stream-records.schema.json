@@ -187,7 +187,8 @@
             "integer",
             "null"
           ],
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 4294967295
         },
         "module": {
           "type": [
@@ -446,7 +447,8 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "The kind of the warning, in lowercase words with hyphens."
+          "description": "The kind of the warning, in lowercase words with hyphens.",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
         },
         "message": {
           "type": "string",
@@ -473,7 +475,8 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/ErrorObject"
-          }
+          },
+          "minItems": 1
         }
       }
     },
@@ -488,7 +491,8 @@
       "properties": {
         "kind": {
           "type": "string",
-          "description": "The kind of the error, in lowercase words with hyphens."
+          "description": "The kind of the error, in lowercase words with hyphens.",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
         },
         "class": {
           "anyOf": [
@@ -555,6 +559,14 @@
           "type": "string",
           "description": "The line that contained the text. Present with `matched`."
         }
+      },
+      "dependentRequired": {
+        "matched": [
+          "line"
+        ],
+        "line": [
+          "matched"
+        ]
       }
     },
     "ServerLogRecord": {
