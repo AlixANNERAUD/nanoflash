@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 
 use tokio::net::TcpStream;
 
+pub mod schema;
+
 pub const TOKEN: &str = "token-of-the-continuous-integration";
 pub const OTHER_TOKEN: &str = "token-of-another-client";
 

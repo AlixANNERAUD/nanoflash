@@ -1,0 +1,546 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A line of the stream of a run of nanoflash-server",
+  "description": "The schema of one line of the response of a run: the records of `nanoflash run --json` and the records of the server. The response has one such value on each line. The members of `$defs` are for a later OpenAPI document to reference.",
+  "$ref": "#/$defs/StreamLine",
+  "$defs": {
+    "StreamLine": {
+      "description": "One line of the stream of a run: one JSON value without a line end. The records of `nanoflash run --json` have a `timestamp` and are told apart by their members: `event`, `line` or `defmt`. The records of the server have a `record` member. The schemas of the records are closed, so that exactly one of them matches a record. A client must ignore a record that matches none, because a new version of `nanoflash` or of the server can add records.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LineRecord"
+        },
+        {
+          "$ref": "#/$defs/DefmtRecord"
+        },
+        {
+          "$ref": "#/$defs/MalformedDefmtRecord"
+        },
+        {
+          "$ref": "#/$defs/ConnectedRecord"
+        },
+        {
+          "$ref": "#/$defs/DisconnectedRecord"
+        },
+        {
+          "$ref": "#/$defs/FlashedRecord"
+        },
+        {
+          "$ref": "#/$defs/ErrorRecord"
+        },
+        {
+          "$ref": "#/$defs/ResultRecord"
+        },
+        {
+          "$ref": "#/$defs/ServerLogRecord"
+        },
+        {
+          "$ref": "#/$defs/ServerResultRecord"
+        }
+      ]
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "The time of the record on the machine of the server: RFC 3339, UTC, with milliseconds, such as `2026-06-25T00:01:18.000Z`."
+    },
+    "LineRecord": {
+      "type": "object",
+      "description": "A line of the output of the board.",
+      "required": [
+        "timestamp",
+        "line"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "line": {
+          "type": "string",
+          "description": "The text, without the line end. Bytes that are not UTF-8 are replaced with U+FFFD."
+        },
+        "complete": {
+          "const": false,
+          "description": "Present, and `false`, when the output ended or was cut before a line end. A line is cut at 65536 bytes."
+        }
+      },
+      "additionalProperties": false
+    },
+    "DefmtRecord": {
+      "type": "object",
+      "description": "A defmt frame that `nanoflash` decoded. The image must be the ELF file of a firmware that has a defmt table.",
+      "required": [
+        "timestamp",
+        "defmt"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "defmt": {
+          "$ref": "#/$defs/DefmtFrame"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DefmtFrame": {
+      "type": "object",
+      "required": [
+        "level",
+        "message",
+        "device_timestamp",
+        "location"
+      ],
+      "properties": {
+        "level": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`trace`, `debug`, `info`, `warn` or `error`, when the message has a level."
+        },
+        "message": {
+          "type": "string",
+          "description": "The formatted message."
+        },
+        "device_timestamp": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The timestamp of the board, formatted, when the firmware defines one."
+        },
+        "location": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/DefmtLocation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the statement is, when the ELF file has debug information for it."
+        }
+      }
+    },
+    "DefmtLocation": {
+      "type": "object",
+      "required": [
+        "file",
+        "line",
+        "module"
+      ],
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "module": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "MalformedDefmtRecord": {
+      "type": "object",
+      "description": "A defmt frame that `nanoflash` could not decode.",
+      "required": [
+        "timestamp",
+        "event"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "event": {
+          "const": "malformed_defmt_frame"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ConnectedRecord": {
+      "type": "object",
+      "description": "`nanoflash` opened the port of the board to read its output.",
+      "required": [
+        "timestamp",
+        "event",
+        "port"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "event": {
+          "const": "connected"
+        },
+        "port": {
+          "type": "string",
+          "description": "The name of the port, or its USB identity as `vendor:product` in hexadecimal."
+        }
+      },
+      "additionalProperties": false
+    },
+    "DisconnectedRecord": {
+      "type": "object",
+      "description": "The board left. `nanoflash` waits for it to come back.",
+      "required": [
+        "timestamp",
+        "event"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "event": {
+          "const": "disconnected"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FlashedRecord": {
+      "type": "object",
+      "description": "`nanoflash` flashed the board. It comes before the output of the application.",
+      "required": [
+        "timestamp",
+        "event",
+        "report"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "event": {
+          "const": "flashed"
+        },
+        "report": {
+          "$ref": "#/$defs/FlashReport"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FlashReport": {
+      "type": "object",
+      "description": "What `nanoflash` did. A later version can add members.",
+      "required": [
+        "board",
+        "chip",
+        "images",
+        "verified",
+        "warnings"
+      ],
+      "properties": {
+        "board": {
+          "type": "string",
+          "description": "The identifier of the board that was flashed."
+        },
+        "chip": {
+          "$ref": "#/$defs/ChipInformation"
+        },
+        "images": {
+          "type": "array",
+          "description": "The images that were written, by offset.",
+          "items": {
+            "$ref": "#/$defs/WrittenImage"
+          }
+        },
+        "verified": {
+          "type": "boolean",
+          "description": "Whether `nanoflash` checked what it wrote. It does not check when it is told not to, and not in secure download mode."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          }
+        }
+      }
+    },
+    "ChipInformation": {
+      "type": "object",
+      "description": "What the backend found out about the chip.",
+      "required": [
+        "protocol",
+        "chip",
+        "flash_size",
+        "secure_download_mode",
+        "usb",
+        "writable_from",
+        "writable_to",
+        "erases_to_end"
+      ],
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "espressif",
+            "samba",
+            "stk500v1",
+            "stk500v2",
+            "avr109"
+          ],
+          "description": "The protocol of the bootloader. A later version can add values."
+        },
+        "chip": {
+          "type": "string",
+          "description": "The chip, such as `esp32-s3`."
+        },
+        "flash_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The size of the flash in bytes, when the backend could read it."
+        },
+        "secure_download_mode": {
+          "type": "boolean"
+        },
+        "usb": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/UsbIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The USB identity of the port, when it has one."
+        },
+        "writable_from": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The lowest flash offset that the bootloader writes, when it protects the flash below."
+        },
+        "writable_to": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The end of the flash that the bootloader writes, when the bootloader is at the top of the flash."
+        },
+        "erases_to_end": {
+          "type": "boolean",
+          "description": "Whether the bootloader erases from an offset to the end of the flash only."
+        }
+      }
+    },
+    "UsbIdentity": {
+      "type": "object",
+      "required": [
+        "vendor",
+        "product",
+        "serial_number"
+      ],
+      "properties": {
+        "vendor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "product": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "serial_number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "WrittenImage": {
+      "type": "object",
+      "required": [
+        "label",
+        "offset",
+        "size"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "The partition of the image, or `image at 0x<offset>`."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The flash offset of the first byte."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The size in bytes."
+        }
+      }
+    },
+    "Warning": {
+      "type": "object",
+      "description": "Something that the user may want to know. It does not stop the flash. Each `kind` has its own members.",
+      "required": [
+        "kind",
+        "message"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "The kind of the warning, in lowercase words with hyphens."
+        },
+        "message": {
+          "type": "string",
+          "description": "The warning for a person."
+        }
+      }
+    },
+    "ErrorRecord": {
+      "type": "object",
+      "description": "`nanoflash` failed. The `server-result` record follows with the exit code.",
+      "required": [
+        "timestamp",
+        "event",
+        "errors"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "event": {
+          "const": "error"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ErrorObject"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ErrorObject": {
+      "type": "object",
+      "description": "One error. Each `kind` has its own members next to the three that this schema names.",
+      "required": [
+        "kind",
+        "class",
+        "message"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "The kind of the error, in lowercase words with hyphens."
+        },
+        "class": {
+          "type": "string",
+          "enum": [
+            "input",
+            "device",
+            "verification",
+            "interrupted"
+          ],
+          "description": "Who can fix the error: `input` (the image, the manifest or the options), `device` (the board, the port or the cable), `verification` (what was written differs from what reads back) or `interrupted`."
+        },
+        "message": {
+          "type": "string",
+          "description": "The error for a person."
+        }
+      }
+    },
+    "ResultRecord": {
+      "type": "object",
+      "description": "How the run of `nanoflash` ended, when it ended with a result.",
+      "required": [
+        "timestamp",
+        "event",
+        "result"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "event": {
+          "const": "result"
+        },
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "passed",
+            "failed",
+            "timed-out",
+            "interrupted",
+            null
+          ],
+          "description": "`passed` (the `until` text appeared, or the replay ended), `failed` (a `fail-on` text appeared), `timed-out`, `interrupted`, or `null` (the run stopped without a result)."
+        },
+        "matched": {
+          "type": "string",
+          "description": "The text that decided the result. Present when a line decided."
+        },
+        "line": {
+          "type": "string",
+          "description": "The line that contained the text. Present with `matched`."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ServerLogRecord": {
+      "type": "object",
+      "description": "A line that the command wrote on standard error, or a message of the server about the output of the command.",
+      "required": [
+        "record",
+        "text"
+      ],
+      "properties": {
+        "record": {
+          "const": "server-log"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ServerResultRecord": {
+      "type": "object",
+      "description": "The last line of the stream: how the command ended.",
+      "required": [
+        "record",
+        "exit-code",
+        "timed-out-by-server"
+      ],
+      "properties": {
+        "record": {
+          "const": "server-result"
+        },
+        "exit-code": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "The exit code of `nanoflash`: 0 for success, 1 for an input error, 2 for a device error, 3 for a verification error, 4 when a `fail-on` text appeared, 5 when the time limit passed. It is 128 plus the number of the signal when a signal stopped the command (137 when the server stopped it), and 255 when the server could not get the exit code."
+        },
+        "timed-out-by-server": {
+          "type": "boolean",
+          "description": "Whether the server stopped the command at its deadline: the `timeout` of the request, rounded up to whole seconds, plus the `flash-allowance` of the server."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
