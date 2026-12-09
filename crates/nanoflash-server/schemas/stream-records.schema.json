@@ -46,7 +46,7 @@
     },
     "LineRecord": {
       "type": "object",
-      "description": "A line of the output of the board.",
+      "description": "A line of the output of the board. It has none of the members `event`, `defmt` and `record`, which tell the other records apart. The server drops a line of the command that is longer than 64 KiB (65536 bytes) and sends a `server-log` record in its place.",
       "required": [
         "timestamp",
         "line"
@@ -462,7 +462,7 @@
     },
     "ResultRecord": {
       "type": "object",
-      "description": "How the run of `nanoflash` ended, when it ended with a result.",
+      "description": "How the run of `nanoflash` ended, when it ended with a result. It comes after the output of the board.",
       "required": [
         "timestamp",
         "event",
@@ -487,7 +487,7 @@
             "interrupted",
             null
           ],
-          "description": "`passed` (the `until` text appeared, or the replay ended), `failed` (a `fail-on` text appeared), `timed-out`, `interrupted`, or `null` (the run stopped without a result)."
+          "description": "How the run ended. `passed`: the `until` text appeared, or the time limit passed without a `fail-on` text and without an `until` text, or a replay ended without an `until` text. `failed`: a `fail-on` text appeared. `timed-out`: the time limit passed before the `until` text appeared, or a replay ended before it appeared. `interrupted`: a signal, a closed pipe or the user stopped a run that had end conditions. `null`: the run stopped without end conditions. `null` comes only from `nanoflash monitor --json`, never through the server, which always passes a time limit. A later version can add values."
         },
         "matched": {
           "type": "string",
@@ -502,7 +502,7 @@
     },
     "ServerLogRecord": {
       "type": "object",
-      "description": "A line that the command wrote on standard error, or a message of the server about the output of the command.",
+      "description": "A note of the server for the client: a line that the command wrote on standard error, or a note that the server writes about the run (the deadline of the run passed and the server stopped the command, the server stops and stopped the command, the output stayed open after the command ended, or a line of the command was dropped because it was too long). It is not a record of `nanoflash`.",
       "required": [
         "record",
         "text"
@@ -533,7 +533,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 255,
-          "description": "The exit code of `nanoflash`: 0 for success, 1 for an input error, 2 for a device error, 3 for a verification error, 4 when a `fail-on` text appeared, 5 when the time limit passed. It is 128 plus the number of the signal when a signal stopped the command (137 when the server stopped it), and 255 when the server could not get the exit code."
+          "description": "The exit code of `nanoflash`: 0 for success, 1 for an input error, 2 for a device error, 3 for a verification error, 4 when a `fail-on` text appeared, 5 when the time limit passed before the `until` text appeared, 6 when a signal or a closed pipe interrupted a run that had end conditions. It is 128 plus the number of the signal when a signal stopped the command (137 when the server stopped it), and 255 when the server could not get the exit code."
         },
         "timed-out-by-server": {
           "type": "boolean",
