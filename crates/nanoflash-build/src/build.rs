@@ -286,10 +286,10 @@ impl Build {
             // of a standalone package that no longer links, and a build tool that does not run
             // from the workspace root would link it.
             let mut directories = alloc::vec![package_directory.to_path_buf()];
-            if let Some(root) = workspace_root(&package_directory.join("Cargo.toml"))
-                && root != package_directory
-            {
-                directories.push(root);
+            if let Some(root) = workspace_root(&package_directory.join("Cargo.toml")) {
+                if root != package_directory {
+                    directories.push(root);
+                }
             }
             for directory in directories {
                 let shadow = directory.join(MEMORY_FILE);

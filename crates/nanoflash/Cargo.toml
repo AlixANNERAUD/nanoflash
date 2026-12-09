@@ -2,7 +2,8 @@
 name = "nanoflash"
 version = "0.2.0"
 edition.workspace = true
-rust-version.workspace = true
+# The feature `flash` compiles `sha2` 0.11 through `nanoflash-flash`, and `sha2` declares Rust 1.88.
+rust-version = "1.88"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true

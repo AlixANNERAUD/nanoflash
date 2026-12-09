@@ -104,12 +104,53 @@ run = [
 ]
 
 [tasks.msrv]
-description = "Build the whole workspace with the minimum supported Rust version (1.95)"
-env.RUSTFLAGS = "-D warnings"
-run = [
-  "mise x rust@1.95 -- cargo build --workspace --locked",
-  "mise x rust@1.95 -- cargo build --workspace --locked --all-features",
-]
+description = "Check each published crate with its minimum supported Rust version and the latest dependencies"
+# `allow` selects the latest compatible dependencies, whatever Rust they declare. An update of a
+# dependency that needs a newer Rust then fails here.
+env.CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS = "allow"
+# An older compiler can report more warnings than a newer one. This task checks the version only.
+env.RUSTFLAGS = ""
+# The task checks the libraries and the command, not their tests. It resolves a new lockfile and
+# restores Cargo.lock at the end.
+run = '''
+set -eu
+mkdir -p target
+cp Cargo.lock target/Cargo.lock.committed
+trap 'mv target/Cargo.lock.committed Cargo.lock' EXIT
+cargo generate-lockfile
+
+# check <toolchain> <package> [argument...]
+check() {
+  toolchain=$1
+  package=$2
+  shift 2
+  mise x "rust@$toolchain" -- cargo check -p "$package" "$@"
+}
+# check_features <toolchain> <package>: with the default features, then with all features.
+check_features() {
+  check "$1" "$2"
+  check "$1" "$2" --all-features
+}
+
+mise x rust@1.85 -- rustup target add --toolchain 1.85 thumbv7em-none-eabihf wasm32-unknown-unknown
+mise x rust@1.88 -- rustup target add --toolchain 1.88 thumbv7em-none-eabihf wasm32-unknown-unknown
+
+for package in nanoflash-avr nanoflash-backend nanoflash-build nanoflash-espressif nanoflash-layout nanoflash-native nanoflash-samba nanoflash-testing nanoflash-web-serial; do
+  check_features 1.85 "$package"
+done
+for package in nanoflash-avr nanoflash-espressif nanoflash-samba nanoflash-testing; do
+  check 1.85 "$package" --all-features --target thumbv7em-none-eabihf
+done
+check 1.85 nanoflash-web-serial --target wasm32-unknown-unknown
+
+check_features 1.88 nanoflash-flash
+check_features 1.88 nanoflash
+features=toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf
+check 1.88 nanoflash --lib --target thumbv7em-none-eabihf --features "$features"
+check 1.88 nanoflash --lib --target wasm32-unknown-unknown --features "$features,web"
+
+check_features 1.95 nanoflash-cli
+'''
 
 [tasks.cross]
 description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature"

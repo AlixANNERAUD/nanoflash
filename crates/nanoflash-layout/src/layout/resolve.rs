@@ -180,10 +180,10 @@ impl Layout {
         }
 
         let mut flag_errors = Vec::new();
-        if flash.detect
-            && let Some(last) = segments.last()
-        {
-            flag_dependence(&self.partitions, &mut plans, last, &mut flag_errors);
+        if flash.detect {
+            if let Some(last) = segments.last() {
+                flag_dependence(&self.partitions, &mut plans, last, &mut flag_errors);
+            }
         }
 
         let mut resolved: Vec<ResolvedPartition> = Vec::with_capacity(self.partitions.len());
@@ -499,13 +499,13 @@ fn flag_dependence(
                 role: partition.role,
             });
         }
-        if let Some(after) = first_growing.filter(|_| plan.moves_with_flash)
-            && needs_fixed_offset(partition.role)
-        {
-            errors.push(LayoutError::OffsetDependsOnFlash {
-                partition: partition.name.clone(),
-                after: after.name.clone(),
-            });
+        if let Some(after) = first_growing.filter(|_| plan.moves_with_flash) {
+            if needs_fixed_offset(partition.role) {
+                errors.push(LayoutError::OffsetDependsOnFlash {
+                    partition: partition.name.clone(),
+                    after: after.name.clone(),
+                });
+            }
         }
         if plan.grows_with_flash && first_growing.is_none() {
             first_growing = Some(partition);
@@ -585,15 +585,15 @@ fn check_fixed_offsets_ascend(partitions: &[Partition], errors: &mut Vec<LayoutE
         let Some(offset) = partition.offset else {
             continue;
         };
-        if let Some((before, previous_offset)) = previous
-            && offset < previous_offset
-        {
-            errors.push(LayoutError::FixedOffsetBelowPrevious {
-                partition: partition.name.clone(),
-                offset,
-                previous: before.name.clone(),
-                previous_offset,
-            });
+        if let Some((before, previous_offset)) = previous {
+            if offset < previous_offset {
+                errors.push(LayoutError::FixedOffsetBelowPrevious {
+                    partition: partition.name.clone(),
+                    offset,
+                    previous: before.name.clone(),
+                    previous_offset,
+                });
+            }
         }
         previous = Some((partition, offset));
     }

@@ -91,14 +91,14 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
                 range: Some((region.offset, end)),
             });
         }
-        if let Some(flash_size) = self.flash_size
-            && end > flash_size
-        {
-            return Err(Error::ReadOutsideFlash {
-                start: region.offset,
-                end,
-                flash_size,
-            });
+        if let Some(flash_size) = self.flash_size {
+            if end > flash_size {
+                return Err(Error::ReadOutsideFlash {
+                    start: region.offset,
+                    end,
+                    flash_size,
+                });
+            }
         }
         if region.size == 0 {
             return Ok(());
@@ -206,7 +206,7 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
                     })?;
             data.extend_from_slice(block);
             done = done.saturating_add(count);
-            if done.is_multiple_of(PROGRESS_STEP) {
+            if done % PROGRESS_STEP == 0 {
                 reporter.reached(u64::from(offset).saturating_add(u64::from(done)), false);
             }
         }
