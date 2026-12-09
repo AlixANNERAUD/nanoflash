@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "A line of the stream of a run of nanoflash-server",
-  "description": "The schema of one line of the response of a run: the records of `nanoflash run --json` and the records of the server. The response has one such value on each line. The members of `$defs` are for a later OpenAPI document to reference.",
+  "description": "The schema of one line of the response of a run: the records of `nanoflash run --json` and the records of the server. The response has one such value on each line. The members of `$defs` are for a later OpenAPI document to reference. A reader must be tolerant: a later version can add members to a record, add values to an enumeration, and add records. The schemas of the enumerations accept any string, and name the known values in `anyOf`. The schemas of the records accept members that they do not name.",
   "$ref": "#/$defs/StreamLine",
   "$defs": {
     "StreamLine": {
-      "description": "One line of the stream of a run: one JSON value without a line end. The records of `nanoflash run --json` have a `timestamp` and are told apart by their members: `event`, `line` or `defmt`. The records of the server have a `record` member. The schemas of the records are closed, so that exactly one of them matches a record. A client must ignore a record that matches none, because a new version of `nanoflash` or of the server can add records.",
+      "description": "One line of the stream of a run: one JSON value without a line end. Exactly one record schema accepts a known record. The schemas of the records accept members that they do not name, so these members tell the records apart: the records of the server have the member `record` with a constant value; the records of `nanoflash` with an `event` have the member `event` with a constant value, which differs for each record; `DefmtRecord` has the member `defmt`; `LineRecord` has the member `line` and none of `event`, `defmt` and `record`. A client must ignore a record that no schema accepts, such as a record with a new `event` value, because a new version of `nanoflash` or of the server can add records.",
       "oneOf": [
         {
           "$ref": "#/$defs/LineRecord"
@@ -64,7 +64,25 @@
           "description": "Present, and `false`, when the output ended or was cut before a line end. A line is cut at 65536 bytes."
         }
       },
-      "additionalProperties": false
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "required": [
+              "defmt"
+            ]
+          },
+          {
+            "required": [
+              "record"
+            ]
+          }
+        ]
+      }
     },
     "DefmtRecord": {
       "type": "object",
@@ -81,7 +99,20 @@
           "$ref": "#/$defs/DefmtFrame"
         }
       },
-      "additionalProperties": false
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "required": [
+              "record"
+            ]
+          }
+        ]
+      }
     },
     "DefmtFrame": {
       "type": "object",
@@ -93,11 +124,25 @@
       ],
       "properties": {
         "level": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "enum": [
+                "trace",
+                "debug",
+                "info",
+                "warn",
+                "error",
+                null
+              ]
+            },
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           ],
-          "description": "`trace`, `debug`, `info`, `warn` or `error`, when the message has a level."
+          "description": "The level of the message, when it has one. The known values are `trace`, `debug`, `info`, `warn` and `error`. A later version can add values."
         },
         "message": {
           "type": "string",
@@ -166,8 +211,7 @@
         "event": {
           "const": "malformed_defmt_frame"
         }
-      },
-      "additionalProperties": false
+      }
     },
     "ConnectedRecord": {
       "type": "object",
@@ -188,8 +232,7 @@
           "type": "string",
           "description": "The name of the port, or its USB identity as `vendor:product` in hexadecimal."
         }
-      },
-      "additionalProperties": false
+      }
     },
     "DisconnectedRecord": {
       "type": "object",
@@ -205,8 +248,7 @@
         "event": {
           "const": "disconnected"
         }
-      },
-      "additionalProperties": false
+      }
     },
     "FlashedRecord": {
       "type": "object",
@@ -226,8 +268,7 @@
         "report": {
           "$ref": "#/$defs/FlashReport"
         }
-      },
-      "additionalProperties": false
+      }
     },
     "FlashReport": {
       "type": "object",
@@ -281,15 +322,21 @@
       ],
       "properties": {
         "protocol": {
-          "type": "string",
-          "enum": [
-            "espressif",
-            "samba",
-            "stk500v1",
-            "stk500v2",
-            "avr109"
+          "anyOf": [
+            {
+              "enum": [
+                "espressif",
+                "samba",
+                "stk500v1",
+                "stk500v2",
+                "avr109"
+              ]
+            },
+            {
+              "type": "string"
+            }
           ],
-          "description": "The protocol of the bootloader. A later version can add values."
+          "description": "The protocol of the bootloader. The known values are `espressif`, `samba`, `stk500v1`, `stk500v2` and `avr109`. A later version can add values."
         },
         "chip": {
           "type": "string",
@@ -428,8 +475,7 @@
             "$ref": "#/$defs/ErrorObject"
           }
         }
-      },
-      "additionalProperties": false
+      }
     },
     "ErrorObject": {
       "type": "object",
@@ -445,14 +491,20 @@
           "description": "The kind of the error, in lowercase words with hyphens."
         },
         "class": {
-          "type": "string",
-          "enum": [
-            "input",
-            "device",
-            "verification",
-            "interrupted"
+          "anyOf": [
+            {
+              "enum": [
+                "input",
+                "device",
+                "verification",
+                "interrupted"
+              ]
+            },
+            {
+              "type": "string"
+            }
           ],
-          "description": "Who can fix the error: `input` (the image, the manifest or the options), `device` (the board, the port or the cable), `verification` (what was written differs from what reads back) or `interrupted`."
+          "description": "Who can fix the error. The known values are `input` (the image, the manifest or the options), `device` (the board, the port or the cable), `verification` (what was written differs from what reads back) and `interrupted`. A later version can add values."
         },
         "message": {
           "type": "string",
@@ -476,16 +528,22 @@
           "const": "result"
         },
         "result": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            "passed",
-            "failed",
-            "timed-out",
-            "interrupted",
-            null
+          "anyOf": [
+            {
+              "enum": [
+                "passed",
+                "failed",
+                "timed-out",
+                "interrupted",
+                null
+              ]
+            },
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           ],
           "description": "How the run ended. `passed`: the `until` text appeared, or the time limit passed without a `fail-on` text and without an `until` text, or a replay ended without an `until` text. `failed`: a `fail-on` text appeared. `timed-out`: the time limit passed before the `until` text appeared, or a replay ended before it appeared. `interrupted`: a signal, a closed pipe or the user stopped a run that had end conditions. `null`: the run stopped without end conditions. `null` comes only from `nanoflash monitor --json`, never through the server, which always passes a time limit. A later version can add values."
         },
@@ -497,8 +555,7 @@
           "type": "string",
           "description": "The line that contained the text. Present with `matched`."
         }
-      },
-      "additionalProperties": false
+      }
     },
     "ServerLogRecord": {
       "type": "object",
@@ -514,8 +571,7 @@
         "text": {
           "type": "string"
         }
-      },
-      "additionalProperties": false
+      }
     },
     "ServerResultRecord": {
       "type": "object",
@@ -539,8 +595,7 @@
           "type": "boolean",
           "description": "Whether the server stopped the command at its deadline: the `timeout` of the request, rounded up to whole seconds, plus the `flash-allowance` of the server."
         }
-      },
-      "additionalProperties": false
+      }
     }
   }
 }

@@ -23,23 +23,43 @@ pub fn document() -> Value {
     serde_json::from_str(&std::fs::read_to_string(schema_path()).unwrap()).unwrap()
 }
 
-/// Add `additionalProperties: false` to every object schema that names its members and says
-/// nothing about the others. The file leaves such objects open, so that a later version can add
-/// a member without breaking a client. The tests close them, so that a member that the file
-/// does not name fails a test.
-fn close(value: &mut Value) {
+/// Make the schema strict. The file is a contract for a tolerant reader: it accepts members that
+/// it does not name, and values that an enumeration does not list. The tests must see such a
+/// member or value as drift, so they change two things:
+///
+/// - `additionalProperties: false` goes into every object schema that names its members and says
+///   nothing about the others, except in [`OPEN_SCHEMAS`];
+/// - an enumeration that the file opens with `anyOf` (the list of the known values, then any
+///   string) becomes the list.
+fn close(value: &mut Value, members: bool) {
     match value {
         Value::Object(map) => {
-            if map.get("properties").is_some_and(Value::is_object)
+            if members
+                && map.get("properties").is_some_and(Value::is_object)
                 && !map.contains_key("additionalProperties")
             {
                 map.insert("additionalProperties".into(), Value::Bool(false));
             }
+            let open_enumeration =
+                map.get("anyOf")
+                    .and_then(Value::as_array)
+                    .and_then(|branches| match branches.as_slice() {
+                        [known, plain]
+                            if known.get("enum").is_some() && plain.get("enum").is_none() =>
+                        {
+                            Some(known.clone())
+                        }
+                        _ => None,
+                    });
+            if let Some(Value::Object(known)) = open_enumeration {
+                map.remove("anyOf");
+                map.extend(known);
+            }
             for member in map.values_mut() {
-                close(member);
+                close(member, members);
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(close),
+        Value::Array(items) => items.iter_mut().for_each(|item| close(item, members)),
         _ => {}
     }
 }
@@ -50,14 +70,20 @@ pub struct Schemas {
 }
 
 impl Schemas {
+    /// The definitions as the tests read them: strict.
     pub fn load() -> Schemas {
         let mut definitions = document()["$defs"].clone();
         for (name, schema) in definitions.as_object_mut().unwrap().iter_mut() {
-            if !OPEN_SCHEMAS.contains(&name.as_str()) {
-                close(schema);
-            }
+            close(schema, !OPEN_SCHEMAS.contains(&name.as_str()));
         }
         Schemas { definitions }
+    }
+
+    /// The definitions as the file has them, as a tolerant reader reads them.
+    pub fn tolerant() -> Schemas {
+        Schemas {
+            definitions: document()["$defs"].clone(),
+        }
     }
 
     /// A validator for the definition `name`.

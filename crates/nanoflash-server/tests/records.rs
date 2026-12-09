@@ -105,21 +105,64 @@ fn records_are_told_apart() {
     }
 }
 
-/// The members of a report that the schema does not name fail the tests, although the file
-/// leaves them allowed for a client.
+/// The file is a contract for a tolerant reader. A record with a member that the file does not
+/// name, or with a value that an enumeration does not list, still matches exactly one record
+/// schema. A record with a new `event` value matches none. The tests read the same objects
+/// strictly: they see the member and the value as drift.
 #[test]
-fn nested_objects_are_closed_in_the_tests_only() {
+fn the_file_is_tolerant_and_the_tests_are_strict() {
     let document = schema::document();
-    assert!(document["$defs"]["FlashReport"]["additionalProperties"].is_null());
-    let strict = Schemas::load().named("FlashReport");
+    for name in schema::record_names() {
+        assert!(
+            document["$defs"][&name]["additionalProperties"].is_null(),
+            "{name} refuses members that it does not name"
+        );
+    }
+    let time = "2026-12-09T10:00:00.000Z";
+    let tolerant = Schemas::tolerant();
+    let strict = Schemas::load();
+    let line = tolerant.named("StreamLine");
+    let strict_line = strict.named("StreamLine");
     let report = json!({
         "board": "b", "chip": {"protocol": "samba", "chip": "c", "flash_size": null,
             "secure_download_mode": false, "usb": null, "writable_from": null,
             "writable_to": null, "erases_to_end": false},
         "images": [], "verified": true, "warnings": []
     });
-    schema::check(&strict, &report).unwrap();
-    let mut extra = report.clone();
-    extra["new"] = json!(1);
-    assert!(schema::check(&strict, &extra).is_err());
+    let mut new_protocol = report.clone();
+    new_protocol["chip"]["protocol"] = json!("dfu");
+    let mut new_member = report.clone();
+    new_member["new"] = json!(1);
+    for (record, tolerated) in [
+        (json!({"timestamp": time, "line": "x", "new": 1}), true),
+        (
+            json!({"timestamp": time, "event": "flashed", "report": new_protocol}),
+            true,
+        ),
+        (
+            json!({"timestamp": time, "event": "flashed", "report": new_member}),
+            true,
+        ),
+        (
+            json!({"timestamp": time, "event": "error", "errors": [{"kind": "k", "class": "future", "message": "m"}]}),
+            true,
+        ),
+        (
+            json!({"timestamp": time, "event": "result", "result": "future"}),
+            true,
+        ),
+        (json!({"timestamp": time, "event": "future"}), false),
+        (json!({"record": "future"}), false),
+    ] {
+        assert_eq!(line.is_valid(&record), tolerated, "{record}");
+        assert!(!strict_line.is_valid(&record), "{record}");
+    }
+    // A result record has a `line` member, as `LineRecord` has. The members `event` and `line`
+    // keep the two apart, although both schemas accept members that they do not name.
+    let line_and_event = json!({"timestamp": time, "line": "x", "matched": "x", "event": "result", "result": "passed"});
+    assert_eq!(Lines::new().check(&line_and_event).unwrap(), "ResultRecord");
+    let matches = |record: &Value, name: &str| tolerant.named(name).is_valid(record);
+    assert!(matches(&line_and_event, "ResultRecord"));
+    assert!(!matches(&line_and_event, "LineRecord"));
+    assert!(line.is_valid(&line_and_event));
 }
