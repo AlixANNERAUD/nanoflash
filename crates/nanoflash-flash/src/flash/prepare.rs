@@ -406,7 +406,7 @@ const APPLICATION_PAGE: u64 = 0x1_0000;
 /// Refuses an Espressif application image at `offset` that does not start on a page.
 #[cfg(feature = "elf")]
 fn check_application_offset(path: &str, partition: Option<&str>, offset: u64) -> Result<(), Error> {
-    if offset < APPLICATION_PAGE || offset % APPLICATION_PAGE != 0 {
+    if offset < APPLICATION_PAGE || !offset.is_multiple_of(APPLICATION_PAGE) {
         return Err(Error::MisalignedApplicationImage {
             path: path.to_string(),
             partition: partition.map(ToString::to_string),
