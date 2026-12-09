@@ -55,6 +55,8 @@ mod test {
         println!("test texts_reach_nanoflash ... ok");
         runtime.block_on(records_match_the_schema());
         println!("test records_match_the_schema ... ok");
+        reports_and_errors_match_the_schema();
+        println!("test reports_and_errors_match_the_schema ... ok");
     }
 
     fn workspace(path: &str) -> std::path::PathBuf {
@@ -196,6 +198,116 @@ targets = [\"*\"]
             missing.is_empty(),
             "no test produces these members: {missing:?}"
         );
+    }
+
+    /// The `report` of a flash and the objects of an error follow the schema. The records
+    /// `flashed` and `error` hold the same values as the documents of `nanoflash flash --json`,
+    /// and the fixtures of `flash` have more warnings and more kinds of error than the
+    /// transcripts of a run. This program is the command.
+    fn reports_and_errors_match_the_schema() {
+        let schemas = schema::Schemas::load();
+        let report = schemas.named("FlashReport");
+        let error = schemas.named("ErrorObject");
+        let boards = workspace("nanoflash/tests/boards");
+        let espressif = workspace("nanoflash/tests/transcripts/espressif");
+        let samba = workspace("nanoflash/tests/transcripts/samba");
+        let (mut reports, mut errors, mut kinds) = (0, 0, std::collections::BTreeSet::new());
+        let cases = [
+            (
+                "esp32-s3-usb.toml",
+                espressif.join("flash-esp32s3-usb.transcript"),
+            ),
+            (
+                "esp32-s3-detect.json",
+                espressif.join("flash-esp32s3-usb.transcript"),
+            ),
+            (
+                "mkr-wifi-1010.toml",
+                samba.join("flash-mkrwifi1010.transcript"),
+            ),
+            (
+                "esp32-s3-usb.toml",
+                espressif.join("flash-md5-mismatch.transcript"),
+            ),
+            (
+                "esp32-s3-usb.toml",
+                espressif.join("flash-disconnect.transcript"),
+            ),
+            (
+                "esp32-s3-usb.toml",
+                espressif.join("flash-no-sync.transcript"),
+            ),
+            (
+                "esp32-s3-usb.toml",
+                espressif.join("flash-too-small.transcript"),
+            ),
+            (
+                "esp32-s3-usb.toml",
+                espressif.join("connect-secure-download.transcript"),
+            ),
+            (
+                "esp32-s3-usb.toml",
+                espressif.join("connect-wrong-boot-mode.transcript"),
+            ),
+        ];
+        for (board, transcript) in cases {
+            let output = nanoflash(
+                &transcript,
+                &[
+                    "flash".as_ref(),
+                    "--board".as_ref(),
+                    boards.join(board).as_os_str(),
+                    "--replay".as_ref(),
+                    transcript.as_os_str(),
+                    "--json".as_ref(),
+                    "--progress".as_ref(),
+                    "quiet".as_ref(),
+                ],
+            );
+            let label = format!("{board} {}", transcript.display());
+            let document: Value = serde_json::from_slice(&output.stdout)
+                .unwrap_or_else(|failure| panic!("{label}: {failure}"));
+            if document["ok"] == true {
+                schema::check(&report, &document["report"])
+                    .unwrap_or_else(|message| panic!("{label}: {message}"));
+                for warning in document["report"]["warnings"].as_array().unwrap() {
+                    kinds.insert(warning["kind"].as_str().unwrap().to_string());
+                }
+                reports += 1;
+            } else {
+                for item in document["errors"].as_array().unwrap() {
+                    schema::check(&error, item)
+                        .unwrap_or_else(|message| panic!("{label}: {item}: {message}"));
+                    kinds.insert(item["kind"].as_str().unwrap().to_string());
+                    errors += 1;
+                }
+            }
+        }
+        assert!(
+            reports >= 3 && errors >= 5,
+            "{reports} reports, {errors} errors"
+        );
+        for kind in [
+            "erases-to-end",
+            "partitions-grew",
+            "verification-failed",
+            "no-sync",
+        ] {
+            assert!(
+                kinds.contains(kind),
+                "no fixture produces {kind}: {kinds:?}"
+            );
+        }
+    }
+
+    /// Run this program as `nanoflash` with `arguments`.
+    fn nanoflash(transcript: &Path, arguments: &[&std::ffi::OsStr]) -> std::process::Output {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .env(TRANSCRIPT, transcript)
+            .args(arguments)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
     }
 
     /// The records of `nanoflash monitor --json` on `transcript`. This program is the command.
