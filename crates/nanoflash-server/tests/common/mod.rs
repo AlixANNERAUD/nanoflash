@@ -138,9 +138,12 @@ impl Server {
             .call("POST", &path, Some(TOKEN), script.to_string())
             .await;
         let records = if status == StatusCode::OK {
-            body.lines()
+            let records: Vec<Value> = body
+                .lines()
                 .map(|line| serde_json::from_str(line).unwrap())
-                .collect()
+                .collect();
+            schema::check_server_records(&records);
+            records
         } else {
             vec![serde_json::from_str(&body).unwrap()]
         };
@@ -282,6 +285,7 @@ targets = [\"*\"]
 /// first line of its standard output. A `server-log` record of the standard error can come
 /// before it.
 pub fn output(records: &[Value]) -> Vec<Value> {
+    schema::check_server_records(records);
     let output: Vec<Value> = records
         .iter()
         .filter(|record| record.get("arguments").is_none())
@@ -293,6 +297,7 @@ pub fn output(records: &[Value]) -> Vec<Value> {
 
 /// The arguments the fake command got.
 pub fn arguments(records: &[Value]) -> Vec<String> {
+    schema::check_server_records(records);
     records
         .iter()
         .find_map(|record| record.get("arguments"))
@@ -305,6 +310,7 @@ pub fn arguments(records: &[Value]) -> Vec<String> {
 }
 
 pub fn result(records: &[Value]) -> &Value {
+    schema::check_server_records(records);
     let last = records.last().unwrap();
     assert_eq!(last["record"], "server-result", "{records:?}");
     last

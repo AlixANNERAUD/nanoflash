@@ -208,3 +208,19 @@ impl Lines {
         named.difference(&self.members).cloned().collect()
     }
 }
+
+/// Check every record of the server in `records` against `StreamLine`: each value that has a
+/// `record` member. The other values are the output of the fake command, which writes what the
+/// test needs. The helpers of the tests call this function for every run, so that the records
+/// that the server writes are always checked, such as the exit codes 137 and 255 and
+/// `timed-out-by-server`.
+pub fn check_server_records(records: &[Value]) {
+    static LINE: std::sync::OnceLock<Validator> = std::sync::OnceLock::new();
+    let validator = LINE.get_or_init(|| Schemas::load().named("StreamLine"));
+    for record in records
+        .iter()
+        .filter(|record| record.get("record").is_some())
+    {
+        check(validator, record).unwrap_or_else(|message| panic!("{record}: {message}"));
+    }
+}
