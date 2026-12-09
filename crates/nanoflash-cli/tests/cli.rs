@@ -2170,6 +2170,33 @@ fn monitor_argument_errors_are_json_lines() {
     assert!(message.contains("baud"), "{message}");
 }
 
+/// `run --json` writes JSON lines too, so an argument error is one line, as for `monitor`. With
+/// `--no-monitor`, `run --json` writes one document, and so does its argument error.
+#[test]
+fn run_argument_errors_follow_the_output_of_run() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .args(["run", "--json", "--bogus"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert_eq!(stdout.lines().count(), 1, "{stdout}");
+    let value: Value = serde_json::from_str(stdout.trim_end()).unwrap();
+    assert_eq!(value["event"], "error", "{stdout}");
+    assert!(value["timestamp"].as_str().unwrap().ends_with('Z'));
+    let message = value["errors"][0]["message"].as_str().unwrap();
+    assert!(message.contains("bogus"), "{message}");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .args(["run", "--json", "--no-monitor", "--bogus"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let value: Value = serde_json::from_str(&text(&output.stdout)).unwrap();
+    assert_eq!(value["ok"], false);
+}
+
 #[test]
 fn raw_needs_a_terminal() {
     let board = nano_33_ble();

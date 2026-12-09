@@ -706,6 +706,16 @@ fn emit(destination: &mut impl Write, text: &str, code: u8) -> ExitCode {
     }
 }
 
+/// Whether the output of `--json` of the command in `raw` is JSON lines, not one document.
+fn json_lines_command(raw: &[OsString]) -> bool {
+    let has = |name: &str| raw.iter().any(|argument| argument == name);
+    match raw.first() {
+        Some(command) if command == "monitor" => true,
+        Some(command) if command == "run" => !has("--no-monitor") && !has("--list-targets"),
+        _ => false,
+    }
+}
+
 /// Report an argument error: help and version succeed, anything else exits 1, as JSON when
 /// `--json` was given. The JSON message is the bare error, without the usage text.
 fn argument_error(error: ArgumentError<'_>, raw: &[OsString]) -> ExitCode {
@@ -715,8 +725,9 @@ fn argument_error(error: ArgumentError<'_>, raw: &[OsString]) -> ExitCode {
     if raw.iter().any(|argument| argument == "--json") {
         let message = error.to_string().trim_end().to_string();
         let failure = Failure::Input(message);
-        // The output of `monitor --json` is JSON lines: a failure is its last line.
-        let text = if raw.first().is_some_and(|argument| argument == "monitor") {
+        // The output of `monitor --json` and of `run --json` is JSON lines: a failure is its
+        // last line. `run --no-monitor --json` and `run --list-targets --json` write a document.
+        let text = if json_lines_command(raw) {
             json_line(SystemTime::now(), &Record::Error(&failure.objects()))
         } else {
             failure.json()
