@@ -627,8 +627,8 @@ Behaviour:
   an answer of the server, the message has the status and the `detail` text of the problem detail
   that the server sends (the member `error`, when the body has no `detail`), such as
   `the server refused the token (HTTP 401): token not accepted`.
-- **An old server.** A server of the interface before the runs, the old `POST
-  <address>/targets/<name>/run`, answers the creation with `404` and a JSON body that has the
+- **An old server.** A server of the interface before the runs, the old
+  `POST <address>/targets/<name>/run`, answers the creation with `404` and a JSON body that has the
   member `error` and no `type`. The command then fails with exit code 1 and the message
   `the server is older than this client: update nanoflash-server`. It does not use the old
   endpoint. A new server answers the old endpoint with `410` for a client of version 0.2.0 or
