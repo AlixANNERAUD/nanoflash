@@ -1,0 +1,493 @@
+//! A run: one image that the server runs once on one target.
+//!
+//! A run goes from `queued` to `running` to `finished`, and never back. The command of a run
+//! writes its output to a file ([`crate::output`]) and never waits for a reader. A run has no
+//! connection: it lives until its own time limit.
+//!
+//! At most one stop is accepted for a run: the first one wins. A stop that comes after the
+//! command ended on its own, or after the run is finished, changes nothing.
+
+use crate::output::OutputWriter;
+use crate::state::lock;
+use jiff::Timestamp;
+use serde::Serialize;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+/// The exit code of `nanoflash` for a device error.
+const DEVICE_ERROR: i32 = 2;
+
+/// The parameters of a run that the client chooses.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Parameters {
+    pub until: Option<String>,
+    pub fail_on: Vec<String>,
+    pub timeout: Duration,
+}
+
+/// Where a run is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunState {
+    /// The image is complete and the run waits for the board.
+    Queued,
+    /// The command runs, or the server reads the last output of the command.
+    Running,
+    /// The run ended. Its output is complete.
+    Finished,
+}
+
+/// Why the server stopped a run.
+// The limit of the output and the failure of its storage, in a later change, build the last
+// variants.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Stop {
+    /// The deadline of the run passed.
+    Deadline,
+    /// The client cancelled the run.
+    Cancel,
+    /// The run waited for the board for the queue wait of the server.
+    QueueWait,
+    /// The output of the run reached the maximum.
+    OutputLimit,
+    /// The server could not write the output of the run.
+    StorageFailure,
+    /// The server stops.
+    Shutdown,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outcome {
+    /// The exit code of the command; `128 + signal` when a signal stopped it, 255 when the
+    /// server could not get it, `None` when the command never started.
+    pub exit_code: Option<i32>,
+    /// Why the server stopped the run, when it did.
+    pub stop: Option<Stop>,
+}
+
+impl Outcome {
+    /// Whether the server stopped the command at its deadline.
+    pub fn timed_out_by_server(&self) -> bool {
+        self.stop == Some(Stop::Deadline)
+    }
+
+    /// Whether the board may need its recovery command: the server stopped the command during
+    /// the run, or the command reported a device error. A stop of the server does not recover:
+    /// the server ends. A run that never started does not recover either.
+    pub fn needs_recovery(&self) -> bool {
+        match self.stop {
+            Some(Stop::Deadline | Stop::Cancel | Stop::OutputLimit | Stop::StorageFailure) => true,
+            Some(Stop::QueueWait | Stop::Shutdown) => false,
+            None => self.exit_code == Some(DEVICE_ERROR),
+        }
+    }
+}
+
+/// What a reader of the output of a run can read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Progress {
+    /// The number of records in the output.
+    pub records: u64,
+    /// The number of bytes of the output. It always ends on the end of a line.
+    pub length: u64,
+    /// The run is finished: the output grows no more.
+    pub finished: bool,
+}
+
+/// The answer to [`Run::request_stop`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopRequest {
+    /// The server stops the run for this request.
+    Accepted,
+    /// The server stops the run for another request.
+    AlreadyStopping,
+    /// The command ended on its own already: nothing changes.
+    Ended,
+    /// The run is finished: nothing changes.
+    Finished,
+}
+
+/// The answer to [`Run::append`].
+#[derive(Debug)]
+pub enum Append {
+    /// The line is in the output, and readers can read it.
+    Written,
+    /// The line is not in the output.
+    Failed(io::Error),
+}
+
+/// The changes of a run: they happen under one lock, so that the stop that wins is clear.
+#[derive(Debug)]
+struct Life {
+    state: RunState,
+    started_at: Option<Timestamp>,
+    finished_at: Option<Timestamp>,
+    outcome: Option<Outcome>,
+    /// The stop that was accepted, if any.
+    stop: Option<Stop>,
+    /// The command ended (or never started): no stop is accepted any more.
+    ended: bool,
+}
+
+/// One run.
+pub struct Run {
+    pub identifier: Uuid,
+    /// The index of the target in the configuration.
+    pub target: usize,
+    /// The name of the client that created the run.
+    pub client: String,
+    pub parameters: Parameters,
+    // The resource of a run, in a later change, shows it.
+    #[allow(dead_code)]
+    pub created_at: Timestamp,
+    /// The directory of the run: the image while the command runs, and the output.
+    pub directory: PathBuf,
+    /// The image file.
+    pub image: PathBuf,
+    output_path: PathBuf,
+    /// The output file. The lock is held for the time of one write.
+    output: Mutex<OutputWriter>,
+    progress: watch::Sender<Progress>,
+    stops: watch::Sender<Option<Stop>>,
+    states: watch::Sender<RunState>,
+    life: Mutex<Life>,
+}
+
+impl Run {
+    /// A queued run. Create its output file at the path `output`.
+    pub fn create(
+        identifier: Uuid,
+        target: usize,
+        client: String,
+        parameters: Parameters,
+        directory: PathBuf,
+        image: PathBuf,
+        output: PathBuf,
+    ) -> io::Result<Arc<Run>> {
+        let writer = OutputWriter::create(&output)?;
+        Ok(Arc::new(Run {
+            identifier,
+            target,
+            client,
+            parameters,
+            created_at: Timestamp::now(),
+            directory,
+            image,
+            output_path: output,
+            output: Mutex::new(writer),
+            progress: watch::channel(Progress::default()).0,
+            stops: watch::channel(None).0,
+            states: watch::channel(RunState::Queued).0,
+            life: Mutex::new(Life {
+                state: RunState::Queued,
+                started_at: None,
+                finished_at: None,
+                outcome: None,
+                stop: None,
+                ended: false,
+            }),
+        }))
+    }
+
+    // The resource of a run, in a later change, shows it.
+    #[allow(dead_code)]
+    pub fn state(&self) -> RunState {
+        lock(&self.life).state
+    }
+
+    /// The changes of the state of the run.
+    pub fn state_changes(&self) -> watch::Receiver<RunState> {
+        self.states.subscribe()
+    }
+
+    /// What a reader of the output can read now, and its changes.
+    pub fn progress(&self) -> watch::Receiver<Progress> {
+        self.progress.subscribe()
+    }
+
+    pub fn started_at(&self) -> Option<Timestamp> {
+        lock(&self.life).started_at
+    }
+
+    // The resource of a run, in a later change, shows it.
+    #[allow(dead_code)]
+    pub fn finished_at(&self) -> Option<Timestamp> {
+        lock(&self.life).finished_at
+    }
+
+    pub fn outcome(&self) -> Option<Outcome> {
+        lock(&self.life).outcome
+    }
+
+    /// The path of the output file.
+    pub fn output_path(&self) -> &Path {
+        &self.output_path
+    }
+
+    /// The offset of the record `k * CHECKPOINT_INTERVAL` of the output, for each `k` up to the
+    /// last record.
+    pub fn checkpoints(&self) -> Vec<u64> {
+        lock(&self.output).checkpoints().to_vec()
+    }
+
+    /// Move the run from `queued` to `running`. Only the worker of the target calls it, once.
+    /// When a stop was accepted while the run was queued, the run stays queued and the stop is
+    /// the error: the worker finishes the run without a start.
+    pub fn start(&self) -> Result<(), Stop> {
+        let mut life = lock(&self.life);
+        if life.state != RunState::Queued {
+            return Err(life.stop.unwrap_or(Stop::Cancel));
+        }
+        if let Some(stop) = life.stop {
+            return Err(stop);
+        }
+        life.state = RunState::Running;
+        life.started_at = Some(Timestamp::now());
+        self.states.send_replace(RunState::Running);
+        Ok(())
+    }
+
+    /// Ask the server to stop the run. The first request wins.
+    pub fn request_stop(&self, stop: Stop) -> StopRequest {
+        let mut life = lock(&self.life);
+        if life.state == RunState::Finished {
+            return StopRequest::Finished;
+        }
+        if life.ended {
+            return StopRequest::Ended;
+        }
+        if life.stop.is_some() {
+            return StopRequest::AlreadyStopping;
+        }
+        life.stop = Some(stop);
+        self.stops.send_replace(Some(stop));
+        StopRequest::Accepted
+    }
+
+    /// The stop that was accepted, as it happens.
+    pub fn stop_requested(&self) -> watch::Receiver<Option<Stop>> {
+        self.stops.subscribe()
+    }
+
+    /// The command ended, or never started: from now on, a stop changes nothing. Return the stop
+    /// that won, or `None` when the command ended on its own.
+    pub fn command_ended(&self) -> Option<Stop> {
+        let mut life = lock(&self.life);
+        life.ended = true;
+        life.stop
+    }
+
+    /// Add a line to the output, and publish it to the readers. The line is one record and ends
+    /// with a line end.
+    pub fn append(&self, line: &[u8]) -> Append {
+        let mut output = lock(&self.output);
+        match output.append(line, &self.progress) {
+            Ok(()) => Append::Written,
+            Err(error) => Append::Failed(error),
+        }
+    }
+
+    /// End the run. The first call wins: a second call changes nothing. The output is complete:
+    /// the run closes its file, so that a finished run holds no descriptor.
+    pub fn finish(&self, outcome: Outcome) {
+        {
+            let mut life = lock(&self.life);
+            if life.state == RunState::Finished {
+                return;
+            }
+            life.state = RunState::Finished;
+            life.finished_at = Some(Timestamp::now());
+            life.outcome = Some(outcome);
+            self.states.send_replace(RunState::Finished);
+        }
+        lock(&self.output).close();
+        // After the state: a reader that sees the end of the output finds the run finished.
+        self.progress
+            .send_modify(|progress| progress.finished = true);
+    }
+}
+
+/// The directory of a run that is not complete yet. Dropping it deletes the directory, unless
+/// [`RunDirectory::keep`] was called: a request that fails leaves nothing behind.
+pub struct RunDirectory {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl RunDirectory {
+    /// Create the directory of the run `identifier` in `runs`. Only the user of the server can
+    /// read it.
+    pub fn create(runs: &Path, identifier: Uuid) -> io::Result<RunDirectory> {
+        let path = runs.join(identifier.to_string());
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path)?;
+        Ok(RunDirectory { path, keep: false })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The run owns the directory from now on.
+    pub fn keep(&mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for RunDirectory {
+    fn drop(&mut self) {
+        if !self.keep
+            && let Err(error) = std::fs::remove_dir_all(&self.path)
+        {
+            eprintln!("cannot delete {}: {error}", self.path.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing;
+
+    fn run() -> (Arc<Run>, tempfile::TempDir) {
+        let directory = testing::directory();
+        let run = testing::run(directory.path(), "run", "exit 0\n");
+        (run, directory)
+    }
+
+    #[test]
+    fn the_first_stop_wins() {
+        let (run, _directory) = run();
+        run.start().unwrap();
+        assert_eq!(run.request_stop(Stop::Cancel), StopRequest::Accepted);
+        assert_eq!(
+            run.request_stop(Stop::Deadline),
+            StopRequest::AlreadyStopping
+        );
+        assert_eq!(run.command_ended(), Some(Stop::Cancel));
+        assert_eq!(*run.stop_requested().borrow(), Some(Stop::Cancel));
+    }
+
+    #[test]
+    fn a_stop_after_the_end_of_the_command_changes_nothing() {
+        let (run, _directory) = run();
+        run.start().unwrap();
+        assert_eq!(run.command_ended(), None);
+        assert_eq!(run.request_stop(Stop::Cancel), StopRequest::Ended);
+        assert_eq!(*run.stop_requested().borrow(), None);
+        run.finish(Outcome {
+            exit_code: Some(0),
+            stop: None,
+        });
+        assert_eq!(run.request_stop(Stop::Cancel), StopRequest::Finished);
+        assert_eq!(run.state(), RunState::Finished);
+    }
+
+    #[test]
+    fn a_stop_while_queued_prevents_the_start() {
+        let (run, _directory) = run();
+        assert_eq!(run.request_stop(Stop::Cancel), StopRequest::Accepted);
+        assert_eq!(run.start(), Err(Stop::Cancel));
+        assert_eq!(run.state(), RunState::Queued);
+        assert!(run.started_at().is_none());
+    }
+
+    #[test]
+    fn a_run_finishes_once() {
+        let (run, _directory) = run();
+        run.start().unwrap();
+        assert!(run.started_at().is_some());
+        let first = Outcome {
+            exit_code: Some(3),
+            stop: None,
+        };
+        run.finish(first);
+        run.finish(Outcome {
+            exit_code: Some(4),
+            stop: Some(Stop::Cancel),
+        });
+        assert_eq!(run.outcome(), Some(first));
+        assert!(run.finished_at().is_some());
+        assert!(run.progress().borrow().finished);
+        assert_eq!(*run.state_changes().borrow(), RunState::Finished);
+        // The output is closed: a finished run holds no file, and takes no more lines.
+        assert!(matches!(run.append(b"{}\n"), Append::Failed(_)));
+    }
+
+    #[test]
+    fn recovery() {
+        let outcome = |exit_code, stop| Outcome {
+            exit_code: Some(exit_code),
+            stop,
+        };
+        assert!(outcome(2, None).needs_recovery());
+        assert!(!outcome(0, None).needs_recovery());
+        assert!(!outcome(4, None).needs_recovery());
+        for stop in [
+            Stop::Deadline,
+            Stop::Cancel,
+            Stop::OutputLimit,
+            Stop::StorageFailure,
+        ] {
+            assert!(outcome(137, Some(stop)).needs_recovery(), "{stop:?}");
+        }
+        for stop in [Stop::Shutdown, Stop::QueueWait] {
+            assert!(!outcome(137, Some(stop)).needs_recovery(), "{stop:?}");
+        }
+        // A run that never started has nothing to recover.
+        assert!(
+            !Outcome {
+                exit_code: None,
+                stop: None
+            }
+            .needs_recovery()
+        );
+        assert!(outcome(137, Some(Stop::Deadline)).timed_out_by_server());
+        for stop in [None, Some(Stop::Cancel), Some(Stop::Shutdown)] {
+            assert!(!outcome(137, stop).timed_out_by_server());
+        }
+    }
+
+    /// A write that fails publishes nothing and leaves the output as it was.
+    #[test]
+    fn a_failed_write_publishes_nothing() {
+        let directory = testing::directory();
+        let run = Run::create(
+            Uuid::now_v7(),
+            0,
+            "client".to_string(),
+            testing::parameters(),
+            directory.path().to_path_buf(),
+            directory.path().join("image.bin"),
+            PathBuf::from("/dev/full"),
+        )
+        .unwrap();
+        assert!(matches!(run.append(b"{\"a\":1}\n"), Append::Failed(_)));
+        assert_eq!(*run.progress().borrow(), Progress::default());
+    }
+
+    #[test]
+    fn the_directory_of_an_unfinished_run_is_deleted() {
+        let directory = testing::directory();
+        let kept = RunDirectory::create(directory.path(), Uuid::now_v7());
+        let mut kept = kept.unwrap();
+        let kept_path = kept.path().to_path_buf();
+        kept.keep();
+        drop(kept);
+        assert!(kept_path.exists());
+        let dropped = RunDirectory::create(directory.path(), Uuid::now_v7()).unwrap();
+        let dropped_path = dropped.path().to_path_buf();
+        assert!(dropped_path.exists());
+        drop(dropped);
+        assert!(!dropped_path.exists());
+    }
+}

@@ -11,9 +11,17 @@ mod authentication;
 mod configuration;
 mod connection;
 mod job;
+// The run and its output are used by the worker of a later change.
+#[allow(dead_code)]
+mod output;
 mod problem;
 mod queue;
+#[allow(dead_code)]
+mod run;
 mod server;
+mod state;
+#[cfg(test)]
+mod testing;
 
 use getargs_derive::{GetArgs, Subcommand};
 use std::io::{self, Read, Write};

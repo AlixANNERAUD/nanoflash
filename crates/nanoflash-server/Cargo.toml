@@ -37,6 +37,7 @@ subtle = { version = "2.6.1", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "fs", "time", "sync", "signal"] }
 toml = "1"
+uuid = { version = "1.29", features = ["v7", "serde"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", default-features = false, features = ["signal"] }
