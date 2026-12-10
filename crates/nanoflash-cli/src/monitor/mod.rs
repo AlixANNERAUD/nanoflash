@@ -238,7 +238,8 @@ impl Stream {
 }
 
 /// Opens the port of `target`. Tries once at least, then until `options.reconnect_timeout`
-/// has passed or the time limit of the run has passed. Looks at the input between two tries.
+/// has passed or the time limit of the run has passed. Looks at the input between two tries,
+/// and adds the input to send to `pending`: the device gets it when its port is open.
 ///
 /// A run needs its device: the time limit that passes while no port is open is an error, as
 /// the reconnect timeout is, and never a pass.
@@ -251,6 +252,7 @@ async fn open_within<P: MonitorPorts>(
     options: &MonitorOptions,
     console: &mut dyn Console,
     timer: &Timer<'_>,
+    pending: &mut Vec<u8>,
 ) -> Result<Opened<P::Port>, Error> {
     let start = Instant::now();
     let mut cause = None;
@@ -269,8 +271,10 @@ async fn open_within<P: MonitorPorts>(
                 })
                 .into());
         }
-        if console.input() == Input::Quit {
-            return Ok(Opened::Quit);
+        match console.input() {
+            Input::Send(bytes) => pending.extend_from_slice(&bytes),
+            Input::Quit => return Ok(Opened::Quit),
+            Input::Nothing => {}
         }
         std::thread::sleep(RECONNECT_INTERVAL);
     }
@@ -361,9 +365,13 @@ pub async fn monitor<P: MonitorPorts>(
 ) -> Result<Ending, Error> {
     let timer = Timer::start(&options.end);
     let mut stream = Stream::new(defmt, &options.end);
+    // Input that waits for the port: the input read while no port is open, and, in a replayed
+    // session, the input that waits for an empty read (a replay must not depend on how fast the
+    // reads come).
+    let mut pending: Vec<u8> = Vec::new();
     let mut port = match port {
         Some(port) => port,
-        None => match open_within(ports, target, options, console, &timer).await? {
+        None => match open_within(ports, target, options, console, &timer, &mut pending).await? {
             Opened::Port(port) => port,
             Opened::Quit => {
                 return conclude(&*ports, &mut stream, console, options, options.end.quit());
@@ -374,9 +382,6 @@ pub async fn monitor<P: MonitorPorts>(
     let mut buffer = [0u8; BUFFER_SIZE];
     let mut empty_reads: u32 = 0;
     let mut last_input = Instant::now();
-    // Input that waits for an empty read, in a replayed session: a replay must not depend on
-    // how fast the reads come.
-    let mut pending: Vec<u8> = Vec::new();
     loop {
         let mut lost = false;
         match port.read(&mut buffer, READ_TIMEOUT).await {
@@ -392,7 +397,12 @@ pub async fn monitor<P: MonitorPorts>(
                 // A device that never stops sending must not hide the input.
                 if last_input.elapsed() >= READ_TIMEOUT {
                     last_input = Instant::now();
-                    match console.input() {
+                    let input = if pending.is_empty() || ports.replay().is_some() {
+                        console.input()
+                    } else {
+                        Input::Send(std::mem::take(&mut pending))
+                    };
+                    match input {
                         // A real device that never pauses still gets the input.
                         Input::Send(bytes) if ports.replay().is_none() => {
                             lost = send(&mut port, &bytes).await?;
@@ -484,9 +494,10 @@ pub async fn monitor<P: MonitorPorts>(
             // The kernel keeps the name of a device while a file is open on it: close the port
             // that left, or the device comes back under another name.
             drop(port);
-            // Input that waited for the old device is not for the new one.
+            // Input that waited for the old device is not for the new one. Input read during the
+            // wait is for the new one.
             pending.clear();
-            port = match open_within(ports, target, options, console, &timer).await? {
+            port = match open_within(ports, target, options, console, &timer, &mut pending).await? {
                 Opened::Port(port) => port,
                 Opened::Quit => {
                     return conclude(&*ports, &mut stream, console, options, options.end.quit());
@@ -657,6 +668,36 @@ mod tests {
         ))
         .unwrap_err();
         assert!(error.to_string().contains("transcript line 4"), "{error}");
+    }
+
+    #[test]
+    fn input_read_while_the_port_is_closed_reaches_the_new_port() {
+        // The first open after the disconnection fails: the monitor reads the input before it
+        // tries again, and the line must reach the port that opens.
+        let transcript = Transcript::parse(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n< \"a\\n\"\n! disconnect\n! open-fails not-found\n! reopen 2341:805a\n! signals dtr=0 rts=0\n> \"x\\n\"\n< \"b\\n\"",
+        )
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(vec![Input::Send(b"x\n".to_vec())]);
+        let options = MonitorOptions {
+            reconnect_timeout: Duration::from_secs(5),
+            ..options(true, false, false)
+        };
+        block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &options,
+            &mut console,
+            None,
+        ))
+        .unwrap();
+        assert!(
+            console.text().contains("\"line\":\"b\""),
+            "{}",
+            console.text()
+        );
     }
 
     #[test]
