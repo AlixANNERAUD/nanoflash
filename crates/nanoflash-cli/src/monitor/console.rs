@@ -105,36 +105,42 @@ struct LineInput {
     shared: Arc<Shared>,
 }
 
+/// Reads the next line of `source` with `\n` at its end, whatever its line ending was. A line
+/// longer than `MAXIMUM_LINE` is cut into pieces. Returns `None` at the end of the input and when
+/// the read fails.
+pub(crate) fn next_line(source: &mut impl BufRead) -> Option<Vec<u8>> {
+    let mut line = Vec::new();
+    let count = match source
+        .by_ref()
+        .take(MAXIMUM_LINE)
+        .read_until(b'\n', &mut line)
+    {
+        Ok(0) | Err(_) => return None,
+        Ok(count) => count,
+    };
+    if line.ends_with(b"\n") {
+        line.pop();
+        if line.ends_with(b"\r") {
+            line.pop();
+        }
+        line.push(b'\n');
+    } else if (count as u64) < MAXIMUM_LINE || source.fill_buf().is_ok_and(<[u8]>::is_empty) {
+        // The last line of the input has no line ending. A line of exactly the maximum
+        // length is the last one only when nothing follows it.
+        line.push(b'\n');
+    }
+    Some(line)
+}
+
 /// Reads lines of `source` and sends each with `\n` at its end, whatever its line ending was.
 fn read_lines(
     mut source: impl BufRead,
     sender: &std::sync::mpsc::SyncSender<Vec<u8>>,
     shared: &Shared,
 ) {
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let count = match source
-            .by_ref()
-            .take(MAXIMUM_LINE)
-            .read_until(b'\n', &mut line)
-        {
-            Ok(0) | Err(_) => break,
-            Ok(count) => count,
-        };
-        if line.ends_with(b"\n") {
-            line.pop();
-            if line.ends_with(b"\r") {
-                line.pop();
-            }
-            line.push(b'\n');
-        } else if (count as u64) < MAXIMUM_LINE || source.fill_buf().is_ok_and(<[u8]>::is_empty) {
-            // The last line of the input has no line ending. A line of exactly the maximum
-            // length is the last one only when nothing follows it.
-            line.push(b'\n');
-        }
+    while let Some(line) = next_line(&mut source) {
         shared.queued.fetch_add(1, Ordering::SeqCst);
-        if sender.send(line.clone()).is_err() {
+        if sender.send(line).is_err() {
             break;
         }
     }

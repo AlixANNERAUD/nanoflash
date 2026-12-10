@@ -37,6 +37,11 @@ impl RunAddress {
     pub fn run_url(&self) -> String {
         format!("{}/runs/{}", self.base, self.identifier)
     }
+
+    /// The address that takes the standard input of the run.
+    pub fn input_url(&self) -> String {
+        format!("{}/input", self.run_url())
+    }
 }
 
 /// The longest identifier that the command accepts. A UUID has 36 characters.
@@ -282,6 +287,7 @@ mod tests {
             identifier: "r1".to_string(),
         };
         assert_eq!(run.run_url(), "https://x/lab/runs/r1");
+        assert_eq!(run.input_url(), "https://x/lab/runs/r1/input");
         assert_eq!(
             run.output_url(12, true),
             "https://x/lab/runs/r1/output?from=12&follow=true"

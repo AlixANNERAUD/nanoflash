@@ -163,6 +163,17 @@ impl Reply {
         }
     }
 
+    /// `204 No Content`.
+    #[cfg(unix)]
+    fn no_content() -> Reply {
+        Reply {
+            route: None,
+            status: 204,
+            headers: Vec::new(),
+            body: Body::Fixed(String::new()),
+        }
+    }
+
     /// An error response of the old interface: the member `error` and no `type`.
     fn old_error(status: u16, message: &str) -> Reply {
         Reply {
@@ -1454,6 +1465,77 @@ fn a_signal_ends_the_command_while_standard_output_is_full() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(status.code(), Some(6));
+}
+
+/// Each line of standard input goes to the server in its own request, in order, while the run
+/// goes on.
+#[cfg(unix)]
+#[test]
+fn standard_input_lines_reach_the_server() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![
+        Reply::created("r1"),
+        Reply::hold(&[r#"{"line":"hello"}"#]).route("GET /runs/r1/output"),
+        Reply::no_content().route("POST /runs/r1/input"),
+        Reply::no_content().route("POST /runs/r1/input"),
+    ]);
+    let mut command = command_without_proxy(
+        env!("CARGO_BIN_EXE_nanoflash"),
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    let mut child = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary starts");
+    // The pipe stays open until the end of the test: the command does not see an end of input.
+    let mut stdin = child.stdin.take().expect("piped");
+    stdin
+        .write_all(b"one\ntwo\n")
+        .expect("the lines can be written");
+    let inputs = || -> Vec<Recorded> {
+        server
+            .requests()
+            .into_iter()
+            .filter(|request| request.request_line == "POST /runs/r1/input")
+            .collect()
+    };
+    let start = std::time::Instant::now();
+    while inputs().len() < 2 {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "the server got {} requests of input",
+            inputs().len()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let status = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(status.success());
+    let output = child.wait_with_output().expect("the command ends");
+    drop(stdin);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let inputs = inputs();
+    let bodies: Vec<&[u8]> = inputs.iter().map(|request| &request.body[..]).collect();
+    assert_eq!(bodies, [&b"one\n"[..], &b"two\n"[..]]);
+    for request in &inputs {
+        assert_eq!(
+            request.header("authorization"),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
+    }
 }
 
 /// The run reports its result, and the server has not sent `server-result` yet: it does that

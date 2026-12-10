@@ -18,6 +18,7 @@
 
 mod client;
 mod follow;
+mod input;
 
 use crate::device::{FlashSummary, summary_text};
 use crate::monitor::defmt::DefmtFrame;
@@ -25,10 +26,11 @@ use crate::monitor::end::{EndArguments, EndConditions, Ending, Found, parse_dura
 use crate::monitor::lines::{MALFORMED_TEXT, Record, defmt_text, json_line};
 use crate::output::{Failure, Mode, render};
 use client::{Method, Request, Response};
+use input::InputForwarder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
-use std::io::{self, BufRead, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -929,6 +931,9 @@ struct Services<'a> {
     /// request, so a signal while the command reads the image or checks its arguments has its
     /// usual effect.
     install: &'a mut dyn FnMut(Interrupt, Arc<Shared>),
+    /// Starts the forwarding of the standard input to the run. The command calls it once, when
+    /// the server has created the run. The production code starts a thread that sends the lines.
+    forward_input: &'a mut dyn FnMut(InputForwarder),
 }
 
 /// What the command does when a signal ends it.
@@ -1077,6 +1082,13 @@ fn execute(
         match response.status {
             201 => {
                 let run = follow::created(response, &base)?;
+                (services.forward_input)(InputForwarder {
+                    url: run.input_url(),
+                    token: token.clone(),
+                    // A lock of standard input cannot move to another thread, so the reader buffers by
+                    // itself.
+                    source: Box::new(BufReader::new(io::stdin())),
+                });
                 return follow::follow(&run, &token, limit, services, printer);
             }
             404 => return Err(creation_fault(response)),
@@ -1257,6 +1269,16 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     let mut send = client::send;
     let mut sleep = std::thread::sleep;
     let json = arguments.json;
+    let mut forward_input = |forwarder: InputForwarder| {
+        // A thread that cannot start leaves the input unforwarded. The run goes on.
+        let _ = std::thread::Builder::new()
+            .name("standard-input".to_string())
+            .spawn(move || {
+                forwarder.forward(&mut client::send, &mut std::thread::sleep, &mut |text| {
+                    eprintln!("{text}")
+                });
+            });
+    };
     let mut install = |interrupt: Interrupt, shared: Arc<Shared>| {
         // A second call of `set_handler` in one process fails: the first handler stays.
         let _ = ctrlc::set_handler(move || {
@@ -1277,6 +1299,7 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
         send: &mut send,
         sleep: &mut sleep,
         install: &mut install,
+        forward_input: &mut forward_input,
     };
     // No lock for the whole run: the handler of a signal writes to the same streams from
     // another thread, and a lock that the blocked main thread holds would stop it.
@@ -1293,7 +1316,6 @@ mod tests {
     use nanoflash::flash::{FlashReport, WrittenImage};
     use nanoflash::manifest::Protocol;
     use std::fs;
-    use std::io::BufReader;
 
     /// A response with a body that the test gives.
     fn response(status: u16, body: &str) -> Response {
@@ -1381,19 +1403,21 @@ mod tests {
         token: Option<&str>,
         script: Vec<Result<Response, String>>,
     ) -> (u8, Printed, Vec<Sent>, Vec<Duration>) {
-        let (code, printed, sent, waits, _) = run_with_interrupts(arguments, token, script);
+        let (code, printed, sent, waits, _, _) = run_with_interrupts(arguments, token, script);
         (code, printed, sent, waits)
     }
 
     /// What `run_with_interrupts` returns: the exit code, what was printed, what was sent, what the
-    /// command waited for, and each handler that it installed with the number of requests that it
-    /// had sent by then.
+    /// command waited for, each handler that it installed with the number of requests that it
+    /// had sent by then, and the address and the token of each forwarder of the input that it
+    /// started.
     type Run = (
         u8,
         Printed,
         Vec<Sent>,
         Vec<Duration>,
         Vec<(Interrupt, usize)>,
+        Vec<(String, String)>,
     );
 
     /// As `run_with`, and the handlers of a signal that the command installed, with the number
@@ -1408,6 +1432,7 @@ mod tests {
         let mut waits = Vec::new();
         let count = std::cell::Cell::new(0_usize);
         let mut installed = Vec::new();
+        let mut forwarded = Vec::new();
         let mut send = |request: &Request<'_>| {
             count.set(count.get() + 1);
             sent.push(Sent {
@@ -1426,17 +1451,21 @@ mod tests {
         let mut install = |interrupt: Interrupt, _: Arc<Shared>| {
             installed.push((interrupt, count.get()));
         };
+        let mut forward_input = |forwarder: InputForwarder| {
+            forwarded.push((forwarder.url, forwarder.token));
+        };
         let mut services = Services {
             available: true,
             token: token.map(String::from),
             send: &mut send,
             sleep: &mut sleep,
             install: &mut install,
+            forward_input: &mut forward_input,
         };
         let mut printed = Printed::default();
         let code = run(arguments, &mut services, &mut printed.out, &mut printed.err);
         drop(services);
-        (code, printed, sent, waits, installed)
+        (code, printed, sent, waits, installed, forwarded)
     }
 
     fn lines(records: &[&str]) -> String {
@@ -2628,6 +2657,7 @@ mod tests {
             send: &mut send,
             sleep: &mut sleep,
             install: &mut install,
+            forward_input: &mut |_| {},
         };
         let mut printed = Printed::default();
         let arguments = arguments("http://lab", Some(&image));
@@ -2665,7 +2695,7 @@ mod tests {
         };
         // The handler is there for the wait of a full queue: it is installed before the first
         // request and not again for the next ones.
-        let (code, _, sent, waits, installed) = run_with_interrupts(
+        let (code, _, sent, waits, installed, _) = run_with_interrupts(
             &waiting,
             Some("t"),
             vec![
@@ -2696,9 +2726,48 @@ mod tests {
             },
             list,
         ] {
-            let (_, _, _, _, installed) =
+            let (_, _, _, _, installed, _) =
                 run_with_interrupts(&arguments, Some("t"), vec![Ok(response(200, "[]"))]);
             assert!(installed.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_input_is_forwarded_to_the_run_once_it_is_created() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let waiting = RemoteArguments {
+            queue_wait: Some("10s"),
+            ..arguments("http://lab", Some(&image))
+        };
+        let busy = || Response {
+            retry_after: Some("1".to_string()),
+            ..response(503, "{}")
+        };
+        // Not while the command waits for a place in the queue: the run does not exist yet.
+        let (code, _, sent, _, _, forwarded) = run_with_interrupts(
+            &waiting,
+            Some("tok"),
+            vec![
+                Ok(busy()),
+                Ok(created("r7")),
+                Ok(response(200, &lines(&[RESULT_0]))),
+            ],
+        );
+        assert_eq!((code, sent.len()), (0, 3));
+        assert_eq!(
+            forwarded,
+            [("http://lab/runs/r7/input".to_string(), "tok".to_string())]
+        );
+        // Not when the creation fails.
+        for status in [401, 404, 503] {
+            let (_, _, _, _, _, forwarded) = run_with_interrupts(
+                &arguments("http://lab", Some(&image)),
+                Some("tok"),
+                vec![Ok(response(status, "{}"))],
+            );
+            assert!(forwarded.is_empty(), "{status}");
         }
     }
 
