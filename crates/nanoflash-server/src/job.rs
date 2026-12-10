@@ -1,11 +1,11 @@
 //! One job: run `nanoflash run` on a board and write its output to the run.
 //!
 //! The command runs in its own process group, without a shell, with a pipe as standard input
-//! (the input of the run, [`Run::write_input`]). The
-//! server stops the whole group when the deadline passes, when the run is stopped, and when the
-//! server stops. Each line of standard output goes to the output of the run as it is, except
-//! the empty ones; each line of standard error goes as a `server-log` record. The last line is
-//! always the `server-result` record, which tells the exit code and the stop of the run.
+//! (the input of the run, [`Run::write_input`]). The server stops the whole group when the
+//! deadline passes, when the run is stopped, and when the server stops. Each line of standard
+//! output goes to the output of the run as it is, except the empty ones; each line of standard
+//! error goes as a `server-log` record. The last line is always the `server-result` record,
+//! which tells the exit code and the stop of the run.
 //!
 //! The job writes to a file and never waits for a reader. Every wait of a job is bounded, so
 //! that a job always ends and gives the board back.
