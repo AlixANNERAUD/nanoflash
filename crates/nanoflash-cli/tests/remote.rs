@@ -163,6 +163,26 @@ impl Reply {
         }
     }
 
+    /// The answer `503` of the creation when the queue of the target is full: the problem
+    /// `queue-full`.
+    fn queue_full(message: &str) -> Reply {
+        Reply {
+            route: None,
+            status: 503,
+            headers: Vec::new(),
+            body: Body::Fixed(
+                serde_json::json!({
+                    "type": "https://example.test/problems#queue-full",
+                    "title": "Queue full",
+                    "status": 503,
+                    "detail": message,
+                    "error": message,
+                })
+                .to_string(),
+            ),
+        }
+    }
+
     /// `204 No Content`.
     #[cfg(unix)]
     fn no_content() -> Reply {
@@ -858,7 +878,7 @@ fn a_redirect_names_the_address_to_use() {
 fn a_full_queue_is_an_error_unless_the_command_waits() {
     let directory = scratch();
     let image = image(directory.path());
-    let busy = || Reply::error(503, "the queue holds 8 runs").with_header("Retry-After", "0");
+    let busy = || Reply::queue_full("the queue holds 8 runs").with_header("Retry-After", "0");
 
     let server = serve(vec![
         busy(),
@@ -922,7 +942,7 @@ fn a_full_queue_is_an_error_unless_the_command_waits() {
 
     // A wait that the server asks for and the option does not allow ends the command at once.
     let server = serve(vec![
-        Reply::error(503, "the queue holds 8 runs").with_header("Retry-After", "120"),
+        Reply::queue_full("the queue holds 8 runs").with_header("Retry-After", "120"),
         Reply::created("r1"),
         Reply::stream(&[RESULT_0]),
     ]);
@@ -1416,7 +1436,7 @@ fn a_signal_during_a_run_without_end_conditions_exits_with_0_as_a_local_run_does
 fn a_signal_while_the_command_waits_for_a_place_in_the_queue_exits_with_6() {
     // The server has a full queue and asks the command to come back in 30 seconds. The command
     // waits, and the signal ends the wait.
-    let busy = Reply::error(503, "queue full").with_header("Retry-After", "30");
+    let busy = Reply::queue_full("queue full").with_header("Retry-After", "30");
     let (output, server, _) = run_until_signal(
         vec![busy],
         &["--until", "done", "--queue-wait", "10m"],

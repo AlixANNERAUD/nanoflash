@@ -742,29 +742,48 @@ fn retry_wait(header: Option<&str>) -> Duration {
         .max(MINIMUM_RETRY_WAIT)
 }
 
-/// The message of the body of an error response, and whether the body is a problem detail of
-/// the server (RFC 9457, with the member `type`).
-///
-/// The message is the member `detail`, else the member `error`, else the start of the text. A
-/// server of the old interface answers with a body that has `error` and no `type`.
-fn error_detail(body: impl Read) -> (String, bool) {
-    let mut bytes = Vec::new();
-    let _ = body.take(MAXIMUM_BODY).read_to_end(&mut bytes);
-    let text = String::from_utf8_lossy(&bytes);
-    let mut typed = false;
-    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) {
-        typed = map.get("type").is_some_and(Value::is_string);
-        for member in ["detail", "error"] {
-            if let Some(Value::String(message)) = map.get(member) {
-                return (message.clone(), typed);
+/// What the body of an error response says.
+struct Problem {
+    /// The message: the member `detail`, else the member `error`, else the start of the text. A
+    /// server of the old interface answers with a body that has `error` and no `type`.
+    detail: String,
+    /// The body is a problem detail of the server (RFC 9457, with the member `type`).
+    typed: bool,
+    /// The last part of the `type` after the `#`, such as `queue-full`.
+    slug: Option<String>,
+}
+
+impl Problem {
+    /// Reads at most `MAXIMUM_BODY` bytes of `body`.
+    fn read(body: impl Read) -> Problem {
+        let mut bytes = Vec::new();
+        let _ = body.take(MAXIMUM_BODY).read_to_end(&mut bytes);
+        let text = String::from_utf8_lossy(&bytes);
+        let mut problem = Problem {
+            detail: String::new(),
+            typed: false,
+            slug: None,
+        };
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) {
+            let kind = map.get("type").and_then(Value::as_str);
+            problem.typed = kind.is_some();
+            problem.slug = kind
+                .and_then(|kind| kind.rsplit_once('#'))
+                .map(|(_, slug)| slug.to_string());
+            for member in ["detail", "error"] {
+                if let Some(Value::String(message)) = map.get(member) {
+                    problem.detail.clone_from(message);
+                    return problem;
+                }
             }
         }
-    }
-    let text: String = text.trim().chars().take(MAXIMUM_DETAIL).collect();
-    if text.is_empty() {
-        ("the server gave no message".to_string(), typed)
-    } else {
-        (text, typed)
+        let text: String = text.trim().chars().take(MAXIMUM_DETAIL).collect();
+        problem.detail = if text.is_empty() {
+            "the server gave no message".to_string()
+        } else {
+            text
+        };
+        problem
     }
 }
 
@@ -774,12 +793,12 @@ fn error_detail(body: impl Read) -> (String, bool) {
 fn http_fault(response: Response) -> Fault {
     let status = response.status;
     let location = response.location.clone();
-    let (detail, _) = error_detail(response.body);
-    fault_of(status, location, &detail)
+    fault_of(status, location, &Problem::read(response.body))
 }
 
-/// The failure for `status`, with the message `detail` of the server.
-fn fault_of(status: u16, location: Option<String>, detail: &str) -> Fault {
+/// The failure for `status`, with the problem that the server wrote.
+fn fault_of(status: u16, location: Option<String>, problem: &Problem) -> Fault {
+    let detail = &problem.detail;
     let (code, what) = match status {
         300..=399 => (
             1,
@@ -803,7 +822,19 @@ fn fault_of(status: u16, location: Option<String>, detail: &str) -> Fault {
         // A status that says that the request may work later, or that the server failed.
         408 => (2, "the server gave up waiting for the request".to_string()),
         429 => (2, "the server asks for fewer requests".to_string()),
-        503 => (2, "the queue of the server is full".to_string()),
+        // The server answers 503 for three problems. Only `queue-full` is a full queue: a body
+        // without `type` is the old interface, which has no other 503.
+        503 => (
+            2,
+            match problem.slug.as_deref() {
+                _ if !problem.typed => "the queue of the server is full",
+                Some("queue-full") => "the queue of the server is full",
+                Some("server-stopping") => "the server is stopping",
+                Some("server-failure") => "the server failed",
+                _ => "the server is not available",
+            }
+            .to_string(),
+        ),
         500.. => (2, "the server failed".to_string()),
         // The caller handles the success status that it expects. Another one is an answer that
         // the contract does not have: the command cannot tell what the server did with the
@@ -830,9 +861,9 @@ fn fault_of(status: u16, location: Option<String>, detail: &str) -> Fault {
 /// unknown target, with a problem detail.
 fn creation_fault(response: Response) -> Fault {
     let location = response.location.clone();
-    let (detail, typed) = error_detail(response.body);
-    if typed {
-        return fault_of(404, location, &detail);
+    let problem = Problem::read(response.body);
+    if problem.typed {
+        return fault_of(404, location, &problem);
     }
     Fault {
         status: Some(404),
@@ -1187,14 +1218,21 @@ fn execute(
                 return outcome;
             }
             404 => return Err(creation_fault(response)),
-            // 503 is the full queue of the server. A proxy in front of the server can answer 429.
-            // Both mean "send again later".
+            // 503 is the full queue of the server, or a stop or a failure of the server. A proxy
+            // in front of the server can answer 429. A full queue, a 503 without a problem type
+            // (a proxy, or the old interface) and 429 mean "send again later". A server that
+            // stops or fails does not get better with the same image: the command fails at once.
             503 | 429 => {
                 let status = response.status;
                 let wait = retry_wait(response.retry_after.as_deref());
+                let location = response.location.clone();
+                let problem = Problem::read(response.body);
+                let later = status == 429
+                    || !problem.typed
+                    || problem.slug.as_deref() == Some("queue-full");
                 // Without --queue-wait the command never sends again, even after a wait of 0.
-                if queue_wait.is_zero() || waited.saturating_add(wait) > queue_wait {
-                    return Err(http_fault(response));
+                if !later || queue_wait.is_zero() || waited.saturating_add(wait) > queue_wait {
+                    return Err(fault_of(status, location, &problem));
                 }
                 printer.note(&format!(
                     "{} (HTTP {status}): sending again in {} seconds, after {} of {} seconds of --queue-wait",
@@ -1762,39 +1800,47 @@ mod tests {
 
     #[test]
     fn an_error_body_gives_its_message() {
+        /// The detail and whether the body has a `type`.
+        fn read(body: &[u8]) -> (String, bool) {
+            let problem = Problem::read(body);
+            (problem.detail, problem.typed)
+        }
         // The member `error` of the old interface, without `type`.
         assert_eq!(
-            error_detail(&br#"{"error":"unknown target \"x\""}"#[..]),
+            read(br#"{"error":"unknown target \"x\""}"#),
             ("unknown target \"x\"".to_string(), false)
         );
         // A problem detail: `detail` first, and the body has a `type`.
         assert_eq!(
-            error_detail(
-                &br#"{"type":"https://x/#a","detail":"the detail","error":"the error"}"#[..]
-            ),
+            read(br#"{"type":"https://x/#a","detail":"the detail","error":"the error"}"#),
             ("the detail".to_string(), true)
         );
         assert_eq!(
-            error_detail(&br#"{"type":"https://x/#a","error":"the error"}"#[..]),
+            read(br#"{"type":"https://x/#a","error":"the error"}"#),
             ("the error".to_string(), true)
         );
+        assert_eq!(read(b"Bad Gateway\n"), ("Bad Gateway".to_string(), false));
         assert_eq!(
-            error_detail(&b"Bad Gateway\n"[..]),
-            ("Bad Gateway".to_string(), false)
-        );
-        assert_eq!(
-            error_detail(&br#"{"message":"other"}"#[..]),
+            read(br#"{"message":"other"}"#),
             (r#"{"message":"other"}"#.to_string(), false)
         );
-        assert_eq!(
-            error_detail(&b""[..]),
-            ("the server gave no message".to_string(), false)
-        );
+        assert_eq!(read(b""), ("the server gave no message".to_string(), false));
         let long = "x".repeat(1000);
+        assert_eq!(read(long.as_bytes()).0.chars().count(), MAXIMUM_DETAIL);
+    }
+
+    #[test]
+    fn the_slug_is_the_end_of_the_problem_type() {
+        let slug = |body: &[u8]| Problem::read(body).slug;
         assert_eq!(
-            error_detail(long.as_bytes()).0.chars().count(),
-            MAXIMUM_DETAIL
+            slug(br#"{"type":"https://x/api.html#queue-full","detail":"d"}"#).as_deref(),
+            Some("queue-full")
         );
+        // A type without a `#` has no slug, and it is still a typed body.
+        assert_eq!(slug(br#"{"type":"https://x/api.html"}"#), None);
+        assert!(Problem::read(&br#"{"type":"https://x/api.html"}"#[..]).typed);
+        assert_eq!(slug(br#"{"error":"old"}"#), None);
+        assert_eq!(slug(b"not json"), None);
     }
 
     #[test]
@@ -3409,6 +3455,110 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert!(waits.is_empty());
         assert!(printed.err().contains("(HTTP 503): queue full"));
+    }
+
+    /// The answer 503 of the creation with the problem type `slug`.
+    fn unavailable(slug: &str, detail: &str) -> Response {
+        Response {
+            retry_after: Some("1".to_string()),
+            ..response(
+                503,
+                &json!({"type": format!("https://x/#{slug}"), "detail": detail}).to_string(),
+            )
+        }
+    }
+
+    #[test]
+    fn a_queue_full_problem_is_sent_again() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let arguments = RemoteArguments {
+            queue_wait: Some("10s"),
+            ..arguments("http://lab", Some(&image))
+        };
+        let ok = lines(&[RESULT_0]);
+        let (code, printed, sent, waits) = run_with(
+            &arguments,
+            Some("t"),
+            vec![
+                Ok(unavailable("queue-full", "the queue is full")),
+                Ok(created("r1")),
+                Ok(response(200, &ok)),
+            ],
+        );
+        assert_eq!(code, 0, "{}", printed.err());
+        assert_eq!(sent.len(), 3);
+        assert_eq!(waits, [Duration::from_secs(1)]);
+        assert!(
+            printed.err().starts_with(
+                "the queue of the server is full (HTTP 503): sending again in 1 seconds"
+            ),
+            "{}",
+            printed.err()
+        );
+    }
+
+    #[test]
+    fn a_stopping_or_failing_server_is_not_sent_the_image_again() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        for (slug, message) in [
+            (
+                "server-stopping",
+                "error: the server is stopping (HTTP 503): the server stops\n",
+            ),
+            (
+                "server-failure",
+                "error: the server failed (HTTP 503): the disk is full\n",
+            ),
+            (
+                "another-problem",
+                "error: the server is not available (HTTP 503): the disk is full\n",
+            ),
+        ] {
+            let detail = if slug == "server-stopping" {
+                "the server stops"
+            } else {
+                "the disk is full"
+            };
+            // With and without --queue-wait: the answer is final at once, with no wait.
+            for queue_wait in [None, Some("10m")] {
+                let arguments = RemoteArguments {
+                    queue_wait,
+                    ..arguments("http://lab", Some(&image))
+                };
+                let (code, printed, sent, waits) = run_with(
+                    &arguments,
+                    Some("t"),
+                    vec![Ok(unavailable(slug, detail)), Ok(unavailable(slug, detail))],
+                );
+                assert_eq!(code, 2, "{slug} {queue_wait:?}");
+                assert_eq!(sent.len(), 1, "{slug} {queue_wait:?}");
+                assert!(waits.is_empty(), "{slug} {queue_wait:?}");
+                assert_eq!(printed.err(), message, "{slug} {queue_wait:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_of_targets_of_a_stopping_server_says_that_it_stops() {
+        let list = RemoteArguments {
+            list_targets: true,
+            target: None,
+            ..arguments("http://lab", None)
+        };
+        let (code, printed, _, _) = run_with(
+            &list,
+            Some("t"),
+            vec![Ok(unavailable("server-stopping", "the server stops"))],
+        );
+        assert_eq!(code, 2);
+        assert_eq!(
+            printed.err(),
+            "error: the server is stopping (HTTP 503): the server stops\n"
+        );
     }
 
     #[test]

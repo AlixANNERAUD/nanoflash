@@ -6,7 +6,7 @@
 //! same ending (`\n`) on both paths.
 
 use super::client::{Method, Request, Response};
-use super::{JSON, LIST_LIMIT, MAXIMUM_BODY, Shared, http_fault, plain, retry_wait};
+use super::{JSON, LIST_LIMIT, MAXIMUM_BODY, Problem, Shared, http_fault, plain, retry_wait};
 use crate::monitor::console::next_line;
 use serde_json::Value;
 use std::io::{BufRead, Read};
@@ -132,7 +132,7 @@ impl InputForwarder {
                 204 => return Sent::Taken,
                 404 => return Sent::Ended,
                 409 => {
-                    if problem_slug(response.body).as_deref() == Some("run-finished") {
+                    if Problem::read(response.body).slug.as_deref() == Some("run-finished") {
                         return Sent::Ended;
                     }
                     match self.state(send) {
@@ -210,15 +210,6 @@ enum State {
     Finished,
     /// The server does not have the run.
     Lost,
-}
-
-/// The last part of the `type` of a problem detail, after the `#`: `run-finished`.
-fn problem_slug(body: impl Read) -> Option<String> {
-    let mut bytes = Vec::new();
-    let _ = body.take(MAXIMUM_BODY).read_to_end(&mut bytes);
-    let problem: Value = serde_json::from_slice(&bytes).ok()?;
-    let kind = problem.get("type")?.as_str()?;
-    kind.rsplit_once('#').map(|(_, slug)| slug.to_string())
 }
 
 /// The number of bytes that the server wrote before it answered `input-full`: the member
