@@ -1,6 +1,7 @@
 //! The runs that the server knows, in memory, and the deletion of the old ones.
 //!
-//! A finished run stays for `run-retention` after its end. When the output of the finished runs
+//! A finished run stays for `run-retention` after its end. When the finished runs are more than
+//! `MAXIMUM_FINISHED_RUNS`, or when their output plus `FINISHED_RUN_COST` bytes for each run
 //! passes `run-storage-size`, the oldest finished runs go first. A queued or running run is
 //! never deleted. A run that left the store answers `404`, and the task that deletes it also
 //! deletes its directory.
@@ -14,6 +15,15 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use uuid::Uuid;
+
+/// The most finished runs that the store keeps. A finished run with no output is a directory and
+/// a file on the disk and a `Run` in memory, so the bytes of output alone do not bound them.
+pub const MAXIMUM_FINISHED_RUNS: usize = 1024;
+
+/// The bytes that each finished run adds to the size that `run-storage-size` limits, on top of
+/// its output. It stands for the directory, the file and the block that the disk gives to a run
+/// with a short output.
+pub const FINISHED_RUN_COST: u64 = 4096;
 
 /// The runs, by identifier. The identifiers are UUID version 7: they sort by creation time.
 #[derive(Default)]
@@ -45,8 +55,9 @@ impl Store {
     }
 
     /// Take out of the store the finished runs that ended `retention` ago or earlier, as seen at
-    /// `now`, then the oldest finished runs while the output of the finished runs that stay is
-    /// longer than `storage_size` bytes. Return the runs that left, and the moment the next
+    /// `now`, then the oldest finished runs while the finished runs that stay are more than
+    /// `MAXIMUM_FINISHED_RUNS`, or while their output plus `FINISHED_RUN_COST` bytes for each run
+    /// is longer than `storage_size` bytes. Return the runs that left, and the moment the next
     /// finished run expires. The caller deletes the directories of the runs that left.
     pub fn sweep(
         &self,
@@ -58,7 +69,11 @@ impl Store {
         // The finished runs, with the end of each: the oldest end first.
         let mut finished: Vec<(Instant, Uuid, u64)> = runs
             .values()
-            .filter_map(|run| Some((run.finished_instant()?, run.identifier, run.output_length())))
+            .filter_map(|run| {
+                // The cost of a run is its output and the fixed cost of its files.
+                let cost = run.output_length().saturating_add(FINISHED_RUN_COST);
+                Some((run.finished_instant()?, run.identifier, cost))
+            })
             .collect();
         finished.sort();
         // A run expires at its end plus the retention. A time too far for the clock never
@@ -66,13 +81,15 @@ impl Store {
         let expiry = |end: Instant| end.checked_add(retention);
         let mut total: u64 = finished
             .iter()
-            .fold(0, |total, &(_, _, length)| total.saturating_add(length));
+            .fold(0, |total, &(_, _, cost)| total.saturating_add(cost));
+        let mut count = finished.len();
         let mut doomed = Vec::new();
         let mut next = None;
-        for &(end, identifier, length) in &finished {
+        for &(end, identifier, cost) in &finished {
             let expired = expiry(end).is_some_and(|expiry| expiry <= now);
-            if expired || total > storage_size {
-                total = total.saturating_sub(length);
+            if expired || total > storage_size || count > MAXIMUM_FINISHED_RUNS {
+                total = total.saturating_sub(cost);
+                count = count.saturating_sub(1);
                 doomed.push(identifier);
             } else if next.is_none() {
                 // The runs are in the order of their end, so the first one that stays expires
@@ -191,16 +208,75 @@ mod tests {
             runs.push(run);
             tokio::time::advance(Duration::from_millis(10)).await;
         }
-        let (removed, next) = store.sweep(Instant::now(), Duration::from_secs(3600), 1024);
+        // Each finished run counts 600 bytes of output and `FINISHED_RUN_COST` bytes: two runs are
+        // over the size, one run is under it.
+        let size = FINISHED_RUN_COST + 1024;
+        let (removed, next) = store.sweep(Instant::now(), Duration::from_secs(3600), size);
         assert_eq!(identifiers(&removed), identifiers(&runs[..2]));
         assert_eq!(
             next,
             Some(runs[2].finished_instant().unwrap() + Duration::from_secs(3600))
         );
         assert!(store.get(runs[2].identifier).is_some());
-        // 600 bytes are under the size: nothing more goes.
-        let (removed, _) = store.sweep(Instant::now(), Duration::from_secs(3600), 1024);
+        // One run is under the size: nothing more goes.
+        let (removed, _) = store.sweep(Instant::now(), Duration::from_secs(3600), size);
         assert!(removed.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_oldest_finished_runs_go_first_past_the_count() {
+        let directory = testing::directory();
+        let store = Store::default();
+        let extra = 5;
+        let mut runs = Vec::new();
+        for index in 0..MAXIMUM_FINISHED_RUNS + extra {
+            let run = run_of(directory.path(), &format!("run-{index}"), 0, true);
+            store.insert(Arc::clone(&run));
+            runs.push(run);
+            tokio::time::advance(Duration::from_millis(1)).await;
+        }
+        // The retention and the size do not remove any run: only the count does.
+        let (removed, next) = store.sweep(Instant::now(), Duration::from_secs(3600), u64::MAX);
+        assert_eq!(identifiers(&removed), identifiers(&runs[..extra]));
+        assert!(next.is_some());
+        assert_eq!(store.list().len(), MAXIMUM_FINISHED_RUNS);
+        let (removed, _) = store.sweep(Instant::now(), Duration::from_secs(3600), u64::MAX);
+        assert!(removed.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_active_runs_do_not_count_toward_the_finished_count() {
+        let directory = testing::directory();
+        let store = Store::default();
+        let queued = run_of(directory.path(), "queued", 0, false);
+        store.insert(Arc::clone(&queued));
+        for index in 0..MAXIMUM_FINISHED_RUNS {
+            let run = run_of(directory.path(), &format!("run-{index}"), 0, true);
+            store.insert(run);
+            tokio::time::advance(Duration::from_millis(1)).await;
+        }
+        let (removed, _) = store.sweep(Instant::now(), Duration::from_secs(3600), u64::MAX);
+        assert!(removed.is_empty());
+        assert!(store.get(queued.identifier).is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_finished_run_costs_a_fixed_size_without_output() {
+        let directory = testing::directory();
+        let store = Store::default();
+        let mut runs = Vec::new();
+        for index in 0..3 {
+            // No output: only the fixed cost counts.
+            let run = run_of(directory.path(), &format!("run-{index}"), 0, true);
+            store.insert(Arc::clone(&run));
+            runs.push(run);
+            tokio::time::advance(Duration::from_millis(10)).await;
+        }
+        // Room for two runs and a part of the third.
+        let size = 2 * FINISHED_RUN_COST + FINISHED_RUN_COST / 2;
+        let (removed, _) = store.sweep(Instant::now(), Duration::from_secs(3600), size);
+        assert_eq!(identifiers(&removed), identifiers(&runs[..1]));
+        assert_eq!(store.list().len(), 2);
     }
 
     #[tokio::test(start_paused = true)]

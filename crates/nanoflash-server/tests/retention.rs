@@ -73,12 +73,13 @@ async fn a_finished_run_expires_after_run_retention() {
 /// server stops it. The output of the run is longer than the maximum by its last records.
 const FLOOD: &str = "yes '{\"line\":\"x\"}'\n";
 
-/// Past `run-storage-size`, the oldest finished runs go first, whatever their age. The size is
-/// not smaller than `maximum-output-size`.
+/// Past `run-storage-size`, the oldest finished runs go first, whatever their age. Each finished
+/// run counts 4096 bytes besides its output, and the size is not smaller than
+/// `maximum-output-size` plus 4096 bytes.
 #[tokio::test]
 async fn the_storage_size_deletes_the_oldest_finished_runs_first() {
     let server = Server::start(&[
-        ("run-storage-size", "\"1 KiB\""),
+        ("run-storage-size", "\"6 KiB\""),
         ("maximum-output-size", "\"1 KiB\""),
     ]);
     let mut identifiers = Vec::new();
@@ -88,7 +89,7 @@ async fn the_storage_size_deletes_the_oldest_finished_runs_first() {
         assert_eq!(run["exit-code"], 0, "{run}");
         identifiers.push(identifier);
     }
-    // A run is about 650 bytes: two of them pass the size, so the older of two goes.
+    // A run counts about 650 + 4096 bytes: two of them pass the size, so the older of two goes.
     wait_gone(&server, &identifiers[0]).await;
     assert!(!directory_of(&server, &identifiers[0]).exists());
     let (status, run) = server.get_run(&identifiers[2]).await;
@@ -101,7 +102,7 @@ async fn the_storage_size_deletes_the_oldest_finished_runs_first() {
 #[tokio::test]
 async fn an_active_run_is_never_deleted() {
     let server = Server::start(&[
-        ("run-storage-size", "\"2 KiB\""),
+        ("run-storage-size", "\"6 KiB\""),
         ("maximum-output-size", "\"2 KiB\""),
     ]);
     let script = format!("{SHORT}{SHORT}{SHORT}{SHORT}{}", held(&server));

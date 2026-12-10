@@ -4,6 +4,7 @@
 //! every error names the field.
 
 use crate::authentication::{self, Digest};
+use crate::store::FINISHED_RUN_COST;
 use nanoflash::manifest::Manifest;
 use nanoflash::quantity;
 use serde::Deserialize;
@@ -208,11 +209,12 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
     let maximum_output_size = size_field("maximum-output-size", raw.maximum_output_size, "32 MiB")?;
     let run_retention = duration_field("run-retention", raw.run_retention, "1h", false)?;
     let run_storage_size = size_field("run-storage-size", raw.run_storage_size, "1 GiB")?;
-    // The sweep deletes the oldest finished runs past `run-storage-size`. A run of the largest
-    // output must fit, or it would go when it ends, before a client reads it.
-    if run_storage_size < maximum_output_size {
+    // The sweep deletes the oldest finished runs past `run-storage-size`, and counts a fixed cost
+    // for each run besides its output. A run of the largest output must fit, or it would go when
+    // it ends, before a client reads it.
+    if run_storage_size < maximum_output_size.saturating_add(FINISHED_RUN_COST) {
         return Err(error(format!(
-            "run-storage-size: {run_storage_size} bytes is smaller than maximum-output-size ({maximum_output_size} bytes)"
+            "run-storage-size: {run_storage_size} bytes is smaller than maximum-output-size ({maximum_output_size} bytes) plus {FINISHED_RUN_COST} bytes for the files of a run"
         )));
     }
 
@@ -594,6 +596,17 @@ mod tests {
         assert!(message.contains("1048576"), "{message}");
         assert!(message.contains("2097152"), "{message}");
         assert!(message.contains("maximum-output-size"), "{message}");
+        // A finished run also costs `FINISHED_RUN_COST` bytes: the same size is not enough.
+        let message = error_of(&minimal(
+            "maximum-output-size = \"1 MiB\"\nrun-storage-size = \"1 MiB\"",
+        ));
+        assert!(message.contains("run-storage-size"), "{message}");
+        assert!(message.contains("4096"), "{message}");
+        let text = minimal(&format!(
+            "maximum-output-size = \"1 MiB\"\nrun-storage-size = \"{}\"",
+            (1 << 20) + FINISHED_RUN_COST
+        ));
+        assert!(parse(&text, &base()).is_ok());
         assert!(
             error_of(&minimal("").replace("listen = \"127.0.0.1:0\"", "listen = \"here\""))
                 .contains("listen")
