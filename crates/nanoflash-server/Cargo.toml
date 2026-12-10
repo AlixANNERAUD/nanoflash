@@ -47,6 +47,8 @@ hyper = { version = "1", features = ["client", "http1"] }
 jsonschema = { version = "0.65.0", default-features = false }
 # The real nanoflash command, for the test that runs it in replay mode (tests/nanoflash.rs).
 nanoflash-cli = { path = "../nanoflash-cli" }
+# The clock of the unit tests: `start_paused` moves time forward when every task waits.
+tokio = { version = "1", features = ["test-util"] }
 
 # The test is its own nanoflash command: with NANOFLASH_SERVER_TEST_TRANSCRIPT set, its main
 # function runs nanoflash. The test harness would read the arguments of the command as its own.

@@ -6,12 +6,14 @@
 use crate::api;
 use crate::api::targets::JOB_PREFIX;
 use crate::configuration::{self, Configuration};
+use crate::connection::WriteLimit;
 use crate::job;
 use crate::queue::Queue;
 use axum::Extension;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
+use std::error::Error;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -156,10 +158,14 @@ async fn connection(
     let router =
         api::router(Arc::clone(&state)).layer(Extension(ConnectionAbort(Arc::clone(&abort))));
     let service = TowerToHyperService::new(router);
+    let client_timeout = state.configuration.client_timeout;
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
-        .header_read_timeout(state.configuration.client_timeout)
-        .serve_connection(TokioIo::new(stream), service);
+        .header_read_timeout(client_timeout)
+        .serve_connection(
+            TokioIo::new(WriteLimit::new(stream, client_timeout)),
+            service,
+        );
     tokio::pin!(connection);
     let mut shutdown = state.shutdown.clone();
     let result = tokio::select! {
@@ -174,11 +180,27 @@ async fn connection(
             tokio::time::timeout(SHUTDOWN_TIME, connection.as_mut()).await.ok()
         }
     };
-    if let Some(Err(error)) = result
-        && !error.is_incomplete_message()
-    {
-        eprintln!("connection from {peer}: {error}");
+    if let Some(Err(error)) = result {
+        if timed_out(&error) {
+            eprintln!("connection from {peer}: closed, the client stopped reading");
+        } else if !error.is_incomplete_message() {
+            eprintln!("connection from {peer}: {error}");
+        }
     }
+}
+
+/// Whether `error` comes from a write to the client that stayed blocked for the client timeout.
+fn timed_out(error: &(dyn Error + 'static)) -> bool {
+    let mut source = Some(error);
+    while let Some(error) = source {
+        if let Some(error) = error.downcast_ref::<std::io::Error>()
+            && error.kind() == std::io::ErrorKind::TimedOut
+        {
+            return true;
+        }
+        source = error.source();
+    }
+    false
 }
 
 /// Create the state directory, private to the user of the server, and lock it, so that a second

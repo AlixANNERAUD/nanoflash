@@ -9,6 +9,7 @@
 mod api;
 mod authentication;
 mod configuration;
+mod connection;
 mod job;
 mod problem;
 mod queue;
