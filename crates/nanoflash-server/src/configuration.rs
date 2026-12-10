@@ -24,7 +24,8 @@ pub struct Configuration {
     pub listen: SocketAddr,
     /// The `nanoflash` command to run.
     pub command: PathBuf,
-    /// The directory of the runs: their images and their output.
+    /// The directory of the runs: their images, the temporary files of their commands and their
+    /// output.
     pub state_directory: PathBuf,
     /// The largest image a request can send, in bytes.
     pub maximum_image_size: u64,

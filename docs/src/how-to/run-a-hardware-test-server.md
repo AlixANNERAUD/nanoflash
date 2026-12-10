@@ -80,9 +80,11 @@ Every wait of a run is bounded, so that a run always ends and gives the board ba
   not change.
 
 Without a client, a run still holds the board for at most `maximum-timeout` +
-`flash-allowance`, plus the end of its output (at most the longer of 10 s and `client-timeout`)
-and the recovery of the board (at most `recover-timeout`). `nanoflash run --remote` cancels the run when it gets a signal, so only a
-client that dies without a signal leaves a run on the server.
+`flash-allowance`, plus the stop of the command (at most 5 s after `SIGKILL`), the end of its
+output (at most the longer of 10 s and `client-timeout`) and the recovery of the board (at most
+`recover-timeout`, plus 2 s for its output). `nanoflash run --remote` cancels the run when it
+gets a signal and when it cannot follow the output any more, so only a client that dies without
+a signal leaves a run on the server.
 
 `stopped-by` is `null` when the command ended by itself and nothing cut it. A cancel gives
 `cancel`. The values `output-limit` and `storage-failure` can come with an `exit-code` that is
@@ -98,14 +100,15 @@ When the server gets `SIGTERM` or `SIGINT`, it stops accepting connections and s
 running command. It reads the rest of their output for at most 2 s, and writes the `server-log`
 and `server-result` records. Queued runs finish with `stopped-by: shutdown`. The server waits at
 most 15 s for the runs and the connections, and ends. It does not run the recovery commands
-then.
+then, and it stops a recovery command that runs, with its process group.
 
 ### Retention
 
 The server keeps the metadata of the runs in memory and their output on the disk. A finished run
-and its output stay for `run-retention` after the end. When the output of the finished runs
-together passes `run-storage-size`, the server deletes the oldest finished runs first. A queued
-or running run is never deleted. After the deletion, the run answers `404`.
+and its output stay for `run-retention` after the end. The server counts the output of each
+finished run plus 4096 bytes for its files. When this total passes `run-storage-size`, or when
+more than 1024 runs are finished, the server deletes the oldest finished runs first. A queued or
+running run is never deleted. After the deletion, the run answers `404`.
 
 The runs do not survive a restart. At start, the server deletes the directory `runs` of the
 state directory. A client that asks for a run of the old process gets `404`, and
@@ -164,11 +167,11 @@ targets = ["nano33ble-1"]
 ```
 
 The server checks the whole file at start-up and stops with an error that names the field: an
-unknown field, two targets or two clients with the same name, a digest that is not 64
-hexadecimal characters, a client that names an unknown target, a manifest that cannot be read, a
-`board` that the manifest does not have, a `default-timeout` longer than `maximum-timeout`, and a
-`run-storage-size` smaller than `maximum-output-size`. The server also refuses to start when it
-cannot delete the directory `runs` of its state directory.
+unknown field, two targets or two clients with the same name, a digest that is not 64 hexadecimal
+characters, a client that names an unknown target, a manifest that cannot be read, a `board` that
+the manifest does not have, a `default-timeout` longer than `maximum-timeout`, and a
+`run-storage-size` smaller than `maximum-output-size` plus 4096 bytes. The server also refuses to
+start when it cannot delete the directory `runs` of its state directory.
 
 ### Top-level fields
 
@@ -180,7 +183,7 @@ cannot delete the directory `runs` of its state directory.
 | `maximum-image-size` | `"16 MiB"` | The largest image, as a size of the layout files (`4096`, `0x1000`, `512 KiB`). A larger request gets `413`. |
 | `maximum-output-size` | `"32 MiB"` | The largest output of one run. Past it, the server stops the command (`stopped-by: output-limit`), writes a `server-log` record and recovers the board. |
 | `run-retention` | `"1h"` | How long a finished run and its output stay after the end of the run. |
-| `run-storage-size` | `"1 GiB"` | The largest total output of the finished runs. Past it, the server deletes the oldest finished runs first. It must be at least `maximum-output-size`. |
+| `run-storage-size` | `"1 GiB"` | The largest total output of the finished runs, with 4096 bytes for each finished run. Past it, the server deletes the oldest finished runs first. It must be at least `maximum-output-size` plus 4096 bytes. The server also keeps at most 1024 finished runs. |
 | `default-timeout` | `"60s"` | The `--timeout` of a request that gives none. |
 | `maximum-timeout` | `"10m"` | The largest `--timeout`. A longer `timeout` of a request becomes this one. |
 | `flash-allowance` | `"5m"` | The time for the flash. The server stops the command `timeout` + `flash-allowance` after the start. |
@@ -238,7 +241,9 @@ access to the boards.
    ```
 
    The command reads the token from standard input (paste it, then press Ctrl-D) and prints the
-   digest. Reading from standard input keeps the token out of the shell history.
+   digest. Reading from standard input keeps the token out of the shell history. A token has
+   visible ASCII characters only (bytes `0x21` to `0x7E`), because the header `Authorization`
+   cannot carry other bytes: the command refuses any other token.
 
 3. Put the digest in `token-sha256` of the `[[client]]` of the CI job.
 4. Put the token in a secret of the CI system, for example a GitHub Actions repository secret.
@@ -326,9 +331,9 @@ WantedBy=multi-user.target
 ```
 
 The group of the serial ports is `dialout` on Debian and Ubuntu, and `uucp` on Arch Linux and
-Fedora. When the server stops, systemd stops every process that is left in the service, the
-running `nanoflash` commands and the processes that they started included. The server writes its log to standard error: read it with
-`journalctl --unit nanoflash-server`.
+Fedora. When the server stops, systemd stops every process that is left in the service, the running
+`nanoflash` commands and the processes that they started included. The server writes its log to
+standard error: read it with `journalctl --unit nanoflash-server`.
 
 ## Give each board a stable port name
 
@@ -415,7 +420,8 @@ A client that has the version 0.2.0 or older sends the image to the old address
 `POST /targets/{name}/run`. The server reads the body and answers `410` with the type
 `client-too-old`: the message tells the user to update `nanoflash`.
 
-In `server-result`, `exit-code` is the exit code of `nanoflash`, or 128 + the signal number when
-a signal stopped it (137 when the server stopped it), or 255 when the server could not start the command or
-could not get its exit code. It is `null` for a run that never left the queue. `stopped-by` tells why the server ended the run:
-`cancel`, `deadline`, `queue-wait`, `output-limit`, `storage-failure` or `shutdown`.
+In `server-result`, `exit-code` is the exit code of `nanoflash`, or 128 + the signal number when a
+signal stopped it (137 when the server stopped it), or 255 when the server could not start the
+command or could not get its exit code. It is `null` for a run that never left the queue.
+`stopped-by` tells why the server ended the run: `cancel`, `deadline`, `queue-wait`, `output-limit`,
+`storage-failure` or `shutdown`.

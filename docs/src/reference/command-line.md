@@ -493,7 +493,7 @@ Behaviour:
   `"storage-failure"`, the command also writes a note on standard error: the output of the run is
   not complete.
   The exit code is then the `exit-code` of the run, which can be the exit code of a command that
-  ended by itself. A run that never started has `exit-code: null`.
+  ended by itself. A run that never left the queue has `exit-code: null`.
   The command then fails with exit code 2 and a message for the value of `stopped-by`:
   `queue-wait` (the run waited for the board for the `queue-wait` of the server and did not
   start), `cancel` (the run was cancelled on the server before it started) and `shutdown` (the
@@ -513,9 +513,10 @@ Behaviour:
   - Otherwise the command waits 1 second, then 2, 4, 8 and 16 seconds, then 30 seconds each
     time. The last wait is shortened, so that the waits add up to 300 seconds and no more. The
     command then asks again `output?from=<count>&follow=true`, so each record is printed once.
-    It writes a note on standard error for each wait, but not with `--json`. A record that arrives
-    starts the waits again from 1 second. The command gives up with exit code 2 when the waits
-    since the last record add up to 300 seconds. The message names the identifier of the run,
+    It writes a note on standard error for each wait, but not with `--json`. A response that
+    gives at least one line, a record or an empty keep-alive line, starts the waits again from 1
+    second. The command gives up with exit code 2 when the waits since that response add up to
+    300 seconds. The message names the identifier of the run,
     which can still go on on the server. The status `408`, `429` and the statuses 5xx of the
     output request count as a cut. Any other status, such as `401`, ends the command.
 - **Standard input.** After the server has created the run, the command reads the lines of its
@@ -543,8 +544,11 @@ Behaviour:
   there is none after the result. The forwarding stops when the command has finished. The output
   does not depend on the input: the run goes on when the forwarding stops. `--raw` stays refused
   with `--remote`. Each request has a limit of 30 seconds.
-- **A full queue.** The status 503 means the queue of the server is full. A proxy in front of
-  the server can answer 429 (too many requests), and the command treats it as 503. With
+- **A full queue.** The status 503 with the problem type `queue-full`, or without a problem
+  type, means the queue of the server is full. A proxy in front of the server can answer 429 (too
+  many requests), and the command treats it as a full queue. The status 503 with the type
+  `server-stopping` or `server-failure` ends the command at once with exit code 2 and the message
+  `the server is stopping` or `the server failed`, followed by the `detail` of the server. With
   `--queue-wait`, the command waits for the seconds of the header `Retry-After` (5 seconds when
   the header is absent or is a date, and at least 1 second, also for `Retry-After: 0`), writes a
   note on standard error and sends the image again. It stops when the next wait would pass
@@ -564,6 +568,12 @@ Behaviour:
   proxy opens a TLS tunnel and does not see the token. For an `http://` address, the command
   never uses a proxy: the proxy would read the token and the image in clear. The command
   connects to the server directly, and `http://` is for a network that you control.
+- **A failure after the creation.** When the command cannot follow the output of a run that is
+  not finished (its standard output is closed, a record is not valid, the waits reach 300
+  seconds, or the server gives a status that ends the command), it sends
+  `POST <address>/runs/<identifier>/cancel` once, with a limit of 2 seconds, so that the run does
+  not hold the board. The answers `202`, `404` and `409` are a success. When the cancel fails, the
+  command writes the same note as for a signal. The exit code is the one of the failure.
 - **Signals.** Ctrl-C, `SIGINT`, `SIGTERM` and `SIGHUP` end the command at once, from just
   before the first request on: while it uploads the image, while it reads the stream and while
   it waits for a place in the queue. A signal before that, while the command checks its
@@ -578,10 +588,10 @@ Behaviour:
   server has no run then. A signal after the run has finished sends no cancel either. A record
   that comes after the signal does not end the run, and the command does not print the result
   of the run after the signal: the output holds one result, `interrupted`, and the command exits
-  with 6, not with the exit code of the run that it cancelled. The command waits for the handler of the signal before it
-  returns. As on a local run, the command with an end
-  condition closes an open line of the device with a line feed, writes
-  `result: interrupted, the run was not complete` on standard error (with `--json`, the record
+  with 6, not with the exit code of the run that it cancelled. The command waits for the handler
+  of the signal before it returns. As on a local run, the command with an end condition closes
+  an open line of the device with a line feed, writes `result: interrupted, the run was not
+  complete` on standard error (with `--json`, the record
   `result` as the last line of standard output) and exits with 6. Without an end condition it
   exits with 0 and writes nothing. A signal during `--list-targets` has its usual effect.
 - **Signals and results.** The result is the last output and the only one. When the command has
@@ -642,7 +652,7 @@ Behaviour:
 
 | Code | Meaning |
 | --- | --- |
-| The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal stops the command of the server, the code is 128 plus the number of the signal (137 when the server kills it, because it sends `SIGKILL`). The code is 255 when the server cannot get the exit status, for example when a command that it killed does not end within 5 seconds. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
+| The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal stops the command of the server, the code is 128 plus the number of the signal (137 when the server kills it, because it sends `SIGKILL`). The code is 255 when the server cannot start the command or cannot get its exit status, for example when a command that it killed does not end within 5 seconds. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
 | 6 | A signal stopped the command on this machine while an end condition was set. The code is the same as for a signal on the server. See Signals above. |
 | 1 | Input error: a bad option, a missing token, an image that cannot be read, a server of the old interface (see An old server), or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status except 408 and 429, a redirect). |
 | 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 408 (the server gave up waiting for the request, which can pass), 429 or 503 (the queue is full, and the command did not wait or waited in vain) or any other 5xx, the status is a success that the command does not expect, the connection does not come back within 300 seconds of waits, or the server has lost the run. A run that never started also gives 2: the `queue-wait` of the server ended its wait, a cancel removed it from the queue, or the server stopped before it started. The message tells which. When the connection does not come back, the command cannot tell whether the run ended. Check the server. |

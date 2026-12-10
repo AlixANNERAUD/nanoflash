@@ -68,7 +68,7 @@ The list holds only the targets that the client can use.
 | `queue-position` | 1 for the run that starts next on the target. `null` when the run is not queued. For a very short time after the worker takes a run, a queued run can have `null`. |
 | `created-at`, `started-at`, `finished-at` | The times. `started-at` is `null` until the command starts and for a run that never starts. `finished-at` is `null` until the run is finished. |
 | `records` | The number of records in the output so far. A client that read `records` records of a finished run has all of them. |
-| `exit-code` | The exit code of the command. `null` until the run ends, and for a run that never started. |
+| `exit-code` | The exit code of the command. `null` until the run ends, and for a run that never left the queue. 255 when the server could not start the command or could not get its exit code. |
 | `stopped-by` | Why the server ended the run. See the next list. |
 | `until`, `fail-on`, `timeout` | The end conditions of the request. `timeout` is the value that the server uses after it limits the request to `maximum-timeout`. |
 
@@ -145,6 +145,8 @@ An empty value, a value that is given twice and a value that is not valid give `
 
 A client counts the complete lines that it received, without the empty lines. After a cut, it drops an incomplete last line and asks again with `from` set to its count. The records that it already has do not come twice.
 
+A response can also end without `server-result`, for example when the server cannot write the output (`storage-failure`). The client then reads `GET /runs/{identifier}`. A `finished` run holds `exit-code` and `stopped-by`, and the client does not ask for the output again.
+
 ## Input
 
 `POST /runs/{identifier}/input` writes the body, with the content type `application/octet-stream`, to the standard input of the command. The body has at most 65536 bytes.
@@ -162,13 +164,13 @@ A client counts the complete lines that it received, without the empty lines. Af
 `POST /runs/{identifier}/cancel` answers `202` with the run. It does not wait for the stop. The client sees the end in the output or in `GET /runs/{identifier}`.
 
 - A `queued` run leaves the queue at once. It finishes with `stopped-by` `cancel` and `exit-code` `null`. The board is not touched.
-- A `running` run gets `SIGKILL` for its process group. The server reads the last output, writes a `server-log` note and `server-result` with `exit-code` 137 and `stopped-by` `cancel`, then recovers the board before the next run.
+- A `running` run gets `SIGKILL` for its process group. The server reads the last output, writes the `server-log` note `nanoflash-server: the run was cancelled, the server stopped the command` and `server-result` with `exit-code` 137 and `stopped-by` `cancel`, then recovers the board before the next run.
 - When the command ends at the same time, the first ending wins. The cancel is a success in both cases.
 - A `finished` run gives `409 run-finished`. A client that sends a cancel again after a cut treats `409` as a success.
 
 ## The old interface
 
-`POST /targets/{name}/run` is the interface of the first versions of the server. It needs no token. The server reads and discards the body, within the limits of an upload, then answers `410 client-too-old`. The body of the answer holds the message `this server has a new interface: update nanoflash to use it` in `detail` and in `error`. An old client shows `error` to its user. A body that is too large or too slow gets `413` or `408`. A body that the server cannot read, such as a malformed chunk, gets `400 bad-parameter`.
+`POST /targets/{name}/run` is the interface of the first versions of the server. It needs no token. The server reads and discards the body, within the limits of an upload, then answers `410 client-too-old`. The body of the answer holds the message `this server has a new interface: update nanoflash to use it` in `detail` and in `error`. An old client shows `error` to its user. A body that is too large or too slow gets `413` or `408`. A body that the server cannot read, such as a malformed chunk, gets `400 bad-parameter`. A server that stops answers `503 server-stopping`.
 
 ## Problem types
 
@@ -374,3 +376,5 @@ async function* follow(
   throw new Error(`no new record after ${tries} tries`);
 }
 ```
+
+`fetch` has no read timeout. A connection that stays open without data (a half-open connection) blocks `reader.read()` until the caller aborts it: pass an `AbortSignal` with a time limit to `fetch` when this case matters.
