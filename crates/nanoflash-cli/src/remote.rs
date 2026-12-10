@@ -35,7 +35,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
 /// The media type of one JSON document.
@@ -60,6 +60,9 @@ const LIST_LIMIT: Duration = Duration::from_secs(30);
 const MAXIMUM_ATTEMPTS: u32 = 100;
 /// How long the handler of a signal can take to end the command. See `interrupted`.
 const SIGNAL_LIMIT: Duration = Duration::from_secs(1);
+/// How long the request that cancels the run can take. It is part of `SIGNAL_LIMIT`: the handler
+/// still needs time to write the result, and the watchdog ends the command at `SIGNAL_LIMIT`.
+const CANCEL_LIMIT: Duration = Duration::from_millis(500);
 /// How long the command waits before it sends again, when the server gives no `Retry-After`.
 const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(5);
 /// The shortest wait before the command sends again. A `Retry-After` of 0 would make the command
@@ -164,6 +167,9 @@ struct Shared {
     /// that can block, to the code that the output already written says: the code of the result
     /// of the run, of the server or of the failure.
     code: AtomicU16,
+    /// The address that cancels the run on the server. The command sets it once, when the server
+    /// has created the run. The handler of a signal sends the cancel there.
+    run: OnceLock<String>,
 }
 
 /// The value of `Shared::code` when no code was set.
@@ -193,6 +199,7 @@ impl Shared {
                 result: None,
             }),
             code: AtomicU16::new(NO_CODE),
+            run: OnceLock::new(),
         })
     }
 
@@ -1082,6 +1089,8 @@ fn execute(
         match response.status {
             201 => {
                 let run = follow::created(response, &base)?;
+                // Set once: the command creates one run.
+                let _ = printer.shared.run.set(run.cancel_url());
                 (services.forward_input)(InputForwarder {
                     url: run.input_url(),
                     token: token.clone(),
@@ -1152,13 +1161,29 @@ fn run(
     }
 }
 
+/// Asks the server to cancel the run at `address`. The server took it when it answers `202`, and
+/// the run is over already when it answers `409`: both are a success.
+fn cancel_run(address: &str, token: &str) -> bool {
+    let sent = client::send(&Request {
+        method: Method::Post,
+        url: address,
+        token,
+        body: None,
+        accept: JSON,
+        limit: CANCEL_LIMIT,
+    });
+    matches!(sent, Ok(response) if matches!(response.status, 202 | 409))
+}
+
 /// What the command does when a signal arrives: SIGINT (Ctrl-C), SIGTERM or SIGHUP.
 ///
 /// A run on the server blocks the command in a read of the connection, a sleep or the upload of
 /// the image, so the handler ends the command itself. It tells the result as the local run does
 /// and exits with the code of `EndConditions::quit`: 6 when an end condition is set, 0 when none
-/// is. The connection closes with the process, and the server stops the run when it sees it.
-/// Without this handler, the exit code is the one of the signal (130 for Ctrl-C), which looks
+/// is. Before it takes the lock, it asks the server to cancel the run (`cancel`, with the address
+/// in `Shared::run`, when the server has created the run). When the cancel fails, the run goes on
+/// until its time limit on the server, and the handler says so on standard error. Without this
+/// handler, the exit code is the one of the signal (130 for Ctrl-C), which looks
 /// like a failure of the server or of the device.
 ///
 /// The result must be the last thing on the output, and the only one. So the handler takes the
@@ -1179,7 +1204,12 @@ fn run(
 /// on, else the one that the command set last, else the code of the ending.
 ///
 /// `exit` does not return in the command. It is a parameter so that a test can watch the call,
-/// and it is called at most once.
+/// and it is called at most once. `cancel` takes the address of the cancel and returns whether
+/// the server took it: a test gives a function without a socket. The watchdog does not wait for
+/// it: a request that takes longer than `limit` does not keep the command alive.
+// The parameters are the writers, the functions that the tests replace and the limit. A struct
+// for them would only rename the list.
+#[allow(clippy::too_many_arguments)]
 fn interrupted(
     shared: &Shared,
     interrupt: &Interrupt,
@@ -1187,6 +1217,7 @@ fn interrupted(
     out: &mut dyn Write,
     err: &mut dyn Write,
     exit: &(dyn Fn(u8) + Sync),
+    cancel: &(dyn Fn(&str) -> bool + Sync),
     limit: Duration,
 ) {
     let code = interrupt.ending.exit_code();
@@ -1201,17 +1232,14 @@ fn interrupted(
     // the handler waits for a blocked write: the watchdog uses `decided` first.
     let decided = AtomicU16::new(NO_CODE);
     let decided = &decided;
-    let (cancel, cancelled) = mpsc::channel::<()>();
+    let (ended, watching) = mpsc::channel::<()>();
     std::thread::scope(|scope| {
         // `Scope::spawn` panics when the system cannot start a thread, and the panic would end the
         // thread of the handler. Without a watchdog, the handler still works when no write blocks.
         // The lock is not free for the watchdog, so it reads two atomics. It uses the code that the
         // handler decided on, else the code that the command set last, else the ending.
         let _ = std::thread::Builder::new().spawn_scoped(scope, move || {
-            if matches!(
-                cancelled.recv_timeout(limit),
-                Err(RecvTimeoutError::Timeout)
-            ) {
+            if matches!(watching.recv_timeout(limit), Err(RecvTimeoutError::Timeout)) {
                 // The watchdog claims the exit before it reads `decided`. The handler stores
                 // `decided` before it reads `exited`. Both are `SeqCst`, so either the watchdog sees
                 // the decision, or the handler sees the claim and writes nothing.
@@ -1222,7 +1250,17 @@ fn interrupted(
             }
         });
         // The watchdog ends when this closure ends and drops the sender.
-        let _cancel = cancel;
+        let _ended = ended;
+        // The cancel goes before the lock: a main thread that is blocked in a write holds the
+        // lock, and the server must still stop the run.
+        if let Some(address) = shared.run.get()
+            && !cancel(address)
+        {
+            let _ = writeln!(
+                err,
+                "the server did not confirm the cancel: the run ends at its time limit on the server"
+            );
+        }
         let mut shared = locked(shared);
         // The watchdog may have ended the command while this thread waited for the lock.
         if shared.finished || exited.load(Ordering::SeqCst) {
@@ -1269,6 +1307,8 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     let mut send = client::send;
     let mut sleep = std::thread::sleep;
     let json = arguments.json;
+    // The handler of a signal sends the cancel with this token.
+    let cancel_token = bearer_token(std::env::var(TOKEN_VARIABLE).ok().as_deref()).ok();
     let mut forward_input = |forwarder: InputForwarder| {
         // A thread that cannot start leaves the input unforwarded. The run goes on.
         let _ = std::thread::Builder::new()
@@ -1281,6 +1321,7 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     };
     let mut install = |interrupt: Interrupt, shared: Arc<Shared>| {
         // A second call of `set_handler` in one process fails: the first handler stays.
+        let token = cancel_token.clone();
         let _ = ctrlc::set_handler(move || {
             interrupted(
                 &shared,
@@ -1289,6 +1330,11 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
                 &mut io::stdout(),
                 &mut io::stderr(),
                 &|code| std::process::exit(i32::from(code)),
+                &|address| {
+                    token
+                        .as_deref()
+                        .is_some_and(|token| cancel_run(address, token))
+                },
                 SIGNAL_LIMIT,
             );
         });
@@ -2300,9 +2346,116 @@ mod tests {
             &mut out.clone(),
             &mut err.clone(),
             &|code| exits.lock().unwrap().push(code),
+            &|_| true,
             Duration::from_secs(30),
         );
         exits.into_inner().unwrap()
+    }
+
+    /// Calls `interrupted` with a run at `.../runs/r1/cancel`, and a cancel that answers
+    /// `confirmed`. Returns the exit codes, the addresses that the cancel got and the output.
+    fn signal_with_a_run(confirmed: bool, run: bool) -> (Vec<u8>, Vec<String>, Tape, Tape) {
+        let (out, err) = (Tape::default(), Tape::default());
+        let shared = Shared::new();
+        if run {
+            shared
+                .run
+                .set("http://lab/runs/r1/cancel".to_string())
+                .unwrap();
+        }
+        let (exits, cancels) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        interrupted(
+            &shared,
+            &interrupt(true),
+            false,
+            &mut out.clone(),
+            &mut err.clone(),
+            &|code| exits.lock().unwrap().push(code),
+            &|address| {
+                cancels.lock().unwrap().push(address.to_string());
+                confirmed
+            },
+            Duration::from_secs(30),
+        );
+        (
+            exits.into_inner().unwrap(),
+            cancels.into_inner().unwrap(),
+            out,
+            err,
+        )
+    }
+
+    #[test]
+    fn a_signal_sends_the_cancel() {
+        let (exits, cancels, out, err) = signal_with_a_run(true, true);
+        assert_eq!(exits, [6]);
+        assert_eq!(cancels, ["http://lab/runs/r1/cancel"]);
+        assert_eq!(out.text(), "");
+        assert_eq!(
+            err.text(),
+            "result: interrupted, the run was not complete\n"
+        );
+    }
+
+    #[test]
+    fn a_signal_before_the_run_exists_sends_no_cancel() {
+        let (exits, cancels, _, err) = signal_with_a_run(true, false);
+        assert_eq!(exits, [6]);
+        assert!(cancels.is_empty());
+        assert_eq!(
+            err.text(),
+            "result: interrupted, the run was not complete\n"
+        );
+    }
+
+    #[test]
+    fn a_failed_cancel_is_said_on_standard_error() {
+        let (exits, cancels, _, err) = signal_with_a_run(false, true);
+        // The command still ends with the same code, and the cancel is not sent again.
+        assert_eq!(exits, [6]);
+        assert_eq!(cancels.len(), 1);
+        assert_eq!(
+            err.text(),
+            "the server did not confirm the cancel: the run ends at its time limit on the server\nresult: interrupted, the run was not complete\n"
+        );
+    }
+
+    #[test]
+    fn the_address_of_the_cancel_is_set_when_the_run_is_created() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let shared = std::cell::RefCell::new(None);
+        let mut script = run_responses(&lines(&[RESULT_0])).into_iter();
+        let mut send = |_: &Request<'_>| {
+            script
+                .next()
+                .unwrap_or_else(|| Err("the script has no more responses".to_string()))
+        };
+        let mut install = |_: Interrupt, state: Arc<Shared>| {
+            *shared.borrow_mut() = Some(state);
+        };
+        let mut services = Services {
+            available: true,
+            token: Some("t".to_string()),
+            send: &mut send,
+            sleep: &mut |_| {},
+            install: &mut install,
+            forward_input: &mut |_| {},
+        };
+        let mut printed = Printed::default();
+        let code = run(
+            &arguments("http://lab/prefix", Some(&image)),
+            &mut services,
+            &mut printed.out,
+            &mut printed.err,
+        );
+        assert_eq!(code, 0);
+        let state = shared.borrow().clone().unwrap();
+        assert_eq!(
+            state.run.get().map(String::as_str),
+            Some("http://lab/prefix/runs/r1/cancel")
+        );
     }
 
     #[test]
@@ -2461,6 +2614,7 @@ mod tests {
                     &mut out.clone(),
                     &mut err.clone(),
                     &|code| exits.lock().unwrap().push(code),
+                    &|_| true,
                     Duration::from_millis(100),
                 );
             });
@@ -2520,6 +2674,7 @@ mod tests {
                         &mut out.clone(),
                         &mut err.clone(),
                         &|code| exits.lock().unwrap().push(code),
+                        &|_| true,
                         Duration::from_millis(100),
                     );
                 });
@@ -2614,6 +2769,7 @@ mod tests {
                     &mut blocking,
                     &mut err.clone(),
                     &|code| exits.lock().unwrap().push(code),
+                    &|_| true,
                     // Long enough that a slow machine does not let the watchdog fire before the
                     // handler begins its write.
                     Duration::from_secs(1),

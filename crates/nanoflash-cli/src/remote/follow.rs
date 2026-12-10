@@ -38,6 +38,11 @@ impl RunAddress {
         format!("{}/runs/{}", self.base, self.identifier)
     }
 
+    /// The address that cancels the run.
+    pub fn cancel_url(&self) -> String {
+        format!("{}/cancel", self.run_url())
+    }
+
     /// The address that takes the standard input of the run.
     pub fn input_url(&self) -> String {
         format!("{}/input", self.run_url())
@@ -288,6 +293,7 @@ mod tests {
         };
         assert_eq!(run.run_url(), "https://x/lab/runs/r1");
         assert_eq!(run.input_url(), "https://x/lab/runs/r1/input");
+        assert_eq!(run.cancel_url(), "https://x/lab/runs/r1/cancel");
         assert_eq!(
             run.output_url(12, true),
             "https://x/lab/runs/r1/output?from=12&follow=true"

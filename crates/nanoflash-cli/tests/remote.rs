@@ -1246,18 +1246,24 @@ enum Ready {
     ErrorLine,
 }
 
-/// Starts the command against a server that sends `replies`, waits until `ready`, sends it
+/// Starts the command against a server that sends `replies` and takes a cancel, waits until `ready`, sends it
 /// `signal`, and returns its output. A run that the server holds open, or a queue that is full,
 /// can end only by the signal.
 #[cfg(unix)]
 fn run_until_signal(
-    replies: Vec<Reply>,
+    mut replies: Vec<Reply>,
     extra: &[&str],
     ready: &Ready,
     signal: &str,
 ) -> (Output, Server, String) {
     let directory = scratch();
     let image = image(directory.path());
+    // The server takes the cancel that the signal sends, unless a reply of the test answers it
+    // first.
+    replies.push(Reply {
+        status: 202,
+        ..Reply::json("{}").route("POST /runs/r1/cancel")
+    });
     let server = serve(replies);
     let mut arguments = vec!["run", "--remote", &server.address, "--target", "board-1"];
     arguments.extend_from_slice(extra);
@@ -1326,7 +1332,8 @@ fn a_signal_during_a_run_with_end_conditions_exits_with_6() {
             "result: interrupted, the run was not complete\n",
             "{signal}"
         );
-        assert_eq!(server.requests().len(), 2);
+        // The creation, the output and the cancel.
+        assert_eq!(server.requests().len(), 3);
     }
 }
 
@@ -1536,6 +1543,55 @@ fn standard_input_lines_reach_the_server() {
             Some(format!("Bearer {TOKEN}").as_str())
         );
     }
+}
+
+/// A signal asks the server to cancel the run, and the command ends with 6 within the limit of
+/// the handler.
+#[cfg(unix)]
+#[test]
+fn a_signal_cancels_the_run_on_the_server() {
+    let (output, server, _) = run_until_signal(
+        vec![
+            Reply::created("r1"),
+            Reply::hold(&[r#"{"line":"hello"}"#]).route("GET /runs/r1/output"),
+        ],
+        &["--until", "all tests passed"],
+        &Ready::Output(6),
+        "INT",
+    );
+    assert_eq!(output.status.code(), Some(6), "{}", text(&output.stderr));
+    // The server confirmed the cancel: the command says nothing about it.
+    assert_eq!(
+        text(&output.stderr),
+        "result: interrupted, the run was not complete\n"
+    );
+    let requests = server.requests();
+    let cancels: Vec<&Recorded> = requests
+        .iter()
+        .filter(|request| request.request_line == "POST /runs/r1/cancel")
+        .collect();
+    assert_eq!(cancels.len(), 1, "{requests:?}");
+    assert_eq!(
+        cancels[0].header("authorization"),
+        Some(format!("Bearer {TOKEN}").as_str())
+    );
+
+    // A server that refuses the cancel: the command says that the run ends at its time limit.
+    let (output, _, _) = run_until_signal(
+        vec![
+            Reply::created("r1"),
+            Reply::hold(&[r#"{"line":"hello"}"#]).route("GET /runs/r1/output"),
+            Reply::error(503, "the server is stopping").route("POST /runs/r1/cancel"),
+        ],
+        &["--until", "all tests passed"],
+        &Ready::Output(6),
+        "TERM",
+    );
+    assert_eq!(output.status.code(), Some(6), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stderr),
+        "the server did not confirm the cancel: the run ends at its time limit on the server\nresult: interrupted, the run was not complete\n"
+    );
 }
 
 /// The run reports its result, and the server has not sent `server-result` yet: it does that
