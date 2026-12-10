@@ -628,7 +628,7 @@
               "type": "string"
             }
           ],
-          "description": "Why the server ended the run. It is `null` when the command ended by itself. The known values are `cancel` (a client cancelled the run), `deadline` (the deadline of the run passed), `queue-wait` (the run waited for the board for the `queue-wait` of the server and never started), `output-limit` (the output of the run reached the maximum size), `storage-failure` (the server could not write the output of the run) and `shutdown` (the server stopped). A later version can add values."
+          "description": "Why the server ended the run. It is `null` when the command ended by itself and the server did not stop reading its output. It can be `output-limit` or `storage-failure` for a command that ended by itself: the server then stopped reading its output, and `exit-code` is the exit code of the command, not a failure of the command. A client takes the exit code from `exit-code` when it is not `null`, and reads `stopped-by` alone only for a run that has no exit code. The known values are `cancel` (a client cancelled the run), `deadline` (the deadline of the run passed), `queue-wait` (the run waited for the board for the `queue-wait` of the server and never started), `output-limit` (the output of the run reached the maximum size), `storage-failure` (the server could not write the output of the run) and `shutdown` (the server stopped). A later version can add values."
         }
       }
     }
