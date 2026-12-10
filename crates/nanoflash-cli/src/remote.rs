@@ -881,9 +881,14 @@ fn connection_fault(address: &str, message: &str) -> Fault {
 enum Streamed {
     /// The last record, `server-result`, came: the exit code of the run.
     Result(u8),
-    /// The connection failed or closed before `server-result`, or in the middle of a record. The
-    /// text says why.
-    Cut(String),
+    /// The connection failed or closed before `server-result`, or in the middle of a record.
+    Cut {
+        /// Why the stream ended.
+        reason: String,
+        /// The stream gave at least one complete line, an empty keep-alive line included. The
+        /// connection worked: a cut after it says nothing about the server being gone.
+        alive: bool,
+    },
 }
 
 /// Shows the records of the stream, and counts them in `received`. Returns the exit code of the
@@ -901,6 +906,7 @@ fn stream(
     received: &mut u64,
 ) -> Result<Streamed, Fault> {
     let mut line = Vec::new();
+    let mut alive = false;
     loop {
         line.clear();
         let count = match (&mut reader)
@@ -911,16 +917,20 @@ fn stream(
         {
             Ok(count) => count,
             Err(error) => {
-                return Ok(Streamed::Cut(format!(
-                    "the connection failed before the server sent its result: {error}"
-                )));
+                return Ok(Streamed::Cut {
+                    reason: format!(
+                        "the connection failed before the server sent its result: {error}"
+                    ),
+                    alive,
+                });
             }
         };
         if count == 0 {
-            return Ok(Streamed::Cut(
-                "the server closed the connection before it sent its result: the run may not have ended, check the server"
+            return Ok(Streamed::Cut {
+                reason: "the server closed the connection before it sent its result: the run may not have ended, check the server"
                     .to_string(),
-            ));
+                alive,
+            });
         }
         let ending = if line.ends_with(b"\r\n") {
             2
@@ -933,10 +943,12 @@ fn stream(
             )));
         }
         if ending == 0 {
-            return Ok(Streamed::Cut(
-                "the server closed the connection in the middle of a record".to_string(),
-            ));
+            return Ok(Streamed::Cut {
+                reason: "the server closed the connection in the middle of a record".to_string(),
+                alive,
+            });
         }
+        alive = true;
         let content = line.trim_ascii_end();
         if content.is_empty() {
             continue;
@@ -1559,7 +1571,7 @@ mod tests {
         let mut received = 0;
         match super::stream(reader, printer, &mut received)? {
             Streamed::Result(code) => Ok(code),
-            Streamed::Cut(reason) => Err(Fault::device(reason)),
+            Streamed::Cut { reason, .. } => Err(Fault::device(reason)),
         }
     }
 
@@ -2167,10 +2179,11 @@ mod tests {
                 "{\"line\":\"a\"}"
             );
             let streamed = super::stream(text.as_bytes(), &mut printer, &mut received).unwrap();
-            let Streamed::Cut(reason) = streamed else {
+            let Streamed::Cut { reason, alive } = streamed else {
                 panic!("{streamed:?}");
             };
             assert!(reason.contains("middle of a record"), "{reason}");
+            assert!(alive);
             assert_eq!(received, 2, "{mode:?}");
         }
         // The line of the result without its line ending is not complete either.
@@ -2179,7 +2192,11 @@ mod tests {
         let mut received = 0;
         let text = r#"{"record":"server-result","exit-code":5}"#;
         let streamed = super::stream(text.as_bytes(), &mut printer, &mut received).unwrap();
-        assert!(matches!(streamed, Streamed::Cut(_)), "{streamed:?}");
+        // No complete line came: the connection did not give a sign of life.
+        assert!(
+            matches!(streamed, Streamed::Cut { alive: false, .. }),
+            "{streamed:?}"
+        );
         assert_eq!(received, 0);
     }
 
@@ -3977,6 +3994,60 @@ mod tests {
         assert_eq!(code, 0, "{}", printed.err());
         let seconds: Vec<u64> = waits.iter().map(Duration::as_secs).collect();
         assert_eq!(seconds, [1, 2, 1]);
+    }
+
+    #[test]
+    fn cuts_of_connections_that_worked_do_not_use_the_patience() {
+        // A proxy cuts each response after some keep-alive lines. Each connection worked, so the
+        // cuts must not add up to the give-up: 30 cuts are more than the patience allows.
+        let mut script: Vec<Result<Response, String>> = Vec::new();
+        for _ in 0..30 {
+            script.push(Ok(response(200, "\n\n")));
+            script.push(Ok(running()));
+        }
+        script.push(Ok(response(200, &lines(&[RESULT_0]))));
+        let (code, printed, sent, waits) = run_after_creation(script);
+        assert_eq!(code, 0, "{}", printed.err());
+        // Each wait is the first one: a connection that worked starts the waits again.
+        assert_eq!(waits, vec![Duration::from_secs(1); 30]);
+        assert_eq!(sent.len(), 1 + 2 * 30 + 1);
+        // The keep-alive lines are not records: the output is asked from the record 0.
+        assert!(
+            sent.iter()
+                .filter(|sent| sent.url.contains("/output"))
+                .all(|sent| sent.url.contains("from=0")),
+            "{sent:?}"
+        );
+    }
+
+    #[test]
+    fn a_response_without_a_line_does_not_reset_the_patience() {
+        // The server answers 200 and closes the response at once, every time: no line came, so
+        // the waits add up and the command gives up.
+        let mut script: Vec<Result<Response, String>> = Vec::new();
+        for _ in 0..40 {
+            script.push(Ok(response(200, "")));
+            script.push(Ok(running()));
+        }
+        let (code, printed, _, waits) = run_after_creation(script);
+        assert_eq!(code, 2);
+        assert_eq!(waits.iter().map(Duration::as_secs).sum::<u64>(), 300);
+        assert!(
+            printed
+                .err()
+                .contains("did not come back after 300 seconds"),
+            "{}",
+            printed.err()
+        );
+        // A line that the cut interrupts is not a line either.
+        let mut script: Vec<Result<Response, String>> = Vec::new();
+        for _ in 0..40 {
+            script.push(Ok(response(200, "{\"line\":\"par")));
+            script.push(Ok(running()));
+        }
+        let (code, _, _, waits) = run_after_creation(script);
+        assert_eq!(code, 2);
+        assert_eq!(waits.iter().map(Duration::as_secs).sum::<u64>(), 300);
     }
 
     #[test]

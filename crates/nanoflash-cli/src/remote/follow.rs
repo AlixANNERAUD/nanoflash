@@ -15,7 +15,7 @@ use std::time::Duration;
 const RECONNECT_FIRST_WAIT: Duration = Duration::from_secs(1);
 /// The longest wait between two tries to read the output again.
 const RECONNECT_LONGEST_WAIT: Duration = Duration::from_secs(30);
-/// The command gives up when the waits since the last record add up to this time. A server that
+/// The command gives up when the waits since the last line add up to this time. A server that
 /// restarts needs a few seconds. A run that the server lost needs no more waiting.
 const RECONNECT_GIVE_UP: Duration = Duration::from_secs(300);
 
@@ -160,7 +160,7 @@ fn observe(run: &RunAddress, token: &str, services: &mut Services<'_>) -> Observ
 
 /// The waits between the tries to read the output again.
 struct Patience {
-    /// The sum of the waits since the last record.
+    /// The sum of the waits since the last line of a connection that worked.
     waited: Duration,
     /// The next wait.
     next: Duration,
@@ -202,7 +202,7 @@ fn lost() -> Fault {
 /// - a run that the server does not have (`404`) is lost: the command fails;
 /// - otherwise the command waits 1, 2, 4 seconds and so on, at most 30 seconds, and reads the
 ///   output again from the number of records that it has. It gives up when the waits since the
-///   last record add up to 300 seconds.
+///   last line of a connection that worked (a record or a keep-alive line) add up to 300 seconds.
 pub fn follow(
     run: &RunAddress,
     token: &str,
@@ -214,8 +214,9 @@ pub fn follow(
     let mut finished: Option<Finished> = None;
     let mut patience = Patience::new();
     loop {
-        let before = received;
         let url = run.output_url(received, finished.is_none());
+        // The connection worked: a `200` whose stream gave a line.
+        let mut alive = false;
         let reason = match (services.send)(&Request {
             method: Method::Get,
             url: &url,
@@ -228,7 +229,13 @@ pub fn follow(
             Ok(response) => match response.status {
                 200 => match stream(BufReader::new(response.body), printer, &mut received)? {
                     Streamed::Result(code) => return Ok(code),
-                    Streamed::Cut(reason) => reason,
+                    Streamed::Cut {
+                        reason,
+                        alive: worked,
+                    } => {
+                        alive = worked;
+                        reason
+                    }
                 },
                 404 => return Err(lost()),
                 // A status that says that the request may work later, or that the server fails.
@@ -236,7 +243,12 @@ pub fn follow(
                 _ => return Err(http_fault(response)),
             },
         };
-        if received > before {
+        // The patience counts the tries that failed. A cut after a line is not one: a proxy can
+        // cut each response after some time, and the keep-alive lines of the server show that
+        // every connection worked. A record is a line, so it resets the patience too. A response
+        // without a line, such as a `200` that the server closes at once, does not reset it: the
+        // waits then add up to `RECONNECT_GIVE_UP`.
+        if alive {
             patience = Patience::new();
         }
         if let Some(values) = &finished {
