@@ -427,6 +427,7 @@
           },
           "type": {
             "description": "The address of the section of the reference page that describes the cause. The part after `#` names the cause.",
+            "format": "uri",
             "type": "string"
           },
           "written": {
@@ -607,8 +608,14 @@
           "target",
           "client",
           "state",
+          "queue-position",
           "created-at",
+          "started-at",
+          "finished-at",
           "records",
+          "exit-code",
+          "stopped-by",
+          "until",
           "fail-on",
           "timeout"
         ],
@@ -1362,6 +1369,16 @@
           "required": true
         },
         "responses": {
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `bad-parameter`: the server cannot read the body."
+          },
           "408": {
             "content": {
               "application/problem+json": {
@@ -1499,7 +1516,7 @@
                 }
               }
             },
-            "description": "Problem `bad-parameter` (a parameter of the query is not valid) or `empty-image` (the body is empty)."
+            "description": "Problem `bad-parameter` (a parameter of the query or the `Content-Length` is not valid, or the server cannot read the body) or `empty-image` (the body is empty)."
           },
           "401": {
             "content": {
@@ -1570,7 +1587,7 @@
             "description": "Problem `queue-full` (the queue of the target is full), `server-stopping` or `server-failure`.",
             "headers": {
               "Retry-After": {
-                "description": "The seconds to wait before a new try.",
+                "description": "Only for `queue-full`: the seconds to wait before a new try.",
                 "schema": {
                   "format": "int64",
                   "minimum": 0,

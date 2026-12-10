@@ -347,13 +347,13 @@ async fn queue_run(
     request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The image: an ELF file, an Intel HEX file or a binary file."),
     responses(
         (status = 201, description = "The run exists and is queued.", body = RunView, headers(("Location" = String, description = "The relative reference `../../runs/{identifier}`."), ("Cache-Control" = String, description = "`no-store`"))),
-        (status = 400, description = "Problem `bad-parameter` (a parameter of the query is not valid) or `empty-image` (the body is empty).", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 400, description = "Problem `bad-parameter` (a parameter of the query or the `Content-Length` is not valid, or the server cannot read the body) or `empty-image` (the body is empty).", body = ProblemDetail, content_type = "application/problem+json"),
         (status = 401, description = "Problem `unauthorized`: the token is missing or unknown.", body = ProblemDetail, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "`Bearer`"))),
         (status = 403, description = "Problem `forbidden-target`: the client cannot use the target.", body = ProblemDetail, content_type = "application/problem+json"),
         (status = 404, description = "Problem `unknown-target`: no target has this name.", body = ProblemDetail, content_type = "application/problem+json"),
         (status = 408, description = "Problem `image-too-slow`: the image did not arrive in time.", body = ProblemDetail, content_type = "application/problem+json"),
         (status = 413, description = "Problem `image-too-large`: the image is more than `maximum-image-size`.", body = ProblemDetail, content_type = "application/problem+json"),
-        (status = 503, description = "Problem `queue-full` (the queue of the target is full), `server-stopping` or `server-failure`.", body = ProblemDetail, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "The seconds to wait before a new try."))),
+        (status = 503, description = "Problem `queue-full` (the queue of the target is full), `server-stopping` or `server-failure`.", body = ProblemDetail, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Only for `queue-full`: the seconds to wait before a new try."))),
     ),
 )]
 pub async fn create(
@@ -397,6 +397,7 @@ const OLD_INTERFACE: &str = "this server has a new interface: update nanoflash t
     params(("name" = String, Path, description = "The name of the target. The server does not use it.")),
     request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The image. The server discards it."),
     responses(
+        (status = 400, description = "Problem `bad-parameter`: the server cannot read the body.", body = ProblemDetail, content_type = "application/problem+json"),
         (status = 408, description = "Problem `image-too-slow`: the image did not arrive in time.", body = ProblemDetail, content_type = "application/problem+json"),
         (status = 410, description = "Problem `client-too-old`: the server has a new interface.", body = ProblemDetail, content_type = "application/problem+json"),
         (status = 413, description = "Problem `image-too-large`: the image is more than `maximum-image-size`.", body = ProblemDetail, content_type = "application/problem+json"),

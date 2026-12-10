@@ -169,28 +169,31 @@ pub struct RunView {
     pub state: RunState,
     /// 1 for the run that starts next on the target, `null` when the run is not queued. For a very
     /// short time after the worker takes a run, a queued run can have `null`.
-    #[schema(minimum = 1)]
+    #[schema(minimum = 1, required = true)]
     pub queue_position: Option<usize>,
     /// RFC 3339, UTC, with milliseconds.
     #[schema(format = DateTime)]
     pub created_at: String,
     /// RFC 3339, UTC, with milliseconds. `null` while the run did not start.
-    #[schema(format = DateTime)]
+    #[schema(format = DateTime, required = true)]
     pub started_at: Option<String>,
     /// RFC 3339, UTC, with milliseconds. `null` while the run is not finished.
-    #[schema(format = DateTime)]
+    #[schema(format = DateTime, required = true)]
     pub finished_at: Option<String>,
     /// The number of records in the output so far.
     #[schema(minimum = 0)]
     pub records: u64,
     /// The exit code of the command: `null` while the run did not end, and when it never started.
+    #[schema(required = true)]
     pub exit_code: Option<i32>,
     /// Why the server ended the run. `null` when the command ended by itself and nothing cut it.
     /// `output-limit` and `storage-failure` can come with an `exit-code` that is not `null`: the
     /// command ended by itself, and the server then stopped reading its output. The `exit-code`
     /// is then the exit code of the command, and the output is not complete.
+    #[schema(required = true)]
     pub stopped_by: Option<Stop>,
     /// The text that ends the run when a line contains it.
+    #[schema(required = true)]
     pub until: Option<String>,
     /// The texts that fail the run when a line contains one of them.
     pub fail_on: Vec<String>,

@@ -141,6 +141,7 @@ impl Problem {
 pub struct ProblemDetail {
     /// The address of the section of the reference page that describes the cause. The part after `#` names the cause.
     #[serde(rename = "type")]
+    #[schema(format = "uri")]
     kind: String,
     /// A short name of the cause. It is the same for every problem of one type.
     title: &'static str,
@@ -226,15 +227,40 @@ mod tests {
             .lines()
             .filter_map(|line| line.strip_prefix("### "))
             .collect();
+        // The anchor that mdBook gives a heading: lower case, spaces to `-`, the other
+        // characters except letters, digits, `-` and `_` removed. A second heading with the same
+        // anchor gets `-1`, so the anchor of each type must come from one heading only.
+        let anchors: Vec<String> = page
+            .lines()
+            .filter(|line| line.starts_with('#'))
+            .map(|line| {
+                line.trim_start_matches('#')
+                    .trim()
+                    .chars()
+                    .filter_map(|character| match character {
+                        ' ' => Some('-'),
+                        '-' | '_' => Some(character),
+                        _ if character.is_alphanumeric() => Some(character.to_ascii_lowercase()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect();
         for kind in ALL {
             assert!(
                 headings.contains(&kind.slug()),
                 "the reference page has no heading \"### {}\"",
                 kind.slug()
             );
+            let count = anchors
+                .iter()
+                .filter(|anchor| *anchor == kind.slug())
+                .count();
+            assert_eq!(count, 1, "{count} headings have the anchor {}", kind.slug());
             assert!(!kind.title().is_empty());
         }
-        // A new type must be in the list above: the match has no wildcard arm.
+        // This match has no wildcard arm, so a new type breaks it. Add the new type to `ALL`
+        // too: the match does not check the list.
         for kind in ALL {
             match kind {
                 ProblemType::Unauthorized

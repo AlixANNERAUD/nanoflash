@@ -96,7 +96,7 @@ The server deletes a finished run after `run-retention`. The run and its output 
 | `fail-on` | A text. The run ends with the result `failed` when a line contains it. Repeat the parameter for more texts. |
 | `timeout` | The time limit of the command, such as `60s`. The server lowers a value above its `maximum-timeout`. |
 
-The server checks the request in this order: the token (`401`), the name of the target (`404`), the access of the client (`403`), the parameters (`400`), the declared `Content-Length` (`413`), a place in the queue (`503`), then the body (`408`, `413` or `400`). A request that fails creates nothing.
+The server checks the request in this order: the token (`401`), the name of the target (`404`), the access of the client (`403`), the parameters (`400`), the declared `Content-Length` (`413`), a place in the queue (`503`), then the body (`408`, `413`, `400`, or `503` when the server stops or fails during the upload). A request that fails creates nothing.
 
 The server takes the place in the queue before the upload, so that the images on its disk stay bounded. When the whole image is on the disk, the run is `queued` and the server answers `201` with the run. The answer does not wait for the board. It has these headers:
 
@@ -152,7 +152,7 @@ A client counts the complete lines that it received, without the empty lines. Af
 - `204` means that the bytes are in the pipe of the command. It does not mean that the board got them. An empty body gives `204` and writes nothing.
 - Only a `running` run takes input. A `queued` run, and a run whose command closed its standard input, give `409 run-not-running`. A `finished` run gives `409 run-finished`.
 - The server checks the state of the run before it reads the body.
-- `nanoflash run` in line mode sends each line to the board at `\n`. Input without a line end waits in the command. Input that the server gets during the flash waits in the command until the monitor starts.
+- `nanoflash run` in line mode sends each line to the board at `\n`. Input without a line end waits in the command. The command reads its standard input only after the flash: input that the server gets during the flash stays in the pipe, up to the capacity of the pipe (64 KiB on Linux). Above it, the answer is `503 input-full`. While the command waits for the serial port of the application, it keeps the lines that it reads and sends them when the port is open.
 - The pipe stays open until the command ends. The interface has no end-of-input request.
 - When the pipe stays full for `client-timeout`, the answer is `503 input-full` with `Retry-After: 1`. Its member `written` is the number of bytes that the server wrote. The client sends the rest of its bytes after `Retry-After`.
 - The bytes of two requests do not mix when the pipe takes each request whole. After `input-full`, another request can write between the part that was written and the rest. A client that needs an order sends one request at a time.
@@ -168,7 +168,7 @@ A client counts the complete lines that it received, without the empty lines. Af
 
 ## The old interface
 
-`POST /targets/{name}/run` is the interface of the first versions of the server. It needs no token. The server reads and discards the body, within the limits of an upload, then answers `410 client-too-old`. The body of the answer holds the message `this server has a new interface: update nanoflash to use it` in `detail` and in `error`. An old client shows `error` to its user. A body that is too large or too slow gets `413` or `408`.
+`POST /targets/{name}/run` is the interface of the first versions of the server. It needs no token. The server reads and discards the body, within the limits of an upload, then answers `410 client-too-old`. The body of the answer holds the message `this server has a new interface: update nanoflash to use it` in `detail` and in `error`. An old client shows `error` to its user. A body that is too large or too slow gets `413` or `408`. A body that the server cannot read, such as a malformed chunk, gets `400 bad-parameter`.
 
 ## Problem types
 
@@ -286,9 +286,11 @@ import time
 import requests
 
 
-def follow(server, token, identifier):
+def follow(server, token, identifier, tries=60):
     seen = 0
-    while True:
+    failures = 0  # the tries in a row that gave no new record
+    while failures < tries:
+        before = seen
         try:
             with requests.get(
                 f"{server}/runs/{identifier}/output",
@@ -311,7 +313,9 @@ def follow(server, token, identifier):
                         return
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
             pass
+        failures = 0 if seen > before else failures + 1
         time.sleep(1)
+    raise TimeoutError(f"no new record after {tries} tries")
 ```
 
 ### TypeScript
@@ -319,43 +323,54 @@ def follow(server, token, identifier):
 ```ts
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-async function* follow(server: string, token: string, identifier: string): AsyncGenerator<Record<string, unknown>> {
+async function* follow(
+  server: string,
+  token: string,
+  identifier: string,
+  tries = 60,
+): AsyncGenerator<Record<string, unknown>> {
   let seen = 0;
-  for (;;) {
-    let response: Response;
+  let failures = 0; // the tries in a row that gave no new record
+  while (failures < tries) {
+    const before = seen;
+    let response: Response | undefined;
     try {
       response = await fetch(`${server}/runs/${identifier}/output?from=${seen}&follow=true`, {
         headers: { Authorization: `Bearer ${token}` },
       });
     } catch {
-      await sleep(1000);
-      continue;
+      // No connection: try again.
     }
-    if (!response.ok || response.body === null) {
-      throw new Error(`the server answered ${response.status}: ${await response.text()}`);
-    }
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let rest = "";
-    try {
+    if (response !== undefined) {
+      if (!response.ok || response.body === null) {
+        throw new Error(`the server answered ${response.status}: ${await response.text()}`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let rest = "";
       for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        rest += decoder.decode(value, { stream: true });
+        let chunk: ReadableStreamReadResult<Uint8Array>;
+        try {
+          chunk = await reader.read();
+        } catch {
+          break; // The connection was cut. The text of an incomplete line is dropped with `rest`.
+        }
+        if (chunk.done) break;
+        rest += decoder.decode(chunk.value, { stream: true });
         for (let end = rest.indexOf("\n"); end >= 0; end = rest.indexOf("\n")) {
           const line = rest.slice(0, end);
           rest = rest.slice(end + 1);
           if (line === "") continue; // a keep-alive line
-          const record = JSON.parse(line);
+          const record = JSON.parse(line); // a complete line is always JSON
           seen += 1;
           yield record;
           if (record.record === "server-result") return;
         }
       }
-    } catch {
-      // The connection was cut. The text of an incomplete line is dropped with `rest`.
     }
+    failures = seen > before ? 0 : failures + 1;
     await sleep(1000);
   }
+  throw new Error(`no new record after ${tries} tries`);
 }
 ```

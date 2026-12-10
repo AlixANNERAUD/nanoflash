@@ -299,7 +299,8 @@ async fn answers_match_their_schemas() {
         accepts(&target_schema, target, "a target");
     }
 
-    // Problems: one with the member `written` is checked in `tests/input.rs`; these have none.
+    // Problems without the member `written`. Only `input-full` has it, and this test does not
+    // make one.
     let problem_schema = schema(&document, "ProblemDetail");
     let (status, headers, body) = server.call("GET", "/runs/not-a-run", Some(TOKEN), "").await;
     let detail = problem(status, &headers, &body, "run-not-found");
