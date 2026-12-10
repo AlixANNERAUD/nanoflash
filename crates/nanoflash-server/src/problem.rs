@@ -1,0 +1,164 @@
+//! The errors of the HTTP interface.
+//!
+//! Every error has a type, a status and a message (the detail). The body of an error response
+//! is `{"error": <detail>}`.
+
+use axum::body::Body;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+use std::time::Duration;
+
+/// The cause of an error. One status can have several causes.
+// The runs and the input of a later change use the variants that nothing builds yet.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProblemType {
+    Unauthorized,
+    ForbiddenTarget,
+    UnknownTarget,
+    BadParameter,
+    ImageTooLarge,
+    ImageTooSlow,
+    EmptyImage,
+    QueueFull,
+    RunNotFound,
+    RunNotRunning,
+    RunFinished,
+    InputTooLarge,
+    InputFull,
+    NotFound,
+    MethodNotAllowed,
+    ServerStopping,
+    ServerFailure,
+    ClientTooOld,
+}
+
+impl ProblemType {
+    /// The name of the cause, as the reference page of the interface names it.
+    #[allow(dead_code)]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "unauthorized",
+            Self::ForbiddenTarget => "forbidden-target",
+            Self::UnknownTarget => "unknown-target",
+            Self::BadParameter => "bad-parameter",
+            Self::ImageTooLarge => "image-too-large",
+            Self::ImageTooSlow => "image-too-slow",
+            Self::EmptyImage => "empty-image",
+            Self::QueueFull => "queue-full",
+            Self::RunNotFound => "run-not-found",
+            Self::RunNotRunning => "run-not-running",
+            Self::RunFinished => "run-finished",
+            Self::InputTooLarge => "input-too-large",
+            Self::InputFull => "input-full",
+            Self::NotFound => "not-found",
+            Self::MethodNotAllowed => "method-not-allowed",
+            Self::ServerStopping => "server-stopping",
+            Self::ServerFailure => "server-failure",
+            Self::ClientTooOld => "client-too-old",
+        }
+    }
+
+    pub fn status(self) -> StatusCode {
+        match self {
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::ForbiddenTarget => StatusCode::FORBIDDEN,
+            Self::UnknownTarget | Self::RunNotFound | Self::NotFound => StatusCode::NOT_FOUND,
+            Self::BadParameter | Self::EmptyImage => StatusCode::BAD_REQUEST,
+            Self::ImageTooLarge | Self::InputTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::ImageTooSlow => StatusCode::REQUEST_TIMEOUT,
+            Self::QueueFull | Self::InputFull | Self::ServerStopping | Self::ServerFailure => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
+            Self::RunNotRunning | Self::RunFinished => StatusCode::CONFLICT,
+            Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Self::ClientTooOld => StatusCode::GONE,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Unauthorized => "The request has no valid token",
+            Self::ForbiddenTarget => "The client cannot use the target",
+            Self::UnknownTarget => "The target does not exist",
+            Self::BadParameter => "A parameter or the request is not valid",
+            Self::ImageTooLarge => "The image is too large",
+            Self::ImageTooSlow => "The image did not arrive in time",
+            Self::EmptyImage => "The request has no image",
+            Self::QueueFull => "The queue of the target is full",
+            Self::RunNotFound => "The run does not exist",
+            Self::RunNotRunning => "The run does not take input",
+            Self::RunFinished => "The run is finished",
+            Self::InputTooLarge => "The input is too large",
+            Self::InputFull => "The input of the command is full",
+            Self::NotFound => "The address does not exist",
+            Self::MethodNotAllowed => "The method is not allowed for the address",
+            Self::ServerStopping => "The server is stopping",
+            Self::ServerFailure => "The server failed",
+            Self::ClientTooOld => "The client is too old for this server",
+        }
+    }
+}
+
+/// An error that a handler returns. It becomes a response.
+#[derive(Debug)]
+pub struct Problem {
+    pub kind: ProblemType,
+    /// The message: it names the target, the client and the values.
+    pub detail: String,
+    /// When the client can try again.
+    pub retry_after: Option<Duration>,
+    /// The bytes that a write took before it failed.
+    #[allow(dead_code)]
+    pub written: Option<u64>,
+}
+
+impl Problem {
+    pub fn new(kind: ProblemType, detail: impl Into<String>) -> Problem {
+        Problem {
+            kind,
+            detail: detail.into(),
+            retry_after: None,
+            written: None,
+        }
+    }
+
+    /// Tell the client to try again after `after`.
+    pub fn retry_after(mut self, after: Duration) -> Problem {
+        self.retry_after = Some(after);
+        self
+    }
+}
+
+#[derive(Serialize)]
+struct ErrorBody<'a> {
+    error: &'a str,
+}
+
+impl IntoResponse for Problem {
+    fn into_response(self) -> Response {
+        let body = serde_json::to_vec(&ErrorBody {
+            error: &self.detail,
+        })
+        .unwrap_or_default();
+        let mut response = Response::new(Body::from(body));
+        *response.status_mut() = self.kind.status();
+        let headers = response.headers_mut();
+        headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        if self.kind == ProblemType::Unauthorized {
+            headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if let Some(after) = self.retry_after {
+            headers.insert(
+                header::RETRY_AFTER,
+                HeaderValue::from(after.as_secs().max(1)),
+            );
+        }
+        response
+    }
+}

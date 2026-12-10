@@ -6,9 +6,11 @@
 
 #![forbid(unsafe_code)]
 
+mod api;
 mod authentication;
 mod configuration;
 mod job;
+mod problem;
 mod queue;
 mod server;
 

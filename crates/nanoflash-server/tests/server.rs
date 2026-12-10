@@ -62,6 +62,15 @@ async fn authentication() {
     let response = sender.send_request(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
+    // The scheme is not case sensitive.
+    let request = Request::get("/targets")
+        .header("host", &server.address)
+        .header("authorization", format!("bearer {TOKEN}"))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let response = sender.send_request(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
     let (status, headers, body) = server.call("GET", "/targets", Some(TOKEN), "").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-type"], "application/json");

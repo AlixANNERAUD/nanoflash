@@ -1,4 +1,4 @@
-//! Tokens: their SHA-256 digests, and the `Authorization: Bearer` header.
+//! Tokens: their SHA-256 digests.
 //!
 //! The configuration holds only the digest of each token. The server computes the digest of the
 //! token of a request and compares it with the digest of every client in constant time.
@@ -46,20 +46,6 @@ pub fn find(digests: impl Iterator<Item = Digest>, digest: &Digest) -> Option<us
     found
 }
 
-/// The token of an `Authorization` header value: `Bearer <token>`, the scheme in any case. The
-/// token must not be empty and must not contain white space.
-pub fn bearer_token(header: &[u8]) -> Option<&[u8]> {
-    let (scheme, token) = header.split_at_checked(7)?;
-    if !scheme.eq_ignore_ascii_case(b"Bearer ") {
-        return None;
-    }
-    let token = token.trim_ascii();
-    if token.is_empty() || token.iter().any(u8::is_ascii_whitespace) {
-        return None;
-    }
-    Some(token)
-}
-
 /// The token that `hash-token` reads: the text without the white space around it.
 pub fn token_of_input(input: &[u8]) -> Option<&[u8]> {
     let token = input.trim_ascii();
@@ -95,16 +81,6 @@ mod tests {
         assert_eq!(parse_digest(&"a".repeat(63)), None);
         assert_eq!(parse_digest(&"a".repeat(65)), None);
         assert_eq!(parse_digest(&format!("{}+", "a".repeat(63))), None);
-    }
-
-    #[test]
-    fn bearer() {
-        assert_eq!(bearer_token(b"Bearer abc"), Some(&b"abc"[..]));
-        assert_eq!(bearer_token(b"bearer abc"), Some(&b"abc"[..]));
-        assert_eq!(bearer_token(b"Bearer "), None);
-        assert_eq!(bearer_token(b"Bearer a b"), None);
-        assert_eq!(bearer_token(b"Basic abc"), None);
-        assert_eq!(bearer_token(b"Bear"), None);
     }
 
     #[test]

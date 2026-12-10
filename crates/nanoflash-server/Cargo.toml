@@ -16,14 +16,17 @@ name = "nanoflash-server"
 path = "src/main.rs"
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["json"] }
+axum-extra = { version = "0.12.6", default-features = false, features = ["typed-header", "query"] }
 bytes = "1"
 form_urlencoded = "1"
+futures-util = { version = "0.3", default-features = false }
 getargs = "0.5"
 getargs-derive = { version = "0.1.1", features = ["std"] }
 hex = "0.4.3"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
 jiff = { version = "1", default-features = false, features = ["std"] }
 # The manifest reader only: the configuration names a board manifest for each target.
 nanoflash = { path = "../nanoflash", version = "0.2.0", default-features = false, features = ["toml", "json"] }
