@@ -233,8 +233,9 @@ fn end_unstarted(run: &Run, stop: Stop, queue: &TargetQueue) {
         exit_code: None,
         stop: Some(stop),
     };
+    // The last records of the server: a failed write of the note does not refuse the result.
     for record in [job::log_record(&note), job::result_record(&outcome)] {
-        if let Append::Failed(error) = run.append(&record) {
+        if let Append::Failed(error) = run.append_last(&record) {
             eprintln!(
                 "run {}: cannot write the output of the run: {error}",
                 run.identifier
@@ -275,8 +276,14 @@ async fn work(state: Arc<State>, target: usize) {
         run_one(&state, queue, &run, &mut shutdown).await;
         queue.idle();
     }
-    for run in queue.close() {
-        finish_unstarted(&run, Stop::Shutdown, queue).await;
+    // Finish every queued run before the first deletion waits, so that no run stays out of the
+    // queue and not finished.
+    let runs = queue.close();
+    for run in &runs {
+        end_unstarted(run, Stop::Shutdown, queue);
+    }
+    for run in &runs {
+        delete_image(run).await;
     }
 }
 
