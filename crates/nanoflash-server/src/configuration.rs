@@ -206,6 +206,13 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
     let maximum_output_size = size_field("maximum-output-size", raw.maximum_output_size, "32 MiB")?;
     let run_retention = duration_field("run-retention", raw.run_retention, "1h", false)?;
     let run_storage_size = size_field("run-storage-size", raw.run_storage_size, "1 GiB")?;
+    // The sweep deletes the oldest finished runs past `run-storage-size`. A run of the largest
+    // output must fit, or it would go when it ends, before a client reads it.
+    if run_storage_size < maximum_output_size {
+        return Err(error(format!(
+            "run-storage-size: {run_storage_size} bytes is smaller than maximum-output-size ({maximum_output_size} bytes)"
+        )));
+    }
 
     let default_timeout = duration_field("default-timeout", raw.default_timeout, "60s", false)?;
     let maximum_timeout = duration_field("maximum-timeout", raw.maximum_timeout, "10m", false)?;
@@ -577,6 +584,14 @@ mod tests {
         assert!(error_of(&minimal("maximum-output-size = \"0\"")).contains("maximum-output-size"));
         assert!(error_of(&minimal("run-retention = \"0s\"")).contains("run-retention"));
         assert!(error_of(&minimal("run-storage-size = \"big\"")).contains("run-storage-size"));
+        // The storage cannot hold the largest run: the sweep would delete it when it ends.
+        let message = error_of(&minimal(
+            "maximum-output-size = \"2 MiB\"\nrun-storage-size = \"1 MiB\"",
+        ));
+        assert!(message.contains("run-storage-size"), "{message}");
+        assert!(message.contains("1048576"), "{message}");
+        assert!(message.contains("2097152"), "{message}");
+        assert!(message.contains("maximum-output-size"), "{message}");
         assert!(
             error_of(&minimal("").replace("listen = \"127.0.0.1:0\"", "listen = \"here\""))
                 .contains("listen")

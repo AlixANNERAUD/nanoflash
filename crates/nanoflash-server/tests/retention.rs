@@ -69,10 +69,18 @@ async fn a_finished_run_expires_after_run_retention() {
     assert!(!directory_of(&server, &identifier).exists());
 }
 
-/// Past `run-storage-size`, the oldest finished runs go first, whatever their age.
+/// A script that prints lines without end: its output reaches `maximum-output-size`, and the
+/// server stops it. The output of the run is longer than the maximum by its last records.
+const FLOOD: &str = "yes '{\"line\":\"x\"}'\n";
+
+/// Past `run-storage-size`, the oldest finished runs go first, whatever their age. The size is
+/// not smaller than `maximum-output-size`.
 #[tokio::test]
 async fn the_storage_size_deletes_the_oldest_finished_runs_first() {
-    let server = Server::start(&[("run-storage-size", "\"1 KiB\"")]);
+    let server = Server::start(&[
+        ("run-storage-size", "\"1 KiB\""),
+        ("maximum-output-size", "\"1 KiB\""),
+    ]);
     let mut identifiers = Vec::new();
     for _ in 0..3 {
         let identifier = create(&server, "board-1", SHORT).await;
@@ -88,34 +96,36 @@ async fn the_storage_size_deletes_the_oldest_finished_runs_first() {
     assert!(directory_of(&server, &identifiers[2]).exists());
 }
 
-/// A run that is not finished stays, whatever its output: the size counts finished runs only.
+/// A run that is not finished stays, whatever the total: the size counts finished runs only.
+/// Once it is finished, it is the oldest and goes first.
 #[tokio::test]
 async fn an_active_run_is_never_deleted() {
-    let server = Server::start(&[("run-storage-size", "\"1 KiB\"")]);
-    let script = format!("yes '{{\"line\":\"x\"}}' | head -c 4096\n{}", held(&server));
+    let server = Server::start(&[
+        ("run-storage-size", "\"2 KiB\""),
+        ("maximum-output-size", "\"2 KiB\""),
+    ]);
+    let script = format!("{SHORT}{SHORT}{SHORT}{SHORT}{}", held(&server));
     let active = create(&server, "board-1", &script).await;
-    // The output of the active run is longer than 4 KiB.
     let file = directory_of(&server, &active).join("output.ndjson");
     let start = Instant::now();
-    while std::fs::metadata(&file).map(|data| data.len()).unwrap_or(0) < 4096 {
+    while std::fs::metadata(&file).map(|data| data.len()).unwrap_or(0) < 800 {
         assert!(start.elapsed() < Duration::from_secs(10), "no output");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // A finished run of 1.5 KiB passes the size alone: its removal shows that a sweep ran.
-    let finished = create(
-        &server,
-        "board-2",
-        "i=0\nwhile [ $i -lt 6 ]; do printf '{\"line\":\"%s\"}\\n' \"$(head -c 200 /dev/zero | tr '\\0' x)\"; i=$((i + 1)); done\n",
-    )
-    .await;
-    wait_gone(&server, &finished).await;
+    // A finished run that passes the size alone: its removal shows that a sweep ran.
+    let flooded = create(&server, "board-2", FLOOD).await;
+    wait_gone(&server, &flooded).await;
     let (status, run) = server.get_run(&active).await;
     assert_eq!(status, StatusCode::OK, "{run}");
     assert_eq!(run["state"], "running", "{run}");
     assert!(file.exists());
-    // Once it is finished, its 4 KiB pass the size alone: it goes like the other one.
+    // The active run finishes and stays: it is alone under the size. Another run that passes
+    // the size alone makes the sweep delete the older run first.
     std::fs::write(server.path("release"), "").unwrap();
+    server.wait_finished(&active).await;
+    let flooded = create(&server, "board-2", FLOOD).await;
     wait_gone(&server, &active).await;
+    wait_gone(&server, &flooded).await;
     assert!(!directory_of(&server, &active).exists());
 }
 
