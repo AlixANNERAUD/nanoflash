@@ -255,6 +255,18 @@ fn locked(shared: &Shared) -> MutexGuard<'_, State> {
     shared.state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether the write that the printer is about to do shows the result of the run after the
+/// handler of a signal has started. The handler writes the one result, `interrupted`, so the
+/// write is dropped. The caller holds the lock and asks once: a handler that starts after the
+/// answer finds the result in the shared state and ends with its code.
+fn drop_result(pending_result: &mut Option<u8>, shared: &Shared) -> bool {
+    if pending_result.is_some() && shared.interrupting() {
+        *pending_result = None;
+        return true;
+    }
+    false
+}
+
 /// Where the command prints, and what it knows of what it printed.
 struct Printer<'a> {
     mode: Mode,
@@ -293,14 +305,15 @@ impl<'a> Printer<'a> {
     /// Writes `bytes` to standard output, and notes whether a line is open.
     fn write(&mut self, bytes: &[u8]) -> Result<(), Fault> {
         let mut shared = locked(&self.shared);
+        if drop_result(&mut self.pending_result, &self.shared) {
+            return Ok(());
+        }
         match self.out.write_all(bytes).and_then(|()| self.out.flush()) {
             Ok(()) => {
                 if let Some(last) = bytes.last() {
                     shared.at_line_start = *last == b'\n';
                 }
-                if let Some(code) = self.pending_result.take()
-                    && !self.shared.interrupting()
-                {
+                if let Some(code) = self.pending_result.take() {
                     shared.result = Some(code);
                 }
                 Ok(())
@@ -316,10 +329,11 @@ impl<'a> Printer<'a> {
     /// characters of a terminal are replaced: see `plain`.
     fn note(&mut self, text: &str) {
         let mut shared = locked(&self.shared);
+        if drop_result(&mut self.pending_result, &self.shared) {
+            return;
+        }
         let _ = writeln!(self.err, "{}", plain(text));
-        if let Some(code) = self.pending_result.take()
-            && !self.shared.interrupting()
-        {
+        if let Some(code) = self.pending_result.take() {
             shared.result = Some(code);
         }
     }
@@ -329,7 +343,11 @@ impl<'a> Printer<'a> {
     /// watchdog at once, because the write can block. It goes to the state that the handler reads
     /// when the write is done: see `pending_result`.
     fn result_seen(&mut self, code: u8) {
-        self.shared.set_code(code);
+        // After the handler of a signal has started, the result of the run is not shown, so the
+        // watchdog must not take its code.
+        if !self.shared.interrupting() {
+            self.shared.set_code(code);
+        }
         self.pending_result = Some(code);
     }
 
@@ -2495,28 +2513,48 @@ mod tests {
     #[test]
     fn a_record_after_the_signal_does_not_end_the_run() {
         // The handler has started and the cancel is on its way. The server stops the command and
-        // sends its `server-result` (137, `stopped-by: cancel`) before the handler takes the lock.
-        let (out, err) = (Tape::default(), Tape::default());
-        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
-        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
-        printer.shared.interrupting.store(true, Ordering::SeqCst);
-        let records = lines(&[
-            r#"{"event":"result","result":"passed","matched":"done","line":"done"}"#,
-            r#"{"record":"server-result","exit-code":137,"stopped-by":"cancel","timed-out-by-server":false}"#,
-        ]);
-        assert_eq!(stream(records.as_bytes(), &mut printer).unwrap(), 137);
-        printer.finish(137);
-        // Neither the result of the run nor the end of the command was recorded.
-        assert!(!locked(&printer.shared).finished);
-        assert_eq!(locked(&printer.shared).result, None);
-        assert!(!printer.shared.ended.load(Ordering::SeqCst));
-        // The handler writes `interrupted` and asks for exit code 6.
-        let exits = signal(&printer.shared, &interrupt(true), false, &out, &err);
-        assert_eq!(exits, [6]);
-        assert!(
-            err.text()
-                .ends_with("result: interrupted, the run was not complete\n")
-        );
+        // sends the result of the run and its `server-result` (137, `stopped-by: cancel`) before
+        // the handler takes the lock. The output holds one result: `interrupted`, the last one.
+        for mode in [Mode::Human, Mode::JsonLines] {
+            let json = mode == Mode::JsonLines;
+            let (out, err) = (Tape::default(), Tape::default());
+            let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+            let mut printer = Printer::new(mode, &mut out_writer, &mut err_writer);
+            printer.shared.interrupting.store(true, Ordering::SeqCst);
+            let records = lines(&[
+                r#"{"event":"result","result":"passed","matched":"done","line":"done"}"#,
+                r#"{"record":"server-result","exit-code":137,"stopped-by":"cancel","timed-out-by-server":false}"#,
+            ]);
+            assert_eq!(stream(records.as_bytes(), &mut printer).unwrap(), 137);
+            printer.finish(137);
+            // Neither the result of the run nor the end of the command was recorded.
+            assert!(!locked(&printer.shared).finished);
+            assert_eq!(locked(&printer.shared).result, None);
+            assert_eq!(printer.shared.code(), None);
+            assert!(!printer.shared.ended.load(Ordering::SeqCst));
+            // The handler writes `interrupted` and asks for exit code 6.
+            let exits = signal(&printer.shared, &interrupt(true), json, &out, &err);
+            assert_eq!(exits, [6]);
+            if json {
+                let results: Vec<Value> = out
+                    .text()
+                    .lines()
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                    .filter(|record| record.get("event").and_then(Value::as_str) == Some("result"))
+                    .collect();
+                assert_eq!(results.len(), 1, "{}", out.text());
+                assert_eq!(results[0]["result"], "interrupted");
+                // The last line of standard output is that result.
+                let last: Value = serde_json::from_str(out.text().lines().last().unwrap()).unwrap();
+                assert_eq!(last["result"], "interrupted");
+            } else {
+                assert_eq!(out.text(), "");
+                assert_eq!(
+                    err.text(),
+                    "result: interrupted, the run was not complete\n"
+                );
+            }
+        }
     }
 
     #[test]

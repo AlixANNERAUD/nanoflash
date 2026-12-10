@@ -568,8 +568,9 @@ Behaviour:
   standard error, and the run goes on until its time limit on the server. A signal while the
   command waits for a place in a full queue, or while it uploads the image, sends no cancel: the
   server has no run then. A signal after the run has finished sends no cancel either. A record
-  that comes after the signal does not end the run: the command exits with 6, not with the exit
-  code of the run that it cancelled. The command waits for the handler of the signal before it
+  that comes after the signal does not end the run, and the command does not print the result
+  of the run after the signal: the output holds one result, `interrupted`, and the command exits
+  with 6, not with the exit code of the run that it cancelled. The command waits for the handler of the signal before it
   returns. As on a local run, the command with an end
   condition closes an open line of the device with a line feed, writes
   `result: interrupted, the run was not complete` on standard error (with `--json`, the record
