@@ -21,7 +21,7 @@ use crate::monitor::defmt::DefmtFrame;
 use crate::monitor::end::{EndArguments, EndConditions, Ending, Found, parse_duration};
 use crate::monitor::lines::{MALFORMED_TEXT, Record, defmt_text, json_line};
 use crate::output::{Failure, Mode, render};
-use client::{Request, Response};
+use client::{Method, Request, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -32,6 +32,11 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
+
+/// The media type of one JSON document.
+const JSON: &str = "application/json";
+/// The media type of the records of a run: one JSON object for each line.
+const NDJSON: &str = "application/x-ndjson";
 
 /// The environment variable that holds the token of the server.
 pub const TOKEN_VARIABLE: &str = "NANOFLASH_TOKEN";
@@ -859,9 +864,11 @@ fn list_targets(
 ) -> Result<(), Fault> {
     let url = format!("{base}/targets");
     let response = (services.send)(&Request {
+        method: Method::Get,
         url: &url,
         token,
         body: None,
+        accept: JSON,
         limit: LIST_LIMIT,
     })
     .map_err(|message| connection_fault(address, &message))?;
@@ -970,9 +977,11 @@ fn execute(
     let mut waited = Duration::ZERO;
     for _ in 0..MAXIMUM_ATTEMPTS {
         let response = (services.send)(&Request {
+            method: Method::Post,
             url: &url,
             token: &token,
             body: Some(&image),
+            accept: NDJSON,
             limit,
         })
         .map_err(|message| connection_fault(arguments.address, &message))?;
@@ -1241,9 +1250,11 @@ mod tests {
     /// What a request of a test run was.
     #[derive(Debug, PartialEq)]
     struct Sent {
+        method: Method,
         url: String,
         token: String,
         body: Option<Vec<u8>>,
+        accept: &'static str,
         limit: Duration,
     }
 
@@ -1284,9 +1295,11 @@ mod tests {
         let mut send = |request: &Request<'_>| {
             count.set(count.get() + 1);
             sent.push(Sent {
+                method: request.method,
                 url: request.url.to_string(),
                 token: request.token.to_string(),
                 body: request.body.map(<[u8]>::to_vec),
+                accept: request.accept,
                 limit: request.limit,
             });
             script
@@ -1858,10 +1871,12 @@ mod tests {
         assert_eq!(
             sent,
             [Sent {
+                method: Method::Post,
                 url: "https://lab.example/targets/board-1/run?until=done&fail-on=panic&timeout=30s"
                     .to_string(),
                 token: "tok-1".to_string(),
                 body: Some(vec![1, 2, 3]),
+                accept: NDJSON,
                 limit: Duration::from_secs(30) + RESPONSE_MARGIN,
             }]
         );
@@ -2709,9 +2724,11 @@ mod tests {
         assert_eq!(
             sent,
             [Sent {
+                method: Method::Get,
                 url: "https://lab.example/targets".to_string(),
                 token: "t".to_string(),
                 body: None,
+                accept: JSON,
                 limit: LIST_LIMIT,
             }]
         );

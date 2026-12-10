@@ -16,16 +16,28 @@ pub const AVAILABLE: bool = cfg!(feature = "remote");
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 
-/// One request. The method is `POST` with a body, and `GET` without one.
+/// The method of a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+}
+
+/// One request.
 // Only the client of the feature `remote` reads the members.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub struct Request<'a> {
+    /// `GET` or `POST`.
+    pub method: Method,
     /// The whole address, with its query.
     pub url: &'a str,
     /// The token that goes in the header `Authorization`.
     pub token: &'a str,
-    /// The body of the request, sent as `application/octet-stream`.
+    /// The body of a `POST`, sent as `application/octet-stream`. A `POST` without a body sends an
+    /// empty body. A `GET` sends none: the member is ignored.
     pub body: Option<&'a [u8]>,
+    /// The media type that goes in the header `Accept`.
+    pub accept: &'static str,
     /// The longest time of the whole exchange: the connection, the request and the response,
     /// body included. A response that streams longer is cut.
     pub limit: Duration,
@@ -48,17 +60,17 @@ pub struct Response {
 #[cfg(feature = "remote")]
 pub fn send(request: &Request<'_>) -> Result<Response, String> {
     let agent = agent(request.url, request.limit);
-    let response = match request.body {
-        Some(body) => agent
+    let response = match request.method {
+        Method::Post => agent
             .post(request.url)
             .header("Authorization", format!("Bearer {}", request.token))
-            .header("Accept", "application/x-ndjson")
+            .header("Accept", request.accept)
             .content_type("application/octet-stream")
-            .send(body),
-        None => agent
+            .send(request.body.unwrap_or_default()),
+        Method::Get => agent
             .get(request.url)
             .header("Authorization", format!("Bearer {}", request.token))
-            .header("Accept", "application/json")
+            .header("Accept", request.accept)
             .call(),
     }
     .map_err(|error| error.to_string())?;
