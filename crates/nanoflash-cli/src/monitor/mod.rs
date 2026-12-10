@@ -25,6 +25,8 @@ pub const RECONNECT_INTERVAL: Duration = Duration::from_millis(250);
 pub const REPLAY_IDLE_READS: u32 = 100;
 /// The size of the read buffer.
 const BUFFER_SIZE: usize = 4096;
+/// The most input that the monitor keeps while no port is open, in bytes.
+const PENDING_INPUT_LIMIT: usize = 64 * 1024;
 
 /// What the user did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,7 +241,8 @@ impl Stream {
 
 /// Opens the port of `target`. Tries once at least, then until `options.reconnect_timeout`
 /// has passed or the time limit of the run has passed. Looks at the input between two tries,
-/// and adds the input to send to `pending`: the device gets it when its port is open.
+/// and adds the input to send to `pending`: the device gets it when its port is open. Input
+/// above [`PENDING_INPUT_LIMIT`] is dropped with a note.
 ///
 /// A run needs its device: the time limit that passes while no port is open is an error, as
 /// the reconnect timeout is, and never a pass.
@@ -272,7 +275,13 @@ async fn open_within<P: MonitorPorts>(
                 .into());
         }
         match console.input() {
-            Input::Send(bytes) => pending.extend_from_slice(&bytes),
+            Input::Send(bytes) if pending.len().saturating_add(bytes.len()) <= PENDING_INPUT_LIMIT => {
+                pending.extend_from_slice(&bytes);
+            }
+            Input::Send(bytes) => console.note(&format!(
+                "no port is open and {PENDING_INPUT_LIMIT} bytes of input wait: {} bytes of input are dropped",
+                bytes.len()
+            )),
             Input::Quit => return Ok(Opened::Quit),
             Input::Nothing => {}
         }
