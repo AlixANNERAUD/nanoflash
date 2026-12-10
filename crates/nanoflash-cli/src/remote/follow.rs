@@ -2,11 +2,22 @@
 
 use super::client::{Method, Request, Response};
 use super::{
-    Fault, MAXIMUM_BODY, NDJSON, Printer, Services, Streamed, connection_fault, http_fault, stream,
+    Fault, JSON, LIST_LIMIT, MAXIMUM_BODY, NDJSON, Printer, Services, Streamed, code_of,
+    ending_code, http_fault, plain, stream,
 };
+use crate::output::Mode;
 use serde_json::Value;
 use std::io::{BufReader, Read};
 use std::time::Duration;
+
+/// The first wait before the command asks for the output again after a cut. Each wait is twice
+/// the one before, up to `RECONNECT_LONGEST_WAIT`.
+const RECONNECT_FIRST_WAIT: Duration = Duration::from_secs(1);
+/// The longest wait between two tries to read the output again.
+const RECONNECT_LONGEST_WAIT: Duration = Duration::from_secs(30);
+/// The command gives up when the waits since the last record add up to this time. A server that
+/// restarts needs a few seconds. A run that the server lost needs no more waiting.
+const RECONNECT_GIVE_UP: Duration = Duration::from_secs(300);
 
 /// The address of a run: the address of the server and the identifier that the server gave.
 pub struct RunAddress {
@@ -73,7 +84,114 @@ pub fn created(response: Response, base: &str) -> Result<RunAddress, Fault> {
     })
 }
 
+/// What the command knows of a run that is `finished` on the server.
+struct Finished {
+    /// The exit code of the run, as the server wrote it. `None` for a run that never started.
+    exit_code: Option<i64>,
+    /// Why the server ended the run, when the command did not end by itself.
+    stopped_by: Option<String>,
+    /// The number of records of the output. A reader that has this many records has them all.
+    records: Option<u64>,
+}
+
+/// What the server says of the run.
+enum Observed {
+    /// The run is over. The server holds its records.
+    Finished(Finished),
+    /// The run is queued or running, or the answer does not say: the command cannot tell.
+    Going,
+    /// The server does not have the run.
+    Lost,
+}
+
+/// Asks the server for the state of the run.
+fn observe(run: &RunAddress, token: &str, services: &mut Services<'_>) -> Observed {
+    let url = run.run_url();
+    let Ok(response) = (services.send)(&Request {
+        method: Method::Get,
+        url: &url,
+        token,
+        body: None,
+        accept: JSON,
+        limit: LIST_LIMIT,
+    }) else {
+        return Observed::Going;
+    };
+    match response.status {
+        404 => Observed::Lost,
+        200 => {
+            let mut bytes = Vec::new();
+            if response
+                .body
+                .take(MAXIMUM_BODY)
+                .read_to_end(&mut bytes)
+                .is_err()
+            {
+                return Observed::Going;
+            }
+            let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&bytes) else {
+                return Observed::Going;
+            };
+            if map.get("state").and_then(Value::as_str) != Some("finished") {
+                return Observed::Going;
+            }
+            Observed::Finished(Finished {
+                exit_code: map.get("exit-code").and_then(Value::as_i64),
+                stopped_by: map
+                    .get("stopped-by")
+                    .and_then(Value::as_str)
+                    .map(String::from),
+                records: map.get("records").and_then(Value::as_u64),
+            })
+        }
+        _ => Observed::Going,
+    }
+}
+
+/// The waits between the tries to read the output again.
+struct Patience {
+    /// The sum of the waits since the last record.
+    waited: Duration,
+    /// The next wait.
+    next: Duration,
+}
+
+impl Patience {
+    fn new() -> Patience {
+        Patience {
+            waited: Duration::ZERO,
+            next: RECONNECT_FIRST_WAIT,
+        }
+    }
+
+    /// The next wait, and the wait after it.
+    fn take(&mut self) -> Duration {
+        let wait = self.next;
+        self.waited = self.waited.saturating_add(wait);
+        self.next = wait.saturating_mul(2).min(RECONNECT_LONGEST_WAIT);
+        wait
+    }
+}
+
+/// The failure of a run that the server does not have.
+fn lost() -> Fault {
+    Fault {
+        status: Some(404),
+        ..Fault::device("the run is lost: the server no longer has it, it may have restarted")
+    }
+}
+
 /// Follows the output of `run` and returns the exit code of the run.
+///
+/// The command reads the output with `follow=true`. When the connection fails, or the server
+/// ends the response before `server-result`, the command asks for the state of the run:
+/// - a run that is `finished` has all its records: the command reads the rest with
+///   `follow=false` and ends with the exit code of `server-result`, or with the values of the run
+///   when the record does not come;
+/// - a run that the server does not have (`404`) is lost: the command fails;
+/// - otherwise the command waits 1, 2, 4 seconds and so on, at most 30 seconds, and reads the
+///   output again from the number of records that it has. It gives up when the waits since the
+///   last record add up to 300 seconds.
 pub fn follow(
     run: &RunAddress,
     token: &str,
@@ -81,22 +199,125 @@ pub fn follow(
     services: &mut Services<'_>,
     printer: &mut Printer<'_>,
 ) -> Result<u8, Fault> {
-    let url = run.output_url(0, true);
-    let response = (services.send)(&Request {
-        method: Method::Get,
-        url: &url,
-        token,
-        body: None,
-        accept: NDJSON,
-        limit,
-    })
-    .map_err(|message| connection_fault(&run.base, &message))?;
-    if response.status != 200 {
-        return Err(http_fault(response));
+    let mut received = 0_u64;
+    let mut finished: Option<Finished> = None;
+    let mut patience = Patience::new();
+    loop {
+        let before = received;
+        let url = run.output_url(received, finished.is_none());
+        let reason = match (services.send)(&Request {
+            method: Method::Get,
+            url: &url,
+            token,
+            body: None,
+            accept: NDJSON,
+            limit,
+        }) {
+            Err(message) => format!("cannot reach the server at {}: {message}", run.base),
+            Ok(response) => match response.status {
+                200 => match stream(BufReader::new(response.body), printer, &mut received)? {
+                    Streamed::Result(code) => return Ok(code),
+                    Streamed::Cut(reason) => reason,
+                },
+                404 => return Err(lost()),
+                // A status that says that the request may work later, or that the server fails.
+                status @ (408 | 429 | 500..=599) => format!("the server answered HTTP {status}"),
+                _ => return Err(http_fault(response)),
+            },
+        };
+        if received > before {
+            patience = Patience::new();
+        }
+        if let Some(values) = &finished {
+            // The server holds `records` records of a finished run. A reader that has them all
+            // has read the end of the output too.
+            if values.records.is_none_or(|records| received >= records) {
+                printer.finish(code_of(values.exit_code).unwrap_or(2));
+                return ending_code(
+                    values.exit_code,
+                    values.stopped_by.as_deref(),
+                    false,
+                    printer,
+                );
+            }
+        } else {
+            match observe(run, token, services) {
+                Observed::Lost => return Err(lost()),
+                Observed::Finished(values) => {
+                    finished = Some(values);
+                    continue;
+                }
+                Observed::Going => {}
+            }
+        }
+        if patience.waited >= RECONNECT_GIVE_UP {
+            return Err(Fault::device(format!(
+                "the connection to the server did not come back after {} seconds of waits: the run {} may still go on, check the server (last failure: {})",
+                patience.waited.as_secs(),
+                run.identifier,
+                plain(&reason)
+            )));
+        }
+        let wait = patience.take();
+        // The JSON lines have no text of the command on standard error.
+        if printer.mode != Mode::JsonLines {
+            printer.note(&format!(
+                "{}: reading the output again from the record {received} in {} seconds",
+                plain(&reason),
+                wait.as_secs()
+            ));
+        }
+        (services.sleep)(wait);
     }
-    let mut received = 0;
-    match stream(BufReader::new(response.body), printer, &mut received)? {
-        Streamed::Result(code) => Ok(code),
-        Streamed::Cut(reason) => Err(Fault::device(reason)),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_addresses_of_a_run_hold_its_identifier() {
+        let run = RunAddress {
+            base: "https://x/lab".to_string(),
+            identifier: "r1".to_string(),
+        };
+        assert_eq!(run.run_url(), "https://x/lab/runs/r1");
+        assert_eq!(
+            run.output_url(12, true),
+            "https://x/lab/runs/r1/output?from=12&follow=true"
+        );
+        assert_eq!(
+            run.output_url(0, false),
+            "https://x/lab/runs/r1/output?from=0&follow=false"
+        );
+    }
+
+    #[test]
+    fn an_identifier_is_a_safe_path_segment() {
+        assert!(is_identifier("01939f2e-7c4a-7d1b-9a51-3f0c2b7e8a10"));
+        assert!(is_identifier("r1"));
+        for bad in [
+            "",
+            "a/b",
+            "a?b",
+            "a#b",
+            "..",
+            "a b",
+            "\u{e9}",
+            &"a".repeat(65),
+        ] {
+            assert!(!is_identifier(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_waits_double_up_to_the_longest_one() {
+        let mut patience = Patience::new();
+        let waits: Vec<u64> = (0..9).map(|_| patience.take().as_secs()).collect();
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30, 30, 30]);
+        assert_eq!(
+            patience.waited,
+            Duration::from_secs(1 + 2 + 4 + 8 + 16 + 120)
+        );
     }
 }

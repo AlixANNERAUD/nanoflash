@@ -82,6 +82,12 @@ impl Reply {
         }
     }
 
+    /// The reply answers only the requests whose line starts with `prefix`.
+    fn route(mut self, prefix: &str) -> Reply {
+        self.route = Some(prefix.to_string());
+        self
+    }
+
     /// A successful run that streams `lines`.
     fn stream(lines: &[&str]) -> Reply {
         Reply {
@@ -617,13 +623,13 @@ fn a_missing_token_is_an_input_error_and_nothing_is_sent() {
 }
 
 #[test]
-fn a_stream_that_ends_without_a_result_is_a_failure_of_the_device() {
+fn a_stream_that_ends_without_a_result_asks_for_the_run_and_reports_a_lost_one() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![
-        Reply::created("r1"),
-        Reply::cut(&[r#"{"line":"partial output"}"#]),
-    ]);
+    // The server has no run `r1` any more when the command asks for it: it restarted.
+    let lost = || Reply::error(404, "no run r1").route("GET /runs/r1");
+    let cut = || Reply::cut(&[r#"{"line":"partial output"}"#]).route("GET /runs/r1/output");
+    let server = serve(vec![Reply::created("r1"), cut(), lost()]);
     let output = run(
         &[
             "run",
@@ -637,17 +643,12 @@ fn a_stream_that_ends_without_a_result_is_a_failure_of_the_device() {
     );
     assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
     assert_eq!(text(&output.stdout), "partial output\n");
-    assert!(
-        text(&output.stderr)
-            .starts_with("error: the connection failed before the server sent its result"),
-        "{}",
-        text(&output.stderr)
+    assert_eq!(
+        text(&output.stderr),
+        "error: the run is lost: the server no longer has it, it may have restarted\n"
     );
 
-    let server = serve(vec![
-        Reply::created("r1"),
-        Reply::cut(&[r#"{"line":"partial output"}"#]),
-    ]);
+    let server = serve(vec![Reply::created("r1"), cut(), lost()]);
     let output = run(
         &[
             "run",
@@ -668,6 +669,53 @@ fn a_stream_that_ends_without_a_result_is_a_failure_of_the_device() {
     assert_eq!(last["event"], "error");
     assert_eq!(last["errors"][0]["class"], "device");
     assert_eq!(lines.next(), None);
+}
+
+#[test]
+fn the_output_is_resumed_after_a_cut() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let state =
+        Reply::json(r#"{"identifier":"r1","state":"running","records":2}"#).route("GET /runs/r1");
+    let server = serve(vec![
+        Reply::created("r1"),
+        Reply::cut(&[r#"{"line":"a"}"#, r#"{"line":"b"}"#]).route("GET /runs/r1/output?from=0"),
+        state,
+        Reply::stream(&[r#"{"line":"c"}"#, RESULT_3]).route("GET /runs/r1/output?from=2"),
+    ]);
+    let output = run(
+        &[
+            "run",
+            "--remote",
+            &server.address,
+            "--target",
+            "board-1",
+            path_text(&image),
+        ],
+        Some(TOKEN),
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    // Each record is printed once.
+    assert_eq!(text(&output.stdout), "a\nb\nc\n");
+    assert!(
+        text(&output.stderr).contains("reading the output again from the record 2 in 1 seconds"),
+        "{}",
+        text(&output.stderr)
+    );
+    let lines: Vec<String> = server
+        .requests()
+        .iter()
+        .map(|request| request.request_line.clone())
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "POST /targets/board-1/runs",
+            "GET /runs/r1/output?from=0&follow=true",
+            "GET /runs/r1",
+            "GET /runs/r1/output?from=2&follow=true",
+        ]
+    );
 }
 
 #[test]

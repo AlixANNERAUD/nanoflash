@@ -869,8 +869,13 @@ fn stream(
 /// The exit code of the record `server-result`, or `None` when the record has none. A code that
 /// no exit status holds, such as -1 for a signal, is a failure: 1.
 fn server_exit_code(record: &Value) -> Option<u8> {
-    let code = record.get("exit-code").and_then(Value::as_i64)?;
-    Some(u8::try_from(code).unwrap_or(1))
+    code_of(record.get("exit-code").and_then(Value::as_i64))
+}
+
+/// The exit code of the command for the exit code `code` of a run. A code that no exit status
+/// holds, such as -1 for a signal, is a failure: 1.
+fn code_of(code: Option<i64>) -> Option<u8> {
+    code.map(|code| u8::try_from(code).unwrap_or(1))
 }
 
 /// The exit code of the record `server-result`.
@@ -909,7 +914,7 @@ fn ending_code(
     if (timed_out || stopped_by == Some("deadline")) && printer.mode != Mode::JsonLines {
         printer.note("the server stopped the run at its time limit");
     }
-    Ok(u8::try_from(code).unwrap_or(1))
+    Ok(code_of(Some(code)).unwrap_or(1))
 }
 
 /// The HTTP client and the sleep, as functions: the tests give others.
@@ -2608,7 +2613,11 @@ mod tests {
         fs::write(&image, b"x").unwrap();
         let shared = std::cell::RefCell::new(None);
         let mut script = run_responses("{\"line\":\"a\"}\n").into_iter();
-        let mut send = |_: &Request<'_>| script.next().unwrap();
+        let mut send = |_: &Request<'_>| {
+            script
+                .next()
+                .unwrap_or_else(|| Err("the script has no more responses".to_string()))
+        };
         let mut sleep = |_: Duration| {};
         let mut install = |_: Interrupt, state: Arc<Shared>| {
             *shared.borrow_mut() = Some(state);
@@ -3093,6 +3102,238 @@ mod tests {
             assert_eq!(code, 2, "{stopped_by}");
             assert_eq!(printed.err(), format!("error: {message}\n"), "{stopped_by}");
         }
+    }
+
+    /// The state of the run `r1`, as the server answers `GET /runs/r1`.
+    fn state(state: &str, exit_code: &str, stopped_by: &str, records: u64) -> Response {
+        response(
+            200,
+            &format!(
+                r#"{{"identifier":"r1","state":"{state}","exit-code":{exit_code},"stopped-by":{stopped_by},"records":{records}}}"#
+            ),
+        )
+    }
+
+    fn running() -> Response {
+        state("running", "null", "null", 0)
+    }
+
+    /// Runs an image with the responses of `script` after the creation of a run.
+    fn run_after_creation(
+        script: Vec<Result<Response, String>>,
+    ) -> (u8, Printed, Vec<Sent>, Vec<Duration>) {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let mut responses = vec![Ok(created("r1"))];
+        responses.extend(script);
+        run_with(&arguments("http://lab", Some(&image)), Some("t"), responses)
+    }
+
+    #[test]
+    fn a_cut_stream_is_resumed_from_the_count_of_records() {
+        let (code, printed, sent, waits) = run_after_creation(vec![
+            // Two records, then a record that the cut interrupts.
+            Ok(response(
+                200,
+                "{\"line\":\"a\"}\n{\"line\":\"b\"}\n{\"line\":\"par",
+            )),
+            Ok(running()),
+            Ok(response(200, &lines(&[r#"{"line":"c"}"#, RESULT_0]))),
+        ]);
+        assert_eq!(code, 0, "{}", printed.err());
+        assert_eq!(printed.out(), "a\nb\nc\n");
+        assert_eq!(waits, [Duration::from_secs(1)]);
+        let urls: Vec<&str> = sent.iter().map(|sent| sent.url.as_str()).collect();
+        assert_eq!(
+            urls[1..],
+            [
+                "http://lab/runs/r1/output?from=0&follow=true",
+                "http://lab/runs/r1",
+                "http://lab/runs/r1/output?from=2&follow=true",
+            ]
+        );
+        assert!(
+            printed
+                .err()
+                .starts_with("the server closed the connection in the middle of a record"),
+            "{}",
+            printed.err()
+        );
+    }
+
+    #[test]
+    fn a_cut_of_a_finished_run_reads_the_rest_and_ends() {
+        let (code, printed, sent, waits) = run_after_creation(vec![
+            Ok(response(200, &lines(&[r#"{"line":"a"}"#]))),
+            Ok(state("finished", "3", "null", 3)),
+            Ok(response(
+                200,
+                &lines(&[
+                    r#"{"line":"b"}"#,
+                    r#"{"record":"server-result","exit-code":3,"timed-out-by-server":false}"#,
+                ]),
+            )),
+        ]);
+        assert_eq!(code, 3, "{}", printed.err());
+        assert_eq!(printed.out(), "a\nb\n");
+        // A finished run has all its records: the command does not wait.
+        assert!(waits.is_empty());
+        assert_eq!(sent[3].url, "http://lab/runs/r1/output?from=1&follow=false");
+    }
+
+    #[test]
+    fn a_finished_run_without_a_result_ends_with_the_run_values() {
+        let (code, printed, sent, waits) = run_after_creation(vec![
+            Ok(response(200, &lines(&[r#"{"line":"a"}"#]))),
+            Ok(state("finished", "3", "null", 1)),
+            Ok(response(200, "")),
+        ]);
+        assert_eq!(code, 3, "{}", printed.err());
+        assert_eq!(printed.out(), "a\n");
+        assert!(waits.is_empty());
+        assert_eq!(sent.len(), 4);
+
+        // A run that the deadline of the server ended says so, as the record would.
+        let (code, printed, _, _) = run_after_creation(vec![
+            Ok(response(200, &lines(&[r#"{"line":"a"}"#]))),
+            Ok(state("finished", "137", "\"deadline\"", 1)),
+            Ok(response(200, "")),
+        ]);
+        assert_eq!(code, 137);
+        assert!(printed.err().contains("time limit"), "{}", printed.err());
+
+        // A run that never started ends with the message of its cause.
+        let (code, printed, _, _) = run_after_creation(vec![
+            Ok(response(200, "")),
+            Ok(state("finished", "null", "\"queue-wait\"", 0)),
+            Ok(response(200, &lines(&[]))),
+        ]);
+        assert_eq!(code, 2);
+        assert!(
+            printed.err().contains("queue-wait of the server"),
+            "{}",
+            printed.err()
+        );
+    }
+
+    #[test]
+    fn a_finished_run_with_records_missing_is_read_again() {
+        // The run has 3 records, and the read of the rest ends after one: the command waits and
+        // asks again from the records that it has.
+        let (code, printed, sent, waits) = run_after_creation(vec![
+            Ok(response(200, &lines(&[r#"{"line":"a"}"#]))),
+            Ok(state("finished", "0", "null", 3)),
+            Ok(response(200, &lines(&[r#"{"line":"b"}"#]))),
+            Ok(response(200, &lines(&[RESULT_0]))),
+        ]);
+        assert_eq!(code, 0, "{}", printed.err());
+        assert_eq!(waits.len(), 1);
+        assert_eq!(sent[4].url, "http://lab/runs/r1/output?from=2&follow=false");
+    }
+
+    #[test]
+    fn reconnects_are_bounded() {
+        // The connection never comes back: every request fails.
+        let (code, printed, sent, waits) = run_after_creation(Vec::new());
+        assert_eq!(code, 2);
+        let seconds: Vec<u64> = waits.iter().map(Duration::as_secs).collect();
+        let mut expected = vec![1, 2, 4, 8, 16];
+        expected.extend([30; 9]);
+        assert_eq!(seconds, expected);
+        assert!(seconds.iter().sum::<u64>() >= 300);
+        assert!(
+            printed
+                .err()
+                .contains("did not come back after 301 seconds"),
+            "{}",
+            printed.err()
+        );
+        assert!(
+            printed.err().contains("the run r1 may still go on"),
+            "{}",
+            printed.err()
+        );
+        // An output request and a state request for each wait, the creation and the last try.
+        assert_eq!(sent.len(), 1 + 2 * (waits.len() + 1));
+    }
+
+    #[test]
+    fn running_states_and_failures_of_the_server_are_bounded_too() {
+        let mut script: Vec<Result<Response, String>> = Vec::new();
+        for _ in 0..40 {
+            script.push(Ok(Response {
+                retry_after: Some("1".to_string()),
+                ..response(503, "{}")
+            }));
+            script.push(Ok(running()));
+        }
+        let (code, printed, _, waits) = run_after_creation(script);
+        assert_eq!(code, 2);
+        assert_eq!(waits.iter().map(Duration::as_secs).sum::<u64>(), 301);
+        assert!(
+            printed.err().contains("the server answered HTTP 503"),
+            "{}",
+            printed.err()
+        );
+    }
+
+    #[test]
+    fn the_waits_start_again_after_a_record() {
+        let (code, printed, _, waits) = run_after_creation(vec![
+            Ok(response(200, &lines(&[r#"{"line":"a"}"#]))),
+            Ok(running()),
+            // Nothing: the wait doubles.
+            Err("refused".to_string()),
+            Ok(running()),
+            // A record comes: the next wait is the first one again.
+            Ok(response(200, &lines(&[r#"{"line":"b"}"#]))),
+            Ok(running()),
+            Ok(response(200, &lines(&[RESULT_0]))),
+        ]);
+        assert_eq!(code, 0, "{}", printed.err());
+        let seconds: Vec<u64> = waits.iter().map(Duration::as_secs).collect();
+        assert_eq!(seconds, [1, 2, 1]);
+    }
+
+    #[test]
+    fn a_lost_run_is_reported() {
+        for script in [
+            // The state says that the server does not have the run.
+            vec![
+                Ok(response(200, &lines(&[r#"{"line":"a"}"#]))),
+                Ok(response(404, "{}")),
+            ],
+            // The output says it.
+            vec![Ok(response(404, "{}"))],
+        ] {
+            let (code, printed, _, waits) = run_after_creation(script);
+            assert_eq!(code, 2);
+            assert!(waits.is_empty());
+            assert!(
+                printed.err().ends_with(
+                    "error: the run is lost: the server no longer has it, it may have restarted\n"
+                ),
+                "{}",
+                printed.err()
+            );
+        }
+    }
+
+    #[test]
+    fn a_refusal_of_the_output_is_a_failure_and_is_not_resumed() {
+        let (code, printed, sent, waits) = run_after_creation(vec![Ok(response(
+            401,
+            r#"{"type":"https://x/#unauthorized","detail":"token not accepted","error":"token not accepted"}"#,
+        ))]);
+        assert_eq!(code, 1);
+        assert_eq!(sent.len(), 2);
+        assert!(waits.is_empty());
+        assert!(
+            printed.err().contains("(HTTP 401): token not accepted"),
+            "{}",
+            printed.err()
+        );
     }
 
     #[test]
