@@ -66,7 +66,7 @@ The list holds only the targets that the client can use.
 | `client` | The name of the client that created the run. Every client of the target can see the run. |
 | `state` | `queued`, `running` or `finished`. `finished` is the final state. |
 | `queue-position` | 1 for the run that starts next on the target. `null` when the run is not queued. For a very short time after the worker takes a run, a queued run can have `null`. |
-| `created-at`, `started-at`, `finished-at` | The times. `started-at` is `null` until the command starts and for a run that never starts. `finished-at` is `null` until the run is finished. |
+| `created-at`, `started-at`, `finished-at` | The times. `started-at` is `null` until the run starts and for a run that never leaves the queue. `finished-at` is `null` until the run is finished. |
 | `records` | The number of records in the output so far. A client that read `records` records of a finished run has all of them. |
 | `exit-code` | The exit code of the command. `null` until the run ends, and for a run that never left the queue. 255 when the server could not start the command or could not get its exit code. |
 | `stopped-by` | Why the server ended the run. See the next list. |
@@ -145,7 +145,7 @@ An empty value, a value that is given twice and a value that is not valid give `
 
 A client counts the complete lines that it received, without the empty lines. After a cut, it drops an incomplete last line and asks again with `from` set to its count. The records that it already has do not come twice.
 
-A response can also end without `server-result`, for example when the server cannot write the output (`storage-failure`). The client then reads `GET /runs/{identifier}`. A `finished` run holds `exit-code` and `stopped-by`, and the client does not ask for the output again.
+A response can also end without `server-result`, for example when the server cannot write the output (`storage-failure`). The client then reads `GET /runs/{identifier}`. When the run is `finished` and the client holds `records` records, the output is complete: the client ends with `exit-code` and `stopped-by`. With fewer records, it reads the rest with `follow=false`.
 
 ## Input
 
@@ -377,4 +377,4 @@ async function* follow(
 }
 ```
 
-`fetch` has no read timeout. A connection that stays open without data (a half-open connection) blocks `reader.read()` until the caller aborts it: pass an `AbortSignal` with a time limit to `fetch` when this case matters.
+`fetch` has no read timeout. A connection that stays open without data (a half-open connection) blocks `reader.read()` until the caller aborts it: pass an `AbortSignal` with a time limit to `fetch` when this case matters. The limit covers the whole response, not the time without data: when it cuts a followed response, the loop above asks again from `seen`.

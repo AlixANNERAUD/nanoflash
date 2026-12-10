@@ -82,9 +82,10 @@ Every wait of a run is bounded, so that a run always ends and gives the board ba
 Without a client, a run still holds the board for at most `maximum-timeout` +
 `flash-allowance`, plus the stop of the command (at most 5 s after `SIGKILL`), the end of its
 output (at most the longer of 10 s and `client-timeout`) and the recovery of the board (at most
-`recover-timeout`, plus 2 s for its output). `nanoflash run --remote` cancels the run when it
-gets a signal and when it cannot follow the output any more, so only a client that dies without
-a signal leaves a run on the server.
+`recover-timeout`, plus 5 s after `SIGKILL` and 2 s for its output). `nanoflash run --remote`
+cancels the run when it gets a signal and when it cannot follow the output any more, so a run
+stays on the server only when the client dies without a signal, or when its cancel does not
+reach the server.
 
 `stopped-by` is `null` when the command ended by itself and nothing cut it. A cancel gives
 `cancel`. The values `output-limit` and `storage-failure` can come with an `exit-code` that is

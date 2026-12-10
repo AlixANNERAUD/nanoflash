@@ -545,17 +545,19 @@ Behaviour:
   there is none after the result. The forwarding stops when the command has finished. The output
   does not depend on the input: the run goes on when the forwarding stops. `--raw` stays refused
   with `--remote`. Each request has a limit of 30 seconds.
-- **A full queue.** The status 503 with the problem type `queue-full`, without a problem type,
-  or with the type `about:blank` of a proxy, means the queue of the server is full. A proxy in front of the server can answer 429 (too
-  many requests), and the command treats it as a full queue. The status 503 with the type
-  `server-stopping` or `server-failure` ends the command at once with exit code 2 and the message
-  `the server is stopping` or `the server failed`, followed by the `detail` of the server. With
-  `--queue-wait`, the command waits for the seconds of the header `Retry-After` (5 seconds when
-  the header is absent or is a date, and at least 1 second, also for `Retry-After: 0`), writes a
-  note on standard error and sends the image again. It stops when the next wait would pass
-  `--queue-wait`, or after 100 tries, and reports the error of the server. This applies to the
-  creation of the run. After the creation, a run that waits for its board is a `queued` run: the
-  command waits for the output, and the `queue-wait` of the server ends the wait.
+- **A full queue.** The status 503 with the problem type `queue-full`, without a problem type, or
+  with the type `about:blank` of a proxy, means the queue of the server is full. A proxy in front of
+  the server can answer 429 (too many requests), and the command treats it as a full queue. The
+  status 503 with the type `server-stopping` or `server-failure` ends the command at once with exit
+  code 2 and the message `the server is stopping` or `the server failed`, followed by the `detail`
+  of the server. A 503 with any other problem type also ends the command at once, with the message
+  `the server is not available`. With `--queue-wait`, the command waits for the seconds of the
+  header `Retry-After` (5 seconds when the header is absent or is a date, and at least 1 second,
+  also for `Retry-After: 0`), writes a note on standard error and sends the image again. It stops
+  when the next wait would pass `--queue-wait`, or after 100 tries, and reports the error of the
+  server. This applies to the creation of the run. After the creation, a run that waits for its
+  board is a `queued` run: the command waits for the output, and the `queue-wait` of the server ends
+  the wait.
 - **The time limits.** The connection must open within 10 seconds. Each request of the creation
   and of the output must end within `--timeout` plus 20 minutes, or within 80 minutes without
   `--timeout` (60 minutes plus 20 minutes). The extra 20 minutes cover the queue and the flash,
@@ -575,26 +577,26 @@ Behaviour:
   `POST <address>/runs/<identifier>/cancel` once, with a limit of 2 seconds, so that the run does
   not hold the board. The answers `202`, `404` and `409` are a success. When the cancel fails, the
   command writes the same note as for a signal. The exit code is the one of the failure.
-- **Signals.** Ctrl-C, `SIGINT`, `SIGTERM` and `SIGHUP` end the command at once, from just
-  before the first request on: while it uploads the image, while it reads the stream and while
-  it waits for a place in the queue. A signal before that, while the command checks its
-  arguments and reads the image, has its usual effect. When the server has created the run, the
-  command first sends `POST <address>/runs/<identifier>/cancel` with a limit of 2 seconds:
-  the server stops a running run (it kills the command and recovers the board before the next
-  run) and removes a queued run from the queue. The answers `202`, `409` (the run is over) and
-  `404` (the server no longer has the run) are a success. When the cancel fails, the command writes
-  `the server did not confirm the cancel: the run ends at its time limit on the server` on
-  standard error, and the run goes on until its time limit on the server. A signal while the
-  command waits for a place in a full queue, or while it uploads the image, sends no cancel: the
-  server has no run then. A signal after the run has finished sends no cancel either. A record
-  that comes after the signal does not end the run, and the command does not print the result
-  of the run after the signal: the output holds one result, `interrupted`, and the command exits
-  with 6, not with the exit code of the run that it cancelled. The command waits for the handler
-  of the signal before it returns. As on a local run, the command with an end condition closes
-  an open line of the device with a line feed, writes `result: interrupted, the run was not
-  complete` on standard error (with `--json`, the record
-  `result` as the last line of standard output) and exits with 6. Without an end condition it
-  exits with 0 and writes nothing. A signal during `--list-targets` has its usual effect.
+- **Signals.** Ctrl-C, `SIGINT`, `SIGTERM` and `SIGHUP` end the command at once, from just before
+  the first request on: while it uploads the image, while it reads the stream and while it waits for
+  a place in the queue. A signal before that, while the command checks its arguments and reads the
+  image, has its usual effect. When the server has created the run, the command first sends
+  `POST <address>/runs/<identifier>/cancel` with a limit of 2 seconds: the server stops a running
+  run (it kills the command and recovers the board before the next run) and removes a queued run
+  from the queue. The answers `202`, `409` (the run is over) and `404` (the server no longer has the
+  run) are a success. When the cancel fails, the command writes
+  `the server did not confirm the cancel: the run ends at its time limit on the server` on standard
+  error, and the run goes on until its time limit on the server. A signal while the command waits
+  for a place in a full queue, or while it uploads the image, sends no cancel: the server has no run
+  then. A signal after the run has finished sends no cancel either. A record that comes after the
+  signal does not end the run, and the command does not print the result of the run after the
+  signal: the output holds one result, `interrupted`, and the command exits with 6, not with the
+  exit code of the run that it cancelled. The command waits for the handler of the signal before it
+  returns. As on a local run, the command with an end condition closes an open line of the device
+  with a line feed, writes `result: interrupted, the run was not complete` on standard error (with
+  `--json`, the record `result` as the last line of standard output) and exits with 6. Without an
+  end condition it exits with 0 and writes nothing. A signal during `--list-targets` has its usual
+  effect.
 - **Signals and results.** The result is the last output and the only one. When the command has
   written the result of the run (the record `result`) and `server-result` has not come, a signal
   prints nothing more and the command exits at once with the exit code of that result: 0 passed,
@@ -605,13 +607,14 @@ Behaviour:
   can be apart. If `server-result` arrives, its `exit-code` is the exit code of the command, as
   always. When the server has sent its `server-result`, a signal changes nothing, and the exit
   code is the one of the server.
-- **Signals and a full pipe.** A reader that has stopped reading the output can block the
-  command in a write. The signal still ends the command: after 3 seconds the command exits and
-  writes nothing. The exit code is the code of the result that the command has written or is
-  writing: the result of the run, the result of the server, or the failure that the command
-  reports. When the signal handler is writing its own `interrupted` result, or when no result is
-  decided, the code is the one of the signal ending (6 with an end condition, else 0). The exit can cut a line that the command was writing, so the last line of
-  a `--json` output can be partial. Without a reader that stops, this does not happen.
+- **Signals and a full pipe.** A reader that has stopped reading the output can block the command in
+  a write. The signal still ends the command: after 3 seconds the command exits and writes nothing.
+  The exit code is the code of the result that the command has written or is writing: the result of
+  the run, the result of the server, or the failure that the command reports. When the signal
+  handler is writing its own `interrupted` result, or when no result is decided, the code is the one
+  of the signal ending (6 with an end condition, else 0). The exit can cut a line that the command
+  was writing, so the last line of a `--json` output can be partial. Without a reader that stops,
+  this does not happen.
 - **Redirects.** The command follows none: it would send the token and the image to an address
   that you did not choose. The error names the `Location` of the server. Give that address to
   `--remote`.

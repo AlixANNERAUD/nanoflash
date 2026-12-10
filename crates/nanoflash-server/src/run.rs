@@ -67,7 +67,8 @@ pub enum Stop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outcome {
     /// The exit code of the command; `128 + signal` when a signal stopped it, 255 when the
-    /// server could not get it, `None` when the command never started.
+    /// server could not start the command or could not get its exit code, `None` when the run
+    /// never left the queue.
     pub exit_code: Option<i32>,
     /// Why the server stopped the run, when it did.
     pub stop: Option<Stop>,
@@ -183,7 +184,9 @@ pub struct RunView {
     /// The number of records in the output so far.
     #[schema(minimum = 0)]
     pub records: u64,
-    /// The exit code of the command: `null` while the run did not end, and when it never started.
+    /// The exit code of the command: `null` while the run did not end, and for a run that never
+    /// left the queue. 255 when the server could not start the command or could not get its exit
+    /// code.
     #[schema(required = true)]
     pub exit_code: Option<i32>,
     /// Why the server ended the run. `null` when the command ended by itself and nothing cut it.

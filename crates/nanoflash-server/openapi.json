@@ -524,7 +524,7 @@
             "type": "string"
           },
           "exit-code": {
-            "description": "The exit code of the command: `null` while the run did not end, and when it never started.",
+            "description": "The exit code of the command: `null` while the run did not end, and for a run that never\nleft the queue. 255 when the server could not start the command or could not get its exit\ncode.",
             "format": "int32",
             "type": [
               "integer",
