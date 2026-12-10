@@ -175,7 +175,7 @@ pub fn cancel_run(state: &ServerState, run: &Arc<Run>) -> Result<(), Problem> {
     if let Some(queue) = state.targets.get(run.target)
         && queue.remove(run.identifier).is_some()
     {
-        finish_unstarted(run, Stop::Cancel);
+        finish_unstarted(run, Stop::Cancel, queue);
         return Ok(());
     }
     match run.request_stop(Stop::Cancel) {

@@ -11,10 +11,12 @@
 //! reason.
 //!
 //! A run that stays queued for the queue wait of the server (counted from its complete image)
-//! leaves the queue and finishes without a start.
+//! leaves the queue and finishes without a start. A run that finishes without a start writes a
+//! `server-log` record that tells why, then its `server-result` record.
 
+use crate::configuration;
 use crate::job::{self, Invocation};
-use crate::run::{Outcome, Run, Stop};
+use crate::run::{Append, Outcome, Run, Stop};
 use crate::server;
 use crate::state::{State, lock};
 use std::collections::VecDeque;
@@ -33,6 +35,8 @@ pub struct TargetQueue {
 }
 
 struct Shared {
+    /// The name of the target, for the messages of its runs.
+    name: String,
     /// The most places: reservations and queued runs together.
     length: usize,
     /// How long a run can stay queued.
@@ -68,11 +72,12 @@ impl Drop for Reservation {
 }
 
 impl TargetQueue {
-    /// A queue that holds at most `length` runs before they start. A run can stay in it for
-    /// `queue_wait`.
-    pub fn new(length: usize, queue_wait: Duration) -> TargetQueue {
+    /// The queue of the target `name`. It holds at most `length` runs before they start. A run
+    /// can stay in it for `queue_wait`.
+    pub fn new(name: &str, length: usize, queue_wait: Duration) -> TargetQueue {
         TargetQueue {
             shared: Arc::new(Shared {
+                name: name.to_string(),
                 length,
                 queue_wait,
                 inner: Mutex::new(Inner {
@@ -114,7 +119,7 @@ impl TargetQueue {
             inner.closed
         };
         if closed {
-            finish_unstarted(&run, Stop::Shutdown);
+            finish_unstarted(&run, Stop::Shutdown, self);
             return;
         }
         self.shared.wake.notify_one();
@@ -124,7 +129,7 @@ impl TargetQueue {
             tokio::select! {
                 () = tokio::time::sleep(queue.shared.queue_wait) => {
                     if queue.remove(run.identifier).is_some() {
-                        finish_unstarted(&run, Stop::QueueWait);
+                        finish_unstarted(&run, Stop::QueueWait, &queue);
                     }
                 }
                 // The run started, or finished: nothing to wait for.
@@ -194,20 +199,42 @@ impl TargetQueue {
     }
 }
 
-/// End a run that never started: `stop` is the reason, unless another stop came first. Delete the
-/// image, which nothing runs.
-pub fn finish_unstarted(run: &Run, stop: Stop) {
+/// End a run that never started: `stop` is the reason, unless another stop came first. The output
+/// of the run tells the reason in a `server-log` record, then ends with the `server-result`
+/// record, which has no exit code. Delete the image, which nothing runs.
+pub fn finish_unstarted(run: &Run, stop: Stop, queue: &TargetQueue) {
     let _ = run.request_stop(stop);
     let stop = run.command_ended().unwrap_or(stop);
+    let note = match stop {
+        Stop::Cancel => "nanoflash-server: the run was cancelled before it started".to_string(),
+        Stop::QueueWait => format!(
+            "nanoflash-server: the target \"{}\" stayed busy for {}, the run did not start",
+            queue.shared.name,
+            configuration::format_duration(queue.shared.queue_wait)
+        ),
+        Stop::Shutdown => "nanoflash-server: the server stops, the run did not start".to_string(),
+        Stop::Deadline | Stop::OutputLimit | Stop::StorageFailure => {
+            "nanoflash-server: the run did not start".to_string()
+        }
+    };
+    let outcome = Outcome {
+        exit_code: None,
+        stop: Some(stop),
+    };
+    for record in [job::log_record(&note), job::result_record(&outcome)] {
+        if let Append::Failed(error) = run.append(&record) {
+            eprintln!(
+                "run {}: cannot write the output of the run: {error}",
+                run.identifier
+            );
+        }
+    }
     if let Err(error) = std::fs::remove_file(&run.image)
         && error.kind() != std::io::ErrorKind::NotFound
     {
         eprintln!("run {}: cannot delete the image: {error}", run.identifier);
     }
-    run.finish(Outcome {
-        exit_code: None,
-        stop: Some(stop),
-    });
+    run.finish(outcome);
 }
 
 /// Start the worker of the target at `target`. It ends when the server stops, after the run that
@@ -228,20 +255,25 @@ async fn work(state: Arc<State>, target: usize) {
             () = job::stopping(&mut shutdown) => break,
             run = queue.next() => run,
         };
-        run_one(&state, &run, &mut shutdown).await;
+        run_one(&state, queue, &run, &mut shutdown).await;
         queue.idle();
     }
     for run in queue.close() {
-        finish_unstarted(&run, Stop::Shutdown);
+        finish_unstarted(&run, Stop::Shutdown, queue);
     }
 }
 
 /// Run one run on its board, then recover the board when it needs it.
-async fn run_one(state: &State, run: &Arc<Run>, shutdown: &mut watch::Receiver<bool>) {
+async fn run_one(
+    state: &State,
+    queue: &TargetQueue,
+    run: &Arc<Run>,
+    shutdown: &mut watch::Receiver<bool>,
+) {
     let configuration = &state.configuration;
     let Some(target) = configuration.targets.get(run.target) else {
         eprintln!("run {}: the target has no configuration", run.identifier);
-        finish_unstarted(run, Stop::Cancel);
+        finish_unstarted(run, Stop::Cancel, queue);
         return;
     };
     let description = format!(
@@ -249,11 +281,11 @@ async fn run_one(state: &State, run: &Arc<Run>, shutdown: &mut watch::Receiver<b
         target.name, run.client, run.identifier
     );
     if *shutdown.borrow() {
-        finish_unstarted(run, Stop::Shutdown);
+        finish_unstarted(run, Stop::Shutdown, queue);
         return;
     }
     if let Err(stop) = run.start() {
-        finish_unstarted(run, stop);
+        finish_unstarted(run, stop, queue);
         return;
     }
     let running = state.running.enter();
@@ -323,6 +355,15 @@ mod tests {
         }
     }
 
+    /// The lines of the output file of `run`.
+    fn output_lines(run: &Run) -> Vec<String> {
+        std::fs::read_to_string(run.output_path())
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
     fn script_holding_until(release: &Path) -> String {
         format!(
             "while [ ! -e {} ]; do sleep 0.05; done\n",
@@ -333,7 +374,7 @@ mod tests {
     #[tokio::test]
     async fn reservations_are_bounded() {
         let directory = testing::directory();
-        let queue = TargetQueue::new(2, Duration::from_secs(60));
+        let queue = TargetQueue::new("board-1", 2, Duration::from_secs(60));
         let first = queue.reserve().unwrap();
         let _second = queue.reserve().unwrap();
         assert!(queue.reserve().is_none());
@@ -389,7 +430,7 @@ mod tests {
     async fn queue_wait_finishes_a_queued_run() {
         let directory = testing::directory();
         // No worker takes the run: the board is busy.
-        let queue = TargetQueue::new(2, Duration::from_secs(1));
+        let queue = TargetQueue::new("board-1", 2, Duration::from_secs(1));
         let run = testing::run(directory.path(), "run", "exit 0\n");
         queue.push(queue.reserve().unwrap(), Arc::clone(&run));
         assert_eq!(run.snapshot().state, RunState::Queued);
@@ -408,6 +449,15 @@ mod tests {
             })
         );
         assert!(run.snapshot().started_at.is_none());
+        // The output tells why, and ends with the result.
+        assert_eq!(
+            output_lines(&run),
+            [
+                "{\"record\":\"server-log\",\"text\":\"nanoflash-server: the target \\\"board-1\\\" stayed busy for 1s, the run did not start\"}",
+                "{\"record\":\"server-result\",\"exit-code\":null,\"timed-out-by-server\":false,\"stopped-by\":\"queue-wait\"}",
+            ]
+        );
+        assert_eq!(run.progress().borrow().records, 2);
         // Nothing runs the image: the server deletes it.
         assert!(!run.image.exists());
         assert_eq!(queue.queued(), 0);
@@ -419,7 +469,7 @@ mod tests {
     #[tokio::test]
     async fn queue_positions_count_from_one() {
         let directory = testing::directory();
-        let queue = TargetQueue::new(4, Duration::from_secs(60));
+        let queue = TargetQueue::new("board-1", 4, Duration::from_secs(60));
         let runs: Vec<_> = (0..3)
             .map(|index| testing::run(directory.path(), &format!("run-{index}"), "exit 0\n"))
             .collect();
@@ -461,6 +511,13 @@ mod tests {
             })
         );
         assert!(!marker.exists());
+        assert_eq!(
+            output_lines(&cancelled),
+            [
+                "{\"record\":\"server-log\",\"text\":\"nanoflash-server: the run was cancelled before it started\"}",
+                "{\"record\":\"server-result\",\"exit-code\":null,\"timed-out-by-server\":false,\"stopped-by\":\"cancel\"}",
+            ]
+        );
         worker.abort();
     }
 
@@ -495,9 +552,17 @@ mod tests {
             .await
             .expect("the worker did not end")
             .unwrap();
+        assert_eq!(
+            output_lines(&queued),
+            [
+                "{\"record\":\"server-log\",\"text\":\"nanoflash-server: the server stops, the run did not start\"}",
+                "{\"record\":\"server-result\",\"exit-code\":null,\"timed-out-by-server\":false,\"stopped-by\":\"shutdown\"}",
+            ]
+        );
         // A run that joins after the stop finishes at once.
         let late = testing::run(directory.path(), "late", "exit 0\n");
         enqueue(&state, &late);
         assert_eq!(late.snapshot().outcome.unwrap().stop, Some(Stop::Shutdown));
+        assert_eq!(output_lines(&late).len(), 2);
     }
 }

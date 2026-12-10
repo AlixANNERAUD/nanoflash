@@ -73,7 +73,13 @@ pub fn state(directory: &Path, settings: &str) -> (Arc<State>, watch::Sender<boo
     let targets = configuration
         .targets
         .iter()
-        .map(|_| TargetQueue::new(configuration.queue_length, configuration.queue_wait))
+        .map(|target| {
+            TargetQueue::new(
+                &target.name,
+                configuration.queue_length,
+                configuration.queue_wait,
+            )
+        })
         .collect();
     let runs_directory = directory.join("runs");
     std::fs::create_dir_all(&runs_directory).unwrap();

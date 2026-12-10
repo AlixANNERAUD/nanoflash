@@ -49,7 +49,13 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
     let targets = configuration
         .targets
         .iter()
-        .map(|_| TargetQueue::new(configuration.queue_length, configuration.queue_wait))
+        .map(|target| {
+            TargetQueue::new(
+                &target.name,
+                configuration.queue_length,
+                configuration.queue_wait,
+            )
+        })
         .collect();
     let maximum_connections = configuration.maximum_connections;
     let connections = Arc::new(Semaphore::new(maximum_connections));

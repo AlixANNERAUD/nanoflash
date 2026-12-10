@@ -4,7 +4,7 @@
 //! server stops the whole group when the deadline passes, when the run is stopped, and when the
 //! server stops. Each line of standard output goes to the output of the run as it is, except
 //! the empty ones; each line of standard error goes as a `server-log` record. The last line is
-//! always the `server-result` record.
+//! always the `server-result` record, which tells the exit code and the stop of the run.
 //!
 //! The job writes to a file and never waits for a reader. Every wait of a job is bounded, so
 //! that a job always ends and gives the board back.
@@ -143,6 +143,7 @@ struct ResultRecord {
     record: &'static str,
     exit_code: Option<i32>,
     timed_out_by_server: bool,
+    stopped_by: Option<Stop>,
 }
 
 #[derive(Serialize)]
@@ -165,6 +166,7 @@ pub fn result_record(outcome: &Outcome) -> Bytes {
         record: "server-result",
         exit_code: outcome.exit_code,
         timed_out_by_server: outcome.timed_out_by_server(),
+        stopped_by: outcome.stop,
     })
 }
 
@@ -719,8 +721,31 @@ mod tests {
         };
         assert_eq!(
             result_record(&outcome),
-            "{\"record\":\"server-result\",\"exit-code\":3,\"timed-out-by-server\":false}\n"
+            "{\"record\":\"server-result\",\"exit-code\":3,\"timed-out-by-server\":false,\"stopped-by\":null}\n"
         );
+        let stopped = |exit_code, stop| Outcome {
+            exit_code,
+            stop: Some(stop),
+        };
+        assert_eq!(
+            result_record(&stopped(Some(137), Stop::Deadline)),
+            "{\"record\":\"server-result\",\"exit-code\":137,\"timed-out-by-server\":true,\"stopped-by\":\"deadline\"}\n"
+        );
+        // A run that never started has no exit code.
+        for (stop, name) in [
+            (Stop::Cancel, "cancel"),
+            (Stop::QueueWait, "queue-wait"),
+            (Stop::OutputLimit, "output-limit"),
+            (Stop::StorageFailure, "storage-failure"),
+            (Stop::Shutdown, "shutdown"),
+        ] {
+            assert_eq!(
+                result_record(&stopped(None, stop)),
+                format!(
+                    "{{\"record\":\"server-result\",\"exit-code\":null,\"timed-out-by-server\":false,\"stopped-by\":\"{name}\"}}\n"
+                )
+            );
+        }
         assert_eq!(
             log_record("a \"quoted\" text"),
             "{\"record\":\"server-log\",\"text\":\"a \\\"quoted\\\" text\"}\n"
@@ -851,7 +876,7 @@ mod tests {
         );
         assert_eq!(
             lines.last().unwrap(),
-            "{\"record\":\"server-result\",\"exit-code\":0,\"timed-out-by-server\":false}"
+            "{\"record\":\"server-result\",\"exit-code\":0,\"timed-out-by-server\":false,\"stopped-by\":null}"
         );
         // The image and the temporary files are gone, the output stays.
         let mut names: Vec<_> = std::fs::read_dir(directory.path().join("run"))

@@ -167,13 +167,16 @@ async fn processes_of_the_command_stop_at_the_deadline() {
     let (status, records) = server.run("board-1", "", &script).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(records.last().unwrap()["timed-out-by-server"], true);
+    assert_eq!(records.last().unwrap()["stopped-by"], "deadline");
     assert!(
         wait_stopped(&grandchild).await,
         "the process of the command still runs"
     );
 }
 
-/// `SIGTERM` stops the jobs and their processes, sends the last records, and ends the server.
+/// `SIGTERM` stops the jobs and their processes, sends the last records, and ends the server. A
+/// run that waits in the queue never starts: its follower gets a note, the last record without an
+/// exit code, and the end of the response.
 #[tokio::test]
 async fn stop_of_the_server() {
     let mut server = Server::start(&[]);
@@ -191,6 +194,11 @@ async fn stop_of_the_server() {
         let frame = body.frame().await.unwrap().unwrap();
         received.extend_from_slice(frame.data_ref().unwrap());
     }
+    // The board is busy: this run waits in the queue, and a client follows it.
+    let marker = server.path("queued-ran");
+    let (queued, _queued_connection) =
+        follow(&server, "board-1", format!("touch {}\n", marker.display())).await;
+    let queued_body = queued.into_body();
 
     let pid = nix::unistd::Pid::from_raw(i32::try_from(server.child.id()).unwrap());
     nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM).unwrap();
@@ -200,6 +208,32 @@ async fn stop_of_the_server() {
         .unwrap()
         .to_bytes();
     received.extend_from_slice(&rest);
+    let queued_rest = tokio::time::timeout(Duration::from_secs(10), queued_body.collect())
+        .await
+        .expect("the response of the queued run did not end")
+        .unwrap()
+        .to_bytes();
+    let queued_records: Vec<Value> = String::from_utf8(queued_rest.to_vec())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        queued_records,
+        [
+            serde_json::json!({
+                "record": "server-log",
+                "text": "nanoflash-server: the server stops, the run did not start"
+            }),
+            serde_json::json!({
+                "record": "server-result",
+                "exit-code": null,
+                "timed-out-by-server": false,
+                "stopped-by": "shutdown"
+            }),
+        ]
+    );
+    assert!(!marker.exists(), "the queued run started");
     let records: Vec<Value> = String::from_utf8(received)
         .unwrap()
         .lines()
@@ -212,7 +246,7 @@ async fn stop_of_the_server() {
     })));
     assert_eq!(
         result(&output),
-        &serde_json::json!({"record": "server-result", "exit-code": 137, "timed-out-by-server": false})
+        &serde_json::json!({"record": "server-result", "exit-code": 137, "timed-out-by-server": false, "stopped-by": "shutdown"})
     );
 
     let start = Instant::now();

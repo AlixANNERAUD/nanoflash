@@ -353,6 +353,24 @@ async fn cancel_of_a_queued_run() {
     assert_eq!(cancelled["queue-position"], Value::Null);
     // The server deleted its image.
     assert!(!directory.join("image.bin").exists());
+    // The output tells why the run did not start.
+    let (_, records) = server.output(identifier, "").await;
+    assert_eq!(
+        records,
+        [
+            serde_json::json!({
+                "record": "server-log",
+                "text": "nanoflash-server: the run was cancelled before it started"
+            }),
+            serde_json::json!({
+                "record": "server-result",
+                "exit-code": null,
+                "timed-out-by-server": false,
+                "stopped-by": "cancel"
+            }),
+        ]
+    );
+    assert_eq!(cancelled["records"], 2);
     // A second cancel finds the run finished.
     let (status, headers, body) = server
         .call(
@@ -463,7 +481,10 @@ async fn cancel_of_a_running_run() {
     );
 
     let (_, records) = server.output(identifier, "?follow=true").await;
-    assert_eq!(result(&records)["exit-code"], 137);
+    assert_eq!(
+        result(&records),
+        &serde_json::json!({"record": "server-result", "exit-code": 137, "timed-out-by-server": false, "stopped-by": "cancel"})
+    );
     let finished = server.wait_finished(identifier).await;
     assert_eq!(finished["exit-code"], 137);
     assert_eq!(finished["stopped-by"], "cancel");
@@ -551,15 +572,20 @@ async fn cancel_at_the_end_of_the_command_gives_one_consistent_result() {
             finished["exit-code"].clone(),
             finished["stopped-by"].clone(),
         );
+        // The command ended by itself, or the cancel stopped it, or the cancel came before the
+        // run started: the board can still be in the recovery of the run before.
         let expected = [
             (serde_json::json!(0), Value::Null),
             (serde_json::json!(137), serde_json::json!("cancel")),
+            (Value::Null, serde_json::json!("cancel")),
         ];
         assert!(
             expected.contains(&outcome),
             "attempt {attempt}: {outcome:?}"
         );
+        // The last record and the run tell the same.
         assert_eq!(record["exit-code"], outcome.0, "attempt {attempt}");
+        assert_eq!(record["stopped-by"], outcome.1, "attempt {attempt}");
         // A stopped command is recovered before the next run starts.
         if outcome.0 == 137 {
             assert!(wait_file(&server.path("recovered")).await);
@@ -672,4 +698,57 @@ async fn unknown_and_malformed_identifiers_are_404() {
     let start = Instant::now();
     server.get_run(&unknown).await;
     assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+/// A run that waits for the board longer than the queue wait finishes by itself, without a client
+/// and without touching the board.
+#[tokio::test]
+async fn queue_wait_finishes_a_queued_run_without_a_client() {
+    let server = Server::start(&[("queue-wait", "\"500ms\"")]);
+    let (_, _, running) = server.create("board-1", "", held(&server)).await;
+    server.wait_busy("board-1").await;
+    let marker = server.path("ran");
+    let script = format!("touch {}\n", marker.display());
+    let (status, _, queued) = server.create("board-1", "", script).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(queued["state"], "queued");
+    let identifier = queued["identifier"].as_str().unwrap();
+
+    // No client follows the run.
+    let finished = server.wait_finished(identifier).await;
+    assert_eq!(finished["exit-code"], Value::Null);
+    assert_eq!(finished["stopped-by"], "queue-wait");
+    assert_eq!(finished["started-at"], Value::Null);
+    assert_eq!(finished["queue-position"], Value::Null);
+    let (_, records) = server.output(identifier, "").await;
+    assert_eq!(
+        records,
+        [
+            serde_json::json!({
+                "record": "server-log",
+                "text": "nanoflash-server: the target \"board-1\" stayed busy for 500ms, the run did not start"
+            }),
+            serde_json::json!({
+                "record": "server-result",
+                "exit-code": null,
+                "timed-out-by-server": false,
+                "stopped-by": "queue-wait"
+            }),
+        ]
+    );
+    // The place is free, the image is gone, and the board was not touched.
+    assert!(
+        !server
+            .path("state/runs")
+            .join(identifier)
+            .join("image.bin")
+            .exists()
+    );
+    std::fs::write(server.path("release"), "").unwrap();
+    let (_, records) = server
+        .output(running["identifier"].as_str().unwrap(), "?follow=true")
+        .await;
+    assert_eq!(result(&records)["exit-code"], 0);
+    assert!(!marker.exists(), "the run that waited too long started");
+    assert!(!server.path("recovered").exists());
 }

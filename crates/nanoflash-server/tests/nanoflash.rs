@@ -117,7 +117,7 @@ targets = [\"*\"]
         assert_eq!(result["result"], "passed", "{records:?}");
         assert_eq!(
             records.last().unwrap(),
-            &serde_json::json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false})
+            &serde_json::json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false, "stopped-by": null})
         );
 
         // A text that starts with '-' is a text: "-READY" never appears, so the run times out.

@@ -587,25 +587,48 @@
     },
     "ServerResultRecord": {
       "type": "object",
-      "description": "The last line of the stream: how the command ended.",
+      "description": "The last line of the stream: how the run ended.",
       "required": [
         "record",
         "exit-code",
-        "timed-out-by-server"
+        "timed-out-by-server",
+        "stopped-by"
       ],
       "properties": {
         "record": {
           "const": "server-result"
         },
         "exit-code": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "null"
+          ],
           "minimum": 0,
           "maximum": 255,
-          "description": "The exit code of `nanoflash`: 0 for success, 1 for an input error, 2 for a device error, 3 for a verification error, 4 when a `fail-on` text appeared, 5 when the time limit passed before the `until` text appeared, 6 when a signal or a closed pipe interrupted a run that had end conditions. It is 128 plus the number of the signal when a signal stopped the command (137 when the server stopped it), and 255 when the server could not get the exit code."
+          "description": "The exit code of `nanoflash`: 0 for success, 1 for an input error, 2 for a device error, 3 for a verification error, 4 when a `fail-on` text appeared, 5 when the time limit passed before the `until` text appeared, 6 when a signal or a closed pipe interrupted a run that had end conditions. It is 128 plus the number of the signal when a signal stopped the command (137 when the server stopped it), and 255 when the server could not get the exit code or could not start the command. It is `null` for a run that never started: the command did not run, so it has no exit code."
         },
         "timed-out-by-server": {
           "type": "boolean",
-          "description": "Whether the server stopped the command at its deadline: the `timeout` of the request, rounded up to whole seconds, plus the `flash-allowance` of the server."
+          "description": "Whether the server stopped the command at its deadline: the `timeout` of the request, rounded up to whole seconds, plus the `flash-allowance` of the server. It is `true` exactly when `stopped-by` is `deadline`."
+        },
+        "stopped-by": {
+          "anyOf": [
+            {
+              "enum": [
+                null,
+                "cancel",
+                "deadline",
+                "queue-wait",
+                "output-limit",
+                "storage-failure",
+                "shutdown"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Why the server ended the run. It is `null` when the command ended by itself. The known values are `cancel` (a client cancelled the run), `deadline` (the deadline of the run passed), `queue-wait` (the run waited for the board for the `queue-wait` of the server and never started), `output-limit` (the output of the run reached the maximum size), `storage-failure` (the server could not write the output of the run) and `shutdown` (the server stopped). A later version can add values."
         }
       }
     }

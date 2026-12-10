@@ -82,21 +82,27 @@ fn records_are_told_apart() {
             "ServerLogRecord",
         ),
         (
-            json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false}),
+            json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false, "stopped-by": null}),
+            "ServerResultRecord",
+        ),
+        (
+            json!({"record": "server-result", "exit-code": null, "timed-out-by-server": false, "stopped-by": "queue-wait"}),
             "ServerResultRecord",
         ),
     ];
     for (record, name) in accepted {
         assert_eq!(lines.check(&record).unwrap(), name, "{record}");
     }
-    let refused: [Value; 9] = [
+    let refused: [Value; 11] = [
         json!({"timestamp": time}),
         json!({"line": "no time"}),
         json!({"timestamp": time, "line": "x", "complete": true}),
         json!({"timestamp": time, "line": "x", "extra": 1}),
         json!({"timestamp": time, "event": "unknown"}),
         json!({"timestamp": time, "event": "result", "result": "lost"}),
-        json!({"record": "server-result", "exit-code": 256, "timed-out-by-server": false}),
+        json!({"record": "server-result", "exit-code": 256, "timed-out-by-server": false, "stopped-by": null}),
+        json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false, "stopped-by": 3}),
+        json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false}),
         json!({"record": "server-result"}),
         json!({"record": "unknown"}),
     ];

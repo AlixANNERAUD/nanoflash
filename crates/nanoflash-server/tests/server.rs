@@ -246,7 +246,7 @@ async fn streamed_lines_and_result() {
     assert!(output.contains(&serde_json::json!({"record": "server-log", "text": "a warning"})));
     assert_eq!(
         result(&output),
-        &serde_json::json!({"record": "server-result", "exit-code": 3, "timed-out-by-server": false})
+        &serde_json::json!({"record": "server-result", "exit-code": 3, "timed-out-by-server": false, "stopped-by": null})
     );
     assert_eq!(output.len(), 4);
 
@@ -289,7 +289,7 @@ async fn empty_lines_of_the_command_are_not_sent() {
         output(&records),
         [
             serde_json::json!({"line": 1}),
-            serde_json::json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false})
+            serde_json::json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false, "stopped-by": null})
         ]
     );
 }
@@ -403,21 +403,29 @@ async fn bounded_wait() {
     assert!(body.contains("busy"), "{body}");
 }
 
+/// No client follows the run: it ends at its deadline all the same, and the board is recovered.
 #[tokio::test]
 async fn deadline_stops_the_command_and_recovers() {
     let server = Server::start(&[("default-timeout", "\"1s\""), ("flash-allowance", "\"0s\"")]);
     let start = Instant::now();
-    let (status, records) = server
-        .run("board-1", "", "echo '{\"started\":true}'\nsleep 10\n")
+    let (status, _, run) = server
+        .create("board-1", "", "echo '{\"started\":true}'\nsleep 10\n")
         .await;
-    assert!(start.elapsed() < Duration::from_secs(5));
     assert_eq!(status, StatusCode::CREATED);
+    let identifier = run["identifier"].as_str().unwrap();
+    let finished = server.wait_finished(identifier).await;
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert_eq!(finished["exit-code"], 137);
+    assert_eq!(finished["stopped-by"], "deadline");
+
+    let (status, records) = server.output(identifier, "").await;
+    assert_eq!(status, StatusCode::OK);
     let output = output(&records);
     assert_eq!(output[0], serde_json::json!({"started": true}));
     assert_eq!(output[1]["record"], "server-log");
     assert_eq!(
         result(&output),
-        &serde_json::json!({"record": "server-result", "exit-code": 137, "timed-out-by-server": true})
+        &serde_json::json!({"record": "server-result", "exit-code": 137, "timed-out-by-server": true, "stopped-by": "deadline"})
     );
     assert!(wait_file(&server.path("recovered")).await);
 }
