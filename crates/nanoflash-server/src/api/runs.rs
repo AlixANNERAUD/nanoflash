@@ -300,3 +300,42 @@ fn body_problem(error: &(dyn Error + 'static)) -> Problem {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::run::Outcome;
+    use crate::testing;
+    use std::future::Future;
+
+    /// A client that closes its connection drops the handler at any await. The run must be
+    /// finished at that point, not queued in no queue.
+    #[tokio::test]
+    async fn a_cancel_that_is_dropped_still_finishes_the_run() {
+        let directory = testing::directory();
+        let (state, _stop) = testing::state(directory.path(), "queue-length = 4\n");
+        let run = testing::run(directory.path(), "run", "exit 0\n");
+        let queue = &state.targets[0];
+        queue.push(queue.reserve().unwrap(), Arc::clone(&run));
+
+        // Poll the cancel once and never again: hyper drops the handler when the connection
+        // closes.
+        let cancel = cancel_run(&state, &run);
+        tokio::pin!(cancel);
+        let polled = std::future::poll_fn(|context| {
+            std::task::Poll::Ready(cancel.as_mut().poll(context).is_pending())
+        })
+        .await;
+        assert!(polled, "the cancel did not wait");
+
+        assert_eq!(run.snapshot().state, RunState::Finished);
+        assert_eq!(
+            run.snapshot().outcome,
+            Some(Outcome {
+                exit_code: None,
+                stop: Some(Stop::Cancel)
+            })
+        );
+        assert_eq!(queue.queued(), 0);
+    }
+}

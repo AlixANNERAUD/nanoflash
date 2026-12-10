@@ -119,9 +119,10 @@ impl TargetQueue {
             inner.closed
         };
         if closed {
-            // The caller is a handler: the deletion of the image waits in its own task.
-            let queue = self.clone();
-            tokio::spawn(async move { finish_unstarted(&run, Stop::Shutdown, &queue).await });
+            // The caller is a handler. The run finishes before any await, so that a dropped
+            // handler cannot leave it queued. The deletion of the image waits in its own task.
+            end_unstarted(&run, Stop::Shutdown, self);
+            tokio::spawn(async move { delete_image(&run).await });
             return;
         }
         self.shared.wake.notify_one();
@@ -203,7 +204,17 @@ impl TargetQueue {
 /// End a run that never started: `stop` is the reason, unless another stop came first. The output
 /// of the run tells the reason in a `server-log` record, then ends with the `server-result`
 /// record, which has no exit code. Delete the image, which nothing runs.
+///
+/// The run is finished before the first await: a caller that is dropped while it deletes the
+/// image (a client that closes its connection) leaves a finished run, not a queued run in no
+/// queue.
 pub async fn finish_unstarted(run: &Run, stop: Stop, queue: &TargetQueue) {
+    end_unstarted(run, stop, queue);
+    delete_image(run).await;
+}
+
+/// The part of [`finish_unstarted`] that does not wait: write the records and finish the run.
+fn end_unstarted(run: &Run, stop: Stop, queue: &TargetQueue) {
     let _ = run.request_stop(stop);
     let stop = run.command_ended().unwrap_or(stop);
     let note = match stop {
@@ -230,12 +241,17 @@ pub async fn finish_unstarted(run: &Run, stop: Stop, queue: &TargetQueue) {
             );
         }
     }
+    run.finish(outcome);
+}
+
+/// Delete the image of a run that never started. A deletion that fails goes with the directory
+/// of the run, when the sweeper deletes it.
+async fn delete_image(run: &Run) {
     if let Err(error) = tokio::fs::remove_file(&run.image).await
         && error.kind() != std::io::ErrorKind::NotFound
     {
         eprintln!("run {}: cannot delete the image: {error}", run.identifier);
     }
-    run.finish(outcome);
 }
 
 /// Start the worker of the target at `target`. It ends when the server stops, after the run that
