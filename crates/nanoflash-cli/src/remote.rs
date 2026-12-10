@@ -1487,6 +1487,20 @@ mod tests {
     }
 
     #[test]
+    fn a_gone_server_message_reaches_the_user() {
+        // The old endpoint of a new server answers 410. The body is a problem detail whose
+        // member `error` repeats `detail`, so that the released client prints the message.
+        let body = r#"{"type":"https://alixanneraud.github.io/nanoflash/reference/test-server-api.html#client-too-old","title":"This client is too old for the server","status":410,"detail":"this server has a new interface: update nanoflash to use it","error":"this server has a new interface: update nanoflash to use it"}"#;
+        let fault = http_fault(response(410, body));
+        assert_eq!(fault.code, 1);
+        assert_eq!(fault.status, Some(410));
+        assert_eq!(
+            fault.message,
+            "the server refused the request (HTTP 410): this server has a new interface: update nanoflash to use it"
+        );
+    }
+
+    #[test]
     fn faults_print_as_the_other_commands_print_failures() {
         let fault = http_fault(response(404, r#"{"error":"no such board"}"#));
         for (mode, out, err) in [
