@@ -174,11 +174,12 @@ impl Patience {
         }
     }
 
-    /// The next wait, and the wait after it.
+    /// The next wait, and the wait after it. The last wait ends at `RECONNECT_GIVE_UP`: the sum
+    /// of the waits never passes it.
     fn take(&mut self) -> Duration {
-        let wait = self.next;
+        let wait = self.next.min(RECONNECT_GIVE_UP.saturating_sub(self.waited));
         self.waited = self.waited.saturating_add(wait);
-        self.next = wait.saturating_mul(2).min(RECONNECT_LONGEST_WAIT);
+        self.next = self.next.saturating_mul(2).min(RECONNECT_LONGEST_WAIT);
         wait
     }
 }

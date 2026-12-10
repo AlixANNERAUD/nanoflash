@@ -502,9 +502,10 @@ Behaviour:
   - When the server answers `404` for the run (the output request can answer it too), the run is
     lost, for example because the server restarted. The command fails with exit code 2 and the
     message `the run is lost: the server no longer has it, it may have restarted`.
-  - Otherwise the command waits 1 second, then 2, 4, 8 and 16 seconds, then 30 seconds each time.
-    It then asks again `output?from=<count>&follow=true`, so each record is printed once. It
-    writes a note on standard error for each wait, but not with `--json`. A record that arrives
+  - Otherwise the command waits 1 second, then 2, 4, 8 and 16 seconds, then 30 seconds each
+    time. The last wait is shortened, so that the waits add up to 300 seconds and no more. The
+    command then asks again `output?from=<count>&follow=true`, so each record is printed once.
+    It writes a note on standard error for each wait, but not with `--json`. A record that arrives
     starts the waits again from 1 second. The command gives up with exit code 2 when the waits
     since the last record add up to 300 seconds. The message names the identifier of the run,
     which can still go on on the server. The status `408`, `429` and the statuses 5xx of the

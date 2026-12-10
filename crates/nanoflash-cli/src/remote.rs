@@ -3464,13 +3464,15 @@ mod tests {
         assert_eq!(code, 2);
         let seconds: Vec<u64> = waits.iter().map(Duration::as_secs).collect();
         let mut expected = vec![1, 2, 4, 8, 16];
-        expected.extend([30; 9]);
+        // The last wait is cut so that the sum is 300 seconds.
+        expected.extend([30; 8]);
+        expected.push(29);
         assert_eq!(seconds, expected);
-        assert!(seconds.iter().sum::<u64>() >= 300);
+        assert_eq!(seconds.iter().sum::<u64>(), 300);
         assert!(
             printed
                 .err()
-                .contains("did not come back after 301 seconds"),
+                .contains("did not come back after 300 seconds"),
             "{}",
             printed.err()
         );
@@ -3495,7 +3497,7 @@ mod tests {
         }
         let (code, printed, _, waits) = run_after_creation(script);
         assert_eq!(code, 2);
-        assert_eq!(waits.iter().map(Duration::as_secs).sum::<u64>(), 301);
+        assert_eq!(waits.iter().map(Duration::as_secs).sum::<u64>(), 300);
         assert!(
             printed.err().contains("the server answered HTTP 503"),
             "{}",
