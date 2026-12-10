@@ -307,8 +307,20 @@ async fn the_runs_list_is_newest_first_and_filtered_by_target() {
             .iter()
             .all(|run| run["target"] == "board-2")
     );
-    // A target that does not exist, and a target that the client may not use, have no runs in the
-    // answer: the filter never tells whether a target exists.
+    // A run of a target that the client may not use exists, so that the filter has something to
+    // hide. A target that does not exist, and a target that the client may not use, have no
+    // runs in the answer: the filter never tells whether a target exists.
+    let (status, _, hidden) = call(
+        &server.address,
+        "POST",
+        "/targets/board-3/runs",
+        Some(OTHER_TOKEN),
+        "exit 0\n",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{hidden}");
+    let other = list_runs(&server, OTHER_TOKEN, "?target=board-3").await;
+    assert_eq!(other.as_array().unwrap().len(), 1, "{other}");
     for query in ["?target=board-9", "?target=board-3"] {
         assert_eq!(
             list_runs(&server, TOKEN, query).await,
