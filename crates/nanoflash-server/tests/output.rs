@@ -237,6 +237,8 @@ async fn malformed_output_parameters_are_400() {
     for query in [
         "from=-1",
         "from=x",
+        "from=",
+        "follow=",
         "from=18446744073709551616",
         "follow=yes",
         "from=1&from=2",

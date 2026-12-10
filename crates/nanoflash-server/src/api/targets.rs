@@ -80,7 +80,7 @@ pub struct RunQuery {
 }
 
 /// The one value of the parameter `name`, or `None` when the query has no value for it.
-fn single(name: &str, mut values: Vec<String>) -> Result<Option<String>, Problem> {
+pub(super) fn single(name: &str, mut values: Vec<String>) -> Result<Option<String>, Problem> {
     if values.len() > 1 {
         return Err(Problem::new(
             ProblemType::BadParameter,

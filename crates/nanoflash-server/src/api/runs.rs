@@ -2,6 +2,7 @@
 
 use super::caller::Caller;
 use super::extract::{Query, RunIdentifier};
+use super::targets::single;
 use crate::job;
 use crate::output::{self, KEEP_ALIVE};
 use crate::problem::{Problem, ProblemType};
@@ -36,14 +37,39 @@ pub struct RunsQuery {
     target: Option<String>,
 }
 
-/// The query of `GET /runs/{identifier}/output`.
+/// The query of `GET /runs/{identifier}/output`. The values are text, as in the query of a new
+/// run, so that an empty value and a value that is given twice are refused.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutputQuery {
     /// The index of the first record to send. The default is 0.
-    from: Option<u64>,
+    #[serde(default)]
+    from: Vec<String>,
     /// Wait for new records until the run is finished. The default is `false`.
-    follow: Option<bool>,
+    #[serde(default)]
+    follow: Vec<String>,
+}
+
+impl OutputQuery {
+    /// The index of the first record, and whether to follow the run, or the reason why the query
+    /// is not valid.
+    fn check(self) -> Result<(u64, bool), Problem> {
+        let invalid = |message: String| Problem::new(ProblemType::BadParameter, message);
+        let from = match single("from", self.from)? {
+            Some(text) => text
+                .parse::<u64>()
+                .map_err(|_| invalid(format!("from: \"{text}\" is not a number of records")))?,
+            None => 0,
+        };
+        let follow = match single("follow", self.follow)?.as_deref() {
+            Some("true") => true,
+            Some("false") | None => false,
+            Some(text) => {
+                return Err(invalid(format!("follow: \"{text}\" is not true or false")));
+            }
+        };
+        Ok((from, follow))
+    }
 }
 
 /// A time as the interface writes it: RFC 3339, UTC, with milliseconds.
@@ -117,8 +143,9 @@ pub async fn output(
     RunIdentifier(identifier): RunIdentifier,
     Query(query): Query<OutputQuery>,
 ) -> Result<Response, Problem> {
+    // The query comes first, as before: a bad query is `400` for every run.
+    let (from, follow) = query.check()?;
     let run = run_of(&state, &caller, &identifier)?;
-    let from = query.from.unwrap_or(0);
     let records = run.progress().borrow().records;
     if from > records {
         return Err(Problem::new(
@@ -126,7 +153,7 @@ pub async fn output(
             format!("from: the value {from} is more than the {records} records of the run"),
         ));
     }
-    let stream = output::follow(run, from, query.follow.unwrap_or(false), KEEP_ALIVE);
+    let stream = output::follow(run, from, follow, KEEP_ALIVE);
     let mut response = Response::new(Body::from_stream(stream));
     let headers = response.headers_mut();
     headers.insert(
