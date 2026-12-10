@@ -15,8 +15,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
 use tokio::sync::watch;
+use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 /// The exit code of `nanoflash` for a device error.
@@ -123,6 +125,15 @@ pub enum Append {
     Written,
     /// The line is not in the output.
     Failed(io::Error),
+}
+
+/// Why [`Run::write_input`] did not write all the bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputFailure {
+    /// The command closed its standard input, or it ended.
+    Closed,
+    /// The standard input stayed full until the deadline. `written` bytes are in the pipe.
+    Full { written: u64 },
 }
 
 /// Where the standard input of the command of a run is.
@@ -352,6 +363,65 @@ impl Run {
         if let Ok(mut slot) = self.input.try_lock() {
             *slot = None;
         }
+    }
+
+    /// Write `bytes` to the standard input of the command, in order after the bytes of the
+    /// requests that came before. The wait for the lock and the writes end at `deadline`. An empty
+    /// `bytes` writes nothing.
+    ///
+    /// `Ok` means that the bytes are in the pipe, not that the command read them.
+    pub async fn write_input(&self, bytes: &[u8], deadline: Instant) -> Result<(), InputFailure> {
+        let mut pipe = self.pipe.subscribe();
+        // The command starts a moment after the run is `running`: wait for its pipe.
+        let state =
+            match timeout_at(deadline, pipe.wait_for(|pipe| *pipe != InputPipe::Pending)).await {
+                Err(_) => return Err(InputFailure::Full { written: 0 }),
+                Ok(Err(_)) => return Err(InputFailure::Closed),
+                Ok(Ok(state)) => *state,
+            };
+        if state == InputPipe::Closed {
+            return Err(InputFailure::Closed);
+        }
+        let mut slot = match timeout_at(deadline, self.input.lock()).await {
+            Ok(slot) => slot,
+            Err(_) => return Err(InputFailure::Full { written: 0 }),
+        };
+        let mut written: usize = 0;
+        while written < bytes.len() {
+            let Some(input) = slot.as_mut() else {
+                return Err(InputFailure::Closed);
+            };
+            let rest = bytes.get(written..).unwrap_or_default();
+            // `None`: the pipe was closed while the write waited.
+            let result = tokio::select! {
+                biased;
+                _ = pipe.wait_for(|pipe| *pipe == InputPipe::Closed) => None,
+                result = timeout_at(deadline, input.write(rest)) => Some(result),
+            };
+            let Some(result) = result else {
+                *slot = None;
+                return Err(InputFailure::Closed);
+            };
+            match result {
+                Err(_) => {
+                    return Err(InputFailure::Full {
+                        written: u64::try_from(written).unwrap_or(u64::MAX),
+                    });
+                }
+                // A pipe that takes no byte and gives no error is closed.
+                Ok(Ok(0)) => {
+                    *slot = None;
+                    return Err(InputFailure::Closed);
+                }
+                Ok(Ok(count)) => written = written.saturating_add(count),
+                // The command closed its standard input, or it ended.
+                Ok(Err(_)) => {
+                    *slot = None;
+                    return Err(InputFailure::Closed);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Add a line to the output, and publish it to the readers. The line is one record and ends

@@ -5,7 +5,7 @@ use super::extract::{Query, RunIdentifier};
 use crate::job;
 use crate::output::{self, KEEP_ALIVE};
 use crate::problem::{Problem, ProblemType};
-use crate::run::{Run, RunState, RunView, Stop, StopRequest};
+use crate::run::{InputFailure, Run, RunState, RunView, Stop, StopRequest};
 use crate::state::State as ServerState;
 use crate::worker::finish_unstarted;
 use axum::Json;
@@ -13,10 +13,20 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use jiff::Timestamp;
 use serde::Deserialize;
+use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
+
+/// The most bytes of one input request.
+pub const INPUT_LIMIT: usize = 65536;
+
+/// When the client can send the rest of an input that the command did not take.
+const INPUT_RETRY: Duration = Duration::from_secs(1);
 
 /// The query of `GET /runs`.
 #[derive(Debug, Deserialize)]
@@ -197,4 +207,96 @@ pub async fn cancel(
     let run = run_of(&state, &caller, &identifier)?;
     cancel_run(&state, &run)?;
     Ok((StatusCode::ACCEPTED, Json(view(&state, &run))))
+}
+
+/// `POST /runs/{identifier}/input`: write the body to the standard input of the command. The
+/// answer `204` means that the bytes are in the pipe, not that the board got them.
+///
+/// The state of the run is checked before the body is read, so that a client does not send 64 KiB
+/// to a run that takes none. The read of the body and the write to the pipe share one deadline of
+/// the client timeout.
+pub async fn input(
+    State(state): State<Arc<ServerState>>,
+    caller: Caller,
+    RunIdentifier(identifier): RunIdentifier,
+    body: Body,
+) -> Result<StatusCode, Problem> {
+    let run = run_of(&state, &caller, &identifier)?;
+    match run.snapshot().state {
+        RunState::Queued => {
+            return Err(Problem::new(
+                ProblemType::RunNotRunning,
+                format!(
+                    "the run {} waits for its target and takes no input",
+                    run.identifier
+                ),
+            ));
+        }
+        RunState::Finished => return Err(finished(&run)),
+        RunState::Running => {}
+    }
+    let deadline = Instant::now()
+        .checked_add(state.configuration.client_timeout)
+        .unwrap_or_else(crate::server::far_future);
+    let bytes = match timeout_at(deadline, Limited::new(body, INPUT_LIMIT).collect()).await {
+        Err(_) => {
+            return Err(Problem::new(
+                ProblemType::InputTooSlow,
+                "the input did not arrive within the client timeout of the server",
+            ));
+        }
+        Ok(Err(error)) => return Err(body_problem(error.as_ref())),
+        Ok(Ok(collected)) => collected.to_bytes(),
+    };
+    match run.write_input(&bytes, deadline).await {
+        Ok(()) => Ok(StatusCode::NO_CONTENT),
+        Err(InputFailure::Closed) => {
+            // The command can end between the check above and the write.
+            if run.snapshot().state == RunState::Finished {
+                return Err(finished(&run));
+            }
+            Err(Problem::new(
+                ProblemType::RunNotRunning,
+                format!(
+                    "the command of the run {} closed its standard input",
+                    run.identifier
+                ),
+            ))
+        }
+        Err(InputFailure::Full { written }) => {
+            let mut problem = Problem::new(
+                ProblemType::InputFull,
+                format!(
+                    "the command of the run {} did not read its standard input: {written} of {} bytes are written",
+                    run.identifier,
+                    bytes.len()
+                ),
+            )
+            .retry_after(INPUT_RETRY);
+            problem.written = Some(written);
+            Err(problem)
+        }
+    }
+}
+
+fn finished(run: &Run) -> Problem {
+    Problem::new(
+        ProblemType::RunFinished,
+        format!("the run {} is finished", run.identifier),
+    )
+}
+
+/// The problem for a body that cannot be read: above the limit, or cut.
+fn body_problem(error: &(dyn Error + 'static)) -> Problem {
+    if error.is::<LengthLimitError>() {
+        Problem::new(
+            ProblemType::InputTooLarge,
+            format!("the input is more than {INPUT_LIMIT} bytes"),
+        )
+    } else {
+        Problem::new(
+            ProblemType::BadParameter,
+            format!("the body of the request cannot be read: {error}"),
+        )
+    }
 }

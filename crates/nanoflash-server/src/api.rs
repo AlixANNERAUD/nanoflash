@@ -32,6 +32,7 @@ pub fn router(state: Arc<State>) -> Router {
         .route("/runs/{identifier}", get(runs::get))
         .route("/runs/{identifier}/output", get(runs::output))
         .route("/runs/{identifier}/cancel", post(runs::cancel))
+        .route("/runs/{identifier}/input", post(runs::input))
         // The interface of the first versions: it reads the body and answers 410.
         .route(
             "/targets/{name}/run",

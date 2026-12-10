@@ -57,6 +57,8 @@ mod test {
         println!("test records_match_the_schema ... ok");
         reports_and_errors_match_the_schema();
         println!("test reports_and_errors_match_the_schema ... ok");
+        runtime.block_on(input_reaches_the_transcript());
+        println!("test input_reaches_the_transcript ... ok");
     }
 
     fn workspace(path: &str) -> std::path::PathBuf {
@@ -96,6 +98,66 @@ targets = [\"*\"]
 
     fn transcript(name: &str) -> std::path::PathBuf {
         workspace("nanoflash-cli/tests/transcripts").join(name)
+    }
+
+    /// A line that a client sends with `POST /runs/{identifier}/input` reaches the console of the
+    /// real command, which sends it to the board: the transcript expects `ping` and answers
+    /// `pong`. The run passes at the last line of the transcript, so the command ends on its own,
+    /// with the standard input of the server open.
+    async fn input_reaches_the_transcript() {
+        use http_body_util::BodyExt;
+        let server = launch(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/transcripts/input-nano33ble.transcript"),
+        );
+        let image = std::fs::read(workspace("nanoflash/tests/images/application.elf")).unwrap();
+        let (status, _, run) = server
+            .create("nano33ble", "?until=all%20tests%20passed&timeout=5s", image)
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{run}");
+        let identifier = run["identifier"].as_str().unwrap();
+
+        // Read the output until the firmware says that it is ready, then send the line.
+        let path = format!("/runs/{identifier}/output?follow=true");
+        let (response, _connection) = server.send("GET", &path, Some(TOKEN), "").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.into_body();
+        let mut text = String::new();
+        let mut sent = false;
+        loop {
+            let frame = tokio::time::timeout(std::time::Duration::from_secs(20), body.frame())
+                .await
+                .expect("the output stalled");
+            let Some(frame) = frame else { break };
+            if let Some(data) = frame.unwrap().data_ref() {
+                text.push_str(&String::from_utf8_lossy(data));
+            }
+            if !sent
+                && text
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .any(|record| record["line"] == "ready")
+            {
+                let path = format!("/runs/{identifier}/input");
+                let (status, _, body) = server.call("POST", &path, Some(TOKEN), "ping\n").await;
+                assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+                sent = true;
+            }
+        }
+        assert!(sent, "the firmware never said ready: {text}");
+        let records = records(StatusCode::OK, &text);
+        let result = records
+            .iter()
+            .find(|record| record["event"] == "result")
+            .unwrap_or_else(|| panic!("no result: {records:?}"));
+        assert_eq!(result["result"], "passed", "{records:?}");
+        assert!(
+            records.iter().any(|record| record["line"] == "pong"),
+            "{records:?}"
+        );
+        let last = records.last().unwrap();
+        assert_eq!(last["record"], "server-result", "{records:?}");
+        assert_eq!(last["exit-code"], 0, "{records:?}");
     }
 
     /// The real command reads `--until` and `--fail-on` with option-like texts after `=`, and

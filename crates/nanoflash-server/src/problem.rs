@@ -27,13 +27,10 @@ pub enum ProblemType {
     QueueFull,
     RunNotFound,
     RunFinished,
-    // The endpoint of the input of a run, a later change, builds the next three variants.
-    #[allow(dead_code)]
     RunNotRunning,
-    #[allow(dead_code)]
     InputTooLarge,
-    #[allow(dead_code)]
     InputFull,
+    InputTooSlow,
     NotFound,
     MethodNotAllowed,
     ServerStopping,
@@ -58,6 +55,7 @@ impl ProblemType {
             Self::RunFinished => "run-finished",
             Self::InputTooLarge => "input-too-large",
             Self::InputFull => "input-full",
+            Self::InputTooSlow => "input-too-slow",
             Self::NotFound => "not-found",
             Self::MethodNotAllowed => "method-not-allowed",
             Self::ServerStopping => "server-stopping",
@@ -73,7 +71,7 @@ impl ProblemType {
             Self::UnknownTarget | Self::RunNotFound | Self::NotFound => StatusCode::NOT_FOUND,
             Self::BadParameter | Self::EmptyImage => StatusCode::BAD_REQUEST,
             Self::ImageTooLarge | Self::InputTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::ImageTooSlow => StatusCode::REQUEST_TIMEOUT,
+            Self::ImageTooSlow | Self::InputTooSlow => StatusCode::REQUEST_TIMEOUT,
             Self::QueueFull | Self::InputFull | Self::ServerStopping | Self::ServerFailure => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -98,6 +96,7 @@ impl ProblemType {
             Self::RunFinished => "The run is finished",
             Self::InputTooLarge => "The input is too large",
             Self::InputFull => "The standard input of the command is full",
+            Self::InputTooSlow => "The input did not arrive in time",
             Self::NotFound => "No such address",
             Self::MethodNotAllowed => "The method is not allowed",
             Self::ServerStopping => "The server is stopping",
