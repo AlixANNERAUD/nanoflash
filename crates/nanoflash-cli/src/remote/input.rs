@@ -6,10 +6,12 @@
 //! same ending (`\n`) on both paths.
 
 use super::client::{Method, Request, Response};
-use super::{JSON, MAXIMUM_BODY, http_fault, plain, retry_wait};
+use super::{JSON, MAXIMUM_BODY, Shared, http_fault, plain, retry_wait};
 use crate::monitor::console::next_line;
 use serde_json::Value;
 use std::io::{BufRead, Read};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 /// How long one request of the input can take.
@@ -28,6 +30,9 @@ pub struct InputForwarder {
     pub token: String,
     /// The lines come from here: the standard input.
     pub source: Box<dyn BufRead + Send>,
+    /// What the printer and the handler of a signal share. The forwarder stops when the command
+    /// has finished, and its notes go through it.
+    pub shared: Arc<Shared>,
 }
 
 /// How the command sent a piece of a line.
@@ -58,6 +63,10 @@ impl InputForwarder {
     ) {
         while let Some(line) = next_line(&mut self.source) {
             for piece in line.chunks(MAXIMUM_INPUT) {
+                // The command has finished: nothing is sent, and nothing is said.
+                if self.shared.ended.load(Ordering::SeqCst) {
+                    return;
+                }
                 match self.send_piece(piece, send, sleep) {
                     Sent::Taken => {}
                     Sent::Ended => return,
@@ -154,6 +163,7 @@ mod tests {
             url: "http://lab/runs/r1/input".to_string(),
             token: "tok".to_string(),
             source: Box::new(io::BufReader::new(Cursor::new(source))),
+            shared: Shared::new(),
         };
         let mut script = script.into_iter();
         let (mut bodies, mut waits, mut notes) = (Vec::new(), Vec::new(), Vec::new());
@@ -210,6 +220,28 @@ mod tests {
                 INPUT_LIMIT
             ))
         );
+    }
+
+    #[test]
+    fn nothing_is_sent_after_the_command_has_finished() {
+        let shared = Shared::new();
+        shared.ended.store(true, Ordering::SeqCst);
+        let forwarder = InputForwarder {
+            url: "http://lab/runs/r1/input".to_string(),
+            token: "tok".to_string(),
+            source: Box::new(io::BufReader::new(Cursor::new(&b"one\ntwo\n"[..]))),
+            shared,
+        };
+        let mut sent = 0;
+        forwarder.forward(
+            &mut |_| {
+                sent += 1;
+                Ok(response(204, None, ""))
+            },
+            &mut |_| {},
+            &mut |_| panic!("no note"),
+        );
+        assert_eq!(sent, 0);
     }
 
     #[test]

@@ -179,6 +179,9 @@ struct Shared {
     /// the run and does not give a result. Without this, the `server-result` of the cancelled
     /// run (137) could win over the `interrupted` result and the exit code 6.
     interrupting: AtomicBool,
+    /// The command writes no text of its own: the mode is JSON lines. A note from another thread
+    /// then writes nothing, as the notes of the follower do not.
+    quiet: AtomicBool,
 }
 
 /// The value of `Shared::code` when no code was set.
@@ -211,12 +214,28 @@ impl Shared {
             run: OnceLock::new(),
             ended: AtomicBool::new(false),
             interrupting: AtomicBool::new(false),
+            quiet: AtomicBool::new(false),
         })
     }
 
     /// Sets the exit code for the watchdog of the handler. See `Shared::code`.
     fn set_code(&self, code: u8) {
         self.code.store(u16::from(code), Ordering::SeqCst);
+    }
+
+    /// Writes a line to `err` for a thread that is not the one of the printer, such as the
+    /// forwarder of the input. The line goes under the lock, so it cannot land in the middle of a
+    /// write of the printer. Nothing is written in the JSON mode, after the command has finished
+    /// (the result is the last output) or while the handler of a signal decides.
+    fn late_note(&self, text: &str, err: &mut dyn Write) {
+        if self.quiet.load(Ordering::SeqCst) {
+            return;
+        }
+        let state = locked(self);
+        if state.finished || self.interrupting() {
+            return;
+        }
+        let _ = writeln!(err, "{}", plain(text));
     }
 
     /// Whether the handler of a signal has started.
@@ -257,11 +276,15 @@ struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     fn new(mode: Mode, out: &'a mut dyn Write, err: &'a mut dyn Write) -> Self {
+        let shared = Shared::new();
+        shared
+            .quiet
+            .store(mode == Mode::JsonLines, Ordering::SeqCst);
         Printer {
             mode,
             out,
             err,
-            shared: Shared::new(),
+            shared,
             pending_result: None,
             end: EndConditions::default(),
         }
@@ -1120,6 +1143,7 @@ fn execute(
                 (services.forward_input)(InputForwarder {
                     url: run.input_url(),
                     token: token.clone(),
+                    shared: Arc::clone(&printer.shared),
                     // A lock of standard input cannot move to another thread, so the reader buffers by
                     // itself.
                     source: Box::new(BufReader::new(io::stdin())),
@@ -1347,12 +1371,13 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     // The handler of a signal sends the cancel with this token.
     let cancel_token = bearer_token(std::env::var(TOKEN_VARIABLE).ok().as_deref()).ok();
     let mut forward_input = |forwarder: InputForwarder| {
+        let shared = Arc::clone(&forwarder.shared);
         // A thread that cannot start leaves the input unforwarded. The run goes on.
         let _ = std::thread::Builder::new()
             .name("standard-input".to_string())
             .spawn(move || {
                 forwarder.forward(&mut client::send, &mut std::thread::sleep, &mut |text| {
-                    eprintln!("{text}")
+                    shared.late_note(text, &mut io::stderr());
                 });
             });
     };
@@ -2432,6 +2457,38 @@ mod tests {
             err.text(),
             "result: interrupted, the run was not complete\n"
         );
+    }
+
+    #[test]
+    fn a_note_of_another_thread_goes_through_the_lock_and_the_mode() {
+        let note = "late \u{1b}[2J note";
+        let shown = "late \u{FFFD}[2J note\n";
+        // The text mode: the note is written, without control characters.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let printer = Printer::new(Mode::Human, &mut out, &mut err);
+        let mut late = Vec::new();
+        printer.shared.late_note(note, &mut late);
+        assert_eq!(String::from_utf8(late).unwrap(), shown);
+        // After the result of the command: nothing.
+        printer.finish(0);
+        let mut late = Vec::new();
+        printer.shared.late_note(note, &mut late);
+        assert!(late.is_empty());
+
+        // The JSON mode: nothing.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let printer = Printer::new(Mode::JsonLines, &mut out, &mut err);
+        let mut late = Vec::new();
+        printer.shared.late_note(note, &mut late);
+        assert!(late.is_empty());
+
+        // While the handler of a signal decides: nothing.
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let printer = Printer::new(Mode::Human, &mut out, &mut err);
+        printer.shared.interrupting.store(true, Ordering::SeqCst);
+        let mut late = Vec::new();
+        printer.shared.late_note(note, &mut late);
+        assert!(late.is_empty());
     }
 
     #[test]
