@@ -268,6 +268,41 @@ async fn stop_of_the_server() {
     assert!(!server.path("recovered").exists());
 }
 
+/// A client of the old endpoint that is slow does not hold the server back: when the server stops,
+/// the handler answers `503 server-stopping` at once, not after the client timeout.
+#[tokio::test]
+async fn stop_of_the_server_ends_a_slow_request_to_the_old_endpoint() {
+    let mut server = Server::start(&[]);
+    let head = "POST /targets/board-1/run HTTP/1.1\r\nhost: test\r\nconnection: close\r\ncontent-length: 100\r\n\r\n";
+    let mut stream = TcpStream::connect(&server.address).await.unwrap();
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(b"abc").await.unwrap();
+    // The handler waits for the rest of the body.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(server.child.id()).unwrap());
+    nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM).unwrap();
+    let mut received = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut received))
+        .await
+        .expect("the handler did not answer when the server stopped")
+        .ok();
+    let text = String::from_utf8_lossy(&received);
+    assert!(text.starts_with("HTTP/1.1 503"), "{text}");
+    assert!(text.contains("server-stopping"), "{text}");
+    let status = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(status) = server.child.try_wait().unwrap() {
+                break status;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the server still runs");
+    assert!(status.success(), "{status:?}");
+}
+
 /// Past the maximum, the server accepts no connection until one ends.
 #[tokio::test]
 async fn connection_limit() {

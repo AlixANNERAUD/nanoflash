@@ -366,14 +366,21 @@ pub async fn gone(
     let deadline = Instant::now()
         .checked_add(configuration.queue_wait)
         .unwrap_or_else(server::far_future);
-    let received = upload::receive(
-        body,
-        &mut tokio::io::sink(),
-        maximum,
-        deadline,
-        configuration.client_timeout,
-    )
-    .await;
+    let mut shutdown = state.shutdown.clone();
+    // `biased`, as in `queue_run`: a client that sends slowly does not hold the connection while
+    // the server stops.
+    let mut sink = tokio::io::sink();
+    let received = tokio::select! {
+        biased;
+        () = crate::job::stopping(&mut shutdown) => return stopping(),
+        received = upload::receive(
+            body,
+            &mut sink,
+            maximum,
+            deadline,
+            configuration.client_timeout,
+        ) => received,
+    };
     match received {
         // A client with no image is too old as well: the new interface is the cause.
         Ok(_)
