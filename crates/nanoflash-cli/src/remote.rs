@@ -1180,7 +1180,11 @@ fn execute(
                     // itself.
                     source: Box::new(BufReader::new(io::stdin())),
                 });
-                return follow::follow(&run, &token, limit, services, printer);
+                let outcome = follow::follow(&run, &token, limit, services, printer);
+                if outcome.is_err() {
+                    cancel_after_failure(&run.cancel_url(), &token, services, printer);
+                }
+                return outcome;
             }
             404 => return Err(creation_fault(response)),
             // 503 is the full queue of the server. A proxy in front of the server can answer 429.
@@ -1247,6 +1251,41 @@ fn run(
             printer.report(&fault);
             fault.code
         }
+    }
+}
+
+/// The note for a cancel that the server did not confirm.
+const CANCEL_FAILED_NOTE: &str =
+    "the server did not confirm the cancel: the run ends at its time limit on the server";
+
+/// Asks the server to cancel the run at `address`, after the command failed to follow the output
+/// of the run: the run is not over, and without the cancel it goes on until its time limit and
+/// holds the board. The command sends the cancel once, with the limit `CANCEL_LIMIT`.
+///
+/// Nothing is sent when the run is over (`ended`), or when the handler of a signal has started: it
+/// sends the cancel. The answers `202` (the server took it), `409` (the run is over) and `404`
+/// (the server has no such run) are done. Any other answer, and a failure of the connection, give
+/// the note `CANCEL_FAILED_NOTE`, as the handler of a signal does. The note goes to standard error
+/// in every mode: it is about the server, not a line of the run.
+fn cancel_after_failure(
+    address: &str,
+    token: &str,
+    services: &mut Services<'_>,
+    printer: &mut Printer<'_>,
+) {
+    if printer.shared.ended.load(Ordering::SeqCst) || printer.shared.interrupting() {
+        return;
+    }
+    let sent = (services.send)(&Request {
+        method: Method::Post,
+        url: address,
+        token,
+        body: None,
+        accept: JSON,
+        limit: CANCEL_LIMIT,
+    });
+    if !matches!(sent, Ok(response) if matches!(response.status, 202 | 404 | 409)) {
+        printer.note(CANCEL_FAILED_NOTE);
     }
 }
 
@@ -1349,10 +1388,7 @@ fn interrupted(
             && let Some(address) = shared.run.get()
             && !cancel(address)
         {
-            let _ = writeln!(
-                err,
-                "the server did not confirm the cancel: the run ends at its time limit on the server"
-            );
+            let _ = writeln!(err, "{CANCEL_FAILED_NOTE}");
         }
         let mut shared = locked(shared);
         // The watchdog may have ended the command while this thread waited for the lock.
@@ -3749,8 +3785,10 @@ mod tests {
             "{}",
             printed.err()
         );
-        // An output request and a state request for each wait, the creation and the last try.
-        assert_eq!(sent.len(), 1 + 2 * (waits.len() + 1));
+        // An output request and a state request for each wait, the creation and the last try, and
+        // the cancel of the run that the command gives up.
+        assert_eq!(sent.len(), 1 + 2 * (waits.len() + 1) + 1);
+        assert_eq!(sent.last(), Some(&cancel_request()));
     }
 
     #[test]
@@ -3817,18 +3855,135 @@ mod tests {
 
     #[test]
     fn a_refusal_of_the_output_is_a_failure_and_is_not_resumed() {
-        let (code, printed, sent, waits) = run_after_creation(vec![Ok(response(
-            401,
-            r#"{"type":"https://x/#unauthorized","detail":"token not accepted","error":"token not accepted"}"#,
-        ))]);
+        let (code, printed, sent, waits) = run_after_creation(vec![
+            Ok(response(
+                401,
+                r#"{"type":"https://x/#unauthorized","detail":"token not accepted","error":"token not accepted"}"#,
+            )),
+            Ok(response(202, "")),
+        ]);
         assert_eq!(code, 1);
-        assert_eq!(sent.len(), 2);
+        // The creation, the output and the cancel: the run is not left on the board.
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[2], cancel_request());
         assert!(waits.is_empty());
         assert!(
             printed.err().contains("(HTTP 401): token not accepted"),
             "{}",
             printed.err()
         );
+    }
+
+    /// The request that cancels the run `r1`, as the test sees it.
+    fn cancel_request() -> Sent {
+        Sent {
+            method: Method::Post,
+            url: "http://lab/runs/r1/cancel".to_string(),
+            token: "t".to_string(),
+            body: None,
+            accept: JSON,
+            limit: CANCEL_LIMIT,
+        }
+    }
+
+    #[test]
+    fn a_failure_of_the_follow_cancels_the_run() {
+        for (name, script) in [
+            // A line that is not JSON.
+            (
+                "not json",
+                vec![
+                    Ok(response(200, "this is not json\n")),
+                    Ok(response(202, "")),
+                ],
+            ),
+            // The output answers with a status that the command does not resume.
+            (
+                "refused",
+                vec![Ok(response(401, "{}")), Ok(response(202, ""))],
+            ),
+            // The run is over already: the cancel answers 409, and that is done.
+            (
+                "finished",
+                vec![
+                    Ok(response(200, "this is not json\n")),
+                    Ok(response(409, "{}")),
+                ],
+            ),
+            // The server has no run: nothing to cancel.
+            (
+                "gone",
+                vec![
+                    Ok(response(200, "this is not json\n")),
+                    Ok(response(404, "{}")),
+                ],
+            ),
+        ] {
+            let (code, printed, sent, _) = run_after_creation(script);
+            assert_ne!(code, 0, "{name}");
+            assert_eq!(sent.len(), 3, "{name}");
+            assert_eq!(sent[2], cancel_request(), "{name}");
+            assert!(
+                !printed.err().contains("did not confirm the cancel"),
+                "{name}: {}",
+                printed.err()
+            );
+        }
+        // The exit code is the one that the failure gives without the cancel.
+        let (code, _, _, _) = run_after_creation(vec![
+            Ok(response(200, "this is not json\n")),
+            Ok(response(202, "")),
+        ]);
+        assert_eq!(code, 2);
+        let (code, _, _, _) =
+            run_after_creation(vec![Ok(response(401, "{}")), Ok(response(202, ""))]);
+        assert_eq!(code, 1);
+    }
+
+    #[test]
+    fn a_cancel_that_fails_after_a_failure_of_the_follow_is_said_on_standard_error() {
+        for answer in [Err("refused".to_string()), Ok(response(500, "{}"))] {
+            let (code, printed, sent, _) =
+                run_after_creation(vec![Ok(response(200, "this is not json\n")), answer]);
+            assert_eq!(code, 2);
+            assert_eq!(sent[2], cancel_request());
+            assert!(
+                printed.err().starts_with(
+                    "the server did not confirm the cancel: the run ends at its time limit on the server\n"
+                ),
+                "{}",
+                printed.err()
+            );
+            // The failure of the command comes after the note about the cancel.
+            assert!(
+                printed
+                    .err()
+                    .contains("\nerror: the server sent a line that is not JSON"),
+                "{}",
+                printed.err()
+            );
+        }
+    }
+
+    #[test]
+    fn no_cancel_goes_out_when_the_run_ended_on_the_server() {
+        // A run that never started has a `server-result` without an exit code: the run is over.
+        let (code, _, sent, _) = run_after_creation(vec![Ok(response(
+            200,
+            &lines(&[
+                r#"{"record":"server-result","exit-code":null,"stopped-by":"cancel","timed-out-by-server":false}"#,
+            ]),
+        ))]);
+        assert_eq!(code, 2);
+        assert_eq!(sent.len(), 2);
+        // The server has no run: the lost run is not cancelled either, when the state says it.
+        let (code, _, sent, _) = run_after_creation(vec![
+            Ok(response(200, &lines(&[r#"{"line":"a"}"#]))),
+            Ok(state("finished", "null", "\"queue-wait\"", 0)),
+            Ok(response(200, "")),
+        ]);
+        assert_eq!(code, 2);
+        assert_eq!(sent.len(), 4);
     }
 
     #[test]
@@ -3840,11 +3995,10 @@ mod tests {
             json: true,
             ..arguments("http://lab", Some(&image))
         };
-        let (code, printed, _, _) = run_with(
-            &arguments,
-            Some("t"),
-            run_responses(&lines(&[r#"{"line":"x"}"#])),
-        );
+        // The failure is a line that is not JSON. The cancel of the run is answered.
+        let mut script = run_responses("{\"line\":\"x\"}\nnot json\n");
+        script.push(Ok(response(202, "")));
+        let (code, printed, _, _) = run_with(&arguments, Some("t"), script);
         assert_eq!(code, 2);
         let out = printed.out();
         let last: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
