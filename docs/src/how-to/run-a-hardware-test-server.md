@@ -48,7 +48,11 @@ A client sends input with `POST /runs/<identifier>/input` and cancels the run wi
 `POST /runs/<identifier>/cancel`. The server writes the input to the standard input of the
 command. `204` means that the bytes are in the pipe, not that the board got them. `nanoflash run`
 in line mode sends a line to the board at its line end (`\n`): input without a line end waits in
-the command. Input that arrives during the flash waits in the command until the monitor starts.
+the command. The command reads its standard input only after the flash: input that arrives during
+the flash stays in the pipe, up to the capacity of the pipe (64 KiB on Linux), and the server
+answers `503 input-full` above it. While the command waits for the serial port of the board, it
+keeps up to 64 KiB of input and sends it when the port is open. Send input when the output of the
+board shows that it is ready.
 `nanoflash run --remote` sends each complete line of its standard input. The server accepts
 input only for a `running` run: a `queued` or `finished` run answers `409`.
 
