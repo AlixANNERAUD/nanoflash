@@ -420,6 +420,15 @@ impl Run {
         if *self.pipe.borrow() == InputPipe::Closed {
             *slot = None;
         }
+        drop(slot);
+        // `close_input` can also run between the check above and the release of the lock. It
+        // marks the pipe closed before it tries the lock, so either it takes the free lock, or
+        // this check sees the mark.
+        if *self.pipe.borrow() == InputPipe::Closed
+            && let Ok(mut slot) = self.input.try_lock()
+        {
+            *slot = None;
+        }
         result
     }
 
