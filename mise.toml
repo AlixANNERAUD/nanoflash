@@ -244,7 +244,7 @@ run = [
 ]
 
 [tasks.pages]
-description = "Build the site into target/pages: the guide at the root and the flasher page in flasher/ (the WebAssembly modules, their size check, the tests, the package, the page, the sitemap)"
+description = "Build the site into target/pages: the guide at the root, the flasher page in flasher/ and the OpenAPI document of the test server in test-server/ (the WebAssembly modules, their size check, the tests, the package, the page, the sitemap)"
 depends = ["web-size", "web-test", "docs"]
 tools = { node = "22" }
 run = [
@@ -256,13 +256,17 @@ run = [
   # to its index.html, and every link is relative, so the page does not depend on where the site
   # lives. The type declarations of the package are not needed in a browser. site.json is what the
   # footer of the page shows. A file or directory of the guide named flasher would collide with
-  # this directory: the task stops in that case.
+  # this directory: the task stops in that case. The OpenAPI document of the hardware test server
+  # is in test-server/openapi.json, and the guide must not have a test-server entry either.
   '''
   set -e
   rm -rf target/pages
   mkdir -p target/pages
   cp -r docs/book/. target/pages/
   if [ -e target/pages/flasher ]; then echo "the guide has a flasher entry: it collides with the flasher page" >&2; exit 1; fi
+  if [ -e target/pages/test-server ]; then echo "the guide has a test-server entry: it collides with the OpenAPI document" >&2; exit 1; fi
+  mkdir -p target/pages/test-server
+  cp crates/nanoflash-server/openapi.json target/pages/test-server/openapi.json
   mkdir -p target/pages/flasher/flasher target/pages/flasher/nanoflash
   cp web/flasher/index.html web/flasher/flasher.css target/pages/flasher/
   cp web/flasher/dist/*.js target/pages/flasher/flasher/
