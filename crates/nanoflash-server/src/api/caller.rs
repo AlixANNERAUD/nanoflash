@@ -17,6 +17,17 @@ pub struct Caller {
     pub index: usize,
 }
 
+impl Caller {
+    /// Whether the client may use the target at `target` in the configuration.
+    pub fn may_use(&self, state: &State, target: usize) -> bool {
+        state
+            .configuration
+            .clients
+            .get(self.index)
+            .is_some_and(|client| client.may_use(target))
+    }
+}
+
 impl FromRequestParts<Arc<State>> for Caller {
     type Rejection = Problem;
 

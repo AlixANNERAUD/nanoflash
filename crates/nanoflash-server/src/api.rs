@@ -1,9 +1,11 @@
-//! The HTTP interface: `GET /health`, `GET /targets` and `POST /targets/{name}/run`.
+//! The HTTP interface: the health of the server, the targets, and the runs with their output.
 //!
 //! The server speaks HTTP/1.1 without TLS: a reverse proxy in front of it does TLS. Every
 //! address except `/health` needs `Authorization: Bearer <token>`.
 
 pub mod caller;
+pub mod extract;
+pub mod runs;
 pub mod targets;
 pub mod upload;
 
@@ -22,6 +24,11 @@ pub fn router(state: Arc<State>) -> Router {
         .route("/health", get(health))
         .route("/targets", get(targets::list))
         // The upload checks its own limit, as it streams the image to a file.
+        .route(
+            "/targets/{name}/runs",
+            post(targets::create).layer(DefaultBodyLimit::disable()),
+        )
+        .route("/runs/{identifier}/output", get(runs::output))
         .route(
             "/targets/{name}/run",
             post(targets::run).layer(DefaultBodyLimit::disable()),

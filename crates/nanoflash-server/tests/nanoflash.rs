@@ -335,13 +335,12 @@ targets = [\"*\"]
     }
 
     async fn run_image(server: &Server, query: &str, image: &[u8]) -> Vec<Value> {
-        let path = format!("/targets/nano33ble/run{query}");
-        let (status, _, body) = server
-            .call("POST", &path, Some(TOKEN), image.to_vec())
+        let (status, _, run) = server.create("nano33ble", query, image.to_vec()).await;
+        assert_eq!(status, StatusCode::CREATED, "{run}");
+        let (status, records) = server
+            .output(run["identifier"].as_str().unwrap(), "?follow=true")
             .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        body.lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
+        assert_eq!(status, StatusCode::OK, "{records:?}");
+        records
     }
 }

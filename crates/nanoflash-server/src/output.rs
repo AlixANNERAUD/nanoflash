@@ -16,11 +16,18 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, BufReader};
 use tokio::sync::watch;
 
 /// The index keeps the offset of one record in this number of records.
 pub const CHECKPOINT_INTERVAL: u64 = 1024;
+
+/// How long a followed response stays silent before the server writes an empty line.
+///
+/// A proxy that waits 60 seconds for the next bytes (the default of nginx) keeps the connection.
+/// An empty line is not a record: it has no index, and the readers of the output skip it.
+pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 /// The most bytes that a follower reads at once.
 const READ_CHUNK: u64 = 64 * 1024;
@@ -165,8 +172,9 @@ pub async fn offset_of(path: &Path, checkpoints: &[u64], record: u64) -> io::Res
 }
 
 /// The bytes of the output of `run` from the record `from`, as the writer publishes them. With
-/// `follow`, the stream waits for new records until the run is finished. Without it, the stream
-/// ends once it has sent what the writer had published when it asked.
+/// `follow`, the stream waits for new records until the run is finished, and sends one empty line
+/// each time that `keep_alive` passes without a write. Without `follow`, the stream ends once it
+/// has sent what the writer had published when it asked.
 ///
 /// The stream reads up to the published length only. Before each read it takes the progress
 /// with `borrow_and_update`, and it waits with `changed()` after: an update that arrives between
@@ -175,12 +183,14 @@ pub fn follow(
     run: Arc<Run>,
     from: u64,
     follow: bool,
+    keep_alive: Duration,
 ) -> impl Stream<Item = io::Result<Bytes>> + Send + 'static {
     let follower = Follower {
         progress: run.progress(),
         run,
         from,
         follow,
+        keep_alive,
         file: None,
         position: 0,
         ended: false,
@@ -193,6 +203,7 @@ struct Follower {
     progress: watch::Receiver<Progress>,
     from: u64,
     follow: bool,
+    keep_alive: Duration,
     /// The output file, opened at the first read, at `position`.
     file: Option<tokio::fs::File>,
     /// The offset of the next byte to send.
@@ -245,8 +256,11 @@ impl Follower {
             if progress.finished || !self.follow {
                 return Ok(None);
             }
-            if self.progress.changed().await.is_err() {
-                return Ok(None);
+            // A wait that stays silent for `keep_alive` becomes one empty line.
+            match tokio::time::timeout(self.keep_alive, self.progress.changed()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return Ok(None),
+                Err(_) => return Ok(Some(Bytes::from_static(b"\n"))),
             }
         }
     }
@@ -265,8 +279,21 @@ mod tests {
         format!("{{\"record\":{index},\"padding\":\"{padding}\"}}\n")
     }
 
+    /// The next chunk of `stream`, when it comes within `wait`.
+    async fn next_within<S>(
+        stream: &mut S,
+        wait: Duration,
+    ) -> Result<Bytes, tokio::time::error::Elapsed>
+    where
+        S: Stream<Item = io::Result<Bytes>> + Unpin,
+    {
+        tokio::time::timeout(wait, stream.next())
+            .await
+            .map(|chunk| chunk.unwrap().unwrap())
+    }
+
     async fn read_all(run: &Arc<Run>, from: u64) -> Vec<u8> {
-        let mut stream = std::pin::pin!(follow(Arc::clone(run), from, false));
+        let mut stream = std::pin::pin!(follow(Arc::clone(run), from, false, KEEP_ALIVE));
         let mut bytes = Vec::new();
         while let Some(chunk) = stream.next().await {
             bytes.extend_from_slice(&chunk.unwrap());
@@ -309,7 +336,7 @@ mod tests {
         let follower = tokio::spawn({
             let run = Arc::clone(&run);
             async move {
-                let mut stream = std::pin::pin!(follow(run, 0, true));
+                let mut stream = std::pin::pin!(follow(run, 0, true, KEEP_ALIVE));
                 let mut bytes = Vec::new();
                 while let Some(chunk) = stream.next().await {
                     bytes.extend_from_slice(&chunk.unwrap());
@@ -333,7 +360,7 @@ mod tests {
         assert_eq!(bytes, b"{\"a\":1}\n{\"a\":2}\n");
         // A follower of a finished run gets what is left and ends at once.
         assert_eq!(read_all(&run, 1).await, b"{\"a\":2}\n");
-        let mut stream = std::pin::pin!(follow(Arc::clone(&run), 0, true));
+        let mut stream = std::pin::pin!(follow(Arc::clone(&run), 0, true, KEEP_ALIVE));
         let mut bytes = Vec::new();
         while let Some(chunk) =
             tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
@@ -343,6 +370,67 @@ mod tests {
             bytes.extend_from_slice(&chunk.unwrap());
         }
         assert_eq!(bytes, b"{\"a\":1}\n{\"a\":2}\n");
+    }
+
+    /// A followed response that stays silent for 15 s gets one empty line. The empty line is not a
+    /// record: it has no index, and a reader that asks for the records after the first one gets the
+    /// second.
+    #[tokio::test(start_paused = true)]
+    async fn keep_alive_after_fifteen_seconds_of_silence() {
+        let directory = testing::directory();
+        let run = testing::run(directory.path(), "run", "exit 0\n");
+        let mut stream = std::pin::pin!(follow(Arc::clone(&run), 0, true, KEEP_ALIVE));
+        assert!(
+            next_within(&mut stream, Duration::from_millis(14_900))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            next_within(&mut stream, Duration::from_millis(200))
+                .await
+                .unwrap(),
+            "\n"
+        );
+        run.append(b"{\"a\":1}\n");
+        assert_eq!(
+            next_within(&mut stream, Duration::from_millis(1))
+                .await
+                .unwrap(),
+            "{\"a\":1}\n"
+        );
+        // A record starts the silence again.
+        assert!(
+            next_within(&mut stream, Duration::from_millis(14_900))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            next_within(&mut stream, Duration::from_millis(200))
+                .await
+                .unwrap(),
+            "\n"
+        );
+        run.append(b"{\"a\":2}\n");
+        assert_eq!(
+            next_within(&mut stream, Duration::from_millis(1))
+                .await
+                .unwrap(),
+            "{\"a\":2}\n"
+        );
+        // The empty lines have no index: the records after the first are the second one.
+        assert_eq!(read_all(&run, 1).await, b"{\"a\":2}\n");
+        // A response that does not follow, and one of a finished run, never waits.
+        run.finish(Outcome {
+            exit_code: Some(0),
+            stop: None,
+        });
+        let mut ended = std::pin::pin!(follow(Arc::clone(&run), 2, true, KEEP_ALIVE));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), ended.next())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]

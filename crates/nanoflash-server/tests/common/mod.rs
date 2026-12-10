@@ -6,7 +6,7 @@
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
-use hyper::{Request, Response, StatusCode};
+use hyper::{HeaderMap, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -131,27 +131,71 @@ impl Server {
         path: &str,
         token: Option<&str>,
         body: impl Into<Bytes>,
-    ) -> (StatusCode, hyper::HeaderMap, String) {
+    ) -> (StatusCode, HeaderMap, String) {
         call(&self.address, method, path, token, body).await
     }
 
-    /// Run `script` on `target` and return the status and the records of the response.
+    /// Create a run of `image` on `target`. `query` is empty, or starts with `?`. Return the
+    /// status, the headers and the body: the run, or the problem.
+    pub async fn create(
+        &self,
+        target: &str,
+        query: &str,
+        image: impl Into<Bytes>,
+    ) -> (StatusCode, HeaderMap, Value) {
+        let path = format!("/targets/{target}/runs{query}");
+        let (status, headers, body) = self.call("POST", &path, Some(TOKEN), image).await;
+        let value = serde_json::from_str(&body)
+            .unwrap_or_else(|failure| panic!("{status}: {failure}: {body:?}"));
+        (status, headers, value)
+    }
+
+    /// The records of the output of the run `identifier`. `query` is empty, or starts with `?`.
+    /// Empty lines are not records. For a status other than `200`, the only value is the body.
+    pub async fn output(&self, identifier: &str, query: &str) -> (StatusCode, Vec<Value>) {
+        let path = format!("/runs/{identifier}/output{query}");
+        let (status, _, body) = self.call("GET", &path, Some(TOKEN), "").await;
+        (status, records(status, &body))
+    }
+
+    /// Create a run of the script `script` on `target`, and follow its output to the end. Return
+    /// the status of the creation, and the records. When the creation fails, the only value is the
+    /// problem.
     pub async fn run(&self, target: &str, query: &str, script: &str) -> (StatusCode, Vec<Value>) {
-        let path = format!("/targets/{target}/run{query}");
-        let (status, _, body) = self
-            .call("POST", &path, Some(TOKEN), script.to_string())
-            .await;
-        let records = if status == StatusCode::OK {
-            let records: Vec<Value> = body
-                .lines()
-                .map(|line| serde_json::from_str(line).unwrap())
-                .collect();
-            schema::check_server_records(&records);
-            records
-        } else {
-            vec![serde_json::from_str(&body).unwrap()]
-        };
+        let (status, _, run) = self.create(target, query, script.to_string()).await;
+        if status != StatusCode::CREATED {
+            return (status, vec![run]);
+        }
+        let identifier = run["identifier"].as_str().unwrap();
+        let (followed, records) = self.output(identifier, "?follow=true").await;
+        assert_eq!(followed, StatusCode::OK, "{records:?}");
         (status, records)
+    }
+
+    /// `GET /runs/{identifier}`: the status and the body.
+    pub async fn get_run(&self, identifier: &str) -> (StatusCode, Value) {
+        let path = format!("/runs/{identifier}");
+        let (status, _, body) = self.call("GET", &path, Some(TOKEN), "").await;
+        let value = serde_json::from_str(&body)
+            .unwrap_or_else(|failure| panic!("{status}: {failure}: {body:?}"));
+        (status, value)
+    }
+
+    /// Wait at most 15 s until the run `identifier` is finished, and return it.
+    pub async fn wait_finished(&self, identifier: &str) -> Value {
+        let start = Instant::now();
+        loop {
+            let (status, run) = self.get_run(identifier).await;
+            assert_eq!(status, StatusCode::OK, "{run}");
+            if run["state"] == "finished" {
+                return run;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "the run {identifier} did not finish: {run}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     /// Wait until `target` is busy.
@@ -170,6 +214,50 @@ impl Server {
         }
         panic!("{target} never became busy");
     }
+}
+
+/// The records in the body of a response. An empty line is the keep-alive of the server, not a
+/// record. The records of the server are checked against the schema. A response with a status
+/// other than `200` has one value: its body.
+pub fn records(status: StatusCode, body: &str) -> Vec<Value> {
+    if status != StatusCode::OK {
+        return vec![
+            serde_json::from_str(body)
+                .unwrap_or_else(|failure| panic!("{status}: {failure}: {body:?}")),
+        ];
+    }
+    let records: Vec<Value> = body
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            serde_json::from_str(line).unwrap_or_else(|failure| panic!("{failure}: {line:?}"))
+        })
+        .collect();
+    schema::check_server_records(&records);
+    records
+}
+
+/// The address that the reference `reference` names, when it is in a response to the request
+/// for the path `base` (RFC 3986, section 5.2: the reference replaces the last segment of the
+/// path, and the segments `.` and `..` are removed).
+pub fn resolve(base: &str, reference: &str) -> String {
+    let mut segments: Vec<&str> = base.split('/').collect();
+    segments.pop();
+    segments.extend(reference.split('/'));
+    let mut resolved: Vec<&str> = Vec::new();
+    for segment in segments {
+        match segment {
+            "." => {}
+            ".." => {
+                // The first segment is the empty one before the first '/'.
+                if resolved.len() > 1 {
+                    resolved.pop();
+                }
+            }
+            other => resolved.push(other),
+        }
+    }
+    resolved.join("/")
 }
 
 /// Send a request to the server at `address` and return the response with its body, and the
@@ -206,7 +294,7 @@ pub async fn call(
     path: &str,
     token: Option<&str>,
     body: impl Into<Bytes>,
-) -> (StatusCode, hyper::HeaderMap, String) {
+) -> (StatusCode, HeaderMap, String) {
     let (response, _) = send(address, method, path, token, body).await;
     let status = response.status();
     let headers = response.headers().clone();
@@ -216,7 +304,7 @@ pub async fn call(
 
 /// Check that `body` is the problem detail with the type `slug` and the status `status`, and return
 /// it. The member `error` repeats `detail`: the released client reads it.
-pub fn problem(status: StatusCode, headers: &hyper::HeaderMap, body: &str, slug: &str) -> Value {
+pub fn problem(status: StatusCode, headers: &HeaderMap, body: &str, slug: &str) -> Value {
     assert_eq!(
         headers["content-type"], "application/problem+json",
         "{status}: {body}"

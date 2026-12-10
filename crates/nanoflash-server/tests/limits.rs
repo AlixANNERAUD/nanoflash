@@ -24,6 +24,27 @@ async fn read_until_closed(stream: &mut TcpStream) -> Option<String> {
     }
 }
 
+/// Create a run of `script` on `target`, and start to follow its output. Return the response, as
+/// soon as its head is there, and the task of its connection.
+async fn follow(
+    server: &Server,
+    target: &str,
+    script: String,
+) -> (
+    hyper::Response<hyper::body::Incoming>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (status, _, run) = server.create(target, "", script).await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    let path = format!(
+        "/runs/{}/output?follow=true",
+        run["identifier"].as_str().unwrap()
+    );
+    let (response, connection) = server.send("GET", &path, Some(TOKEN), "").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    (response, connection)
+}
+
 /// Wait at most `limit` until `target` is not busy.
 async fn wait_free(server: &Server, target: &str, limit: Duration) -> bool {
     let start = Instant::now();
@@ -102,10 +123,7 @@ async fn output_held_open_after_the_end() {
         holder.display(),
         session_started(&holder)
     );
-    let (response, _connection) = server
-        .send("POST", "/targets/board-1/run", Some(TOKEN), script)
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    let (response, _connection) = follow(&server, "board-1", script).await;
     let mut body = response.into_body();
     let mut received = Vec::new();
     let mut late = None;
@@ -147,7 +165,7 @@ async fn processes_of_the_command_stop_at_the_deadline() {
     let grandchild = server.path("grandchild");
     let script = format!("sleep 30 &\necho $! > {}\nwait\n", grandchild.display());
     let (status, records) = server.run("board-1", "", &script).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CREATED);
     assert_eq!(records.last().unwrap()["timed-out-by-server"], true);
     assert!(
         wait_stopped(&grandchild).await,
@@ -166,10 +184,7 @@ async fn stop_of_the_server() {
         command.display(),
         grandchild.display()
     );
-    let (response, _connection) = server
-        .send("POST", "/targets/board-1/run", Some(TOKEN), script)
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    let (response, _connection) = follow(&server, "board-1", script).await;
     let mut body = response.into_body();
     let mut received = Vec::new();
     while !String::from_utf8_lossy(&received).contains("started") {

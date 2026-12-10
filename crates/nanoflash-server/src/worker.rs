@@ -67,8 +67,6 @@ impl Drop for Reservation {
     }
 }
 
-// The handlers of the runs, in a later change, use `position`, `queued` and `remove`.
-#[allow(dead_code)]
 impl TargetQueue {
     /// A queue that holds at most `length` runs before they start. A run can stay in it for
     /// `queue_wait`.
@@ -379,7 +377,7 @@ mod tests {
             finished(run).await;
         }
         assert_eq!(std::fs::read_to_string(&order).unwrap(), "0\n1\n2\n");
-        assert!(runs.iter().all(|run| run.outcome()
+        assert!(runs.iter().all(|run| run.snapshot().outcome
             == Some(Outcome {
                 exit_code: Some(0),
                 stop: None
@@ -394,22 +392,22 @@ mod tests {
         let queue = TargetQueue::new(2, Duration::from_secs(1));
         let run = testing::run(directory.path(), "run", "exit 0\n");
         queue.push(queue.reserve().unwrap(), Arc::clone(&run));
-        assert_eq!(run.state(), RunState::Queued);
+        assert_eq!(run.snapshot().state, RunState::Queued);
         tokio::time::sleep(Duration::from_millis(900)).await;
-        assert_eq!(run.state(), RunState::Queued);
+        assert_eq!(run.snapshot().state, RunState::Queued);
         assert_eq!(queue.queued(), 1);
 
         tokio::time::sleep(Duration::from_millis(200)).await;
         tokio::task::yield_now().await;
-        assert_eq!(run.state(), RunState::Finished);
+        assert_eq!(run.snapshot().state, RunState::Finished);
         assert_eq!(
-            run.outcome(),
+            run.snapshot().outcome,
             Some(Outcome {
                 exit_code: None,
                 stop: Some(Stop::QueueWait)
             })
         );
-        assert!(run.started_at().is_none());
+        assert!(run.snapshot().started_at.is_none());
         // Nothing runs the image: the server deletes it.
         assert!(!run.image.exists());
         assert_eq!(queue.queued(), 0);
@@ -456,7 +454,7 @@ mod tests {
         std::fs::write(&release, "").unwrap();
         finished(&cancelled).await;
         assert_eq!(
-            cancelled.outcome(),
+            cancelled.snapshot().outcome,
             Some(Outcome {
                 exit_code: None,
                 stop: Some(Stop::Cancel)
@@ -481,7 +479,7 @@ mod tests {
         stop.send(true).unwrap();
         finished(&queued).await;
         assert_eq!(
-            queued.outcome(),
+            queued.snapshot().outcome,
             Some(Outcome {
                 exit_code: None,
                 stop: Some(Stop::Shutdown)
@@ -489,7 +487,10 @@ mod tests {
         );
         // The blocker is stopped by the server too.
         finished(&blocker).await;
-        assert_eq!(blocker.outcome().unwrap().stop, Some(Stop::Shutdown));
+        assert_eq!(
+            blocker.snapshot().outcome.unwrap().stop,
+            Some(Stop::Shutdown)
+        );
         tokio::time::timeout(WAIT, worker)
             .await
             .expect("the worker did not end")
@@ -497,6 +498,6 @@ mod tests {
         // A run that joins after the stop finishes at once.
         let late = testing::run(directory.path(), "late", "exit 0\n");
         enqueue(&state, &late);
-        assert_eq!(late.outcome().unwrap().stop, Some(Stop::Shutdown));
+        assert_eq!(late.snapshot().outcome.unwrap().stop, Some(Stop::Shutdown));
     }
 }

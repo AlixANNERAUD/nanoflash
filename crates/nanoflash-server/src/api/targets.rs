@@ -1,24 +1,29 @@
-//! The targets: the list of the targets of a client, and the run of an image on one target.
+//! The targets: the list of the targets of a client, and the creation of a run on one target.
+//!
+//! `POST /targets/{name}/runs` takes the image in the body and queues a run. It answers when the
+//! whole image is on the disk, and does not wait for the board.
 //!
 //! `POST /targets/{name}/run` is the interface of the first versions of the server. It creates a
-//! run, waits for it to start and streams its output. It stays until the resource interface of
-//! the runs replaces it.
+//! run, waits for it to start and streams its output. It stays until the answer `410` replaces
+//! it.
 
 use super::caller::Caller;
-use super::upload;
+use super::extract::{Query, TargetName};
+use super::{runs, upload};
 use crate::configuration::{self, Configuration};
-use crate::output;
+use crate::output::{self, KEEP_ALIVE};
 use crate::problem::{Problem, ProblemType};
 use crate::run::{Parameters, Run, RunDirectory, RunState, Stop};
 use crate::server;
 use crate::state::State as ServerState;
+use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use futures_util::Stream;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -31,39 +36,104 @@ const MAXIMUM_FAIL_ON: usize = 64;
 /// The longest text of `until` and `fail-on`, in bytes.
 const MAXIMUM_TEXT: usize = 1024;
 
-#[derive(Serialize)]
-struct TargetStatus<'a> {
-    name: &'a str,
-    busy: bool,
+/// A target of a client, as `GET /targets` shows it.
+#[derive(Debug, Serialize)]
+pub struct TargetStatus {
+    pub name: String,
+    /// A run or a recovery uses the board.
+    pub busy: bool,
+    /// The number of runs that wait for the board.
+    pub queued: usize,
 }
 
-/// `GET /targets`: the targets that the client may use, and whether each one is busy.
-pub async fn list(State(state): State<Arc<ServerState>>, caller: Caller) -> Response {
-    let list: Vec<TargetStatus<'_>> = state
+/// `GET /targets`: the targets that the client may use, whether each one is busy, and how many
+/// runs wait for it.
+pub async fn list(
+    State(state): State<Arc<ServerState>>,
+    caller: Caller,
+) -> Json<Vec<TargetStatus>> {
+    let list = state
         .configuration
         .targets
         .iter()
         .zip(&state.targets)
         .enumerate()
-        .filter(|(index, _)| {
-            state
-                .configuration
-                .clients
-                .get(caller.index)
-                .is_some_and(|client| client.may_use(*index))
-        })
+        .filter(|(index, _)| caller.may_use(&state, *index))
         .map(|(_, (target, queue))| TargetStatus {
-            name: &target.name,
+            name: target.name.clone(),
             busy: queue.busy(),
+            queued: queue.queued(),
         })
         .collect();
-    let body = serde_json::to_vec(&list).unwrap_or_default();
-    let mut response = Response::new(Body::from(body));
-    response.headers_mut().insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    response
+    Json(list)
+}
+
+/// The query of `POST /targets/{name}/runs`: the end conditions of the run.
+///
+/// Each member is a list, also `until` and `timeout`, which have at most one value: the reader of
+/// the query takes an empty value of an `Option` for an absent one, and the server must refuse an
+/// empty text.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RunQuery {
+    #[serde(default)]
+    until: Vec<String>,
+    #[serde(default)]
+    fail_on: Vec<String>,
+    #[serde(default)]
+    timeout: Vec<String>,
+}
+
+/// The one value of the parameter `name`, or `None` when the query has no value for it.
+fn single(name: &str, mut values: Vec<String>) -> Result<Option<String>, Problem> {
+    if values.len() > 1 {
+        return Err(Problem::new(
+            ProblemType::BadParameter,
+            format!("{name}: the parameter is given twice"),
+        ));
+    }
+    Ok(values.pop())
+}
+
+impl RunQuery {
+    /// The parameters of the run, or the reason why the query is not valid. A timeout above
+    /// `maximum-timeout` becomes `maximum-timeout`.
+    pub fn check(self, configuration: &Configuration) -> Result<Parameters, Problem> {
+        let invalid = |message: String| Problem::new(ProblemType::BadParameter, message);
+        let until = single("until", self.until)?
+            .map(|text| match_text("until", &text))
+            .transpose()
+            .map_err(invalid)?;
+        if self.fail_on.len() > MAXIMUM_FAIL_ON {
+            return Err(invalid(format!(
+                "fail-on: more than {MAXIMUM_FAIL_ON} texts"
+            )));
+        }
+        let fail_on = self
+            .fail_on
+            .iter()
+            .map(|text| match_text("fail-on", text))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(invalid)?;
+        let timeout = match single("timeout", self.timeout)? {
+            Some(value) => {
+                let duration = configuration::parse_duration(&value)
+                    .map_err(|message| invalid(format!("timeout: {message}")))?;
+                if duration.is_zero() {
+                    return Err(invalid(
+                        "timeout: the duration must be more than zero".to_string(),
+                    ));
+                }
+                duration.min(configuration.maximum_timeout)
+            }
+            None => configuration.default_timeout,
+        };
+        Ok(Parameters {
+            until,
+            fail_on,
+            timeout,
+        })
+    }
 }
 
 fn parameters(query: Option<&str>, configuration: &Configuration) -> Result<Parameters, String> {
@@ -179,16 +249,20 @@ impl Stream for Followed {
     }
 }
 
-/// `POST /targets/{name}/run`: take the image in the body, queue a run, wait for it to start and
-/// stream its output.
-pub async fn run(
-    State(state): State<Arc<ServerState>>,
+/// Take the image of a new run from the body, and queue the run. The checks keep this order:
+/// the token (the caller), the name of the target, the access of the client, the parameters, the
+/// length that the request declares, a place in the queue, then the upload.
+///
+/// The place in the queue is taken before the upload, so that the images on the disk stay
+/// bounded. A request that fails leaves nothing behind.
+async fn queue_run(
+    state: &Arc<ServerState>,
     caller: Caller,
-    Path(name): Path<String>,
-    RawQuery(query): RawQuery,
-    headers: HeaderMap,
+    name: &str,
+    parameters: impl FnOnce(&Configuration) -> Result<Parameters, Problem>,
+    headers: &HeaderMap,
     body: Body,
-) -> Result<Response, Problem> {
+) -> Result<Arc<Run>, Problem> {
     let configuration = &state.configuration;
     let Some(client) = configuration.clients.get(caller.index) else {
         return Err(Problem::new(ProblemType::Unauthorized, "unknown token"));
@@ -219,10 +293,9 @@ pub async fn run(
             ),
         ));
     }
-    let parameters = parameters(query.as_deref(), configuration)
-        .map_err(|message| Problem::new(ProblemType::BadParameter, message))?;
+    let parameters = parameters(configuration)?;
     let maximum = configuration.maximum_image_size;
-    if let Some(length) = declared_length(&headers)?
+    if let Some(length) = declared_length(headers)?
         && length > maximum
     {
         return Err(upload::too_large(maximum));
@@ -305,17 +378,63 @@ pub async fn run(
         client.name
     );
     state.store.insert(Arc::clone(&run));
+    queue.push(reservation, Arc::clone(&run));
+    Ok(run)
+}
+
+/// `POST /targets/{name}/runs`: take the image in the body, queue a run and answer with it. The
+/// answer does not wait for the board.
+///
+/// `Location` is relative, so that it also resolves behind a proxy that adds a path prefix.
+pub async fn create(
+    State(state): State<Arc<ServerState>>,
+    caller: Caller,
+    TargetName(name): TargetName,
+    query: Result<Query<RunQuery>, Problem>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    // The query is checked after the access of the client: its error comes later.
+    let parameters = move |configuration: &Configuration| {
+        query.and_then(|Query(query)| query.check(configuration))
+    };
+    let run = queue_run(&state, caller, &name, parameters, &headers, body).await?;
+    let mut response = (StatusCode::CREATED, Json(runs::view(&state, &run))).into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(location) = HeaderValue::from_str(&format!("../../runs/{}", run.identifier)) {
+        headers.insert(header::LOCATION, location);
+    }
+    Ok(response)
+}
+
+/// `POST /targets/{name}/run`: take the image in the body, queue a run, wait for it to start and
+/// stream its output.
+pub async fn run(
+    State(state): State<Arc<ServerState>>,
+    caller: Caller,
+    Path(name): Path<String>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, Problem> {
+    let parameters = |configuration: &Configuration| {
+        parameters(query.as_deref(), configuration)
+            .map_err(|message| Problem::new(ProblemType::BadParameter, message))
+    };
+    let run = queue_run(&state, caller, &name, parameters, &headers, body).await?;
+    let configuration = &state.configuration;
     // The client that leaves cancels its run, whether it is queued or running.
     let cancel = CancelOnDrop(Arc::clone(&run));
     let mut states = run.state_changes();
-    queue.push(reservation, Arc::clone(&run));
 
     // The wait is bounded by the queue wait of the server, and by the stop of the server: the
     // queue ends a queued run after the queue wait, and the worker ends it when the server
     // stops.
     let _ = states.wait_for(|state| *state != RunState::Queued).await;
-    if run.started_at().is_none() {
-        return Err(match run.outcome().and_then(|outcome| outcome.stop) {
+    let snapshot = run.snapshot();
+    if snapshot.started_at.is_none() {
+        return Err(match snapshot.outcome.and_then(|outcome| outcome.stop) {
             Some(Stop::QueueWait) => Problem::new(
                 ProblemType::QueueFull,
                 format!(
@@ -330,7 +449,7 @@ pub async fn run(
     }
 
     let stream = Followed {
-        stream: Box::pin(output::follow(run, 0, true)),
+        stream: Box::pin(output::follow(run, 0, true, KEEP_ALIVE)),
         _cancel: cancel,
     };
     let mut response = Response::new(Body::from_stream(stream));
@@ -342,5 +461,5 @@ pub async fn run(
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     // nginx passes each line on at once, instead of holding the response in its buffer.
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-    Ok(response.into_response())
+    Ok(response)
 }

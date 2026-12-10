@@ -123,6 +123,43 @@ pub enum Append {
     Failed(io::Error),
 }
 
+/// What changes during the life of a run, as [`Run::snapshot`] reads it.
+#[derive(Debug, Clone, Copy)]
+pub struct Snapshot {
+    pub state: RunState,
+    pub started_at: Option<Timestamp>,
+    pub finished_at: Option<Timestamp>,
+    /// How the run ended: `Some` once the run is finished.
+    pub outcome: Option<Outcome>,
+}
+
+/// A run as the interface shows it. The members are in kebab case.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct RunView {
+    pub identifier: Uuid,
+    /// The name of the target.
+    pub target: String,
+    /// The name of the client that created the run.
+    pub client: String,
+    pub state: RunState,
+    /// 1 for the run that starts next on the target, `None` when the run is not queued.
+    pub queue_position: Option<usize>,
+    pub created_at: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    /// The number of records in the output so far.
+    pub records: u64,
+    /// The exit code of the command: `None` while the run did not end, and when it never started.
+    pub exit_code: Option<i32>,
+    /// Why the server ended the run, when it did.
+    pub stopped_by: Option<Stop>,
+    pub until: Option<String>,
+    pub fail_on: Vec<String>,
+    /// The time limit of the command, in whole seconds, as the server uses it.
+    pub timeout: String,
+}
+
 /// The changes of a run: they happen under one lock, so that the stop that wins is clear.
 #[derive(Debug)]
 struct Life {
@@ -144,8 +181,6 @@ pub struct Run {
     /// The name of the client that created the run.
     pub client: String,
     pub parameters: Parameters,
-    // The resource of a run, in a later change, shows it.
-    #[allow(dead_code)]
     pub created_at: Timestamp,
     /// The directory of the run: the image while the command runs, and the output.
     pub directory: PathBuf,
@@ -196,10 +231,16 @@ impl Run {
         }))
     }
 
-    // The resource of a run, in a later change, shows it.
-    #[allow(dead_code)]
-    pub fn state(&self) -> RunState {
-        lock(&self.life).state
+    /// What changes during the life of the run, read at one moment: a reader never sees a state
+    /// and an outcome that belong to two moments.
+    pub fn snapshot(&self) -> Snapshot {
+        let life = lock(&self.life);
+        Snapshot {
+            state: life.state,
+            started_at: life.started_at,
+            finished_at: life.finished_at,
+            outcome: life.outcome,
+        }
     }
 
     /// The changes of the state of the run.
@@ -210,20 +251,6 @@ impl Run {
     /// What a reader of the output can read now, and its changes.
     pub fn progress(&self) -> watch::Receiver<Progress> {
         self.progress.subscribe()
-    }
-
-    pub fn started_at(&self) -> Option<Timestamp> {
-        lock(&self.life).started_at
-    }
-
-    // The resource of a run, in a later change, shows it.
-    #[allow(dead_code)]
-    pub fn finished_at(&self) -> Option<Timestamp> {
-        lock(&self.life).finished_at
-    }
-
-    pub fn outcome(&self) -> Option<Outcome> {
-        lock(&self.life).outcome
     }
 
     /// The path of the output file.
@@ -389,7 +416,7 @@ mod tests {
             stop: None,
         });
         assert_eq!(run.request_stop(Stop::Cancel), StopRequest::Finished);
-        assert_eq!(run.state(), RunState::Finished);
+        assert_eq!(run.snapshot().state, RunState::Finished);
     }
 
     #[test]
@@ -397,15 +424,15 @@ mod tests {
         let (run, _directory) = run();
         assert_eq!(run.request_stop(Stop::Cancel), StopRequest::Accepted);
         assert_eq!(run.start(), Err(Stop::Cancel));
-        assert_eq!(run.state(), RunState::Queued);
-        assert!(run.started_at().is_none());
+        assert_eq!(run.snapshot().state, RunState::Queued);
+        assert!(run.snapshot().started_at.is_none());
     }
 
     #[test]
     fn a_run_finishes_once() {
         let (run, _directory) = run();
         run.start().unwrap();
-        assert!(run.started_at().is_some());
+        assert!(run.snapshot().started_at.is_some());
         let first = Outcome {
             exit_code: Some(3),
             stop: None,
@@ -415,8 +442,8 @@ mod tests {
             exit_code: Some(4),
             stop: Some(Stop::Cancel),
         });
-        assert_eq!(run.outcome(), Some(first));
-        assert!(run.finished_at().is_some());
+        assert_eq!(run.snapshot().outcome, Some(first));
+        assert!(run.snapshot().finished_at.is_some());
         assert!(run.progress().borrow().finished);
         assert_eq!(*run.state_changes().borrow(), RunState::Finished);
         // The output is closed: a finished run holds no file, and takes no more lines.

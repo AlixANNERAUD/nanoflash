@@ -878,6 +878,6 @@ mod tests {
             "{lines:?}"
         );
         assert!(lines[1].contains("\"exit-code\":255"), "{lines:?}");
-        assert_eq!(run.state(), crate::run::RunState::Finished);
+        assert_eq!(run.snapshot().state, crate::run::RunState::Finished);
     }
 }

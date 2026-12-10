@@ -78,15 +78,15 @@ async fn authentication() {
     assert_eq!(headers["content-type"], "application/json");
     assert_eq!(
         body,
-        "[{\"name\":\"board-1\",\"busy\":false},{\"name\":\"board-2\",\"busy\":false}]"
+        "[{\"name\":\"board-1\",\"busy\":false,\"queued\":0},{\"name\":\"board-2\",\"busy\":false,\"queued\":0}]"
     );
     let (_, _, body) = server.call("GET", "/targets", Some(OTHER_TOKEN), "").await;
     let list: Vec<Value> = serde_json::from_str(&body).unwrap();
     assert_eq!(list.len(), 3);
 
-    // The run needs a token too.
+    // The creation of a run needs a token too.
     let (status, _, _) = server
-        .call("POST", "/targets/board-1/run", None, "exit 0")
+        .call("POST", "/targets/board-1/runs", None, "exit 0")
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
@@ -101,17 +101,17 @@ async fn errors_before_the_run() {
             (status, headers, text)
         }
     };
-    let (status, headers, body) = refused("/targets/board-3/run".into(), "exit 0".into()).await;
+    let (status, headers, body) = refused("/targets/board-3/runs".into(), "exit 0".into()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let error = problem(status, &headers, &body, "forbidden-target");
     assert!(error["detail"].as_str().unwrap().contains("board-3"));
 
-    let (status, headers, body) = refused("/targets/board-9/run".into(), "exit 0".into()).await;
+    let (status, headers, body) = refused("/targets/board-9/runs".into(), "exit 0".into()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let error = problem(status, &headers, &body, "unknown-target");
     assert!(error["detail"].as_str().unwrap().contains("board-9"));
 
-    let (status, headers, body) = refused("/targets/board-1/run".into(), "#".repeat(4097)).await;
+    let (status, headers, body) = refused("/targets/board-1/runs".into(), "#".repeat(4097)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
     let error = problem(status, &headers, &body, "image-too-large");
     assert!(error["detail"].as_str().unwrap().contains("4 KiB"));
@@ -125,16 +125,16 @@ async fn errors_before_the_run() {
         "?fail-on=a%0Ab",
     ] {
         let (status, headers, body) =
-            refused(format!("/targets/board-1/run{query}"), "exit 0".into()).await;
+            refused(format!("/targets/board-1/runs{query}"), "exit 0".into()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
         problem(status, &headers, &body, "bad-parameter");
     }
-    let (status, headers, body) = refused("/targets/board-1/run".into(), String::new()).await;
+    let (status, headers, body) = refused("/targets/board-1/runs".into(), String::new()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     problem(status, &headers, &body, "empty-image");
 
     let (status, headers, body) = server
-        .call("GET", "/targets/board-1/run", Some(TOKEN), "")
+        .call("GET", "/targets/board-1/runs", Some(TOKEN), "")
         .await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(headers["allow"], "POST");
@@ -150,7 +150,7 @@ async fn image_limit_while_it_streams() {
     let server = Server::start(&[]);
     let mut stream = TcpStream::connect(&server.address).await.unwrap();
     let header = format!(
-        "POST /targets/board-1/run HTTP/1.1\r\nhost: {}\r\nauthorization: Bearer {TOKEN}\r\ntransfer-encoding: chunked\r\n\r\n",
+        "POST /targets/board-1/runs HTTP/1.1\r\nhost: {}\r\nauthorization: Bearer {TOKEN}\r\ntransfer-encoding: chunked\r\n\r\n",
         server.address
     );
     stream.write_all(header.as_bytes()).await.unwrap();
@@ -175,12 +175,24 @@ async fn image_limit_while_it_streams() {
 async fn streamed_lines_and_result() {
     let server = Server::start(&[]);
     let script = "echo '{\"line\":1}'\necho 'a warning' >&2\necho '{\"line\":2}'\nexit 3\n";
+    let (status, _, run) = server
+        .create(
+            "board-2",
+            "?until=READY&fail-on=PANIC&fail-on=ERROR%20%22X%5C&timeout=1h",
+            script,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    let created = run["identifier"].as_str().unwrap();
+    // The timeout of 1 h is clamped to the maximum of 10 s.
+    assert_eq!(run["timeout"], "10s");
+    assert_eq!(run["fail-on"], serde_json::json!(["PANIC", "ERROR \"X\\"]));
     let (response, _) = server
         .send(
-            "POST",
-            "/targets/board-2/run?until=READY&fail-on=PANIC&fail-on=ERROR%20%22X%5C&timeout=1h",
+            "GET",
+            &format!("/runs/{created}/output?follow=true"),
             Some(TOKEN),
-            script,
+            "",
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -199,9 +211,8 @@ async fn streamed_lines_and_result() {
     let run_directory = image.parent().unwrap();
     assert_eq!(run_directory.parent().unwrap(), server.path("state/runs"));
     let identifier = run_directory.file_name().unwrap().to_str().unwrap();
-    assert!(uuid::Uuid::parse_str(identifier).is_ok(), "{identifier}");
+    assert_eq!(identifier, created);
     assert_eq!(image.file_name().unwrap(), "image.bin");
-    // The timeout of 1 h is clamped to the maximum of 10 s.
     assert_eq!(
         arguments[2..],
         [
@@ -273,7 +284,7 @@ async fn empty_lines_of_the_command_are_not_sent() {
     let (status, records) = server
         .run("board-1", "", "echo\necho '{\"line\":1}'\n")
         .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CREATED);
     assert_eq!(
         output(&records),
         [
@@ -313,8 +324,8 @@ async fn jobs_on_one_target_run_one_after_the_other() {
         server.run("board-1", "", &script),
         server.run("board-1", "", &script)
     );
-    assert_eq!(first.0, StatusCode::OK);
-    assert_eq!(second.0, StatusCode::OK);
+    assert_eq!(first.0, StatusCode::CREATED);
+    assert_eq!(second.0, StatusCode::CREATED);
     assert_eq!(
         std::fs::read_to_string(&log).unwrap(),
         "start\nend\nstart\nend\n"
@@ -335,60 +346,41 @@ async fn jobs_on_two_targets_run_at_once() {
         server.run("board-1", "", &script),
         server.run("board-2", "", &script)
     );
-    assert_eq!(first.0, StatusCode::OK);
-    assert_eq!(second.0, StatusCode::OK);
+    assert_eq!(first.0, StatusCode::CREATED);
+    assert_eq!(second.0, StatusCode::CREATED);
     assert_eq!(
         std::fs::read_to_string(&log).unwrap(),
         "start\nstart\nend\nend\n"
     );
 }
 
+/// With a queue of one place, a run that runs and a run that waits are accepted, and the next
+/// request is refused at once.
 #[tokio::test]
 async fn full_queue() {
     let server = Server::start(&[("queue-length", "1")]);
-    let script = held(&server);
-    let running = server.run("board-1", "", &script);
-    let others = async {
-        server.wait_busy("board-1").await;
-        // The queue holds one request: of the two next requests, one waits and the other is
-        // refused at once.
-        let request = || {
-            let address = server.address.clone();
-            tokio::spawn(async move {
-                call(
-                    &address,
-                    "POST",
-                    "/targets/board-1/run",
-                    Some(TOKEN),
-                    "exit 0",
-                )
-                .await
-            })
-        };
-        let second = request();
-        let third = request();
-        let start = Instant::now();
-        while !second.is_finished() && !third.is_finished() {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "no request was refused"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        let (refused, waiting) = if second.is_finished() {
-            (second, third)
-        } else {
-            (third, second)
-        };
-        let (status, headers, body) = refused.await.unwrap();
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(headers["retry-after"], "5");
-        assert!(body.contains("full"), "{body}");
-        std::fs::write(server.path("release"), "").unwrap();
-        assert_eq!(waiting.await.unwrap().0, StatusCode::OK);
-    };
-    let (running, ()) = tokio::join!(running, others);
-    assert_eq!(running.0, StatusCode::OK);
+    let (status, _, running) = server.create("board-1", "", held(&server)).await;
+    assert_eq!(status, StatusCode::CREATED, "{running}");
+    server.wait_busy("board-1").await;
+    let (status, _, queued) = server.create("board-1", "", "exit 0").await;
+    assert_eq!(status, StatusCode::CREATED, "{queued}");
+    assert_eq!(queued["state"], "queued");
+
+    let (status, headers, body) = server
+        .call("POST", "/targets/board-1/runs", Some(TOKEN), "exit 0")
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers["retry-after"], "5");
+    let error = problem(status, &headers, &body, "queue-full");
+    assert!(error["detail"].as_str().unwrap().contains("full"), "{body}");
+
+    std::fs::write(server.path("release"), "").unwrap();
+    for run in [&running, &queued] {
+        let (_, records) = server
+            .output(run["identifier"].as_str().unwrap(), "?follow=true")
+            .await;
+        assert_eq!(result(&records)["exit-code"], 0);
+    }
 }
 
 #[tokio::test]
@@ -405,7 +397,7 @@ async fn bounded_wait() {
         (status, headers, body)
     };
     let (running, (status, headers, body)) = tokio::join!(running, waiting);
-    assert_eq!(running.0, StatusCode::OK);
+    assert_eq!(running.0, StatusCode::CREATED);
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(headers.contains_key("retry-after"));
     assert!(body.contains("busy"), "{body}");
@@ -419,7 +411,7 @@ async fn deadline_stops_the_command_and_recovers() {
         .run("board-1", "", "echo '{\"started\":true}'\nsleep 10\n")
         .await;
     assert!(start.elapsed() < Duration::from_secs(5));
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CREATED);
     let output = output(&records);
     assert_eq!(output[0], serde_json::json!({"started": true}));
     assert_eq!(output[1]["record"], "server-log");
@@ -434,7 +426,7 @@ async fn deadline_stops_the_command_and_recovers() {
 async fn device_error_recovers() {
     let server = Server::start(&[]);
     let (status, records) = server.run("board-1", "", "exit 2\n").await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CREATED);
     assert_eq!(result(&records)["exit-code"], 2);
     assert!(wait_file(&server.path("recovered")).await);
 }
@@ -581,9 +573,9 @@ async fn disconnect_in_the_queue_drops_the_job() {
         marker
     };
     let (running, marker) = tokio::join!(running, leaving);
-    assert_eq!(running.0, StatusCode::OK);
+    assert_eq!(running.0, StatusCode::CREATED);
     // A job that started after the release would run before this one ends.
     let (status, _) = server.run("board-1", "", "exit 0\n").await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::CREATED);
     assert!(!marker.exists(), "the job of the disconnected client ran");
 }
