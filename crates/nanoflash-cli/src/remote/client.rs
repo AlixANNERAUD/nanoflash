@@ -15,6 +15,11 @@ pub const AVAILABLE: bool = cfg!(feature = "remote");
 // Only the client of the feature `remote` reads it.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
+/// The longest time that the client keeps an idle connection for the next request. A proxy can
+/// close an idle connection after 5 seconds, and a request sent on a connection that closes at
+/// that moment fails: below that time, the next request opens a new connection instead.
+#[cfg(feature = "remote")]
+const IDLE_LIMIT: Duration = Duration::from_secs(4);
 
 /// The method of a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +174,7 @@ fn agent(url: &str) -> ureq::Agent {
         .max_redirects(0)
         .max_redirects_will_error(false)
         .timeout_connect(Some(CONNECT_LIMIT))
+        .max_idle_age(IDLE_LIMIT)
         .user_agent(concat!("nanoflash/", env!("CARGO_PKG_VERSION")))
         .tls_config(tls)
         .build();

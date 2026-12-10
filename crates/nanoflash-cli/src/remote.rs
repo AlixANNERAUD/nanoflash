@@ -824,12 +824,13 @@ fn fault_of(status: u16, location: Option<String>, problem: &Problem) -> Fault {
         // A status that says that the request may work later, or that the server failed.
         408 => (2, "the server gave up waiting for the request".to_string()),
         429 => (2, "the server asks for fewer requests".to_string()),
-        // The server answers 503 for three problems. Only `queue-full` is a full queue: a body
-        // without `type` is the old interface, which has no other 503.
+        // The server answers 503 for three problems. Only `queue-full` is a full queue. A body
+        // without a slug is the old interface, which has no other 503, or a proxy (the type
+        // `about:blank` of RFC 9457 means nothing more than the status).
         503 => (
             2,
             match problem.slug.as_deref() {
-                _ if !problem.typed => "the queue of the server is full",
+                None => "the queue of the server is full",
                 Some("queue-full") => "the queue of the server is full",
                 Some("server-stopping") => "the server is stopping",
                 Some("server-failure") => "the server failed",
@@ -853,7 +854,12 @@ fn fault_of(status: u16, location: Option<String>, problem: &Problem) -> Fault {
         class: if code == 1 { "input" } else { "device" },
         kind: "remote",
         status: Some(status),
-        message: format!("{what} (HTTP {status}): {detail}"),
+        // A detail that only repeats the label adds nothing.
+        message: if detail == &what {
+            format!("{what} (HTTP {status})")
+        } else {
+            format!("{what} (HTTP {status}): {detail}")
+        },
         silent: false,
     }
 }
@@ -1242,7 +1248,7 @@ fn execute(
                 let location = response.location.clone();
                 let problem = Problem::read(response.body);
                 let later = status == 429
-                    || !problem.typed
+                    || problem.slug.is_none()
                     || problem.slug.as_deref() == Some("queue-full");
                 // Without --queue-wait the command never sends again, even after a wait of 0.
                 if !later || queue_wait.is_zero() || waited.saturating_add(wait) > queue_wait {
@@ -1341,8 +1347,9 @@ fn cancel_after_failure(
     }
 }
 
-/// Asks the server to cancel the run at `address`. The server took it when it answers `202`, and
-/// the run is over already when it answers `409`: both are a success.
+/// Asks the server to cancel the run at `address`. The server took it when it answers `202`, the
+/// run is over already when it answers `409`, and the server no longer has the run when it
+/// answers `404`: all three are a success.
 fn cancel_run(address: &str, token: &str) -> bool {
     let sent = client::send(&Request {
         method: Method::Post,
@@ -1352,7 +1359,7 @@ fn cancel_run(address: &str, token: &str) -> bool {
         accept: JSON,
         limit: CANCEL_LIMIT,
     });
-    matches!(sent, Ok(response) if matches!(response.status, 202 | 409))
+    matches!(sent, Ok(response) if matches!(response.status, 202 | 404 | 409))
 }
 
 /// What the command does when a signal arrives: SIGINT (Ctrl-C), SIGTERM or SIGHUP.
@@ -3564,6 +3571,49 @@ mod tests {
                 assert_eq!(printed.err(), message, "{slug} {queue_wait:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_503_with_the_type_about_blank_is_sent_again() {
+        // A proxy that writes problem details gives `about:blank`, which means nothing more than
+        // the status: it is a full queue for the command, as a 503 without `type` is.
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let arguments = RemoteArguments {
+            queue_wait: Some("10s"),
+            ..arguments("http://lab", Some(&image))
+        };
+        let blank = Response {
+            retry_after: Some("1".to_string()),
+            ..response(
+                503,
+                r#"{"type":"about:blank","title":"Service Unavailable"}"#,
+            )
+        };
+        let ok = lines(&[RESULT_0]);
+        let (code, printed, sent, waits) = run_with(
+            &arguments,
+            Some("t"),
+            vec![Ok(blank), Ok(created("r1")), Ok(response(200, &ok))],
+        );
+        assert_eq!(code, 0, "{}", printed.err());
+        assert_eq!(sent.len(), 3);
+        assert_eq!(waits, [Duration::from_secs(1)]);
+    }
+
+    #[test]
+    fn a_detail_that_repeats_the_message_is_not_printed_twice() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let (code, printed, _, _) = run_with(
+            &arguments("http://lab", Some(&image)),
+            Some("t"),
+            vec![Ok(unavailable("server-stopping", "the server is stopping"))],
+        );
+        assert_eq!(code, 2);
+        assert_eq!(printed.err(), "error: the server is stopping (HTTP 503)\n");
     }
 
     #[test]

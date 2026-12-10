@@ -1497,7 +1497,7 @@ fn a_signal_ends_the_command_while_standard_output_is_full() {
         .status()
         .expect("kill runs");
     assert!(status.success());
-    // The handler waits one second at most for the lock that the blocked write holds. Then it
+    // The handler waits `SIGNAL_LIMIT` (3 seconds) at most for the lock that the blocked write holds. Then it
     // ends the command with 6. Poll until the command ends: the limit is far above that.
     let signalled = std::time::Instant::now();
     let status = loop {
