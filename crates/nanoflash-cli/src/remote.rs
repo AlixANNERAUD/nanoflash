@@ -987,8 +987,21 @@ fn ending_code(
             }
         }));
     };
-    if (timed_out || stopped_by == Some("deadline")) && printer.mode != Mode::JsonLines {
-        printer.note("the server stopped the run at its time limit");
+    if printer.mode != Mode::JsonLines {
+        // The command can end by itself and the server then stop reading its output: the exit
+        // code is the one of the command, and the note tells that the output is not complete.
+        match stopped_by {
+            _ if timed_out || stopped_by == Some("deadline") => {
+                printer.note("the server stopped the run at its time limit");
+            }
+            Some("output-limit") => printer.note(
+                "the output of the run passed the maximum-output-size of the server: the server stopped the run and cut its output",
+            ),
+            Some("storage-failure") => printer.note(
+                "the server could not write the output of the run: the server stopped the run and its output is not complete",
+            ),
+            _ => {}
+        }
     }
     Ok(code_of(Some(code)).unwrap_or(1))
 }
@@ -2006,6 +2019,33 @@ mod tests {
             printed.err(),
             "the server stopped the run at its time limit\n"
         );
+    }
+
+    #[test]
+    fn a_cut_output_is_said_on_standard_error_and_keeps_the_exit_code() {
+        for (stopped_by, note) in [
+            (
+                "output-limit",
+                "the output of the run passed the maximum-output-size of the server: the server stopped the run and cut its output\n",
+            ),
+            (
+                "storage-failure",
+                "the server could not write the output of the run: the server stopped the run and its output is not complete\n",
+            ),
+        ] {
+            let record = format!(
+                r#"{{"record":"server-result","exit-code":0,"stopped-by":"{stopped_by}","timed-out-by-server":false}}"#
+            );
+            let text = lines(&[&record]);
+            let mut printed = Printed::default();
+            let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+            assert_eq!(
+                stream(text.as_bytes(), &mut printer).unwrap(),
+                0,
+                "{stopped_by}"
+            );
+            assert_eq!(printed.err(), note, "{stopped_by}");
+        }
     }
 
     #[test]
