@@ -1142,6 +1142,7 @@ fn execute(
                 let _ = printer.shared.run.set(run.cancel_url());
                 (services.forward_input)(InputForwarder {
                     url: run.input_url(),
+                    run_url: run.run_url(),
                     token: token.clone(),
                     shared: Arc::clone(&printer.shared),
                     // A lock of standard input cannot move to another thread, so the reader buffers by

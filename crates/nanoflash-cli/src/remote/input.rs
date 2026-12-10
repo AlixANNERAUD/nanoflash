@@ -6,7 +6,7 @@
 //! same ending (`\n`) on both paths.
 
 use super::client::{Method, Request, Response};
-use super::{JSON, MAXIMUM_BODY, Shared, http_fault, plain, retry_wait};
+use super::{JSON, LIST_LIMIT, MAXIMUM_BODY, Shared, http_fault, plain, retry_wait};
 use crate::monitor::console::next_line;
 use serde_json::Value;
 use std::io::{BufRead, Read};
@@ -21,11 +21,19 @@ const INPUT_LIMIT: Duration = Duration::from_secs(30);
 const INPUT_ATTEMPTS: u32 = 10;
 /// The most bytes that the server takes in one request of input.
 const MAXIMUM_INPUT: usize = 64 * 1024;
+/// The first wait before the command sends a line again to a run that is `queued`. The wait
+/// doubles up to `QUEUED_LONGEST_WAIT`. The run itself bounds the number of waits: the server
+/// ends a queued run at its `queue-wait`.
+const QUEUED_FIRST_WAIT: Duration = Duration::from_secs(1);
+/// The longest wait before the command sends a line again to a run that is `queued`.
+const QUEUED_LONGEST_WAIT: Duration = Duration::from_secs(5);
 
 /// What forwards the lines of `source` to the run at `url`.
 pub struct InputForwarder {
     /// The address that takes the input of the run.
     pub url: String,
+    /// The address of the run: the state of the run tells why the server refused an input.
+    pub run_url: String,
     /// The token of the server.
     pub token: String,
     /// The lines come from here: the standard input.
@@ -81,7 +89,18 @@ impl InputForwarder {
         }
     }
 
-    /// Sends `piece`, again from the bytes that the server did not write when it answers `503`.
+    /// Sends `piece`.
+    ///
+    /// - `503` (`input-full`): sends again, after the wait that the server asks for, from the
+    ///   first byte that the server did not write.
+    /// - `409` of a run that is `finished`: the run cannot take input any more. The forwarding
+    ///   ends.
+    /// - `409` of another cause: the server refuses input to a run that is not `running`. The
+    ///   command asks for the state of the run. A run that is `queued` has not started: the
+    ///   command waits and sends the same bytes again, so that input that comes before the start
+    ///   reaches the run. A run that is `running` has a command that closed its standard input,
+    ///   unless it started after the refusal: the command sends once more, and a second refusal
+    ///   ends the forwarding. A run that is `finished` or lost ends it too.
     fn send_piece(
         &self,
         piece: &[u8],
@@ -89,7 +108,13 @@ impl InputForwarder {
         sleep: &mut dyn FnMut(Duration),
     ) -> Sent {
         let mut rest = piece;
-        for _ in 0..INPUT_ATTEMPTS {
+        let mut tries = 0;
+        let mut queued_wait = QUEUED_FIRST_WAIT;
+        let mut running_seen = false;
+        while tries < INPUT_ATTEMPTS {
+            if self.shared.ended.load(Ordering::SeqCst) {
+                return Sent::Ended;
+            }
             let response = match send(&Request {
                 method: Method::Post,
                 url: &self.url,
@@ -103,8 +128,24 @@ impl InputForwarder {
             };
             match response.status {
                 204 => return Sent::Taken,
-                404 | 409 => return Sent::Ended,
+                404 => return Sent::Ended,
+                409 => {
+                    if problem_slug(response.body).as_deref() == Some("run-finished") {
+                        return Sent::Ended;
+                    }
+                    match self.state(send) {
+                        Ok(State::Queued) => {
+                            running_seen = false;
+                            sleep(queued_wait);
+                            queued_wait = queued_wait.saturating_mul(2).min(QUEUED_LONGEST_WAIT);
+                        }
+                        Ok(State::Running) if !running_seen => running_seen = true,
+                        Ok(State::Running | State::Finished | State::Lost) => return Sent::Ended,
+                        Err(message) => return Sent::Failed(message),
+                    }
+                }
                 503 => {
+                    tries += 1;
                     let wait = retry_wait(response.retry_after.as_deref());
                     let written = written(response.body);
                     rest = rest.get(written.min(rest.len())..).unwrap_or_default();
@@ -120,6 +161,61 @@ impl InputForwarder {
             "the pipe of the command on the server stayed full for {INPUT_ATTEMPTS} tries"
         ))
     }
+
+    /// Asks the server for the state of the run.
+    fn state(
+        &self,
+        send: &mut dyn FnMut(&Request<'_>) -> Result<Response, String>,
+    ) -> Result<State, String> {
+        let response = send(&Request {
+            method: Method::Get,
+            url: &self.run_url,
+            token: &self.token,
+            body: None,
+            accept: JSON,
+            limit: LIST_LIMIT,
+        })?;
+        match response.status {
+            404 => return Ok(State::Lost),
+            200 => {}
+            _ => return Err(http_fault(response).message),
+        }
+        let mut bytes = Vec::new();
+        response
+            .body
+            .take(MAXIMUM_BODY)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("cannot read the state of the run: {error}"))?;
+        let run: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("the state of the run cannot be read: {error}"))?;
+        match run.get("state").and_then(Value::as_str) {
+            Some("queued") => Ok(State::Queued),
+            Some("running") => Ok(State::Running),
+            Some("finished") => Ok(State::Finished),
+            _ => Err("the state of the run is not one that the command knows".to_string()),
+        }
+    }
+}
+
+/// What the server says of the run when it refuses an input.
+enum State {
+    /// The run waits for its board.
+    Queued,
+    /// The command of the run is on the board.
+    Running,
+    /// The run is over.
+    Finished,
+    /// The server does not have the run.
+    Lost,
+}
+
+/// The last part of the `type` of a problem detail, after the `#`: `run-finished`.
+fn problem_slug(body: impl Read) -> Option<String> {
+    let mut bytes = Vec::new();
+    let _ = body.take(MAXIMUM_BODY).read_to_end(&mut bytes);
+    let problem: Value = serde_json::from_slice(&bytes).ok()?;
+    let kind = problem.get("type")?.as_str()?;
+    kind.rsplit_once('#').map(|(_, slug)| slug.to_string())
 }
 
 /// The number of bytes that the server wrote before it answered `input-full`: the member
@@ -150,8 +246,10 @@ mod tests {
 
     /// What `forward` sent, waited for and said.
     struct Outcome {
-        /// The body of each request.
+        /// The body of each `POST`, in order.
         bodies: Vec<Vec<u8>>,
+        /// The method and the last segment of the address of each request: `input` or `r1`.
+        requests: Vec<(Method, String)>,
         waits: Vec<Duration>,
         notes: Vec<String>,
         /// The method, the address, the token and the type that the requests had.
@@ -161,16 +259,29 @@ mod tests {
     fn forward(source: &'static [u8], script: Vec<Result<Response, String>>) -> Outcome {
         let forwarder = InputForwarder {
             url: "http://lab/runs/r1/input".to_string(),
+            run_url: "http://lab/runs/r1".to_string(),
             token: "tok".to_string(),
             source: Box::new(io::BufReader::new(Cursor::new(source))),
             shared: Shared::new(),
         };
         let mut script = script.into_iter();
         let (mut bodies, mut waits, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+        let mut requests = Vec::new();
         let mut first = None;
         forwarder.forward(
             &mut |request| {
-                bodies.push(request.body.unwrap_or_default().to_vec());
+                if request.method == Method::Post {
+                    bodies.push(request.body.unwrap_or_default().to_vec());
+                }
+                requests.push((
+                    request.method,
+                    request
+                        .url
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
+                ));
                 first.get_or_insert((
                     request.method,
                     request.url.to_string(),
@@ -187,6 +298,7 @@ mod tests {
         );
         Outcome {
             bodies,
+            requests,
             waits,
             notes,
             first,
@@ -228,6 +340,7 @@ mod tests {
         shared.ended.store(true, Ordering::SeqCst);
         let forwarder = InputForwarder {
             url: "http://lab/runs/r1/input".to_string(),
+            run_url: "http://lab/runs/r1".to_string(),
             token: "tok".to_string(),
             source: Box::new(io::BufReader::new(Cursor::new(&b"one\ntwo\n"[..]))),
             shared,
@@ -251,19 +364,190 @@ mod tests {
         assert!(outcome.notes.is_empty());
     }
 
+    /// The answer `409` of the server, with the problem type `slug`.
+    fn conflict(slug: &str) -> Result<Response, String> {
+        Ok(response(
+            409,
+            None,
+            &format!(r#"{{"type":"https://x/#{slug}","detail":"the run does not take input"}}"#),
+        ))
+    }
+
+    /// The state of the run `r1`.
+    fn state(state: &str) -> Result<Response, String> {
+        Ok(response(
+            200,
+            None,
+            &format!(r#"{{"identifier":"r1","state":"{state}"}}"#),
+        ))
+    }
+
     #[test]
-    fn a_conflict_ends_the_forwarding_quietly() {
-        for status in [409, 404] {
+    fn a_finished_run_ends_the_forwarding_quietly() {
+        let outcome = forward(
+            b"one\ntwo\n",
+            vec![conflict("run-finished"), Ok(response(204, None, ""))],
+        );
+        // No state request, no second line, no note.
+        assert_eq!(outcome.bodies, [b"one\n".to_vec()]);
+        assert_eq!(outcome.requests.len(), 1);
+        assert!(outcome.waits.is_empty());
+        assert!(outcome.notes.is_empty());
+        // A run that the server does not have ends it too.
+        let outcome = forward(
+            b"one\ntwo\n",
+            vec![Ok(response(404, None, "{}")), Ok(response(204, None, ""))],
+        );
+        assert_eq!(outcome.bodies, [b"one\n".to_vec()]);
+        assert!(outcome.notes.is_empty());
+    }
+
+    #[test]
+    fn a_line_sent_while_the_run_is_queued_reaches_the_run_once_it_starts() {
+        let outcome = forward(
+            b"one\ntwo\n",
+            vec![
+                // The run waits for its board: the server refuses, and the command waits.
+                conflict("run-not-running"),
+                state("queued"),
+                conflict("run-not-running"),
+                state("queued"),
+                // The run has started.
+                Ok(response(204, None, "")),
+                Ok(response(204, None, "")),
+            ],
+        );
+        assert_eq!(
+            outcome.bodies,
+            [
+                b"one\n".to_vec(),
+                b"one\n".to_vec(),
+                b"one\n".to_vec(),
+                b"two\n".to_vec()
+            ]
+        );
+        // The same bytes go again each time, and the waits grow from 1 second.
+        assert_eq!(
+            outcome.waits,
+            [Duration::from_secs(1), Duration::from_secs(2)]
+        );
+        let kinds: Vec<(Method, &str)> = outcome
+            .requests
+            .iter()
+            .map(|(method, segment)| (*method, segment.as_str()))
+            .collect();
+        assert_eq!(
+            kinds[..4],
+            [
+                (Method::Post, "input"),
+                (Method::Get, "r1"),
+                (Method::Post, "input"),
+                (Method::Get, "r1")
+            ]
+        );
+        assert!(outcome.notes.is_empty());
+    }
+
+    #[test]
+    fn the_waits_for_a_queued_run_stop_growing_at_the_longest_one() {
+        let mut script = Vec::new();
+        for _ in 0..6 {
+            script.push(conflict("run-not-running"));
+            script.push(state("queued"));
+        }
+        script.push(Ok(response(204, None, "")));
+        let outcome = forward(b"one\n", script);
+        let seconds: Vec<u64> = outcome.waits.iter().map(Duration::as_secs).collect();
+        assert_eq!(seconds, [1, 2, 4, 5, 5, 5]);
+        assert_eq!(outcome.bodies.len(), 7);
+    }
+
+    #[test]
+    fn a_run_that_is_not_running_after_a_conflict_ends_the_forwarding_quietly() {
+        // The command of the run closed its standard input: the run is `running` and the server
+        // refuses twice. The command sends once more, in case the run started after the first
+        // refusal, and then ends the forwarding.
+        let outcome = forward(
+            b"one\ntwo\n",
+            vec![
+                conflict("run-not-running"),
+                state("running"),
+                conflict("run-not-running"),
+                state("running"),
+                Ok(response(204, None, "")),
+            ],
+        );
+        assert_eq!(outcome.bodies, [b"one\n".to_vec(), b"one\n".to_vec()]);
+        assert!(outcome.waits.is_empty());
+        assert!(outcome.notes.is_empty());
+
+        // A run that started after the refusal takes the line the second time.
+        let outcome = forward(
+            b"one\n",
+            vec![
+                conflict("run-not-running"),
+                state("running"),
+                Ok(response(204, None, "")),
+            ],
+        );
+        assert_eq!(outcome.bodies.len(), 2);
+
+        // A run that finished, or that the server lost, ends it at once.
+        for last in [state("finished"), Ok(response(404, None, "{}"))] {
             let outcome = forward(
                 b"one\ntwo\n",
                 vec![
-                    Ok(response(status, None, "{}")),
+                    conflict("run-not-running"),
+                    last,
                     Ok(response(204, None, "")),
                 ],
             );
-            assert_eq!(outcome.bodies, [b"one\n".to_vec()], "{status}");
-            assert!(outcome.notes.is_empty(), "{status}");
+            assert_eq!(outcome.bodies, [b"one\n".to_vec()]);
+            assert!(outcome.notes.is_empty());
         }
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_asked_stops_the_forwarding_with_a_note() {
+        let outcome = forward(
+            b"one\ntwo\n",
+            vec![
+                conflict("run-not-running"),
+                Err("connection reset".to_string()),
+            ],
+        );
+        assert_eq!(outcome.bodies, [b"one\n".to_vec()]);
+        assert_eq!(
+            outcome.notes,
+            ["cannot send standard input to the run on the server: connection reset"]
+        );
+    }
+
+    #[test]
+    fn the_wait_for_a_queued_run_ends_when_the_command_has_finished() {
+        let shared = Shared::new();
+        let forwarder = InputForwarder {
+            url: "http://lab/runs/r1/input".to_string(),
+            run_url: "http://lab/runs/r1".to_string(),
+            token: "tok".to_string(),
+            source: Box::new(io::BufReader::new(Cursor::new(&b"one\n"[..]))),
+            shared: Arc::clone(&shared),
+        };
+        let mut posts = 0;
+        forwarder.forward(
+            &mut |request| {
+                if request.method == Method::Post {
+                    posts += 1;
+                    conflict("run-not-running")
+                } else {
+                    state("queued")
+                }
+            },
+            // The command finishes while the forwarder waits.
+            &mut |_| shared.ended.store(true, Ordering::SeqCst),
+            &mut |_| panic!("no note"),
+        );
+        assert_eq!(posts, 1);
     }
 
     #[test]

@@ -174,6 +174,26 @@ impl Reply {
         }
     }
 
+    /// A problem detail with the type `slug`, such as `run-not-running` for the status `409`.
+    #[cfg(unix)]
+    fn problem(status: u16, slug: &str) -> Reply {
+        Reply {
+            route: None,
+            status,
+            headers: Vec::new(),
+            body: Body::Fixed(
+                serde_json::json!({
+                    "type": format!("https://example.test/problems#{slug}"),
+                    "title": "Problem",
+                    "status": status,
+                    "detail": "the run does not take input",
+                    "error": "the run does not take input",
+                })
+                .to_string(),
+            ),
+        }
+    }
+
     /// An error response of the old interface: the member `error` and no `type`.
     fn old_error(status: u16, message: &str) -> Reply {
         Reply {
@@ -1474,19 +1494,19 @@ fn a_signal_ends_the_command_while_standard_output_is_full() {
     assert_eq!(status.code(), Some(6));
 }
 
-/// Each line of standard input goes to the server in its own request, in order, while the run
-/// goes on.
+/// Runs the command with `input` on a pipe that stays open, against a server with `replies` and
+/// a hold of the output. When the server has seen `inputs` requests of input, the command gets
+/// `SIGINT`. Returns the output and the server.
 #[cfg(unix)]
-#[test]
-fn standard_input_lines_reach_the_server() {
+fn run_with_piped_input(mut replies: Vec<Reply>, input: &[u8], inputs: usize) -> (Output, Server) {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![
-        Reply::created("r1"),
-        Reply::hold(&[r#"{"line":"hello"}"#]).route("GET /runs/r1/output"),
-        Reply::no_content().route("POST /runs/r1/input"),
-        Reply::no_content().route("POST /runs/r1/input"),
-    ]);
+    // The server takes the cancel that the signal sends.
+    replies.push(Reply {
+        status: 202,
+        ..Reply::json("{}").route("POST /runs/r1/cancel")
+    });
+    let server = serve(replies);
     let mut command = command_without_proxy(
         env!("CARGO_BIN_EXE_nanoflash"),
         &[
@@ -1507,22 +1527,20 @@ fn standard_input_lines_reach_the_server() {
         .expect("the binary starts");
     // The pipe stays open until the end of the test: the command does not see an end of input.
     let mut stdin = child.stdin.take().expect("piped");
-    stdin
-        .write_all(b"one\ntwo\n")
-        .expect("the lines can be written");
-    let inputs = || -> Vec<Recorded> {
+    stdin.write_all(input).expect("the input can be written");
+    let count = || {
         server
             .requests()
-            .into_iter()
+            .iter()
             .filter(|request| request.request_line == "POST /runs/r1/input")
-            .collect()
+            .count()
     };
     let start = std::time::Instant::now();
-    while inputs().len() < 2 {
+    while count() < inputs {
         assert!(
             start.elapsed() < Duration::from_secs(30),
             "the server got {} requests of input",
-            inputs().len()
+            count()
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -1533,16 +1551,93 @@ fn standard_input_lines_reach_the_server() {
     assert!(status.success());
     let output = child.wait_with_output().expect("the command ends");
     drop(stdin);
+    (output, server)
+}
+
+/// The bodies of the requests of input that `server` got, in order.
+#[cfg(unix)]
+fn input_bodies(server: &Server) -> Vec<Vec<u8>> {
+    server
+        .requests()
+        .into_iter()
+        .filter(|request| request.request_line == "POST /runs/r1/input")
+        .map(|request| request.body)
+        .collect()
+}
+
+/// Each line of standard input goes to the server in its own request, in order, while the run
+/// goes on.
+#[cfg(unix)]
+#[test]
+fn standard_input_lines_reach_the_server() {
+    let (output, server) = run_with_piped_input(
+        vec![
+            Reply::created("r1"),
+            Reply::hold(&[r#"{"line":"hello"}"#]).route("GET /runs/r1/output"),
+            Reply::no_content().route("POST /runs/r1/input"),
+            Reply::no_content().route("POST /runs/r1/input"),
+        ],
+        b"one\ntwo\n",
+        2,
+    );
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    let inputs = inputs();
-    let bodies: Vec<&[u8]> = inputs.iter().map(|request| &request.body[..]).collect();
-    assert_eq!(bodies, [&b"one\n"[..], &b"two\n"[..]]);
-    for request in &inputs {
+    assert_eq!(
+        input_bodies(&server),
+        [b"one\n".to_vec(), b"two\n".to_vec()]
+    );
+    for request in server
+        .requests()
+        .iter()
+        .filter(|request| request.request_line == "POST /runs/r1/input")
+    {
         assert_eq!(
             request.header("authorization"),
             Some(format!("Bearer {TOKEN}").as_str())
         );
     }
+}
+
+/// Input that comes before the run starts is not lost: the server refuses it while the run is
+/// queued, and the command sends it again until the run takes it.
+#[cfg(unix)]
+#[test]
+fn input_given_before_the_run_starts_reaches_the_run() {
+    let queued = Reply::json(r#"{"identifier":"r1","state":"queued","queue-position":1}"#)
+        .route("GET /runs/r1");
+    let (output, server) = run_with_piped_input(
+        vec![
+            Reply::created("r1"),
+            Reply::hold(&[r#"{"line":"hello"}"#]).route("GET /runs/r1/output"),
+            Reply::problem(409, "run-not-running").route("POST /runs/r1/input"),
+            queued,
+            Reply::no_content().route("POST /runs/r1/input"),
+        ],
+        b"start\n",
+        2,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    // The same line goes twice: refused while queued, taken after the wait.
+    assert_eq!(
+        input_bodies(&server),
+        [b"start\n".to_vec(), b"start\n".to_vec()]
+    );
+    let lines: Vec<String> = server
+        .requests()
+        .iter()
+        .map(|request| request.request_line.clone())
+        .filter(|line| !line.starts_with("GET /runs/r1/output"))
+        .collect();
+    assert_eq!(
+        lines[..4],
+        [
+            "POST /targets/board-1/runs",
+            "POST /runs/r1/input",
+            "GET /runs/r1",
+            "POST /runs/r1/input"
+        ]
+    );
+    // The command says nothing about the refusal.
+    assert_eq!(text(&output.stderr), "");
 }
 
 /// A signal asks the server to cancel the run, and the command ends with 6 within the limit of
