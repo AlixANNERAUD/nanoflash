@@ -64,7 +64,9 @@ impl Store {
         // A run expires at its end plus the retention. A time too far for the clock never
         // expires.
         let expiry = |end: Instant| end.checked_add(retention);
-        let mut total: u64 = finished.iter().map(|&(_, _, length)| length).sum();
+        let mut total: u64 = finished
+            .iter()
+            .fold(0, |total, &(_, _, length)| total.saturating_add(length));
         let mut doomed = Vec::new();
         let mut next = None;
         for &(end, identifier, length) in &finished {
