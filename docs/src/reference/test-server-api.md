@@ -84,7 +84,7 @@ Values of `stopped-by`:
 
 `output-limit` and `storage-failure` can come with an `exit-code` that is not `null`. In that case the command ended by itself and the server then stopped reading its output. `exit-code` is the exit code of the command, and the output is not complete. A client takes the exit code from `exit-code` when it is not `null`. It reads `stopped-by` alone only for a run that has no exit code.
 
-The server deletes a finished run after `run-retention`. The run and its output then give `404 run-not-found`.
+The server deletes a finished run after `run-retention`. It deletes the oldest finished runs earlier when their output, with 4096 bytes for each run, passes `run-storage-size`, or when more than 1024 runs are finished. A deleted run and its output give `404 run-not-found`.
 
 ## Create a run
 
