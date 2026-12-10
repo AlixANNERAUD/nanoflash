@@ -325,7 +325,11 @@ pub async fn execute(
             "nanoflash-server: the output of the run reached maximum-output-size ({}), the server stopped the command",
             nanoflash::quantity::format(run.maximum_output_size())
         )),
-        _ => None,
+        Some(Stop::Cancel) => Some(
+            "nanoflash-server: the run was cancelled, the server stopped the command".to_string(),
+        ),
+        // A run that waited for the board too long never started its command.
+        Some(Stop::QueueWait) | None => None,
     };
     // The last records are not limited: the output of the run always ends with its result.
     if dropped {

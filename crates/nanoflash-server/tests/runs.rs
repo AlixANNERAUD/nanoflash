@@ -520,6 +520,14 @@ async fn cancel_of_a_running_run() {
         result(&records),
         &serde_json::json!({"record": "server-result", "exit-code": 137, "timed-out-by-server": false, "stopped-by": "cancel"})
     );
+    // A client that follows the run sees why the command ended: a note before the result.
+    let output = output(&records);
+    let note = &output[output.len() - 2];
+    assert_eq!(note["record"], "server-log", "{note}");
+    assert_eq!(
+        note["text"],
+        "nanoflash-server: the run was cancelled, the server stopped the command"
+    );
     let finished = server.wait_finished(identifier).await;
     assert_eq!(finished["exit-code"], 137);
     assert_eq!(finished["stopped-by"], "cancel");
