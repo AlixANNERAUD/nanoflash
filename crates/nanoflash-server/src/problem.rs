@@ -10,6 +10,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use std::time::Duration;
+use utoipa::ToSchema;
 
 /// The address of the page that explains each type of error. The name of the type is the anchor.
 const TYPE_BASE: &str = "https://alixanneraud.github.io/nanoflash/reference/test-server-api.html";
@@ -135,28 +136,35 @@ impl Problem {
     }
 }
 
-/// The body of an error response.
-#[derive(Serialize)]
-struct Document<'a> {
+/// The body of an error response: a problem detail (RFC 9457).
+#[derive(Serialize, ToSchema)]
+pub struct ProblemDetail {
+    /// The address of the section of the reference page that describes the cause. The part after `#` names the cause.
     #[serde(rename = "type")]
     kind: String,
+    /// A short name of the cause. It is the same for every problem of one type.
     title: &'static str,
+    /// The HTTP status of the response.
     status: u16,
-    detail: &'a str,
-    error: &'a str,
+    /// The message for a person. It names the target, the client or the values.
+    detail: String,
+    /// The same text as `detail`. Clients of the first versions of the server read this member.
+    error: String,
+    /// Only for `input-full`: the number of bytes that the server wrote before the pipe stayed full.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(minimum = 0)]
     written: Option<u64>,
 }
 
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         let status = self.kind.status();
-        let body = serde_json::to_vec(&Document {
+        let body = serde_json::to_vec(&ProblemDetail {
             kind: format!("{TYPE_BASE}#{}", self.kind.slug()),
             title: self.kind.title(),
             status: status.as_u16(),
-            detail: &self.detail,
-            error: &self.detail,
+            detail: self.detail.clone(),
+            error: self.detail,
             written: self.written,
         })
         .unwrap_or_default();

@@ -10,6 +10,7 @@ use crate::job;
 use crate::state::{Counter, State};
 use crate::store::{self, Store};
 use crate::worker::{self, TargetQueue};
+use axum::Router;
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
@@ -37,6 +38,10 @@ const _: () = assert!(job::SHUTDOWN_JOB_TIME.as_millis() < SHUTDOWN_TIME.as_mill
 /// connections for at most [`SHUTDOWN_TIME`].
 pub async fn serve(configuration: Configuration) -> Result<(), String> {
     // The lock is held until the server ends.
+    // Before the lock and the listener: a document that cannot be made is a fault of the program.
+    let document = api::document()?;
+    let document = serde_json::to_vec(&document)
+        .map_err(|error| format!("cannot write the OpenAPI document: {error}"))?;
     let (_lock, runs_directory) = prepare_state_directory(&configuration.state_directory)?;
     let listener = TcpListener::bind(configuration.listen)
         .await
@@ -68,7 +73,10 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
         runs_directory,
         shutdown,
         running: Arc::clone(&running),
+        document: document.into(),
     });
+    // The routes and their descriptions are built once: each connection gets a clone.
+    let router = api::router(Arc::clone(&state));
     // One worker for each target: it owns the board.
     let workers: Vec<_> = (0..state.configuration.targets.len())
         .map(|index| worker::spawn(Arc::clone(&state), index))
@@ -99,7 +107,13 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
             },
             () = &mut signal => break,
         };
-        tokio::spawn(connection(Arc::clone(&state), stream, peer, permit));
+        tokio::spawn(connection(
+            Arc::clone(&state),
+            router.clone(),
+            stream,
+            peer,
+            permit,
+        ));
     }
 
     eprintln!("stopping: the server stops its jobs");
@@ -126,12 +140,13 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
 /// write to the client stays blocked for the client timeout, or when the server stops.
 async fn connection(
     state: Arc<State>,
+    router: Router,
     stream: TcpStream,
     peer: SocketAddr,
     _permit: OwnedSemaphorePermit,
 ) {
     let client_timeout = state.configuration.client_timeout;
-    let service = TowerToHyperService::new(api::router(Arc::clone(&state)));
+    let service = TowerToHyperService::new(router);
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(client_timeout)

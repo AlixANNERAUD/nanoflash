@@ -3,6 +3,7 @@
 use crate::configuration::Configuration;
 use crate::store::Store;
 use crate::worker::TargetQueue;
+use bytes::Bytes;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,6 +22,8 @@ pub struct State {
     pub shutdown: watch::Receiver<bool>,
     /// The runs that the workers run, so that the server waits for them when it stops.
     pub running: Arc<Counter>,
+    /// The OpenAPI document, written once when the server starts.
+    pub document: Bytes,
 }
 
 /// A number of running tasks.

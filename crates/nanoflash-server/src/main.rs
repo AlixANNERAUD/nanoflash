@@ -41,6 +41,8 @@ struct Arguments {
 enum Command {
     /// Read a token from standard input and print its SHA-256 digest, for the token-sha256 field of a [[client]].
     HashToken,
+    /// Print the OpenAPI document of the interface (JSON) on standard output.
+    Openapi,
 }
 
 fn main() -> ExitCode {
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
     };
     match (arguments.command, arguments.configuration) {
         (Some(Command::HashToken), _) => hash_token(),
+        (Some(Command::Openapi), _) => openapi(),
         (None, Some(path)) => serve(&path),
         (None, None) => {
             eprintln!(
@@ -65,6 +68,26 @@ fn main() -> ExitCode {
             );
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Print the document that `GET /openapi.json` serves, as indented JSON. The file `openapi.json`
+/// of the crate is this output.
+fn openapi() -> ExitCode {
+    let document = match api::document().and_then(|document| {
+        serde_json::to_string_pretty(&document)
+            .map_err(|error| format!("cannot write the OpenAPI document: {error}"))
+    }) {
+        Ok(document) => document,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut stdout = io::stdout().lock();
+    match writeln!(stdout, "{document}").and_then(|()| stdout.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
     }
 }
 

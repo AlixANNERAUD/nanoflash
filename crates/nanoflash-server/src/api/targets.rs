@@ -11,8 +11,8 @@ use super::extract::{Query, TargetName};
 use super::{runs, upload};
 use crate::configuration::{self, Configuration};
 use crate::output::OutputFile;
-use crate::problem::{Problem, ProblemType};
-use crate::run::{Parameters, Run, RunDirectory};
+use crate::problem::{Problem, ProblemDetail, ProblemType};
+use crate::run::{Parameters, Run, RunDirectory, RunView};
 use crate::server;
 use crate::state::State as ServerState;
 use axum::Json;
@@ -23,6 +23,7 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::time::Instant;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// The most `fail-on` parameters a request can give.
@@ -32,17 +33,29 @@ const MAXIMUM_FAIL_ON: usize = 64;
 const MAXIMUM_TEXT: usize = 1024;
 
 /// A target of a client, as `GET /targets` shows it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 pub struct TargetStatus {
     pub name: String,
     /// A run or a recovery uses the board.
     pub busy: bool,
     /// The number of runs that wait for the board.
+    #[schema(minimum = 0)]
     pub queued: usize,
 }
 
 /// `GET /targets`: the targets that the client may use, whether each one is busy, and how many
 /// runs wait for it.
+#[utoipa::path(
+    get,
+    path = "/targets",
+    operation_id = "listTargets",
+    summary = "List the targets of the client",
+    description = "The answer holds the targets that the client may use. `busy` stays `true` while a run or a recovery uses the board.",
+    responses(
+        (status = 200, description = "The targets of the client.", body = Vec<TargetStatus>),
+        (status = 401, description = "Problem `unauthorized`: the token is missing or unknown.", body = ProblemDetail, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "`Bearer`"))),
+    ),
+)]
 pub async fn list(
     State(state): State<Arc<ServerState>>,
     caller: Caller,
@@ -319,6 +332,30 @@ async fn queue_run(
 /// answer does not wait for the board.
 ///
 /// `Location` is relative, so that it also resolves behind a proxy that adds a path prefix.
+#[utoipa::path(
+    post,
+    path = "/targets/{name}/runs",
+    operation_id = "createRun",
+    summary = "Create a run of an image on a target",
+    description = "The answer comes when the whole image is on the disk of the server. It does not wait for the board. The run is `queued` until its turn. The runs of a target start in the order in which their images were complete. `queue-wait` of the server limits how long a run stays queued.",
+    params(
+        ("name" = String, Path, description = "The name of the target."),
+        ("until" = Option<String>, Query, description = "A text. The run ends with the result `passed` when a line of output contains it."),
+        ("fail-on" = Option<Vec<String>>, Query, style = Form, explode = true, description = "A text. The run ends with the result `failed` when a line of output contains it. Repeat the parameter for more texts."),
+        ("timeout" = Option<String>, Query, description = "The time limit of the command, such as `60s`. The server lowers a value above its `maximum-timeout`."),
+    ),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The image: an ELF file, an Intel HEX file or a binary file."),
+    responses(
+        (status = 201, description = "The run exists and is queued.", body = RunView, headers(("Location" = String, description = "The relative reference `../../runs/{identifier}`."), ("Cache-Control" = String, description = "`no-store`"))),
+        (status = 400, description = "Problem `bad-parameter` (a parameter of the query is not valid) or `empty-image` (the body is empty).", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 401, description = "Problem `unauthorized`: the token is missing or unknown.", body = ProblemDetail, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "`Bearer`"))),
+        (status = 403, description = "Problem `forbidden-target`: the client cannot use the target.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 404, description = "Problem `unknown-target`: no target has this name.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 408, description = "Problem `image-too-slow`: the image did not arrive in time.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 413, description = "Problem `image-too-large`: the image is more than `maximum-image-size`.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 503, description = "Problem `queue-full` (the queue of the target is full), `server-stopping` or `server-failure`.", body = ProblemDetail, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "The seconds to wait before a new try."))),
+    ),
+)]
 pub async fn create(
     State(state): State<Arc<ServerState>>,
     caller: Caller,
@@ -351,6 +388,21 @@ const OLD_INTERFACE: &str = "this server has a new interface: update nanoflash t
 ///
 /// The answer needs no token and names no target: it tells the same to every client, and the
 /// server queues no run.
+#[utoipa::path(
+    post,
+    path = "/targets/{name}/run",
+    operation_id = "runOnTargetOldInterface",
+    summary = "The interface of the first versions of the server",
+    description = "The server reads and discards the body, then answers `410`. Use `POST /targets/{name}/runs`. The answer needs no token.",
+    params(("name" = String, Path, description = "The name of the target. The server does not use it.")),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The image. The server discards it."),
+    responses(
+        (status = 408, description = "Problem `image-too-slow`: the image did not arrive in time.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 410, description = "Problem `client-too-old`: the server has a new interface.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 413, description = "Problem `image-too-large`: the image is more than `maximum-image-size`.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 503, description = "Problem `server-stopping`: the server is stopping.", body = ProblemDetail, content_type = "application/problem+json"),
+    ),
+)]
 pub async fn gone(
     State(state): State<Arc<ServerState>>,
     headers: HeaderMap,

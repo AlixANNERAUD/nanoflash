@@ -5,7 +5,7 @@ use super::extract::{Query, RunIdentifier};
 use super::targets::single;
 use crate::job;
 use crate::output::{self, KEEP_ALIVE};
-use crate::problem::{Problem, ProblemType};
+use crate::problem::{Problem, ProblemDetail, ProblemType};
 use crate::run::{InputFailure, Run, RunState, RunView, Stop, StopRequest};
 use crate::state::State as ServerState;
 use crate::worker::finish_unstarted;
@@ -140,6 +140,24 @@ pub fn run_of(state: &ServerState, caller: &Caller, identifier: &str) -> Result<
 /// the response stays open until the run is finished.
 ///
 /// A client that leaves does not change the run: the response reads the output file only.
+#[utoipa::path(
+    get,
+    path = "/runs/{identifier}/output",
+    operation_id = "readOutput",
+    summary = "Read the output of a run",
+    description = "The body holds the records of the run from the record `from`, one JSON object on each line: the records of `nanoflash run --json`, the notes `server-log` and the last record `server-result`. With `follow=true`, the response stays open until the run is finished, also for a queued run. A followed response gets an empty line after 15 seconds without a record. An empty line is not a record: skip it. To resume after a cut, count the complete lines that are not empty and ask again with `from` set to the count.",
+    params(
+        ("identifier" = String, Path, description = "The identifier of the run, in lower-case hyphenated form."),
+        ("from" = Option<u64>, Query, minimum = 0, description = "The index of the first record to send. The default is 0. A value above the number of records is a problem."),
+        ("follow" = Option<bool>, Query, description = "`true`: wait for new records until the run is finished. The default is `false`: send the records that exist now."),
+    ),
+    responses(
+        (status = 200, description = "The records, as `application/x-ndjson`. Each line is a `StreamLine`.", headers(("Cache-Control" = String, description = "`no-store`"), ("X-Accel-Buffering" = String, description = "`no`: a proxy of the nginx family passes each line at once."))),
+        (status = 400, description = "Problem `bad-parameter`: a parameter is not valid, or `from` is more than the number of records.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 401, description = "Problem `unauthorized`: the token is missing or unknown.", body = ProblemDetail, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "`Bearer`"))),
+        (status = 404, description = "Problem `run-not-found`: no run has this identifier, the run expired, or the client cannot use the target of the run.", body = ProblemDetail, content_type = "application/problem+json"),
+    ),
+)]
 pub async fn output(
     State(state): State<Arc<ServerState>>,
     caller: Caller,
@@ -172,6 +190,19 @@ pub async fn output(
 /// `GET /runs`: the runs of the targets that the client may use, the newest first. The query
 /// `target` keeps the runs of one target. A target that does not exist, and a target that the
 /// client may not use, have no runs in the answer: a filter never tells whether a target exists.
+#[utoipa::path(
+    get,
+    path = "/runs",
+    operation_id = "listRuns",
+    summary = "List the runs of the client",
+    description = "The answer holds the runs of the targets that the client may use, newest first by identifier. When two uploads overlap, this order can differ from the order of `created-at`.",
+    params(("target" = Option<String>, Query, description = "Keep the runs of the target with this name. A name that no target has, or that the client cannot use, gives an empty list.")),
+    responses(
+        (status = 200, description = "The runs.", body = Vec<RunView>),
+        (status = 400, description = "Problem `bad-parameter`: a parameter is not valid.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 401, description = "Problem `unauthorized`: the token is missing or unknown.", body = ProblemDetail, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "`Bearer`"))),
+    ),
+)]
 pub async fn list(
     State(state): State<Arc<ServerState>>,
     caller: Caller,
@@ -196,6 +227,19 @@ pub async fn list(
 }
 
 /// `GET /runs/{identifier}`: the run.
+#[utoipa::path(
+    get,
+    path = "/runs/{identifier}",
+    operation_id = "getRun",
+    summary = "Read a run",
+    description = "For a very short time after the worker takes a run, the run can show `state` `queued` with `queue-position` `null`.",
+    params(("identifier" = String, Path, description = "The identifier of the run, in lower-case hyphenated form.")),
+    responses(
+        (status = 200, description = "The run.", body = RunView),
+        (status = 401, description = "Problem `unauthorized`: the token is missing or unknown.", body = ProblemDetail, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "`Bearer`"))),
+        (status = 404, description = "Problem `run-not-found`: no run has this identifier, the run expired, or the client cannot use the target of the run.", body = ProblemDetail, content_type = "application/problem+json"),
+    ),
+)]
 pub async fn get(
     State(state): State<Arc<ServerState>>,
     caller: Caller,
@@ -229,6 +273,20 @@ pub async fn cancel_run(state: &ServerState, run: &Arc<Run>) -> Result<(), Probl
 
 /// `POST /runs/{identifier}/cancel`: stop the run, and answer with it without waiting for the
 /// stop. The client sees the end in the output, or in the run.
+#[utoipa::path(
+    post,
+    path = "/runs/{identifier}/cancel",
+    operation_id = "cancelRun",
+    summary = "Cancel a run",
+    description = "A queued run leaves its queue at once and finishes with `stopped-by` `cancel`. A running run gets a stop request: the server kills the command, reads its last output and recovers the board. The answer does not wait for the stop. When the command ended at the same time, the first ending wins and the cancel is a success.",
+    params(("identifier" = String, Path, description = "The identifier of the run, in lower-case hyphenated form.")),
+    responses(
+        (status = 202, description = "The server accepted the cancel. The body is the run.", body = RunView),
+        (status = 401, description = "Problem `unauthorized`: the token is missing or unknown.", body = ProblemDetail, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "`Bearer`"))),
+        (status = 404, description = "Problem `run-not-found`: no run has this identifier, the run expired, or the client cannot use the target of the run.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 409, description = "Problem `run-finished`: the run is finished. A client that sends a cancel again after a cut treats this answer as a success.", body = ProblemDetail, content_type = "application/problem+json"),
+    ),
+)]
 pub async fn cancel(
     State(state): State<Arc<ServerState>>,
     caller: Caller,
@@ -245,6 +303,25 @@ pub async fn cancel(
 /// The state of the run is checked before the body is read, so that a client does not send 64 KiB
 /// to a run that takes none. The read of the body and the write to the pipe share one deadline of
 /// the client timeout.
+#[utoipa::path(
+    post,
+    path = "/runs/{identifier}/input",
+    operation_id = "sendInput",
+    summary = "Send input to the command of a run",
+    description = "The server writes the bytes to the standard input of the command. `204` means that the bytes are in the pipe, not that the board got them. The pipe stays open until the command ends. `nanoflash run` in line mode sends each line to the board at `\n`. After `503` with `written`, send the rest of the bytes after `Retry-After`. Another request can write between the part that was written and the rest. A client that needs an order sends one request at a time.",
+    params(("identifier" = String, Path, description = "The identifier of the run, in lower-case hyphenated form.")),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The bytes, at most 65536."),
+    responses(
+        (status = 204, description = "The bytes are in the pipe of the command."),
+        (status = 400, description = "Problem `bad-parameter`: the server cannot read the body.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 401, description = "Problem `unauthorized`: the token is missing or unknown.", body = ProblemDetail, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "`Bearer`"))),
+        (status = 404, description = "Problem `run-not-found`: no run has this identifier, the run expired, or the client cannot use the target of the run.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 408, description = "Problem `input-too-slow`: the body came slower than `client-timeout`.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 409, description = "Problem `run-not-running` (the run is queued, or its command closed its standard input) or `run-finished`.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 413, description = "Problem `input-too-large`: the body is more than 65536 bytes.", body = ProblemDetail, content_type = "application/problem+json"),
+        (status = 503, description = "Problem `input-full`: the command did not read its standard input. The member `written` tells how many bytes are in the pipe.", body = ProblemDetail, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "The seconds to wait before the rest of the bytes."))),
+    ),
+)]
 pub async fn input(
     State(state): State<Arc<ServerState>>,
     caller: Caller,

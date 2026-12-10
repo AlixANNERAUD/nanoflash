@@ -109,6 +109,7 @@ pub fn state(directory: &Path, settings: &str) -> (Arc<State>, watch::Sender<boo
         runs_directory,
         shutdown,
         running: Arc::new(Counter::default()),
+        document: bytes::Bytes::new(),
     };
     (Arc::new(state), stop)
 }

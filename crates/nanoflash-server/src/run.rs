@@ -19,6 +19,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
 use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, timeout_at};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// The exit code of `nanoflash` for a device error.
@@ -33,7 +34,7 @@ pub struct Parameters {
 }
 
 /// Where a run is in its life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum RunState {
     /// The image is complete and the run waits for the board.
@@ -45,7 +46,7 @@ pub enum RunState {
 }
 
 /// Why the server stopped a run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Stop {
     /// The deadline of the run passed.
@@ -156,27 +157,42 @@ pub struct Snapshot {
 }
 
 /// A run as the interface shows it. The members are in kebab case.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
 pub struct RunView {
+    /// A UUID version 7, given when the upload of the image starts.
     pub identifier: Uuid,
     /// The name of the target.
     pub target: String,
     /// The name of the client that created the run.
     pub client: String,
     pub state: RunState,
-    /// 1 for the run that starts next on the target, `None` when the run is not queued.
+    /// 1 for the run that starts next on the target, `null` when the run is not queued. For a very
+    /// short time after the worker takes a run, a queued run can have `null`.
+    #[schema(minimum = 1)]
     pub queue_position: Option<usize>,
+    /// RFC 3339, UTC, with milliseconds.
+    #[schema(format = DateTime)]
     pub created_at: String,
+    /// RFC 3339, UTC, with milliseconds. `null` while the run did not start.
+    #[schema(format = DateTime)]
     pub started_at: Option<String>,
+    /// RFC 3339, UTC, with milliseconds. `null` while the run is not finished.
+    #[schema(format = DateTime)]
     pub finished_at: Option<String>,
     /// The number of records in the output so far.
+    #[schema(minimum = 0)]
     pub records: u64,
-    /// The exit code of the command: `None` while the run did not end, and when it never started.
+    /// The exit code of the command: `null` while the run did not end, and when it never started.
     pub exit_code: Option<i32>,
-    /// Why the server ended the run, when it did.
+    /// Why the server ended the run. `null` when the command ended by itself and nothing cut it.
+    /// `output-limit` and `storage-failure` can come with an `exit-code` that is not `null`: the
+    /// command ended by itself, and the server then stopped reading its output. The `exit-code`
+    /// is then the exit code of the command, and the output is not complete.
     pub stopped_by: Option<Stop>,
+    /// The text that ends the run when a line contains it.
     pub until: Option<String>,
+    /// The texts that fail the run when a line contains one of them.
     pub fail_on: Vec<String>,
     /// The time limit of the command, in whole seconds, as the server uses it.
     pub timeout: String,
