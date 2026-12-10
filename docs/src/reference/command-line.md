@@ -267,7 +267,7 @@ Behaviour:
 - While no port is open (at the start, before the device is there, and after the device left),
   the monitor keeps the input that it reads, up to 64 KiB, and sends it when the port is open.
   When the input passes this limit, the monitor drops all the input until the port is open, and
-  prints one note.
+  prints one note for each wait.
 
 ```console
 $ nanoflash monitor --board hardware/nano33ble/manifest.toml

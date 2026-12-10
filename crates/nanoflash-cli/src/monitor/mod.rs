@@ -803,17 +803,18 @@ mod tests {
             },
             tries: 0,
         };
-        // The first two parts fill the limit exactly. After the third part, which does not fit,
-        // the fourth part is dropped too, although it is smaller: the device gets no gap.
+        // The first two parts leave room for one byte. The third part does not fit and is
+        // dropped. The fourth part would fit, but it is dropped too: the device gets no gap. The
+        // quit ends the wait, so the test does not depend on the time that the tries take.
         let mut console = ScriptedConsole::new(vec![
-            Input::Send(vec![b'a'; PENDING_INPUT_LIMIT - 1]),
+            Input::Send(vec![b'a'; PENDING_INPUT_LIMIT - 2]),
             Input::Send(b"b".to_vec()),
             Input::Send(b"cc".to_vec()),
-            Input::Send(Vec::new()),
             Input::Send(b"d".to_vec()),
+            Input::Quit,
         ]);
         let options = MonitorOptions {
-            reconnect_timeout: Duration::from_secs(2),
+            reconnect_timeout: Duration::from_secs(60),
             ..options(false, false, false)
         };
         let end = EndConditions::default();
@@ -827,8 +828,8 @@ mod tests {
             &timer,
             &mut pending,
         ));
-        assert!(result.is_err());
-        assert_eq!(pending.len(), PENDING_INPUT_LIMIT);
+        assert!(matches!(result, Ok(Opened::Quit)));
+        assert_eq!(pending.len(), PENDING_INPUT_LIMIT - 1);
         assert_eq!(pending.last(), Some(&b'b'));
         let drops = console
             .notes
