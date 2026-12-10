@@ -15,6 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::process::ChildStdin;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -124,6 +125,17 @@ pub enum Append {
     Failed(io::Error),
 }
 
+/// Where the standard input of the command of a run is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputPipe {
+    /// The command did not start yet.
+    Pending,
+    /// The command runs and the pipe is open.
+    Open,
+    /// The pipe is closed for good.
+    Closed,
+}
+
 /// What changes during the life of a run, as [`Run::snapshot`] reads it.
 #[derive(Debug, Clone, Copy)]
 pub struct Snapshot {
@@ -194,6 +206,11 @@ pub struct Run {
     stops: watch::Sender<Option<Stop>>,
     states: watch::Sender<RunState>,
     life: Mutex<Life>,
+    /// The standard input of the command. A write holds the lock for its whole time, so that the
+    /// bytes of two requests never mix. The state of the pipe is in `pipe`, which a write can
+    /// watch while it waits for the pipe, without the lock.
+    input: tokio::sync::Mutex<Option<ChildStdin>>,
+    pipe: watch::Sender<InputPipe>,
 }
 
 impl Run {
@@ -229,6 +246,8 @@ impl Run {
                 stop: None,
                 ended: false,
             }),
+            input: tokio::sync::Mutex::new(None),
+            pipe: watch::channel(InputPipe::Pending).0,
         }))
     }
 
@@ -310,6 +329,29 @@ impl Run {
         let mut life = lock(&self.life);
         life.ended = true;
         life.stop
+    }
+
+    /// Give the run the standard input of its command. A run takes one pipe, once: the pipe of a
+    /// run that is closed already is dropped.
+    pub fn set_input(&self, input: ChildStdin) {
+        // Nobody holds the lock while the pipe is pending: a write waits for the pipe first.
+        let Ok(mut slot) = self.input.try_lock() else {
+            return;
+        };
+        if *self.pipe.borrow() != InputPipe::Pending {
+            return;
+        }
+        *slot = Some(input);
+        self.pipe.send_replace(InputPipe::Open);
+    }
+
+    /// Close the standard input of the command, for good: the command ended, or never started.
+    /// It does not wait for a write: a write that is under way sees the change and stops.
+    pub fn close_input(&self) {
+        self.pipe.send_replace(InputPipe::Closed);
+        if let Ok(mut slot) = self.input.try_lock() {
+            *slot = None;
+        }
     }
 
     /// Add a line to the output, and publish it to the readers. The line is one record and ends

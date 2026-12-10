@@ -1,6 +1,7 @@
 //! One job: run `nanoflash run` on a board and write its output to the run.
 //!
-//! The command runs in its own process group, without a shell, with standard input closed. The
+//! The command runs in its own process group, without a shell, with a pipe as standard input
+//! (the input of the run, [`Run::write_input`]). The
 //! server stops the whole group when the deadline passes, when the run is stopped, and when the
 //! server stops. Each line of standard output goes to the output of the run as it is, except
 //! the empty ones; each line of standard error goes as a `server-log` record. The last line is
@@ -109,7 +110,7 @@ impl Invocation {
         command
             .args(self.arguments())
             .current_dir(directory)
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // The temporary files of nanoflash stay in a directory that the server deletes after
@@ -255,6 +256,8 @@ pub async fn execute(
         }
     };
 
+    // A command that never started has no pipe: the run must not wait for one.
+    run.close_input();
     let note = match outcome.stop {
         Some(Stop::Deadline) => {
             Some("nanoflash-server: the deadline of the run passed, the server stopped the command")
@@ -343,6 +346,9 @@ async fn watch_command(
     let group = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    if let Some(stdin) = child.stdin.take() {
+        run.set_input(stdin);
+    }
     // The lines of both streams, in this task: dropping the future closes both streams.
     let pipes = async {
         tokio::join!(
@@ -363,6 +369,8 @@ async fn watch_command(
             () = &mut pipes, if pipes_open => pipes_open = false,
         }
     };
+    // No byte reaches a command that ended.
+    run.close_input();
     // The stop that wins is the first one that the run accepted: a stop that comes later
     // changes nothing. A command that ended by itself is not stopped, whatever the run accepted
     // in the same moment: its exit code and the stop in the outcome must tell the same.
