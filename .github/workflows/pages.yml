@@ -2,8 +2,9 @@ name: Pages
 
 # Deploys the site to GitHub Pages: the guide (docs/) at the root and the flasher page
 # (web/flasher) in flasher/, with the OpenAPI document of the hardware test server
-# (crates/nanoflash-server/openapi.json) in test-server/. The repository must use "GitHub Actions" as the source of GitHub Pages
-# (Settings, Pages, Build and deployment) before the first run: without it, the deploy job fails.
+# (crates/nanoflash-server/openapi.json) in test-server/. The repository must use
+# "GitHub Actions" as the source of GitHub Pages (Settings, Pages, Build and deployment)
+# before the first run: without it, the deploy job fails.
 # See docs/src/how-to/release-and-publish.md.
 on:
   push:
