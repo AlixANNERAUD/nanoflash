@@ -83,8 +83,8 @@ run and it passes if a device was open all the time: `--fail-on panicked --timeo
 run. A firmware that crashes and drops its USB device fails with 2. Ctrl-C, `SIGINT`, `SIGTERM` and
 `SIGHUP` give 6 once the flash is done.
 Always set `--timeout` in CI: `--until` alone waits for ever on a silent device. The options need
-no terminal, so they work in CI. [Command line](../reference/command-line.md#end-conditions) has the rules and
-the exit codes.
+no terminal, so they work in CI. [Command line](../reference/command-line.md#end-conditions)
+has the rules and the exit codes.
 
 ## Run on a board of a hardware test server
 
@@ -140,8 +140,8 @@ fails. Ctrl-C asks the server to cancel the run: the server kills the command of
 recovers the board before the next run. If the cancel does not reach the server within half a
 second, the command says so, and the run ends at its time limit on the server. With `--until`,
 `--fail-on` or `--timeout`, the exit code of Ctrl-C is 6, as on a local run. If the connection
-breaks during the run, the command reads the output again from where it stopped. [The reference](../reference/command-line.md#remote-mode) lists the options, the
-exit codes and what the command does when the server is busy.
+breaks during the run, the command reads the output again from where it stopped. [The reference](../reference/command-line.md#remote-mode) lists the
+options, the exit codes and what the command does when the server is busy.
 
 To run in a continuous integration job, store the token as a secret of the job and give it to
 the step that runs `cargo run`. For GitHub Actions:

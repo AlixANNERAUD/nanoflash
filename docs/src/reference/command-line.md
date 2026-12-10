@@ -516,14 +516,24 @@ Behaviour:
   the local `run` sends the lines to the device. The server writes the line to the standard input
   of the command of the run, and `nanoflash run` on the server sends it to the board. A line
   without a line end at the end of the input is sent with `\n`. A line of more than 65536 bytes
-  goes in several requests. The answer `409` (the run is over, or does not take input) or `404`
-  ends the forwarding without a message. The answer `503` means that the pipe of the command is
+  goes in several requests. A new run is `queued` until the server has a board for it, and the
+  server refuses input to a run that is not `running` with `409` (the problem type
+  `run-not-running`). The command then asks for `GET <address>/runs/<identifier>`. While the run
+  is `queued`, the command waits (1 second, doubling up to 5 seconds) and sends the same bytes
+  again, so that input that comes before the start reaches the run. The `queue-wait` of the
+  server ends a run that stays queued, and the forwarding stops with the command. When the run
+  is `running`, its command has closed its standard input, unless the run started after the
+  refusal: the command sends once more, and a second refusal ends the forwarding. The answer
+  `409` with the problem type `run-finished`, a run that is `finished` and the answer `404` end
+  the forwarding without a message. The answer `503` means that the pipe of the command is
   full: the command waits for `Retry-After` seconds (at least 1), sends the rest of the line
-  that the server did not write, and stops with a note on standard error after 10 tries. Any
-  other failure, and a failure of the connection, stops the forwarding with a note: the server
-  can have the line already, and a second copy would reach the board twice. The output does not
-  depend on the input: the run goes on when the forwarding stops. The input of a run that has not
-  started yet is lost: the server answers `409` and the forwarding ends. `--raw` stays refused
+  that the server did not write, and stops with a note on standard error after 10 tries in a
+  row that wrote nothing. A try that wrote bytes does not count. Any other failure, and a
+  failure of the connection, stops the forwarding with a note: the server can have the line
+  already, and a second copy would reach the board twice. The notes of the forwarding go
+  through the same lock and mode as the other notes: with `--json` there is no text note, and
+  there is none after the result. The forwarding stops when the command has finished. The output
+  does not depend on the input: the run goes on when the forwarding stops. `--raw` stays refused
   with `--remote`. Each request has a limit of 30 seconds.
 - **A full queue.** The status 503 means the queue of the server is full. A proxy in front of
   the server can answer 429 (too many requests), and the command treats it as 503. With
@@ -557,7 +567,10 @@ Behaviour:
   `the server did not confirm the cancel: the run ends at its time limit on the server` on
   standard error, and the run goes on until its time limit on the server. A signal while the
   command waits for a place in a full queue, or while it uploads the image, sends no cancel: the
-  server has no run then. As on a local run, the command with an end
+  server has no run then. A signal after the run has finished sends no cancel either. A record
+  that comes after the signal does not end the run: the command exits with 6, not with the exit
+  code of the run that it cancelled. The command waits for the handler of the signal before it
+  returns. As on a local run, the command with an end
   condition closes an open line of the device with a line feed, writes
   `result: interrupted, the run was not complete` on standard error (with `--json`, the record
   `result` as the last line of standard output) and exits with 6. Without an end condition it
