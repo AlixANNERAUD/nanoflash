@@ -429,18 +429,20 @@ $ nanoflash run firmware.elf --until "all tests passed" --fail-on panicked --tim
 
 `nanoflash run --remote <address> --target <name> <image>` does not use a board on this machine.
 It sends the image to a hardware test server, which flashes a board and watches it, and it prints
-what the server streams as if the board were local. [Run a hardware test
+what the server streams as if the board were local. The server keeps the run as a resource, so the
+command can read the output again after a cut, forward its standard input to the run and cancel
+the run. [Run a hardware test
 server](../how-to/run-a-hardware-test-server.md) describes the server, and [Flash and monitor with
 cargo run](../how-to/use-the-cargo-runner.md#run-on-a-board-of-a-hardware-test-server) shows how to
 use the mode as a Cargo runner.
 
 | Option | Meaning |
 | --- | --- |
-| `--remote <address>` | The address of the server: `http://` or `https://`, with a host and optionally a port and a path prefix, such as `https://tests.example.com`. The command adds `/targets/<name>/run` to it. |
+| `--remote <address>` | The address of the server: `http://` or `https://`, with a host and optionally a port and a path prefix, such as `https://tests.example.com`. The command adds `/targets/<name>/runs` and `/runs/<identifier>` to it. |
 | `--target <name>` | The target of the server that runs the image. Required, except with `--list-targets`. The name has letters, digits, `.`, `_` and `-`, and is not `.` or `..`: the name is a segment of the path, and a proxy that normalises paths must not send the request to another path. Any other name is an input error with no request. |
 | `--list-targets` | Print the targets of the server, with `busy` or `free` for each, and stop. The command takes no image, no `--target` and no end condition or `--queue-wait` then, and refuses them with exit code 1. With `--json`, one document: `{"ok":true,"targets":[{"name":"...","busy":false}]}`. |
 | `--until <text>`, `--fail-on <text>`, `--timeout <duration>` | The end conditions of the run, with the rules of [End conditions](#end-conditions). The server checks them. The command checks the three values before it connects, and it refuses a bad value with exit code 1 and no request. It sends the limit as a whole number of seconds, or of milliseconds when the limit is not a whole number of seconds. |
-| `--queue-wait <duration>` | The longest total time to wait for a place when the queue of the server is full. The duration has the form of `--timeout` and cannot be zero. Without the option, the command does not send again. |
+| `--queue-wait <duration>` | The longest total time to wait for a place when the queue of the server is full, so that the server cannot create the run. The duration has the form of `--timeout` and cannot be zero. Without the option, the command does not send again. The option does not limit the time that a created run waits for its board: the `queue-wait` of the server does. |
 | `--json` | Print the lines of the server unchanged, one JSON object per line. |
 
 The mode uses the environment variable `NANOFLASH_TOKEN`: the command sends its value in the
@@ -458,12 +460,18 @@ server chooses the board, the baud rate and the flash options, so the command ig
 
 Behaviour:
 
-- **The request.** `POST <address>/targets/<name>/run` with the file as the body
+- **The request.** `POST <address>/targets/<name>/runs` with the file as the body
   (`application/octet-stream`). The command writes the end conditions as query parameters, with
   every byte except `A-Z a-z 0-9 - . _ ~` percent-encoded: `until`, `fail-on` (once for each
   `--fail-on`) and `timeout`. The command reads the whole image before it connects, so a file that
-  cannot be read is an input error with no request.
-- **The output.** The server streams one JSON record per line (`application/x-ndjson`). Without
+  cannot be read is an input error with no request. The server answers `201` with the run, a JSON
+  object with the member `identifier`. The command uses only that member to build the addresses
+  of the next requests: `<address>/runs/<identifier>`, and `/output`, `/input` and `/cancel`
+  below it. The server creates the run when it holds the whole image. A run waits in the queue of
+  its target until the board is free.
+- **The output.** `GET <address>/runs/<identifier>/output?from=<n>&follow=true`. The server
+  streams one JSON record per line (`application/x-ndjson`), also while the run waits in the
+  queue. An empty line is a keep-alive line of the server: the command skips it. Without
   `--json`, the command prints the records of `nanoflash run --json` as the local command prints
   them: the device lines on standard output, a defmt frame on its own line as in the local
   monitor, the report of the flash as the sentences of `flash`, and the notes `connected to ...`
@@ -474,23 +482,64 @@ Behaviour:
   longer record ends the command with exit code 2. A line that is not JSON is not written: it
   ends the command with an `error` record.
 - **The result.** The last line is always
-  `{"record":"server-result","exit-code":<n>,"timed-out-by-server":<bool>}`. The command exits
-  with `exit-code`. A code that does not fit an exit status, such as a negative number, becomes
-  1. When `timed-out-by-server` is `true`, the command also writes a note on standard error.
+  `{"record":"server-result","exit-code":<n>,"stopped-by":<text or null>,"timed-out-by-server":<bool>}`.
+  The command exits with `exit-code`. A code that does not fit an exit status, such as a negative
+  number, becomes 1. When `stopped-by` is `"deadline"` or `timed-out-by-server` is `true`, the
+  command also writes a note on standard error. A run that never started has `exit-code: null`.
+  The command then fails with exit code 2 and a message for the value of `stopped-by`:
+  `queue-wait` (the run waited for the board for the `queue-wait` of the server and did not
+  start), `cancel` (the run was cancelled on the server before it started) and `shutdown` (the
+  server stopped before the run started).
+- **A cut output.** The command counts the complete, non-empty lines that it received. A last
+  line without its line ending is not complete: the command drops it and does not count it. When
+  the connection fails, or the server ends the response before `server-result`, the command asks
+  `GET <address>/runs/<identifier>`:
+  - When the run is `finished`, the server holds all its records. The command reads the rest with
+    `follow=false` and ends with the exit code of `server-result`. When the output has no
+    `server-result` after that, the command ends with the `exit-code` and the `stopped-by` of the
+    run. When the output has fewer records than the member `records` of the run, the command
+    waits and reads again, as below.
+  - When the server answers `404` for the run (the output request can answer it too), the run is
+    lost, for example because the server restarted. The command fails with exit code 2 and the
+    message `the run is lost: the server no longer has it, it may have restarted`.
+  - Otherwise the command waits 1 second, then 2, 4, 8 and 16 seconds, then 30 seconds each time.
+    It then asks again `output?from=<count>&follow=true`, so each record is printed once. It
+    writes a note on standard error for each wait, but not with `--json`. A record that arrives
+    starts the waits again from 1 second. The command gives up with exit code 2 when the waits
+    since the last record add up to 300 seconds. The message names the identifier of the run,
+    which can still go on on the server. The status `408`, `429` and the statuses 5xx of the
+    output request count as a cut. Any other status, such as `401`, ends the command.
+- **Standard input.** After the server has created the run, the command reads the lines of its
+  standard input and sends each line with `POST <address>/runs/<identifier>/input`, one request at
+  a time, in order. The body is the line with `\n` at its end, whatever its line ending was, as
+  the local `run` sends the lines to the device. The server writes the line to the standard input
+  of the command of the run, and `nanoflash run` on the server sends it to the board. A line
+  without a line end at the end of the input is sent with `\n`. A line of more than 65536 bytes
+  goes in several requests. The answer `409` (the run is over, or does not take input) or `404`
+  ends the forwarding without a message. The answer `503` means that the pipe of the command is
+  full: the command waits for `Retry-After` seconds (at least 1), sends the rest of the line
+  that the server did not write, and stops with a note on standard error after 10 tries. Any
+  other failure, and a failure of the connection, stops the forwarding with a note: the server
+  can have the line already, and a second copy would reach the board twice. The output does not
+  depend on the input: the run goes on when the forwarding stops. The input of a run that has not
+  started yet is lost: the server answers `409` and the forwarding ends. `--raw` stays refused
+  with `--remote`. Each request has a limit of 30 seconds.
 - **A full queue.** The status 503 means the queue of the server is full. A proxy in front of
   the server can answer 429 (too many requests), and the command treats it as 503. With
   `--queue-wait`, the command waits for the seconds of the header `Retry-After` (5 seconds when
   the header is absent or is a date, and at least 1 second, also for `Retry-After: 0`), writes a
   note on standard error and sends the image again. It stops when the next wait would pass
-  `--queue-wait`, or after 100 tries, and reports the error of the server.
-- **The time limits.** The connection must open within 10 seconds. The whole exchange, from the
-  request to the last record, must end within `--timeout` plus 20 minutes, or within 80 minutes
-  without `--timeout` (60 minutes plus 20 minutes). The extra 20 minutes cover the queue and the
-  flash, which happen before the server sends the first record: the server sends nothing while
-  a request waits. The default `queue-wait` of the server is 15 minutes. A server that has a
-  longer `queue-wait` can hold a request for more time than the client allows, and the client
-  then cuts the request in the queue with exit code 2. Keep the `queue-wait` of the server and
-  the time of the flash below 20 minutes together.
+  `--queue-wait`, or after 100 tries, and reports the error of the server. This applies to the
+  creation of the run. After the creation, a run that waits for its board is a `queued` run: the
+  command waits for the output, and the `queue-wait` of the server ends the wait.
+- **The time limits.** The connection must open within 10 seconds. Each request of the creation
+  and of the output must end within `--timeout` plus 20 minutes, or within 80 minutes without
+  `--timeout` (60 minutes plus 20 minutes). The extra 20 minutes cover the queue and the flash,
+  which happen before the first device line. After a cut, the next request has a new limit. The
+  request for the state of the run has a limit of 30 seconds, a request of input has 30 seconds
+  and the cancel has 500 milliseconds. The default `queue-wait` of the server is 15 minutes. A
+  server that has a longer `queue-wait` can keep a run queued for more time than the output
+  request of the client allows. The client then reads the output again, as after a cut.
 - **Proxies.** For an `https://` address, the command uses the proxy of the environment
   (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY`, in capital or small letters). The
   proxy opens a TLS tunnel and does not see the token. For an `http://` address, the command
@@ -499,8 +548,15 @@ Behaviour:
 - **Signals.** Ctrl-C, `SIGINT`, `SIGTERM` and `SIGHUP` end the command at once, from just
   before the first request on: while it uploads the image, while it reads the stream and while
   it waits for a place in the queue. A signal before that, while the command checks its
-  arguments and reads the image, has its usual effect. The command closes the connection, and
-  the server stops the run when it sees that. As on a local run, the command with an end
+  arguments and reads the image, has its usual effect. When the server has created the run, the
+  command first sends `POST <address>/runs/<identifier>/cancel` with a limit of 500 milliseconds:
+  the server stops a running run (it kills the command and recovers the board before the next
+  run) and removes a queued run from the queue. The answer `202` and the answer `409` (the run
+  is over) are a success. When the cancel fails, the command writes
+  `the server did not confirm the cancel: the run ends at its time limit on the server` on
+  standard error, and the run goes on until its time limit on the server. A signal while the
+  command waits for a place in a full queue, or while it uploads the image, sends no cancel: the
+  server has no run then. As on a local run, the command with an end
   condition closes an open line of the device with a line feed, writes
   `result: interrupted, the run was not complete` on standard error (with `--json`, the record
   `result` as the last line of standard output) and exits with 6. Without an end condition it
@@ -545,8 +601,16 @@ Behaviour:
 - **A failure.** The command prints a failure as the other commands do: `error: <message>` on
   standard error, and with `--json` the last JSON line, an `error` event with the same objects as
   `run --json` (and, for `--list-targets --json`, the document `{"ok":false,"errors":[...]}`). For
-  an answer of the server, the message has the status and the `error` text of the JSON body of the
-  answer, such as `the server refused the token (HTTP 401): token not accepted`.
+  an answer of the server, the message has the status and the `detail` text of the problem detail
+  that the server sends (the member `error`, when the body has no `detail`), such as
+  `the server refused the token (HTTP 401): token not accepted`.
+- **An old server.** A server of the interface before the runs, the old `POST
+  <address>/targets/<name>/run`, answers the creation with `404` and a JSON body that has the
+  member `error` and no `type`. The command then fails with exit code 1 and the message
+  `the server is older than this client: update nanoflash-server`. It does not use the old
+  endpoint. A new server answers the old endpoint with `410` for a client of version 0.2.0 or
+  older. That client prints `the server refused the request (HTTP 410): this server has a new
+  interface: update nanoflash to use it`.
 - **The feature.** The mode is the default feature `remote` of the crate `nanoflash-cli`. The
   release archives have it. A build with `--no-default-features` refuses `--remote` with an input
   error that names the feature.
@@ -557,8 +621,8 @@ Behaviour:
 | --- | --- |
 | The `exit-code` of `server-result` | The run ended on the server. The code is the exit code that `nanoflash run` gives on the machine of the server, so the table of [Exit codes](#exit-codes) applies: 0 passed, 1 input error, 2 device error, 3 verification failure, 4 a `--fail-on` text, 5 the timeout, 6 a signal. When a signal stops the command of the server, the code is 128 plus the number of the signal (137 when the server kills it, because it sends `SIGKILL`). The code is 255 when the server cannot get the exit status, for example when a command that it killed does not end within 5 seconds. A code that is not between 0 and 255 becomes 1. A code of 1 or 2 from the server can look like the codes below: the command prints no `error:` line for a result of the run, and the last record, `server-result`, tells it. |
 | 6 | A signal stopped the command on this machine while an end condition was set. The code is the same as for a signal on the server. See Signals above. |
-| 1 | Input error: a bad option, a missing token, an image that cannot be read, or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status except 408 and 429, a redirect). |
-| 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 408 (the server gave up waiting for the request, which can pass), 429 or 503 (the queue is full, and the command did not wait or waited in vain) or any other 5xx, the status is a success other than 200 (an answer that is not the stream of a run), the connection fails, or the stream ends without `server-result`. When the stream ends without that record, the command cannot tell whether the run ended. Check the server. |
+| 1 | Input error: a bad option, a missing token, an image that cannot be read, a server of the old interface (see An old server), or a refusal of the server before the run (400 bad parameters, 401 and 403 authentication, 404 unknown target, 413 image too large, any other 4xx status except 408 and 429, a redirect). |
+| 2 | Failure of the device, the server or the connection: the server cannot be reached, the status is 408 (the server gave up waiting for the request, which can pass), 429 or 503 (the queue is full, and the command did not wait or waited in vain) or any other 5xx, the status is a success that the command does not expect, the connection does not come back within 300 seconds of waits, or the server has lost the run. A run that never started also gives 2: the `queue-wait` of the server ended its wait, a cancel removed it from the queue, or the server stopped before it started. The message tells which. When the connection does not come back, the command cannot tell whether the run ended. Check the server. |
 
 ## `cargo nanoflash`
 
