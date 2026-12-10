@@ -1666,7 +1666,6 @@ dependencies = [
  "axum",
  "axum-extra",
  "bytes",
- "form_urlencoded",
  "futures-util",
  "getargs",
  "getargs-derive",

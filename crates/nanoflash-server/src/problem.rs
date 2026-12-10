@@ -15,8 +15,6 @@ use std::time::Duration;
 const TYPE_BASE: &str = "https://alixanneraud.github.io/nanoflash/reference/test-server-api.html";
 
 /// The cause of an error. One status can have several causes.
-// The runs and the input of a later change use the variants that nothing builds yet.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProblemType {
     Unauthorized,
@@ -28,9 +26,13 @@ pub enum ProblemType {
     EmptyImage,
     QueueFull,
     RunNotFound,
-    RunNotRunning,
     RunFinished,
+    // The endpoint of the input of a run, a later change, builds the next three variants.
+    #[allow(dead_code)]
+    RunNotRunning,
+    #[allow(dead_code)]
     InputTooLarge,
+    #[allow(dead_code)]
     InputFull,
     NotFound,
     MethodNotAllowed,
@@ -72,12 +74,9 @@ impl ProblemType {
             Self::BadParameter | Self::EmptyImage => StatusCode::BAD_REQUEST,
             Self::ImageTooLarge | Self::InputTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::ImageTooSlow => StatusCode::REQUEST_TIMEOUT,
-            Self::QueueFull | Self::InputFull | Self::ServerStopping => {
+            Self::QueueFull | Self::InputFull | Self::ServerStopping | Self::ServerFailure => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
-            // The released client reads 503 as a full queue and sends the image again, so a
-            // failure of the server stays 500 while the old endpoint serves runs.
-            Self::ServerFailure => StatusCode::INTERNAL_SERVER_ERROR,
             Self::RunNotRunning | Self::RunFinished => StatusCode::CONFLICT,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::ClientTooOld => StatusCode::GONE,

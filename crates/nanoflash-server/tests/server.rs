@@ -383,26 +383,6 @@ async fn full_queue() {
     }
 }
 
-#[tokio::test]
-async fn bounded_wait() {
-    let server = Server::start(&[("queue-wait", "\"500ms\"")]);
-    let script = held(&server);
-    let running = server.run("board-1", "", &script);
-    let waiting = async {
-        server.wait_busy("board-1").await;
-        let (status, headers, body) = server
-            .call("POST", "/targets/board-1/run", Some(TOKEN), "exit 0")
-            .await;
-        std::fs::write(server.path("release"), "").unwrap();
-        (status, headers, body)
-    };
-    let (running, (status, headers, body)) = tokio::join!(running, waiting);
-    assert_eq!(running.0, StatusCode::CREATED);
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(headers.contains_key("retry-after"));
-    assert!(body.contains("busy"), "{body}");
-}
-
 /// No client follows the run: it ends at its deadline all the same, and the board is recovered.
 #[tokio::test]
 async fn deadline_stops_the_command_and_recovers() {
@@ -448,32 +428,6 @@ async fn success_does_not_recover() {
     let (_, records) = server.run("board-1", "", "exit 1\n").await;
     assert_eq!(result(&records)["exit-code"], 1);
     assert!(!server.path("recovered").exists());
-}
-
-#[tokio::test]
-async fn disconnect_stops_the_command() {
-    let server = Server::start(&[]);
-    let pid_file = server.path("pid");
-    let script = format!(
-        "echo $$ > {}\nwhile true; do echo '{{\"tick\":true}}'; sleep 0.05; done\n",
-        pid_file.display()
-    );
-    let (response, connection) = server
-        .send("POST", "/targets/board-1/run", Some(TOKEN), script)
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let mut body = response.into_body();
-    let mut received = Vec::new();
-    while !String::from_utf8_lossy(&received).contains("tick") {
-        let frame = body.frame().await.unwrap().unwrap();
-        received.extend_from_slice(frame.data_ref().unwrap());
-    }
-    drop(body);
-    connection.abort();
-
-    assert!(wait_stopped(&pid_file).await, "the command still runs");
-    // A stop for a disconnect also recovers the board.
-    assert!(wait_file(&server.path("recovered")).await);
 }
 
 /// Start the server with the configuration `text` in `directory`, and return its error.
@@ -550,40 +504,4 @@ fn hash_token() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-}
-
-#[tokio::test]
-async fn disconnect_in_the_queue_drops_the_job() {
-    let server = Server::start(&[]);
-    let script = held(&server);
-    let running = server.run("board-1", "", &script);
-    let leaving = async {
-        server.wait_busy("board-1").await;
-        let marker = server.path("ran");
-        let address = server.address.clone();
-        let script = format!("touch {}\n", marker.display());
-        let waiting = tokio::spawn(async move {
-            send(
-                &address,
-                "POST",
-                "/targets/board-1/run",
-                Some(TOKEN),
-                script,
-            )
-            .await
-        });
-        // Let the request reach the queue, then disconnect.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        waiting.abort();
-        let _ = waiting.await;
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        std::fs::write(server.path("release"), "").unwrap();
-        marker
-    };
-    let (running, marker) = tokio::join!(running, leaving);
-    assert_eq!(running.0, StatusCode::CREATED);
-    // A job that started after the release would run before this one ends.
-    let (status, _) = server.run("board-1", "", "exit 0\n").await;
-    assert_eq!(status, StatusCode::CREATED);
-    assert!(!marker.exists(), "the job of the disconnected client ran");
 }

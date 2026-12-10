@@ -42,9 +42,6 @@ pub enum RunState {
 }
 
 /// Why the server stopped a run.
-// The limit of the output and the failure of its storage, in a later change, build the last
-// variants.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Stop {
@@ -54,9 +51,13 @@ pub enum Stop {
     Cancel,
     /// The run waited for the board for the queue wait of the server.
     QueueWait,
+    // The limit of the output and the failure of its storage, in a later change, build the next
+    // two variants.
     /// The output of the run reached the maximum.
+    #[allow(dead_code)]
     OutputLimit,
     /// The server could not write the output of the run.
+    #[allow(dead_code)]
     StorageFailure,
     /// The server stops.
     Shutdown,

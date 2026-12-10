@@ -3,30 +3,24 @@
 //! `POST /targets/{name}/runs` takes the image in the body and queues a run. It answers when the
 //! whole image is on the disk, and does not wait for the board.
 //!
-//! `POST /targets/{name}/run` is the interface of the first versions of the server. It creates a
-//! run, waits for it to start and streams its output. It stays until the answer `410` replaces
-//! it.
+//! `POST /targets/{name}/run` is the interface of the first versions of the server. It answers
+//! `410` and queues nothing.
 
 use super::caller::Caller;
 use super::extract::{Query, TargetName};
 use super::{runs, upload};
 use crate::configuration::{self, Configuration};
-use crate::output::{self, KEEP_ALIVE};
 use crate::problem::{Problem, ProblemType};
-use crate::run::{Parameters, Run, RunDirectory, RunState, Stop};
+use crate::run::{Parameters, Run, RunDirectory};
 use crate::server;
 use crate::state::State as ServerState;
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use bytes::Bytes;
-use futures_util::Stream;
 use serde::{Deserialize, Serialize};
-use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -136,45 +130,6 @@ impl RunQuery {
     }
 }
 
-fn parameters(query: Option<&str>, configuration: &Configuration) -> Result<Parameters, String> {
-    let mut until = None;
-    let mut fail_on = Vec::new();
-    let mut timeout = None;
-    for (key, value) in form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
-        match key.as_ref() {
-            "until" => {
-                if until.is_some() {
-                    return Err("until: the parameter is given twice".to_string());
-                }
-                until = Some(match_text("until", &value)?);
-            }
-            "fail-on" => {
-                if fail_on.len() >= MAXIMUM_FAIL_ON {
-                    return Err(format!("fail-on: more than {MAXIMUM_FAIL_ON} texts"));
-                }
-                fail_on.push(match_text("fail-on", &value)?);
-            }
-            "timeout" => {
-                if timeout.is_some() {
-                    return Err("timeout: the parameter is given twice".to_string());
-                }
-                let duration = configuration::parse_duration(&value)
-                    .map_err(|message| format!("timeout: {message}"))?;
-                if duration.is_zero() {
-                    return Err("timeout: the duration must be more than zero".to_string());
-                }
-                timeout = Some(duration.min(configuration.maximum_timeout));
-            }
-            other => return Err(format!("unknown parameter \"{other}\"")),
-        }
-    }
-    Ok(Parameters {
-        until,
-        fail_on,
-        timeout: timeout.unwrap_or(configuration.default_timeout),
-    })
-}
-
 /// A text that a line of output must contain: one line, not empty, at most [`MAXIMUM_TEXT`]
 /// bytes.
 fn match_text(name: &str, value: &str) -> Result<String, String> {
@@ -221,32 +176,6 @@ fn storage_failure() -> Problem {
         ProblemType::ServerFailure,
         "the server cannot store the image",
     )
-}
-
-/// A run that its client leaves is stopped. A client leaves when it drops the response, or the
-/// request while the run is queued.
-struct CancelOnDrop(Arc<Run>);
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        // A run that is finished, or whose command ended, does not change.
-        let _ = self.0.request_stop(Stop::Cancel);
-    }
-}
-
-/// The output of a run, from its first record, for a client that stays: when the stream is
-/// dropped before the run is finished, the run is cancelled.
-struct Followed {
-    stream: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>,
-    _cancel: CancelOnDrop,
-}
-
-impl Stream for Followed {
-    type Item = std::io::Result<Bytes>;
-
-    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.get_mut().stream.as_mut().poll_next(context)
-    }
 }
 
 /// Take the image of a new run from the body, and queue the run. The checks keep this order:
@@ -408,58 +337,46 @@ pub async fn create(
     Ok(response)
 }
 
-/// `POST /targets/{name}/run`: take the image in the body, queue a run, wait for it to start and
-/// stream its output.
-pub async fn run(
+/// The text of the answer to the old endpoint. The released client shows the member `error` of
+/// the answer to its user, so the text tells what to do.
+const OLD_INTERFACE: &str = "this server has a new interface: update nanoflash to use it";
+
+/// `POST /targets/{name}/run`: the interface of the first versions of the server. The released
+/// client sends its whole image before it reads an answer, so the server reads and discards the
+/// body, within the limits of an upload, and then answers `410`.
+///
+/// The answer needs no token and names no target: it tells the same to every client, and the
+/// server queues no run.
+pub async fn gone(
     State(state): State<Arc<ServerState>>,
-    caller: Caller,
-    Path(name): Path<String>,
-    RawQuery(query): RawQuery,
     headers: HeaderMap,
     body: Body,
-) -> Result<Response, Problem> {
-    let parameters = |configuration: &Configuration| {
-        parameters(query.as_deref(), configuration)
-            .map_err(|message| Problem::new(ProblemType::BadParameter, message))
-    };
-    let run = queue_run(&state, caller, &name, parameters, &headers, body).await?;
+) -> Problem {
     let configuration = &state.configuration;
-    // The client that leaves cancels its run, whether it is queued or running.
-    let cancel = CancelOnDrop(Arc::clone(&run));
-    let mut states = run.state_changes();
-
-    // The wait is bounded by the queue wait of the server, and by the stop of the server: the
-    // queue ends a queued run after the queue wait, and the worker ends it when the server
-    // stops.
-    let _ = states.wait_for(|state| *state != RunState::Queued).await;
-    let snapshot = run.snapshot();
-    if snapshot.started_at.is_none() {
-        return Err(match snapshot.outcome.and_then(|outcome| outcome.stop) {
-            Some(Stop::QueueWait) => Problem::new(
-                ProblemType::QueueFull,
-                format!(
-                    "the target \"{name}\" stayed busy for {}",
-                    configuration::format_duration(configuration.queue_wait)
-                ),
-            )
-            .retry_after(configuration.default_timeout),
-            Some(Stop::Shutdown) => stopping(),
-            _ => Problem::new(ProblemType::ServerFailure, "the run did not start"),
-        });
+    let maximum = configuration.maximum_image_size;
+    if let Ok(Some(length)) = declared_length(&headers)
+        && length > maximum
+    {
+        return upload::too_large(maximum);
     }
-
-    let stream = Followed {
-        stream: Box::pin(output::follow(run, 0, true, KEEP_ALIVE)),
-        _cancel: cancel,
-    };
-    let mut response = Response::new(Body::from_stream(stream));
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/x-ndjson"),
-    );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    // nginx passes each line on at once, instead of holding the response in its buffer.
-    headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-    Ok(response)
+    let deadline = Instant::now()
+        .checked_add(configuration.queue_wait)
+        .unwrap_or_else(server::far_future);
+    let received = upload::receive(
+        body,
+        &mut tokio::io::sink(),
+        maximum,
+        deadline,
+        configuration.client_timeout,
+    )
+    .await;
+    match received {
+        // A client with no image is too old as well: the new interface is the cause.
+        Ok(_)
+        | Err(Problem {
+            kind: ProblemType::EmptyImage,
+            ..
+        }) => Problem::new(ProblemType::ClientTooOld, OLD_INTERFACE),
+        Err(problem) => problem,
+    }
 }

@@ -752,3 +752,82 @@ async fn queue_wait_finishes_a_queued_run_without_a_client() {
     assert!(!marker.exists(), "the run that waited too long started");
     assert!(!server.path("recovered").exists());
 }
+
+/// Send `head` and `body` on a new connection, and read the answer until the server closes the
+/// connection. Return the status, the headers and the body of the answer.
+async fn raw_exchange(
+    server: &Server,
+    head: &str,
+    body: &[u8],
+) -> (StatusCode, hyper::HeaderMap, String) {
+    let mut stream = TcpStream::connect(&server.address).await.unwrap();
+    let mut request = head.as_bytes().to_vec();
+    request.extend_from_slice(body);
+    // The server can answer, and close the connection, before it reads the whole request.
+    let _ = stream.write_all(&request).await;
+    let mut received = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut received))
+        .await
+        .expect("the server did not close the connection")
+        .ok();
+    let text = String::from_utf8_lossy(&received).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").expect(&text);
+    let mut lines = head.lines();
+    let status = lines.next().unwrap();
+    let code = status.split(' ').nth(1).unwrap().parse::<u16>().unwrap();
+    let mut headers = hyper::HeaderMap::new();
+    for line in lines {
+        let (name, value) = line.split_once(':').unwrap();
+        headers.append(
+            hyper::header::HeaderName::from_bytes(name.trim().to_ascii_lowercase().as_bytes())
+                .unwrap(),
+            hyper::header::HeaderValue::from_str(value.trim()).unwrap(),
+        );
+    }
+    (
+        StatusCode::from_u16(code).unwrap(),
+        headers,
+        body.to_string(),
+    )
+}
+
+/// The first versions of the interface used `POST /targets/{name}/run`. The server reads the
+/// image within the limits of the new interface, as the released client sends it before it reads
+/// an answer, and then answers `410` with the message that this client shows to its user. The
+/// answer does not need a token, and the server does not queue a run.
+#[tokio::test]
+async fn the_old_endpoint_answers_410_after_reading_the_body() {
+    let server = Server::start(&[("client-timeout", "\"1s\"")]);
+    let head = |length: usize| {
+        format!(
+            "POST /targets/board-1/run HTTP/1.1\r\nhost: test\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n"
+        )
+    };
+
+    let (status, headers, body) = raw_exchange(&server, &head(4096), &[b'a'; 4096]).await;
+    assert_eq!(status, StatusCode::GONE, "{body}");
+    let value = problem(status, &headers, &body, "client-too-old");
+    assert_eq!(
+        value["detail"],
+        "this server has a new interface: update nanoflash to use it"
+    );
+    assert_eq!(value["error"], value["detail"]);
+
+    // An empty body is also answered with 410: the client is the cause, not the image.
+    let (status, headers, body) = raw_exchange(&server, &head(0), b"").await;
+    assert_eq!(status, StatusCode::GONE, "{body}");
+    problem(status, &headers, &body, "client-too-old");
+
+    // The limits of the upload still hold.
+    let (status, headers, body) = raw_exchange(&server, &head(4097), &[b'a'; 4097]).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
+    problem(status, &headers, &body, "image-too-large");
+    let (status, headers, body) = raw_exchange(&server, &head(100), b"exit 0\n").await;
+    assert_eq!(status, StatusCode::REQUEST_TIMEOUT, "{body}");
+    problem(status, &headers, &body, "image-too-slow");
+
+    // The server queued no run.
+    let (status, _, list) = server.call("GET", "/runs", Some(TOKEN), "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list, "[]");
+}

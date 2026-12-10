@@ -45,49 +45,6 @@ async fn follow(
     (response, connection)
 }
 
-/// Wait at most `limit` until `target` is not busy.
-async fn wait_free(server: &Server, target: &str, limit: Duration) -> bool {
-    let start = Instant::now();
-    while start.elapsed() < limit {
-        let (_, _, body) = server.call("GET", "/targets", Some(TOKEN), "").await;
-        let list: Vec<Value> = serde_json::from_str(&body).unwrap();
-        if list
-            .iter()
-            .any(|entry| entry["name"] == target && entry["busy"] == false)
-        {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    false
-}
-
-/// A client that reads the header of the response and then nothing more must not hold the
-/// board: a write to it stays blocked, and after the client timeout the server closes the
-/// connection and cancels the run. The server stops the command and recovers the board.
-#[tokio::test]
-async fn stalled_client_gives_the_board_back() {
-    let server = Server::start(&[("client-timeout", "\"1s\"")]);
-    // The output is larger than the buffers of the connection. The command goes on after it.
-    let script = "yes '{\"line\":\"a line of output\"}' | head -c 16777216\nsleep 10\n";
-    let (response, _connection) = server
-        .send("POST", "/targets/board-1/run", Some(TOKEN), script)
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    server.wait_busy("board-1").await;
-    // The client keeps the response and the connection, and reads nothing.
-    assert!(
-        wait_free(&server, "board-1", Duration::from_secs(10)).await,
-        "the board stayed busy, log: {}",
-        log(&server)
-    );
-    assert!(wait_file(&server.path("recovered")).await);
-    let log = log(&server);
-    assert!(log.contains("stopped by a cancel"), "{log}");
-    assert!(log.contains("closed, the client stopped reading"), "{log}");
-    drop(response);
-}
-
 /// Stop the process whose identifier is in the file `path`, if the file exists.
 fn kill_process(path: &std::path::Path) {
     if let Some(pid) = std::fs::read_to_string(path)

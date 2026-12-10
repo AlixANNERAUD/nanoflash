@@ -32,9 +32,10 @@ pub fn router(state: Arc<State>) -> Router {
         .route("/runs/{identifier}", get(runs::get))
         .route("/runs/{identifier}/output", get(runs::output))
         .route("/runs/{identifier}/cancel", post(runs::cancel))
+        // The interface of the first versions: it reads the body and answers 410.
         .route(
             "/targets/{name}/run",
-            post(targets::run).layer(DefaultBodyLimit::disable()),
+            post(targets::gone).layer(DefaultBodyLimit::disable()),
         )
         .fallback(not_found)
         // After every route: it sets the fallback of the methods that a route does not take.
