@@ -68,9 +68,12 @@ impl ProblemType {
             Self::BadParameter | Self::EmptyImage => StatusCode::BAD_REQUEST,
             Self::ImageTooLarge | Self::InputTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::ImageTooSlow => StatusCode::REQUEST_TIMEOUT,
-            Self::QueueFull | Self::InputFull | Self::ServerStopping | Self::ServerFailure => {
+            Self::QueueFull | Self::InputFull | Self::ServerStopping => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
+            // The released client reads 503 as a full queue and sends the image again, so a
+            // failure of the server stays 500 while the old endpoint serves runs.
+            Self::ServerFailure => StatusCode::INTERNAL_SERVER_ERROR,
             Self::RunNotRunning | Self::RunFinished => StatusCode::CONFLICT,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::ClientTooOld => StatusCode::GONE,
