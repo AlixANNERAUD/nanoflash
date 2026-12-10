@@ -12,17 +12,23 @@ The client is `nanoflash run --remote`.
 For each request, the server:
 
 1. checks the token of the client and the parameters of the request,
-2. writes the image into a private directory in the directory `jobs` of the state directory,
+2. writes the image into a private directory of the run in the directory `runs` of the state
+   directory,
 3. waits for the board in the queue of the board (one job per board at a time; different boards
    run in parallel). The jobs of a board run in the order in which their images arrived, not in
    the order in which the requests arrived,
 4. runs `nanoflash run <image> --board <manifest> [--board-identifier <board>] --port <port>
    --json [--until=<text>] [--fail-on=<text>]... --timeout <time>`, without a shell and with
    standard input closed,
-5. sends each line of standard output to the client as it comes, and each line of standard error
-   as a record `{"record":"server-log","text":"..."}`,
-6. sends the last line, `{"record":"server-result","exit-code":<n>,"timed-out-by-server":<bool>}`,
+5. writes each line of standard output to the output file of the run, `output.ndjson` in its
+   directory, and each line of standard error as a record `{"record":"server-log","text":"..."}`.
+   The server does not store the empty lines of standard output. The server sends the lines to the
+   client as they come,
+6. writes the last line, `{"record":"server-result","exit-code":<n>,"timed-out-by-server":<bool>}`,
 7. deletes the image, and runs the recovery command of the board when the run needs it.
+
+The command writes to a file and never waits for the client. A client that reads slowly, or not
+at all, does not slow the command.
 
 The server sends nothing, not even the status line and the headers of the response, before the
 board is free and the command has started. A request can wait for `queue-wait` before the first
@@ -32,26 +38,23 @@ Every wait of a job is bounded, so that a job always ends and gives the board ba
 
 - the server stops the command `timeout` + `flash-allowance` after its start,
 - a client that does not read the output for `client-timeout` counts as disconnected: the server
-  stops the command, recovers the board and closes the connection,
+  closes the connection, stops the command and recovers the board,
 - once the command has ended, the server reads the rest of its output until no new line comes
   for 2 s, and at most 10 s or `client-timeout`, the longer of the two. When it stops reading
   before the end of the output, a `server-log` record tells the client,
 - a client that does not read the rest of the output for `client-timeout` after the command
-  ended counts as disconnected too: the server stops reading the output and closes the
-  connection. The stall alone does not recover the board, because the command ended. The
-  server still recovers it when the command reported a device error (exit code 2) or when the
-  server stopped the command at its deadline,
-- the server sends the last records for at most 10 s or `client-timeout`, the shorter of the
-  two, in total.
+  ended loses its connection. The run is not stopped, because it is finished: the server
+  recovers the board only when the command reported a device error (exit code 2) or when the
+  server stopped the command at its deadline.
 
 To stop a command, the server sends `SIGKILL` to its process group. A process that the command
 starts in a new session (`setsid`) leaves the group and does not get the signal: the service
 manager stops it with the service (see the systemd unit below).
 
 When the server gets `SIGTERM` or `SIGINT`, it stops accepting connections and stops every
-command. It reads the rest of their output for at most 2 s, sends the `server-log` and
-`server-result` records for at most 5 s, waits at most 15 s for the jobs and the connections,
-and ends. It does not run the recovery commands then.
+command. It reads the rest of their output for at most 2 s, writes the `server-log` and
+`server-result` records, waits at most 15 s for the jobs and the connections, and ends. It does
+not run the recovery commands then.
 
 The server needs a `nanoflash` command that has the options `--until`, `--fail-on` and `--timeout`
 of `nanoflash run`.
@@ -113,15 +116,15 @@ a `board` that the manifest does not have.
 | --- | --- | --- |
 | `listen` | (required) | The IP address and the port of the server. Keep it on `127.0.0.1` behind a reverse proxy. |
 | `command` | `"nanoflash"` | The `nanoflash` command. A name without `/` is found in `PATH`; a path is relative to the configuration file. |
-| `state-directory` | see below | The directory of the images while they wait and run. The server creates it with mode `0700`, and locks the file `lock` in it: a second server on the same directory does not start. The images are in the directory `jobs` in it, and at start-up the server deletes the job directories that a stopped server left there. |
+| `state-directory` | see below | The directory of the runs: their images while they wait and run, and their output. The server creates it with mode `0700`, and locks the file `lock` in it: a second server on the same directory does not start. The directory of each run is in the directory `runs` in it, and at start-up the server deletes the directory `runs` (and the directory `jobs` of older servers): the runs do not survive a restart. |
 | `maximum-image-size` | `"16 MiB"` | The largest image, as a size of the layout files (`4096`, `0x1000`, `512 KiB`). A larger request gets `413`. |
 | `default-timeout` | `"60s"` | The `--timeout` of a request that gives none. |
 | `maximum-timeout` | `"10m"` | The largest `--timeout`. A longer `timeout` of a request becomes this one. |
 | `flash-allowance` | `"5m"` | The time for the flash. The server stops the command `timeout` + `flash-allowance` after the start. |
 | `queue-length` | `8` | The number of requests that each target holds before they run (1 to 1024). A request to a full queue gets `503`. |
-| `queue-wait` | `"15m"` | How long a request can take to send its image and wait for the board. After it, the request gets `503`. |
+| `queue-wait` | `"15m"` | How long a request can take to send its image (else `408`), and how long the run can then wait for the board. After the wait, the request gets `503`. |
 | `recover-timeout` | `"60s"` | How long the recovery command can run before the server stops it. |
-| `client-timeout` | `"30s"` | How long a client can stay silent: before the end of the header of its request (else the server closes the connection), between two parts of its image (else `408`), and without reading the output of its run (else the server stops the command, or, after the command ended, stops reading the output and closes the connection). |
+| `client-timeout` | `"30s"` | How long a client can stay silent: before the end of the header of its request (else the server closes the connection), between two parts of its image (else `408`), and without reading the output of its run (else the server closes the connection, and stops the command when the run is not finished). |
 | `maximum-connections` | `256` | The number of connections the server serves at the same time (1 to 65536). Past it, the server accepts no new connection until one ends. |
 
 Durations are written as `30s`, `500ms`, `10m` or `1h 30m`, up to one week. Without
