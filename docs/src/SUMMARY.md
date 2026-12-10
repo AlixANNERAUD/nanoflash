@@ -35,6 +35,7 @@
 - [Layout file](reference/layout-file.md)
 - [Board manifest](reference/board-manifest.md)
 - [Command line](reference/command-line.md)
+- [Test server interface](reference/test-server-api.md)
 - [Errors and warnings](reference/errors.md)
 - [Supported boards and protocols](reference/supported-boards.md)
 - [Library](reference/library.md)

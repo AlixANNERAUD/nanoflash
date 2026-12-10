@@ -187,3 +187,76 @@ impl IntoResponse for Problem {
         response
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every type of problem has the heading of its name on the reference page: the address in
+    /// `type` ends with that name as an anchor.
+    #[test]
+    fn every_type_has_a_heading_on_the_reference_page() {
+        const ALL: [ProblemType; 19] = [
+            ProblemType::Unauthorized,
+            ProblemType::ForbiddenTarget,
+            ProblemType::UnknownTarget,
+            ProblemType::BadParameter,
+            ProblemType::ImageTooLarge,
+            ProblemType::ImageTooSlow,
+            ProblemType::EmptyImage,
+            ProblemType::QueueFull,
+            ProblemType::RunNotFound,
+            ProblemType::RunFinished,
+            ProblemType::RunNotRunning,
+            ProblemType::InputTooLarge,
+            ProblemType::InputFull,
+            ProblemType::InputTooSlow,
+            ProblemType::NotFound,
+            ProblemType::MethodNotAllowed,
+            ProblemType::ServerStopping,
+            ProblemType::ServerFailure,
+            ProblemType::ClientTooOld,
+        ];
+        let page = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../docs/src/reference/test-server-api.md"
+        ))
+        .unwrap();
+        let headings: Vec<&str> = page
+            .lines()
+            .filter_map(|line| line.strip_prefix("### "))
+            .collect();
+        for kind in ALL {
+            assert!(
+                headings.contains(&kind.slug()),
+                "the reference page has no heading \"### {}\"",
+                kind.slug()
+            );
+            assert!(!kind.title().is_empty());
+        }
+        // A new type must be in the list above: the match has no wildcard arm.
+        for kind in ALL {
+            match kind {
+                ProblemType::Unauthorized
+                | ProblemType::ForbiddenTarget
+                | ProblemType::UnknownTarget
+                | ProblemType::BadParameter
+                | ProblemType::ImageTooLarge
+                | ProblemType::ImageTooSlow
+                | ProblemType::EmptyImage
+                | ProblemType::QueueFull
+                | ProblemType::RunNotFound
+                | ProblemType::RunFinished
+                | ProblemType::RunNotRunning
+                | ProblemType::InputTooLarge
+                | ProblemType::InputFull
+                | ProblemType::InputTooSlow
+                | ProblemType::NotFound
+                | ProblemType::MethodNotAllowed
+                | ProblemType::ServerStopping
+                | ProblemType::ServerFailure
+                | ProblemType::ClientTooOld => {}
+            }
+        }
+    }
+}
