@@ -357,3 +357,50 @@ async fn two_followers_get_the_same_records() {
     assert_eq!(first.1.len(), 32, "{:?}", first.1);
     assert_eq!(first, second);
 }
+
+/// A client that does not read loses its connection after the client timeout, and the run does
+/// not wait for it: the command ends, and the other clients get the output.
+#[tokio::test]
+async fn a_follower_that_does_not_read_loses_its_connection_and_slows_nothing() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let server = Server::start(&[("client-timeout", "\"1s\"")]);
+    // About 16 MiB of whole lines: more than the buffers of the connection.
+    let script = "yes '{\"line\":\"a line of output\"}' | head -n 600000\n";
+    let (status, _, run) = server.create("board-1", "", script).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let identifier = run["identifier"].as_str().unwrap();
+
+    let mut stalled = tokio::net::TcpStream::connect(&server.address)
+        .await
+        .unwrap();
+    let request = format!(
+        "GET /runs/{identifier}/output?follow=true HTTP/1.1\r\nhost: test\r\nauthorization: Bearer {TOKEN}\r\n\r\n"
+    );
+    stalled.write_all(request.as_bytes()).await.unwrap();
+
+    // The run is not slowed down: it ends with its own exit code.
+    let start = Instant::now();
+    let finished = server.wait_finished(identifier).await;
+    assert!(start.elapsed() < Duration::from_secs(5), "{finished}");
+    assert_eq!(finished["exit-code"], 0);
+    assert_eq!(finished["stopped-by"], Value::Null);
+
+    // The server closes the connection of the client that does not read, after the client
+    // timeout: reading it now ends.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut received = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stalled.read_to_end(&mut received))
+        .await
+        .expect("the connection stayed open")
+        .ok();
+    assert!(received.starts_with(b"HTTP/1.1 200"));
+    assert!(
+        log(&server).contains("closed, the client stopped reading"),
+        "{}",
+        log(&server)
+    );
+    // The records are all there for a client that reads.
+    let (status, records) = server.output(identifier, "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result(&records)["exit-code"], 0);
+}

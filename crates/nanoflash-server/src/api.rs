@@ -28,7 +28,10 @@ pub fn router(state: Arc<State>) -> Router {
             "/targets/{name}/runs",
             post(targets::create).layer(DefaultBodyLimit::disable()),
         )
+        .route("/runs", get(runs::list))
+        .route("/runs/{identifier}", get(runs::get))
         .route("/runs/{identifier}/output", get(runs::output))
+        .route("/runs/{identifier}/cancel", post(runs::cancel))
         .route(
             "/targets/{name}/run",
             post(targets::run).layer(DefaultBodyLimit::disable()),

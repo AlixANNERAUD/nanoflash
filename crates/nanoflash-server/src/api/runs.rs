@@ -1,20 +1,30 @@
-//! The runs: the resource of one run and its output.
+//! The runs: the list, the resource of one run, its output and its cancellation.
 
 use super::caller::Caller;
 use super::extract::{Query, RunIdentifier};
 use crate::job;
 use crate::output::{self, KEEP_ALIVE};
 use crate::problem::{Problem, ProblemType};
-use crate::run::{Run, RunState, RunView};
+use crate::run::{Run, RunState, RunView, Stop, StopRequest};
 use crate::state::State as ServerState;
+use crate::worker::finish_unstarted;
+use axum::Json;
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use jiff::Timestamp;
 use serde::Deserialize;
 use std::sync::Arc;
 use uuid::Uuid;
+
+/// The query of `GET /runs`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunsQuery {
+    /// Keep the runs of the target with this name.
+    target: Option<String>,
+}
 
 /// The query of `GET /runs/{identifier}/output`.
 #[derive(Debug, Deserialize)]
@@ -117,4 +127,74 @@ pub async fn output(
     // nginx passes each line on at once, instead of holding the response in its buffer.
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
     Ok(response)
+}
+
+/// `GET /runs`: the runs of the targets that the client may use, the newest first. The query
+/// `target` keeps the runs of one target. A target that does not exist, and a target that the
+/// client may not use, have no runs in the answer: a filter never tells whether a target exists.
+pub async fn list(
+    State(state): State<Arc<ServerState>>,
+    caller: Caller,
+    Query(query): Query<RunsQuery>,
+) -> Json<Vec<RunView>> {
+    let wanted = query.target.map(|name| {
+        state
+            .configuration
+            .targets
+            .iter()
+            .position(|target| target.name == name)
+    });
+    let runs = state
+        .store
+        .list()
+        .into_iter()
+        .filter(|run| caller.may_use(&state, run.target))
+        .filter(|run| wanted.is_none_or(|index| index == Some(run.target)))
+        .map(|run| view(&state, &run))
+        .collect();
+    Json(runs)
+}
+
+/// `GET /runs/{identifier}`: the run.
+pub async fn get(
+    State(state): State<Arc<ServerState>>,
+    caller: Caller,
+    RunIdentifier(identifier): RunIdentifier,
+) -> Result<Json<RunView>, Problem> {
+    let run = run_of(&state, &caller, &identifier)?;
+    Ok(Json(view(&state, &run)))
+}
+
+/// Stop the run `run`. A queued run leaves its queue at once and finishes without a start, so that
+/// its place is free for another client. A run that goes on gets a stop request: the first stop
+/// that a run accepts wins, so a cancel at the end of the command, or after a stop of another
+/// cause, changes nothing and is a success. A finished run is a `run-finished` problem.
+///
+/// Every cancel of a run goes through this function.
+pub fn cancel_run(state: &ServerState, run: &Arc<Run>) -> Result<(), Problem> {
+    if let Some(queue) = state.targets.get(run.target)
+        && queue.remove(run.identifier).is_some()
+    {
+        finish_unstarted(run, Stop::Cancel);
+        return Ok(());
+    }
+    match run.request_stop(Stop::Cancel) {
+        StopRequest::Accepted | StopRequest::AlreadyStopping | StopRequest::Ended => Ok(()),
+        StopRequest::Finished => Err(Problem::new(
+            ProblemType::RunFinished,
+            format!("the run {} is finished", run.identifier),
+        )),
+    }
+}
+
+/// `POST /runs/{identifier}/cancel`: stop the run, and answer with it without waiting for the
+/// stop. The client sees the end in the output, or in the run.
+pub async fn cancel(
+    State(state): State<Arc<ServerState>>,
+    caller: Caller,
+    RunIdentifier(identifier): RunIdentifier,
+) -> Result<(StatusCode, Json<RunView>), Problem> {
+    let run = run_of(&state, &caller, &identifier)?;
+    cancel_run(&state, &run)?;
+    Ok((StatusCode::ACCEPTED, Json(view(&state, &run))))
 }

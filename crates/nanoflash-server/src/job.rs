@@ -242,9 +242,12 @@ pub async fn execute(
                 description,
                 &reported,
             );
+            // The command never ran: no stop applies to it, and the board was not touched, so
+            // the outcome asks for no recovery. A stop that the run accepted before is dropped.
+            let _ = run.command_ended();
             let outcome = Outcome {
                 exit_code: Some(255),
-                stop: run.command_ended(),
+                stop: None,
             };
             (outcome, false)
         }
@@ -359,18 +362,26 @@ async fn watch_command(
         }
     };
     // The stop that wins is the first one that the run accepted: a stop that comes later
-    // changes nothing.
+    // changes nothing. A command that ended by itself is not stopped, whatever the run accepted
+    // in the same moment: its exit code and the stop in the outcome must tell the same.
     let (status, stop) = match ended {
         Ended::Exited(status) => {
             let status = status.map_err(|error| {
                 eprintln!("{description}: cannot wait for the command: {error}");
             });
-            (status, run.command_ended())
+            let _ = run.command_ended();
+            (status, None)
         }
         Ended::Stop(requested) => {
             let _ = run.request_stop(requested);
             let stop = run.command_ended();
-            (kill(&mut child, group, description).await, stop)
+            let status = kill(&mut child, group, description).await;
+            let stop = if exited_by_itself(&status) {
+                None
+            } else {
+                stop
+            };
+            (status, stop)
         }
     };
     // Processes that the command started may still hold the output open. The group identifier
@@ -466,6 +477,19 @@ fn stop_group(group: Option<u32>) {
 /// Other systems have no process groups: only the command itself is stopped.
 #[cfg(not(unix))]
 fn stop_group(_group: Option<u32>) {}
+
+/// Whether the command ended with an exit code of its own, and no signal stopped it: the stop
+/// came after its end, and `SIGKILL` found nothing to kill. Other systems have no signals, so
+/// there the answer is always `false`.
+#[cfg(unix)]
+fn exited_by_itself(status: &Result<ExitStatus, ()>) -> bool {
+    matches!(status, Ok(status) if status.code().is_some())
+}
+
+#[cfg(not(unix))]
+fn exited_by_itself(_status: &Result<ExitStatus, ()>) -> bool {
+    false
+}
 
 #[cfg(unix)]
 fn exit_code(status: ExitStatus) -> i32 {
@@ -677,6 +701,7 @@ fn collect_output(child: &mut Child) -> JoinHandle<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::run::StopRequest;
     use crate::testing;
 
     #[test]
@@ -837,6 +862,17 @@ mod tests {
         assert_eq!(names, ["output.ndjson"]);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_a_signal_stopped_did_not_end_by_itself() {
+        use std::os::unix::process::ExitStatusExt;
+        // The status of `exit 0`, of `exit 137`, and of a process that `SIGKILL` stopped.
+        assert!(exited_by_itself(&Ok(ExitStatus::from_raw(0))));
+        assert!(exited_by_itself(&Ok(ExitStatus::from_raw(137 << 8))));
+        assert!(!exited_by_itself(&Ok(ExitStatus::from_raw(9))));
+        assert!(!exited_by_itself(&Err(())));
+    }
+
     #[tokio::test]
     async fn a_command_that_cannot_start_gives_exit_code_255() {
         let directory = testing::directory();
@@ -852,6 +888,9 @@ mod tests {
             timeout: Duration::from_secs(5),
         };
         run.start().unwrap();
+        // A cancel that the run accepted before the start failed changes nothing: the board was
+        // not touched, so no recovery follows.
+        assert_eq!(run.request_stop(Stop::Cancel), StopRequest::Accepted);
         let (_stop, shutdown) = watch::channel(false);
         let outcome = execute(
             &run,

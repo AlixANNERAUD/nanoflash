@@ -12,8 +12,6 @@ pub struct Store {
     runs: Mutex<BTreeMap<Uuid, Arc<Run>>>,
 }
 
-// The handlers of the runs, in a later change, use `get` and `list`.
-#[allow(dead_code)]
 impl Store {
     pub fn insert(&self, run: Arc<Run>) {
         lock(&self.runs).insert(run.identifier, run);

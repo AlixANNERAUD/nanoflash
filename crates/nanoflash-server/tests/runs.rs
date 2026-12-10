@@ -7,7 +7,8 @@ mod common;
 
 use common::*;
 use hyper::StatusCode;
-use std::time::Duration;
+use serde_json::Value;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -217,4 +218,458 @@ async fn every_error_is_a_problem() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     problem(status, &headers, &body, "unknown-target");
+    // The same for an identifier, with each method of the routes of a run.
+    for (method, path) in [
+        ("GET", "/runs/%FF"),
+        ("GET", "/runs/%FF/output"),
+        ("POST", "/runs/%FF/cancel"),
+    ] {
+        let (status, headers, body) = call(method, path, Some(TOKEN)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        problem(status, &headers, &body, "run-not-found");
+    }
+    let (status, headers, body) = call("GET", "/runs?colour=blue", Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    problem(status, &headers, &body, "bad-parameter");
+    let (status, headers, body) = call("POST", "/runs", Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(headers["allow"], "GET,HEAD");
+    problem(status, &headers, &body, "method-not-allowed");
+    let (status, headers, body) = call("GET", "/runs/x/cancel", Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(headers["allow"], "POST");
+    problem(status, &headers, &body, "method-not-allowed");
+    // The token comes before the identifier.
+    let (status, headers, body) = call("GET", "/runs/%FF", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    problem(status, &headers, &body, "unauthorized");
+}
+
+/// The identifiers of the runs in `list`.
+fn identifiers(list: &Value) -> Vec<&str> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["identifier"].as_str().unwrap())
+        .collect()
+}
+
+/// `GET /runs` for `target` (empty, or `?target=<name>`) with `token`.
+async fn list_runs(server: &Server, token: &str, query: &str) -> Value {
+    let (status, _, body) = server
+        .call("GET", &format!("/runs{query}"), Some(token), "")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+#[tokio::test]
+async fn the_runs_list_is_newest_first_and_filtered_by_target() {
+    let server = Server::start(&[("queue-length", "8")]);
+    assert_eq!(list_runs(&server, TOKEN, "").await, serde_json::json!([]));
+    // Back to back, so that two runs can have the same millisecond.
+    let mut created = Vec::new();
+    for target in ["board-1", "board-1", "board-2", "board-1", "board-2"] {
+        let (status, _, run) = server.create(target, "", "exit 0\n").await;
+        assert_eq!(status, StatusCode::CREATED, "{run}");
+        created.push((target, run["identifier"].as_str().unwrap().to_string()));
+    }
+    for (_, identifier) in &created {
+        server.output(identifier, "?follow=true").await;
+    }
+
+    let newest_first: Vec<&str> = created.iter().rev().map(|(_, id)| id.as_str()).collect();
+    let all = list_runs(&server, TOKEN, "").await;
+    assert_eq!(identifiers(&all), newest_first);
+    let mut distinct = newest_first.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 5);
+    // Each member of the list is the run that `GET /runs/{identifier}` shows.
+    for run in all.as_array().unwrap() {
+        let (_, shown) = server.get_run(run["identifier"].as_str().unwrap()).await;
+        assert_eq!(&shown, run);
+        assert_eq!(run["state"], "finished");
+    }
+
+    let board_2 = list_runs(&server, TOKEN, "?target=board-2").await;
+    let expected: Vec<&str> = created
+        .iter()
+        .rev()
+        .filter(|(target, _)| *target == "board-2")
+        .map(|(_, id)| id.as_str())
+        .collect();
+    assert_eq!(identifiers(&board_2), expected);
+    assert!(
+        board_2
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|run| run["target"] == "board-2")
+    );
+    // A target that does not exist, and a target that the client may not use, have no runs in the
+    // answer: the filter never tells whether a target exists.
+    for query in ["?target=board-9", "?target=board-3"] {
+        assert_eq!(
+            list_runs(&server, TOKEN, query).await,
+            serde_json::json!([]),
+            "{query}"
+        );
+    }
+}
+
+/// A queued run is cancelled at once: it finishes without a start, and its place in the queue is
+/// free. The board is not touched, so no recovery runs.
+#[tokio::test]
+async fn cancel_of_a_queued_run() {
+    let server = Server::start(&[]);
+    let (_, _, running) = server.create("board-1", "", held(&server)).await;
+    server.wait_busy("board-1").await;
+    let marker = server.path("ran");
+    let script = format!("touch {}\n", marker.display());
+    let (status, _, queued) = server.create("board-1", "", script).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(queued["state"], "queued");
+    let identifier = queued["identifier"].as_str().unwrap();
+    let directory = server.path("state/runs").join(identifier);
+    assert!(directory.join("image.bin").exists());
+
+    let (status, _, body) = server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/cancel"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let cancelled: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(cancelled["identifier"], identifier);
+    // A run in the queue is finished when the answer comes.
+    assert_eq!(cancelled["state"], "finished");
+    assert_eq!(cancelled["stopped-by"], "cancel");
+    assert_eq!(cancelled["exit-code"], Value::Null);
+    assert_eq!(cancelled["started-at"], Value::Null);
+    assert_eq!(cancelled["queue-position"], Value::Null);
+    // The server deleted its image.
+    assert!(!directory.join("image.bin").exists());
+    // A second cancel finds the run finished.
+    let (status, headers, body) = server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/cancel"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    problem(status, &headers, &body, "run-finished");
+
+    // The next run starts after the release, and the cancelled run never does.
+    std::fs::write(server.path("release"), "").unwrap();
+    let (status, records) = server.run("board-1", "", "exit 0\n").await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(result(&records)["exit-code"], 0);
+    server
+        .output(running["identifier"].as_str().unwrap(), "?follow=true")
+        .await;
+    assert!(!marker.exists(), "the cancelled run started");
+    assert!(
+        !server.path("recovered").exists(),
+        "the board was recovered"
+    );
+}
+
+/// A cancelled run that waits in the queue leaves it at once: its place is free, and neither the
+/// count of the queue nor a position counts it.
+#[tokio::test]
+async fn a_cancelled_queued_run_frees_its_place() {
+    let server = Server::start(&[("queue-length", "1")]);
+    let (_, _, running) = server.create("board-1", "", held(&server)).await;
+    server.wait_busy("board-1").await;
+    let (status, _, queued) = server.create("board-1", "", "exit 0\n").await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(queued["queue-position"], 1);
+    // The queue is full.
+    let (status, _, _) = server.create("board-1", "", "exit 0\n").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    let identifier = queued["identifier"].as_str().unwrap();
+    let (status, _, _) = server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/cancel"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let (_, _, body) = server.call("GET", "/targets", Some(TOKEN), "").await;
+    let targets: Vec<Value> = serde_json::from_str(&body).unwrap();
+    assert_eq!(targets[0]["queued"], 0, "{body}");
+    // The place is free at once: the board still waits for the first run.
+    let (status, _, next) = server.create("board-1", "", "exit 0\n").await;
+    assert_eq!(status, StatusCode::CREATED, "{next}");
+    assert_eq!(next["queue-position"], 1);
+    let (_, _, body) = server.call("GET", "/targets", Some(TOKEN), "").await;
+    let targets: Vec<Value> = serde_json::from_str(&body).unwrap();
+    assert_eq!(targets[0]["queued"], 1, "{body}");
+
+    std::fs::write(server.path("release"), "").unwrap();
+    for run in [&running, &next] {
+        let (_, records) = server
+            .output(run["identifier"].as_str().unwrap(), "?follow=true")
+            .await;
+        assert_eq!(result(&records)["exit-code"], 0);
+    }
+}
+
+#[tokio::test]
+async fn cancel_of_a_running_run() {
+    let server = Server::start(&[]);
+    let started = server.path("started");
+    let script = format!(
+        "echo '{{\"started\":true}}'\ntouch {}\nsleep 30\n",
+        started.display()
+    );
+    let (status, _, run) = server.create("board-1", "", script).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let identifier = run["identifier"].as_str().unwrap();
+    assert!(wait_file(&started).await);
+
+    let (status, _, body) = server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/cancel"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let answer: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["identifier"], identifier);
+    // A second cancel, while the run stops, is a success too.
+    let (status, _, _) = server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/cancel"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    assert!(
+        status == StatusCode::ACCEPTED || status == StatusCode::CONFLICT,
+        "{status}"
+    );
+
+    let (_, records) = server.output(identifier, "?follow=true").await;
+    assert_eq!(result(&records)["exit-code"], 137);
+    let finished = server.wait_finished(identifier).await;
+    assert_eq!(finished["exit-code"], 137);
+    assert_eq!(finished["stopped-by"], "cancel");
+    // The board is recovered, and the next run on it works.
+    assert!(wait_file(&server.path("recovered")).await);
+    let (status, records) = server.run("board-1", "", "exit 0\n").await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(result(&records)["exit-code"], 0);
+    // After the end, a cancel finds a finished run.
+    let (status, headers, body) = server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/cancel"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    problem(status, &headers, &body, "run-finished");
+}
+
+#[tokio::test]
+async fn cancel_of_a_finished_run_is_409() {
+    let server = Server::start(&[]);
+    let (status, _, run) = server.create("board-1", "", "exit 0\n").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let identifier = run["identifier"].as_str().unwrap();
+    server.wait_finished(identifier).await;
+    let (status, headers, body) = server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/cancel"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let error = problem(status, &headers, &body, "run-finished");
+    assert!(
+        error["detail"].as_str().unwrap().contains(identifier),
+        "{error}"
+    );
+    // The cancel changed nothing.
+    let (_, shown) = server.get_run(identifier).await;
+    assert_eq!(shown["exit-code"], 0);
+    assert_eq!(shown["stopped-by"], Value::Null);
+}
+
+/// A cancel and the end of the command at the same time give one result, and the run and its last
+/// record agree: the command ended by itself, or the cancel stopped it.
+#[tokio::test]
+async fn cancel_at_the_end_of_the_command_gives_one_consistent_result() {
+    let server = Server::start(&[]);
+    for attempt in 0..10 {
+        let (status, _, run) = server.create("board-1", "", "exit 0\n").await;
+        assert_eq!(status, StatusCode::CREATED);
+        let identifier = run["identifier"].as_str().unwrap();
+        let (status, _, _) = server
+            .call(
+                "POST",
+                &format!("/runs/{identifier}/cancel"),
+                Some(TOKEN),
+                "",
+            )
+            .await;
+        assert!(
+            status == StatusCode::ACCEPTED || status == StatusCode::CONFLICT,
+            "{status}"
+        );
+        // The command can be stopped in the middle of a line, which is not a record: read the
+        // last record only.
+        let (_, _, body) = server
+            .call(
+                "GET",
+                &format!("/runs/{identifier}/output?follow=true"),
+                Some(TOKEN),
+                "",
+            )
+            .await;
+        let last = body.lines().rfind(|line| !line.is_empty()).unwrap();
+        let record: Value = serde_json::from_str(last).unwrap();
+        assert_eq!(record["record"], "server-result", "{body}");
+        let finished = server.wait_finished(identifier).await;
+        let outcome = (
+            finished["exit-code"].clone(),
+            finished["stopped-by"].clone(),
+        );
+        let expected = [
+            (serde_json::json!(0), Value::Null),
+            (serde_json::json!(137), serde_json::json!("cancel")),
+        ];
+        assert!(
+            expected.contains(&outcome),
+            "attempt {attempt}: {outcome:?}"
+        );
+        assert_eq!(record["exit-code"], outcome.0, "attempt {attempt}");
+        // A stopped command is recovered before the next run starts.
+        if outcome.0 == 137 {
+            assert!(wait_file(&server.path("recovered")).await);
+            std::fs::remove_file(server.path("recovered")).unwrap();
+        }
+    }
+}
+
+/// Every client of a target sees the runs of the target, and a run of a target that a client may
+/// not use does not exist for it.
+#[tokio::test]
+async fn access_of_two_clients() {
+    let server = Server::start(&[]);
+    let script = format!("{}echo '{{\"line\":1}}'\n", held(&server));
+    let (status, _, shared) = server.create("board-1", "", script).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let shared = shared["identifier"].as_str().unwrap();
+    assert_eq!(
+        server.get_run(shared).await.1["client"],
+        "continuous-integration"
+    );
+
+    // The other client sees, reads, follows and cancels it.
+    let listed = list_runs(&server, OTHER_TOKEN, "").await;
+    assert_eq!(identifiers(&listed), [shared]);
+    let (status, _, body) = server
+        .call("GET", &format!("/runs/{shared}"), Some(OTHER_TOKEN), "")
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, body) = server
+        .call(
+            "GET",
+            &format!("/runs/{shared}/output"),
+            Some(OTHER_TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    records(status, &body);
+    let (follow, _) = server
+        .send(
+            "GET",
+            &format!("/runs/{shared}/output?follow=true"),
+            Some(OTHER_TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(follow.status(), StatusCode::OK);
+    let (status, _, body) = server
+        .call(
+            "POST",
+            &format!("/runs/{shared}/cancel"),
+            Some(OTHER_TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    server.wait_finished(shared).await;
+
+    // The target board-3 is for the other client only.
+    let (status, _, body) = server
+        .call(
+            "POST",
+            "/targets/board-3/runs",
+            Some(OTHER_TOKEN),
+            "exit 0\n",
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let hidden: Value = serde_json::from_str(&body).unwrap();
+    let hidden = hidden["identifier"].as_str().unwrap();
+    for (method, path) in [
+        ("GET", format!("/runs/{hidden}")),
+        ("GET", format!("/runs/{hidden}/output")),
+        ("POST", format!("/runs/{hidden}/cancel")),
+    ] {
+        let (status, headers, body) = server.call(method, &path, Some(TOKEN), "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        let error = problem(status, &headers, &body, "run-not-found");
+        assert!(
+            error["detail"].as_str().unwrap().contains(hidden),
+            "{error}"
+        );
+    }
+    let listed = list_runs(&server, TOKEN, "").await;
+    assert_eq!(identifiers(&listed), [shared]);
+    // The other client sees both.
+    let listed = list_runs(&server, OTHER_TOKEN, "").await;
+    assert_eq!(identifiers(&listed), [hidden, shared]);
+}
+
+#[tokio::test]
+async fn unknown_and_malformed_identifiers_are_404() {
+    let server = Server::start(&[]);
+    let unknown = uuid::Uuid::now_v7().to_string();
+    for (method, path) in [
+        ("GET", format!("/runs/{unknown}")),
+        ("GET", format!("/runs/{unknown}/output")),
+        ("POST", format!("/runs/{unknown}/cancel")),
+        ("GET", "/runs/not-a-uuid".to_string()),
+        ("GET", "/runs/not-a-uuid/output".to_string()),
+        ("POST", "/runs/x/cancel".to_string()),
+        ("GET", "/runs/..%2F..%2Fetc".to_string()),
+    ] {
+        let (status, headers, body) = server.call(method, &path, Some(TOKEN), "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
+        problem(status, &headers, &body, "run-not-found");
+    }
+    // The wait of a helper is bounded.
+    let start = Instant::now();
+    server.get_run(&unknown).await;
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
