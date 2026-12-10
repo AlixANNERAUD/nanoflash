@@ -377,4 +377,4 @@ async function* follow(
 }
 ```
 
-`fetch` has no read timeout. A connection that stays open without data (a half-open connection) blocks `reader.read()` until the caller aborts it: pass an `AbortSignal` with a time limit to `fetch` when this case matters. The limit covers the whole response, not the time without data: when it cuts a followed response, the loop above asks again from `seen`.
+`fetch` has no read timeout. A connection that stays open without data (a half-open connection) blocks `reader.read()` until the caller aborts it: pass a new `AbortSignal` with a time limit to each call of `fetch` when this case matters. The limit covers the whole response, not the time without data: when it cuts a followed response, the loop above asks again from `seen`.

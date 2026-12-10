@@ -605,7 +605,7 @@
           ],
           "minimum": 0,
           "maximum": 255,
-          "description": "The exit code of `nanoflash`: 0 for success, 1 for an input error, 2 for a device error, 3 for a verification error, 4 when a `fail-on` text appeared, 5 when the time limit passed before the `until` text appeared, 6 when a signal or a closed pipe interrupted a run that had end conditions. It is 128 plus the number of the signal when a signal stopped the command (137 when the server stopped it), and 255 when the server could not get the exit code or could not start the command. It is `null` for a run that never started: the command did not run, so it has no exit code."
+          "description": "The exit code of `nanoflash`: 0 for success, 1 for an input error, 2 for a device error, 3 for a verification error, 4 when a `fail-on` text appeared, 5 when the time limit passed before the `until` text appeared, 6 when a signal or a closed pipe interrupted a run that had end conditions. It is 128 plus the number of the signal when a signal stopped the command (137 when the server stopped it), and 255 when the server could not get the exit code or could not start the command. It is `null` for a run that never left the queue: the command did not run, so it has no exit code."
         },
         "timed-out-by-server": {
           "type": "boolean",

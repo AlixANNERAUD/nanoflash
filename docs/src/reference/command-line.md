@@ -546,11 +546,12 @@ Behaviour:
   does not depend on the input: the run goes on when the forwarding stops. `--raw` stays refused
   with `--remote`. Each request has a limit of 30 seconds.
 - **A full queue.** The status 503 with the problem type `queue-full`, without a problem type, or
-  with the type `about:blank` of a proxy, means the queue of the server is full. A proxy in front of
-  the server can answer 429 (too many requests), and the command treats it as a full queue. The
-  status 503 with the type `server-stopping` or `server-failure` ends the command at once with exit
-  code 2 and the message `the server is stopping` or `the server failed`, followed by the `detail`
-  of the server. A 503 with any other problem type also ends the command at once, with the message
+  with a type that names no problem after `#` (such as `about:blank` of a proxy), means the queue of
+  the server is full. A proxy in front of the server can answer 429 (too many requests), and the
+  command treats it as a full queue. The status 503 with the type `server-stopping` or
+  `server-failure` ends the command at once with exit code 2 and the message
+  `the server is stopping` or `the server failed`, followed by the `detail` of the server. A 503
+  that names another problem after `#` also ends the command at once, with the message
   `the server is not available`. With `--queue-wait`, the command waits for the seconds of the
   header `Retry-After` (5 seconds when the header is absent or is a date, and at least 1 second,
   also for `Retry-After: 0`), writes a note on standard error and sends the image again. It stops
