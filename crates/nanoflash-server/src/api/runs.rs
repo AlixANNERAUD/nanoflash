@@ -258,7 +258,7 @@ pub async fn input(
             Err(Problem::new(
                 ProblemType::RunNotRunning,
                 format!(
-                    "the command of the run {} closed its standard input",
+                    "the command of the run {} closed its standard input or ended",
                     run.identifier
                 ),
             ))

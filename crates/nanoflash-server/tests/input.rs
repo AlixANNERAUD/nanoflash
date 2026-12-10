@@ -242,7 +242,10 @@ async fn a_command_that_closed_its_input_gives_409() {
         if status == StatusCode::CONFLICT {
             let value = problem(status, &headers, &body, "run-not-running");
             let detail = value["detail"].as_str().unwrap();
-            assert!(detail.contains("standard input"), "{detail}");
+            assert!(
+                detail.contains("closed its standard input or ended"),
+                "{detail}"
+            );
             break;
         }
         assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
