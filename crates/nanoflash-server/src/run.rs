@@ -7,7 +7,7 @@
 //! At most one stop is accepted for a run: the first one wins. A stop that comes after the
 //! command ended on its own, or after the run is finished, changes nothing.
 
-use crate::output::OutputWriter;
+use crate::output::{Appended, OutputFile, OutputWriter};
 use crate::state::lock;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -54,10 +54,9 @@ pub enum Stop {
     Cancel,
     /// The run waited for the board for the queue wait of the server.
     QueueWait,
-    // The limit of the output and the failure of its storage, in a later change, build the next
-    // two variants.
+    // The failure of the storage of the output, in a later change, builds the last but one
+    // variant.
     /// The output of the run reached the maximum.
-    #[allow(dead_code)]
     OutputLimit,
     /// The server could not write the output of the run.
     #[allow(dead_code)]
@@ -123,6 +122,8 @@ pub enum StopRequest {
 pub enum Append {
     /// The line is in the output, and readers can read it.
     Written,
+    /// The line would make the output longer than the maximum, so the output does not have it.
+    OverLimit,
     /// The line is not in the output.
     Failed(io::Error),
 }
@@ -225,7 +226,7 @@ pub struct Run {
 }
 
 impl Run {
-    /// A queued run. Create its output file at the path `output`.
+    /// A queued run. Create its output file `output`.
     pub fn create(
         identifier: Uuid,
         target: usize,
@@ -233,9 +234,9 @@ impl Run {
         parameters: Parameters,
         directory: PathBuf,
         image: PathBuf,
-        output: PathBuf,
+        output: OutputFile,
     ) -> io::Result<Arc<Run>> {
-        let writer = OutputWriter::create(&output)?;
+        let writer = OutputWriter::create(&output.path, output.maximum)?;
         Ok(Arc::new(Run {
             identifier,
             target,
@@ -244,7 +245,7 @@ impl Run {
             created_at: Timestamp::now(),
             directory,
             image,
-            output_path: output,
+            output_path: output.path,
             output: Mutex::new(writer),
             progress: watch::channel(Progress::default()).0,
             stops: watch::channel(None).0,
@@ -425,13 +426,29 @@ impl Run {
     }
 
     /// Add a line to the output, and publish it to the readers. The line is one record and ends
-    /// with a line end.
+    /// with a line end. The output stays at the maximum length at most.
     pub fn append(&self, line: &[u8]) -> Append {
         let mut output = lock(&self.output);
         match output.append(line, &self.progress) {
+            Ok(Appended::Written) => Append::Written,
+            Ok(Appended::OverLimit) => Append::OverLimit,
+            Err(error) => Append::Failed(error),
+        }
+    }
+
+    /// Add one of the last records of the server. The maximum does not limit it: the output can
+    /// pass the maximum by these records.
+    pub fn append_last(&self, line: &[u8]) -> Append {
+        let mut output = lock(&self.output);
+        match output.append_last(line, &self.progress) {
             Ok(()) => Append::Written,
             Err(error) => Append::Failed(error),
         }
+    }
+
+    /// The largest length of the output that [`Run::append`] writes.
+    pub fn maximum_output_size(&self) -> u64 {
+        lock(&self.output).maximum()
     }
 
     /// End the run. The first call wins: a second call changes nothing. The output is complete:
@@ -608,7 +625,10 @@ mod tests {
             testing::parameters(),
             directory.path().to_path_buf(),
             directory.path().join("image.bin"),
-            PathBuf::from("/dev/full"),
+            OutputFile {
+                path: PathBuf::from("/dev/full"),
+                maximum: 1 << 20,
+            },
         )
         .unwrap();
         assert!(matches!(run.append(b"{\"a\":1}\n"), Append::Failed(_)));

@@ -14,7 +14,7 @@ use bytes::Bytes;
 use futures_util::Stream;
 use std::fs::File;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, BufReader};
@@ -32,6 +32,14 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// The most bytes that a follower reads at once.
 const READ_CHUNK: u64 = 64 * 1024;
 
+/// Where the output of a run goes, and how long it can grow.
+pub struct OutputFile {
+    /// The path of the file.
+    pub path: PathBuf,
+    /// The largest length of the output that [`OutputWriter::append`] writes.
+    pub maximum: u64,
+}
+
 /// The writing end of the output file of a run.
 ///
 /// The writes are synchronous: a line is a few bytes in the cache of the file system, and a
@@ -40,6 +48,11 @@ const READ_CHUNK: u64 = 64 * 1024;
 pub struct OutputWriter {
     /// `None` once the run is finished: a finished run holds no file.
     file: Option<File>,
+    /// The most bytes that [`OutputWriter::append`] writes.
+    maximum: u64,
+    /// An append passed `maximum`: no later [`OutputWriter::append`] writes, so that a short
+    /// line never follows a line that was dropped.
+    over: bool,
     records: u64,
     length: u64,
     /// The offset of the record `k * CHECKPOINT_INTERVAL`, at index `k`.
@@ -49,14 +62,17 @@ pub struct OutputWriter {
 }
 
 impl OutputWriter {
-    /// Create the output file `path`. Only the user of the server can read it.
-    pub fn create(path: &Path) -> io::Result<OutputWriter> {
+    /// Create the output file `path`. Only the user of the server can read it. `maximum` is the
+    /// largest length of the output that [`OutputWriter::append`] writes.
+    pub fn create(path: &Path, maximum: u64) -> io::Result<OutputWriter> {
         let mut options = std::fs::OpenOptions::new();
         options.create(true).append(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         Ok(OutputWriter {
             file: Some(options.open(path)?),
+            maximum,
+            over: false,
             records: 0,
             length: 0,
             checkpoints: Vec::new(),
@@ -73,9 +89,39 @@ impl OutputWriter {
         self.file = None;
     }
 
+    /// The largest length of the output that [`OutputWriter::append`] writes.
+    pub fn maximum(&self) -> u64 {
+        self.maximum
+    }
+
     /// Append one record, then publish it through `progress`. `line` is one whole line: it ends
-    /// with a line end, and has no other one.
-    pub fn append(&mut self, line: &[u8], progress: &watch::Sender<Progress>) -> io::Result<()> {
+    /// with a line end, and has no other one. A line that would make the output longer than the
+    /// maximum is not written: the answer is [`Appended::OverLimit`], and so is the answer to
+    /// every later call.
+    pub fn append(
+        &mut self,
+        line: &[u8],
+        progress: &watch::Sender<Progress>,
+    ) -> io::Result<Appended> {
+        let size = u64::try_from(line.len()).unwrap_or(u64::MAX);
+        if self.over || self.length.saturating_add(size) > self.maximum {
+            self.over = true;
+            return Ok(Appended::OverLimit);
+        }
+        self.write(line, progress).map(|()| Appended::Written)
+    }
+
+    /// Append one record that the maximum does not limit: the last records of the server. The
+    /// output is longer than the maximum by these records at most.
+    pub fn append_last(
+        &mut self,
+        line: &[u8],
+        progress: &watch::Sender<Progress>,
+    ) -> io::Result<()> {
+        self.write(line, progress)
+    }
+
+    fn write(&mut self, line: &[u8], progress: &watch::Sender<Progress>) -> io::Result<()> {
         let whole = line
             .len()
             .checked_sub(1)
@@ -116,6 +162,15 @@ impl OutputWriter {
         });
         Ok(())
     }
+}
+
+/// What [`OutputWriter::append`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appended {
+    /// The line is in the file.
+    Written,
+    /// The line would pass the maximum, so the file does not have it.
+    OverLimit,
 }
 
 /// The byte offset of the record `record` in the output file `path`, from the `checkpoints` of
@@ -447,6 +502,49 @@ mod tests {
             assert_eq!(content.get(length.wrapping_sub(1)), Some(&b'\n'));
             assert_eq!(content.len(), length);
         }
+    }
+
+    #[test]
+    fn the_maximum_limits_the_output_but_not_the_last_records() {
+        let directory = testing::directory();
+        let path = directory.path().join("output.ndjson");
+        let (progress, _receiver) = watch::channel(Progress::default());
+        let mut writer = OutputWriter::create(&path, 20).unwrap();
+        assert_eq!(writer.maximum(), 20);
+        // Two lines of 10 bytes fill the maximum exactly.
+        assert_eq!(
+            writer.append(b"123456789\n", &progress).unwrap(),
+            Appended::Written
+        );
+        assert_eq!(
+            writer.append(b"123456789\n", &progress).unwrap(),
+            Appended::Written
+        );
+        assert_eq!(progress.borrow().length, 20);
+        // The next line is over the maximum, and so is a short line after it: the output never
+        // has a line that follows a dropped one.
+        assert_eq!(
+            writer.append(b"1\n", &progress).unwrap(),
+            Appended::OverLimit
+        );
+        assert_eq!(
+            writer.append(b"\n", &progress).unwrap(),
+            Appended::OverLimit
+        );
+        // The last records of the server are written.
+        writer.append_last(b"last\n", &progress).unwrap();
+        assert_eq!(
+            *progress.borrow(),
+            Progress {
+                records: 3,
+                length: 25,
+                finished: false
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "123456789\n123456789\nlast\n"
+        );
     }
 
     #[test]

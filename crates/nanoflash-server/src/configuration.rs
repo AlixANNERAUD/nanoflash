@@ -27,6 +27,8 @@ pub struct Configuration {
     pub state_directory: PathBuf,
     /// The largest image a request can send, in bytes.
     pub maximum_image_size: u64,
+    /// The largest output of one run, in bytes. Past it, the server stops the command.
+    pub maximum_output_size: u64,
     /// The time limit of the monitor phase when the request gives none.
     pub default_timeout: Duration,
     /// The largest time limit of the monitor phase that a request can get.
@@ -112,6 +114,7 @@ struct RawConfiguration {
     command: Option<String>,
     state_directory: Option<PathBuf>,
     maximum_image_size: Option<String>,
+    maximum_output_size: Option<String>,
     default_timeout: Option<String>,
     maximum_timeout: Option<String>,
     flash_allowance: Option<String>,
@@ -191,14 +194,9 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
         })?,
     };
 
-    let maximum_image_size_text = raw.maximum_image_size.as_deref().unwrap_or("16 MiB");
-    let maximum_image_size = quantity::parse(maximum_image_size_text)
-        .map_err(|parse_error| error(format!("maximum-image-size: {parse_error}")))?;
-    if maximum_image_size == 0 {
-        return Err(error(
-            "maximum-image-size: the size must be more than zero".to_string(),
-        ));
-    }
+    let maximum_image_size = size_field("maximum-image-size", raw.maximum_image_size, "16 MiB")?;
+
+    let maximum_output_size = size_field("maximum-output-size", raw.maximum_output_size, "32 MiB")?;
 
     let default_timeout = duration_field("default-timeout", raw.default_timeout, "60s", false)?;
     let maximum_timeout = duration_field("maximum-timeout", raw.maximum_timeout, "10m", false)?;
@@ -326,6 +324,7 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
         command,
         state_directory,
         maximum_image_size,
+        maximum_output_size,
         default_timeout,
         maximum_timeout,
         flash_allowance,
@@ -377,6 +376,23 @@ fn duration_field(
         )));
     }
     Ok(duration)
+}
+
+/// A size of the layout files (`4096`, `512 KiB`) that is more than zero.
+fn size_field(
+    field: &str,
+    value: Option<String>,
+    default: &str,
+) -> Result<u64, ConfigurationError> {
+    let text = value.as_deref().unwrap_or(default);
+    let size = quantity::parse(text)
+        .map_err(|message| ConfigurationError(format!("{field}: {message}")))?;
+    if size == 0 {
+        return Err(ConfigurationError(format!(
+            "{field}: the size must be more than zero"
+        )));
+    }
+    Ok(size)
 }
 
 /// Names appear in addresses and in the log: letters, digits, `.`, `_` and `-` only.
@@ -472,6 +488,7 @@ mod tests {
         let configuration = parse(&minimal(""), &base()).unwrap();
         assert_eq!(configuration.command, PathBuf::from("nanoflash"));
         assert_eq!(configuration.maximum_image_size, 16 << 20);
+        assert_eq!(configuration.maximum_output_size, 32 << 20);
         assert_eq!(configuration.default_timeout, Duration::from_secs(60));
         assert_eq!(configuration.maximum_timeout, Duration::from_secs(600));
         assert_eq!(configuration.flash_allowance, Duration::from_secs(300));
@@ -544,6 +561,7 @@ mod tests {
         assert!(error_of(&minimal("default-timeout = \"20m\"")).contains("default-timeout"));
         assert!(error_of(&minimal("queue-wait = \"soon\"")).contains("queue-wait"));
         assert!(error_of(&minimal("maximum-image-size = \"big\"")).contains("maximum-image-size"));
+        assert!(error_of(&minimal("maximum-output-size = \"0\"")).contains("maximum-output-size"));
         assert!(
             error_of(&minimal("").replace("listen = \"127.0.0.1:0\"", "listen = \"here\""))
                 .contains("listen")

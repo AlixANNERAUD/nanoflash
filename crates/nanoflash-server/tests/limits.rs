@@ -116,6 +116,50 @@ async fn output_held_open_after_the_end() {
     );
 }
 
+/// A process of a new session floods the output after the command ended with exit code 0.
+/// Without the limit, the server would read until the longer of the client timeout and 10 s,
+/// because every line is a change. With `maximum-output-size`, it stops reading at the limit: the
+/// run is finished within 5 s, and the result tells it.
+#[tokio::test]
+async fn output_limit_stops_a_flood_after_the_end() {
+    let server = Server::start(&[
+        ("maximum-output-size", "\"64 KiB\""),
+        ("client-timeout", "\"30s\""),
+    ]);
+    let holder = server.path("holder");
+    // The flood starts 0.3 s after the end of the command.
+    let script = format!(
+        "setsid sh -c 'echo $$ > {}; sleep 0.3; exec yes \"{{\\\"line\\\":\\\"flood\\\"}}\"' &\n{}",
+        holder.display(),
+        session_started(&holder)
+    );
+    let start = Instant::now();
+    let (status, _, run) = server.create("board-1", "", script).await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    let identifier = run["identifier"].as_str().unwrap();
+    let (followed, records) = server.output(identifier, "?follow=true").await;
+    let elapsed = start.elapsed();
+    kill_process(&holder);
+    assert_eq!(followed, StatusCode::OK, "{records:?}");
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "the run took {elapsed:?} to finish"
+    );
+    let last = result(&records);
+    assert_eq!(last["exit-code"], 0, "{last}");
+    assert_eq!(last["stopped-by"], "output-limit", "{last}");
+    let output = output(&records);
+    let note = &output[output.len() - 2];
+    assert!(
+        note["text"]
+            .as_str()
+            .unwrap()
+            .contains("maximum-output-size (64 KiB)"),
+        "{note}"
+    );
+    assert_eq!(server.get_run(identifier).await.1["state"], "finished");
+}
+
 #[tokio::test]
 async fn processes_of_the_command_stop_at_the_deadline() {
     let server = Server::start(&[("default-timeout", "\"1s\""), ("flash-allowance", "\"0s\"")]);

@@ -10,6 +10,7 @@ use super::caller::Caller;
 use super::extract::{Query, TargetName};
 use super::{runs, upload};
 use crate::configuration::{self, Configuration};
+use crate::output::OutputFile;
 use crate::problem::{Problem, ProblemType};
 use crate::run::{Parameters, Run, RunDirectory};
 use crate::server;
@@ -289,7 +290,10 @@ async fn queue_run(
         parameters,
         directory.path().to_path_buf(),
         image,
-        output,
+        OutputFile {
+            path: output,
+            maximum: configuration.maximum_output_size,
+        },
     ) {
         Ok(run) => run,
         Err(failure) => {

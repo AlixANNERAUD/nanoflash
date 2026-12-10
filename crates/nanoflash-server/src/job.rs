@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -201,6 +201,32 @@ async fn requested(stops: &mut watch::Receiver<Option<Stop>>) -> Stop {
     std::future::pending::<Stop>().await
 }
 
+/// What the job learns while it writes the output of the run.
+#[derive(Default)]
+struct Sink {
+    /// The first failure to write the output went to the log. A later one adds nothing.
+    reported: AtomicBool,
+    /// A line was dropped, because the output reached its maximum.
+    over_limit: AtomicBool,
+    /// Wakes the wait for the end of the output when the output reaches its maximum.
+    reached: Notify,
+}
+
+impl Sink {
+    /// The output reached its maximum: stop the command. The first call acts; a later one finds
+    /// the work done.
+    fn limit_reached(&self, run: &Run) {
+        if !self.over_limit.swap(true, Ordering::Relaxed) {
+            let _ = run.request_stop(Stop::OutputLimit);
+            self.reached.notify_one();
+        }
+    }
+
+    fn over_limit(&self) -> bool {
+        self.over_limit.load(Ordering::Relaxed)
+    }
+}
+
 /// Run `invocation` for `run`, until its command ends, the deadline passes, a stop is requested
 /// for the run, or the server stops. Write the output of the command to the run as it comes,
 /// then the `server-result` record. Delete the image, and finish the run.
@@ -212,8 +238,7 @@ pub async fn execute(
     mut shutdown: watch::Receiver<bool>,
     description: &str,
 ) -> Outcome {
-    // The first failure to write the output goes to the log. A later one adds nothing.
-    let reported = AtomicBool::new(false);
+    let sink = Sink::default();
     let scratch = run.directory.join(SCRATCH);
     let spawned = match tokio::fs::create_dir(&scratch).await {
         Ok(()) => invocation.spawn(&run.directory, &scratch),
@@ -228,7 +253,7 @@ pub async fn execute(
                 client_timeout,
                 &mut shutdown,
                 description,
-                &reported,
+                &sink,
             )
             .await
         }
@@ -237,13 +262,13 @@ pub async fn execute(
                 "{description}: cannot start {}: {error}",
                 invocation.command.display()
             );
-            store(
+            store_last(
                 run,
                 &log_record(&format!(
                     "nanoflash-server: cannot start nanoflash: {error}"
                 )),
                 description,
-                &reported,
+                &sink,
             );
             // The command never ran: no stop applies to it, and the board was not touched, so
             // the outcome asks for no recovery. A stop that the run accepted before is dropped.
@@ -259,26 +284,34 @@ pub async fn execute(
     // A command that never started has no pipe: the run must not wait for one.
     run.close_input();
     let note = match outcome.stop {
-        Some(Stop::Deadline) => {
-            Some("nanoflash-server: the deadline of the run passed, the server stopped the command")
+        Some(Stop::Deadline) => Some(
+            "nanoflash-server: the deadline of the run passed, the server stopped the command"
+                .to_string(),
+        ),
+        Some(Stop::Shutdown) => {
+            Some("nanoflash-server: the server stops, it stopped the command".to_string())
         }
-        Some(Stop::Shutdown) => Some("nanoflash-server: the server stops, it stopped the command"),
+        Some(Stop::OutputLimit) => Some(format!(
+            "nanoflash-server: the output of the run reached maximum-output-size ({}), the server stopped the command",
+            nanoflash::quantity::format(run.maximum_output_size())
+        )),
         _ => None,
     };
+    // The last records are not limited: the output of the run always ends with its result.
     if dropped {
-        store(
+        store_last(
             run,
             &log_record(
                 "nanoflash-server: the output stayed open after the command ended, the server stopped reading it",
             ),
             description,
-            &reported,
+            &sink,
         );
     }
     if let Some(note) = note {
-        store(run, &log_record(note), description, &reported);
+        store_last(run, &log_record(&note), description, &sink);
     }
-    store(run, &result_record(&outcome), description, &reported);
+    store_last(run, &result_record(&outcome), description, &sink);
 
     let stop = match outcome.stop {
         None => "",
@@ -313,11 +346,26 @@ pub async fn execute(
 }
 
 /// Add `record` to the output of the run. A record that cannot be written is dropped, and the
-/// first one goes to the log.
-fn store(run: &Run, record: &[u8], description: &str, reported: &AtomicBool) {
-    if let Append::Failed(error) = run.append(record)
-        && !reported.swap(true, Ordering::Relaxed)
-    {
+/// first one goes to the log. A record that the maximum of the output refuses is dropped, and the
+/// command is stopped.
+fn store(run: &Run, record: &[u8], description: &str, sink: &Sink) {
+    match run.append(record) {
+        Append::Written => {}
+        Append::OverLimit => sink.limit_reached(run),
+        Append::Failed(error) => report(&error, description, sink),
+    }
+}
+
+/// Add one of the last records of the server to the output of the run. The maximum of the output
+/// does not limit it.
+fn store_last(run: &Run, record: &[u8], description: &str, sink: &Sink) {
+    if let Append::Failed(error) = run.append_last(record) {
+        report(&error, description, sink);
+    }
+}
+
+fn report(error: &std::io::Error, description: &str, sink: &Sink) {
+    if !sink.reported.swap(true, Ordering::Relaxed) {
         eprintln!("{description}: cannot write the output of the run: {error}");
     }
 }
@@ -340,7 +388,7 @@ async fn watch_command(
     client_timeout: Duration,
     shutdown: &mut watch::Receiver<bool>,
     description: &str,
-    reported: &AtomicBool,
+    sink: &Sink,
 ) -> (Outcome, bool) {
     // The identifier is gone once the command has ended: keep it for its process group.
     let group = child.id();
@@ -352,8 +400,8 @@ async fn watch_command(
     // The lines of both streams, in this task: dropping the future closes both streams.
     let pipes = async {
         tokio::join!(
-            forward(run, stdout, Stream::Output, description, reported),
-            forward(run, stderr, Stream::Error, description, reported),
+            forward(run, stdout, Stream::Output, description, sink),
+            forward(run, stderr, Stream::Error, description, sink),
         );
     };
     let mut pipes = std::pin::pin!(pipes);
@@ -401,7 +449,10 @@ async fn watch_command(
     // this exact identifier at this moment is hit.
     stop_group(group);
 
-    let dropped = pipes_open && !drain(run, pipes, client_timeout, shutdown).await;
+    let dropped = pipes_open && !drain(run, pipes, client_timeout, shutdown, sink).await;
+    // A command that ended by itself can leave a process that floods the output. The output
+    // limit stops the reading, and the outcome tells it, unless another stop came first.
+    let stop = stop.or_else(|| sink.over_limit().then_some(Stop::OutputLimit));
     let outcome = Outcome {
         exit_code: Some(status.map_or(255, exit_code)),
         stop,
@@ -412,12 +463,15 @@ async fn watch_command(
 /// Wait until `pipes` has passed on the rest of the output. Stop it [`DRAIN_TIME`] after the end
 /// of the command or after its last line, whichever is later, and at the latest at the end of
 /// the longer of the client timeout and [`DRAIN_LIMIT`]. When the server stops, move this end
-/// to at most [`DRAIN_TIME`] after the stop. Return `false` when it stopped the output.
+/// to at most [`DRAIN_TIME`] after the stop. When the output reaches its maximum, stop at once.
+/// Return `false` when it stopped the output because it stayed open: the output limit has its
+/// own note.
 async fn drain(
     run: &Run,
     mut pipes: Pin<&mut impl Future<Output = ()>>,
     client_timeout: Duration,
     shutdown: &mut watch::Receiver<bool>,
+    sink: &Sink,
 ) -> bool {
     // The silence is the time without a change of the progress of the output.
     let mut progress = run.progress();
@@ -435,6 +489,7 @@ async fn drain(
         tokio::select! {
             biased;
             () = &mut pipes => return true,
+            () = sink.reached.notified() => return true,
             () = raised(shutdown), if !shortened => {
                 shortened = true;
                 end = end.min(after(Instant::now(), DRAIN_TIME));
@@ -529,7 +584,7 @@ async fn forward<R: AsyncRead + Unpin>(
     stream: Option<R>,
     kind: Stream,
     description: &str,
-    reported: &AtomicBool,
+    sink: &Sink,
 ) {
     let Some(stream) = stream else {
         return;
@@ -546,7 +601,7 @@ async fn forward<R: AsyncRead + Unpin>(
                     "nanoflash-server: a line of the command was longer than {MAXIMUM_LINE} bytes and was dropped"
                 )),
                 description,
-                reported,
+                sink,
             ),
             Ok(Line::Complete) => match kind {
                 Stream::Output => {
@@ -554,7 +609,7 @@ async fn forward<R: AsyncRead + Unpin>(
                         line.push(b'\n');
                     }
                     if line.len() > 1 {
-                        store(run, &line, description, reported);
+                        store(run, &line, description, sink);
                     }
                 }
                 Stream::Error => {
@@ -563,7 +618,7 @@ async fn forward<R: AsyncRead + Unpin>(
                         run,
                         &log_record(text.trim_end_matches(['\n', '\r'])),
                         description,
-                        reported,
+                        sink,
                     );
                 }
             },
@@ -860,6 +915,62 @@ mod tests {
             .map(str::to_string)
             .collect();
         (lines, outcome, directory)
+    }
+
+    /// A command that prints without end stops at the maximum of the output. The output holds
+    /// the lines that fit, then the note and the result, which the maximum does not limit.
+    #[tokio::test]
+    async fn the_output_limit_stops_the_command() {
+        let directory = testing::directory();
+        let run =
+            testing::run_with_maximum(directory.path(), "run", "yes '{\"line\":\"x\"}'\n", 4096);
+        let invocation = Invocation {
+            command: testing::fake_command(),
+            image: run.image.clone(),
+            manifest: "board.toml".into(),
+            board: None,
+            port: "/dev/null".into(),
+            until: None,
+            fail_on: Vec::new(),
+            timeout: Duration::from_secs(5),
+        };
+        run.start().unwrap();
+        let (_stop, shutdown) = watch::channel(false);
+        let outcome = execute(
+            &run,
+            invocation,
+            Instant::now() + Duration::from_secs(20),
+            Duration::from_secs(5),
+            shutdown,
+            "test",
+        )
+        .await;
+        assert_eq!(
+            outcome,
+            Outcome {
+                exit_code: Some(137),
+                stop: Some(Stop::OutputLimit)
+            }
+        );
+        assert!(outcome.needs_recovery());
+        let output = std::fs::read_to_string(run.output_path()).unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        let note = lines[lines.len() - 2];
+        assert_eq!(
+            note,
+            "{\"record\":\"server-log\",\"text\":\"nanoflash-server: the output of the run reached maximum-output-size (4 KiB), the server stopped the command\"}"
+        );
+        assert!(lines[lines.len() - 1].contains("\"stopped-by\":\"output-limit\""));
+        let last = note.len() + 1 + lines[lines.len() - 1].len() + 1;
+        assert!(
+            output.len() <= 4096 + last,
+            "the output has {} bytes",
+            output.len()
+        );
+        // The lines before the note fit in the maximum.
+        assert!(output.len() - last <= 4096);
+        assert!(lines.len() > 100, "{} lines", lines.len());
+        assert_eq!(run.snapshot().state, crate::run::RunState::Finished);
     }
 
     #[tokio::test]

@@ -1,6 +1,7 @@
 //! Helpers of the unit tests.
 
 use crate::configuration::{self, Configuration};
+use crate::output::OutputFile;
 use crate::run::{Parameters, Run};
 use crate::state::{Counter, State};
 use crate::store::Store;
@@ -36,9 +37,17 @@ pub fn fake_command() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-nanoflash")
 }
 
+/// The maximum output of the runs of [`run`].
+pub const MAXIMUM_OUTPUT_SIZE: u64 = 1 << 20;
+
 /// A queued run for the first target, in the directory `name` of `directory`, with the shell
 /// script `script` as its image.
 pub fn run(directory: &Path, name: &str, script: &str) -> Arc<Run> {
+    run_with_maximum(directory, name, script, MAXIMUM_OUTPUT_SIZE)
+}
+
+/// [`run`] with the maximum output `maximum`.
+pub fn run_with_maximum(directory: &Path, name: &str, script: &str, maximum: u64) -> Arc<Run> {
     let directory = directory.join(name);
     std::fs::create_dir_all(&directory).unwrap();
     let image = directory.join("image.bin");
@@ -50,7 +59,10 @@ pub fn run(directory: &Path, name: &str, script: &str) -> Arc<Run> {
         parameters(),
         directory.clone(),
         image,
-        directory.join("output.ndjson"),
+        OutputFile {
+            path: directory.join("output.ndjson"),
+            maximum,
+        },
     )
     .unwrap()
 }
