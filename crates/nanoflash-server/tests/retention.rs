@@ -45,14 +45,16 @@ async fn create(server: &Server, target: &str, script: &str) -> String {
 /// directory is gone.
 #[tokio::test]
 async fn a_finished_run_expires_after_run_retention() {
-    let server = Server::start(&[("run-retention", "\"1s\"")]);
+    // The retention is long enough for the checks before the expiry on a slow machine. The wait
+    // for the expiry polls, so that it does not depend on a fixed sleep.
+    let server = Server::start(&[("run-retention", "\"3s\"")]);
     let identifier = create(&server, "board-1", "exit 0\n").await;
     let run = server.wait_finished(&identifier).await;
     assert_eq!(run["state"], "finished");
     let (status, records) = server.output(&identifier, "").await;
     assert_eq!(status, StatusCode::OK, "{records:?}");
     assert!(directory_of(&server, &identifier).exists());
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    wait_gone(&server, &identifier).await;
     let (status, headers, body) = server
         .call("GET", &format!("/runs/{identifier}"), Some(TOKEN), "")
         .await;

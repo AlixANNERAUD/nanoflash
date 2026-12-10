@@ -365,7 +365,9 @@ async fn two_followers_get_the_same_records() {
 #[tokio::test]
 async fn a_follower_that_does_not_read_loses_its_connection_and_slows_nothing() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let server = Server::start(&[("client-timeout", "\"1s\"")]);
+    // The client timeout is long for the time that the command needs on a slow machine.
+    let client_timeout = Duration::from_secs(8);
+    let server = Server::start(&[("client-timeout", "\"8s\"")]);
     // About 16 MiB of whole lines: more than the buffers of the connection.
     let script = "yes '{\"line\":\"a line of output\"}' | head -n 600000\n";
     let (status, _, run) = server.create("board-1", "", script).await;
@@ -380,27 +382,33 @@ async fn a_follower_that_does_not_read_loses_its_connection_and_slows_nothing() 
     );
     stalled.write_all(request.as_bytes()).await.unwrap();
 
-    // The run is not slowed down: it ends with its own exit code.
+    // The run is not slowed down: it ends with its own exit code before the server cuts the
+    // connection. A run that waited for the follower would end after the client timeout at the
+    // earliest.
     let start = Instant::now();
     let finished = server.wait_finished(identifier).await;
-    assert!(start.elapsed() < Duration::from_secs(5), "{finished}");
+    assert!(start.elapsed() < client_timeout, "{finished}");
     assert_eq!(finished["exit-code"], 0);
     assert_eq!(finished["stopped-by"], Value::Null);
 
     // The server closes the connection of the client that does not read, after the client
-    // timeout: reading it now ends.
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    // timeout. The client must not read before: reading would free the buffers and end the
+    // stall. The log tells when the server closed the connection.
+    let wait = Instant::now();
+    while !log(&server).contains("closed, the client stopped reading") {
+        assert!(
+            wait.elapsed() < Duration::from_secs(30),
+            "the connection stayed open: {}",
+            log(&server)
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let mut received = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), stalled.read_to_end(&mut received))
+    tokio::time::timeout(Duration::from_secs(30), stalled.read_to_end(&mut received))
         .await
         .expect("the connection stayed open")
         .ok();
     assert!(received.starts_with(b"HTTP/1.1 200"));
-    assert!(
-        log(&server).contains("closed, the client stopped reading"),
-        "{}",
-        log(&server)
-    );
     // The records are all there for a client that reads.
     let (status, records) = server.output(identifier, "").await;
     assert_eq!(status, StatusCode::OK);
