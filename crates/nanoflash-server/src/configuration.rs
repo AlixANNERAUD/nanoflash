@@ -40,14 +40,16 @@ pub struct Configuration {
     pub maximum_timeout: Duration,
     /// The time the server adds to the time limit for the flash, before it stops the command.
     pub flash_allowance: Duration,
-    /// The number of requests that each target holds before they run.
+    /// The number of runs that each target holds before they start, with the uploads in progress.
     pub queue_length: usize,
-    /// How long a request can wait before it runs.
+    /// How long a request can take to send its image, and how long a run can stay queued,
+    /// counted from the moment when its image is complete.
     pub queue_wait: Duration,
     /// How long the recovery command of a target can run.
     pub recover_timeout: Duration,
     /// How long a client can stay silent: before the end of the header of its request, between
-    /// two parts of its image, or without reading the output of its run.
+    /// two parts of its image, for the whole body of an input request, or without reading a
+    /// response.
     pub client_timeout: Duration,
     /// The number of connections the server serves at the same time.
     pub maximum_connections: usize,

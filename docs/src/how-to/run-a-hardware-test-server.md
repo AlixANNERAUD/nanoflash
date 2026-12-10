@@ -13,27 +13,29 @@ The server keeps each test as a run, a resource with its own address. A client c
 reads its output, sends input to it and cancels it with separate requests. A client that loses
 its connection reads the output again from the record where it stopped.
 
-For each request that creates a run, the server:
+For each request that creates a run, the server does these steps:
 
-1. checks the token of the client and the parameters of the request,
-2. reserves a place in the queue of the board. A request to a full queue gets `503`,
-3. writes the image into the directory of the run, `runs/<identifier>`, in the state directory.
-   The identifier is a UUID version 7 that the server gives when the upload starts,
-4. answers `201 Created` with the run when the whole image is on the disk. The run is `queued`,
-5. waits for the board. One worker task for each board takes the queued runs in the order in
-   which their images were complete, one run at a time. Different boards run in parallel. The
-   order of the images can differ from the order of the requests,
-6. runs `nanoflash run <image> --board <manifest> [--board-identifier <board>] --port <port>
-   --json [--until=<text>] [--fail-on=<text>]... --timeout <time>`, without a shell. The
-   standard input of the command is a pipe that the run keeps open,
-7. writes each line of standard output to the output file of the run, `output.ndjson` in its
-   directory, and each line of standard error as a record `{"record":"server-log","text":"..."}`.
-   The server does not store the empty lines of standard output,
-8. writes the last line, `{"record":"server-result","exit-code":<n>,"stopped-by":<text or
-   null>,"timed-out-by-server":<bool>}`,
-9. deletes the image, and runs the recovery command of the board when the run needs it. The
-   run is `finished` before the recovery starts: the run does not wait for it, and the board
-   takes no other run until the recovery ends.
+1. The server checks the token of the client and the parameters of the request.
+2. The server reserves a place in the queue of the board. A request to a full queue gets `503`.
+3. The server writes the image into the directory of the run, `runs/<identifier>`, in the state
+   directory. The identifier is a UUID version 7 that the server gives when the upload starts.
+4. The server answers `201 Created` with the run when the whole image is on the disk. The run is
+   `queued`.
+5. The server waits for the board. One worker task for each board takes the queued runs in the
+   order in which their images were complete, one run at a time. Different boards run in
+   parallel. The order of the images can differ from the order of the requests.
+6. The server runs `nanoflash run <image> --board <manifest> [--board-identifier <board>] --port
+   <port> --json [--until=<text>] [--fail-on=<text>]... --timeout <time>`, without a shell. The
+   standard input of the command is a pipe that the run keeps open.
+7. The server writes each line of standard output to the output file of the run,
+   `output.ndjson` in its directory, and each line of standard error as a record
+   `{"record":"server-log","text":"..."}`. The server does not store the empty lines of standard
+   output.
+8. The server writes the last line, `{"record":"server-result","exit-code":<n>,"stopped-by":<text
+   or null>,"timed-out-by-server":<bool>}`.
+9. The server deletes the image, and runs the recovery command of the board when the run needs
+   it. The run is `finished` before the recovery starts: the run does not wait for it, and the
+   board takes no other run until the recovery ends.
 
 The states of a run are `queued`, `running` and `finished`. `finished` is the only final state.
 The command writes to a file and never waits for a client. A client that reads slowly, or not at
@@ -51,8 +53,8 @@ in line mode sends a line to the board at its line end (`\n`): input without a l
 the command. The command reads its standard input only after the flash: input that arrives during
 the flash stays in the pipe, up to the capacity of the pipe (64 KiB on Linux), and the server
 answers `503 input-full` above it. While the command waits for the serial port of the board, it
-keeps up to 64 KiB of input and sends it when the port is open. Send input when the output of the
-board shows that it is ready.
+keeps up to 64 KiB of input and sends it when the port is open. Input above this limit is dropped
+until the port is open. Send input when the output of the board shows that it is ready.
 `nanoflash run --remote` sends each complete line of its standard input. The server accepts
 input only for a `running` run: a `queued` or `finished` run answers `409`.
 
@@ -78,7 +80,8 @@ Every wait of a run is bounded, so that a run always ends and gives the board ba
   not change.
 
 Without a client, a run still holds the board for at most `maximum-timeout` +
-`flash-allowance`. `nanoflash run --remote` cancels the run when it gets a signal, so only a
+`flash-allowance`, plus the end of its output (at most the longer of 10 s and `client-timeout`)
+and the recovery of the board (at most `recover-timeout`). `nanoflash run --remote` cancels the run when it gets a signal, so only a
 client that dies without a signal leaves a run on the server.
 
 `stopped-by` is `null` when the command ended by itself and nothing cut it. A cancel gives
@@ -173,7 +176,7 @@ cannot delete the directory `runs` of its state directory.
 | --- | --- | --- |
 | `listen` | (required) | The IP address and the port of the server. Keep it on `127.0.0.1` behind a reverse proxy. |
 | `command` | `"nanoflash"` | The `nanoflash` command. A name without `/` is found in `PATH`; a path is relative to the configuration file. |
-| `state-directory` | see below | The directory of the runs. The server creates it with mode `0700`, and locks the file `lock` in it: a second server on the same directory does not start. Each run has a directory `runs/<identifier>` in it, with its image (until the command ends) and its output, the file `output.ndjson`. At start-up the server deletes the directory `runs` (and the directory `jobs` of older servers): the runs do not survive a restart. |
+| `state-directory` | see below | The directory of the runs. The server creates it with mode `0700`, and locks the file `lock` in it: a second server on the same directory does not start. Each run has a directory `runs/<identifier>` in it, with its image and `tmp`, the temporary files of the command (both until the command ends), and its output, the file `output.ndjson`. At start-up the server deletes the directory `runs` (and the directory `jobs` of older servers): the runs do not survive a restart. |
 | `maximum-image-size` | `"16 MiB"` | The largest image, as a size of the layout files (`4096`, `0x1000`, `512 KiB`). A larger request gets `413`. |
 | `maximum-output-size` | `"32 MiB"` | The largest output of one run. Past it, the server stops the command (`stopped-by: output-limit`), writes a `server-log` record and recovers the board. |
 | `run-retention` | `"1h"` | How long a finished run and its output stay after the end of the run. |
@@ -196,6 +199,8 @@ The worst case on the disk for each target is `queue-length` images of `maximum-
 the image and one output of `maximum-output-size` of the running command. The finished runs add
 at most `run-storage-size` for the whole server. With the defaults, one target needs
 8 × 16 MiB + 16 MiB + 32 MiB, which is 176 MiB, and the server adds 1 GiB for the finished runs.
+The temporary files of the running command come in addition, for example an Espressif application
+image that `nanoflash run` builds from an ELF image.
 
 ### `[[target]]`: a board
 
@@ -249,13 +254,13 @@ or Caddy, and keep `listen` on `127.0.0.1`. Set the proxy for streamed requests 
 - raise the maximum body size to `maximum-image-size` or more,
 - turn the buffering of the request and of the response off. The upload then goes to the server
   as it arrives, and each line of the output goes to the client at once,
-- keep the default read timeout, or raise it to 60 seconds or more. A long read timeout is not
-  necessary: the server writes an empty line every 15 seconds in a followed response, also while
-  the run is queued, so the connection never stays silent for a long time. A client that loses
-  its connection reads the output again.
+- keep the read timeout longer than `client-timeout`. An input request can wait for
+  `client-timeout` before the server answers `503 input-full`. A followed response needs no long
+  read timeout: the server writes an empty line every 15 seconds in it, also while the run is
+  queued. A client that loses its connection reads the output again.
 
-For nginx (`proxy_read_timeout` is the longest silence between two reads from the server, and its
-default of 60 seconds is enough):
+For nginx (`proxy_read_timeout` is the longest silence between two reads from the server; its
+default of 60 seconds is enough for the default `client-timeout` of 30 seconds):
 
 ```nginx
 location / {
@@ -373,7 +378,7 @@ check the list of compatible hubs before you buy one.
 | Request | Answer |
 | --- | --- |
 | `GET /health` | `200` with `ok`. No token needed. |
-| `GET /openapi.json` | The OpenAPI document. See below. |
+| `GET /openapi.json` | `200` with the OpenAPI document. No token needed. |
 | `GET /targets` | `200` with the targets that the client can use: `name`, `busy` and `queued` (the number of runs that wait for the target). |
 | `POST /targets/{name}/runs` | `201` with the run and the header `Location`. The body is the image. |
 | `GET /runs` | `200` with the runs that the client can see, the newest first. The query `target` keeps the runs of one target. |
@@ -382,7 +387,8 @@ check the list of compatible hubs before you buy one.
 | `POST /runs/{identifier}/input` | `204` when the bytes are in the standard input of the command. The body is at most 64 KiB. |
 | `POST /runs/{identifier}/cancel` | `202` with the run. |
 
-Every address except `/health` needs the header `Authorization: Bearer <token>`. Errors are
+Every address except `GET /health`, `GET /openapi.json` and the old `POST /targets/{name}/run`
+needs the header `Authorization: Bearer <token>`. Errors are
 problem details (RFC 9457, `application/problem+json`) with a `type` that names the cause.
 [The reference](../reference/test-server-api.md) lists the operations, the members of a run, the
 problem types and the way to read a live output. The [OpenAPI
@@ -400,29 +406,16 @@ the names of the targets that it cannot use, but not use them. For a run, the se
 use: the answer does not tell which. Every client that can use a target sees all the runs of that
 target, with the name of the client that created each one.
 
-A few rules help a client that reads the interface directly:
-
-- A run identifier is accepted in the lower-case hyphenated form that the server gives. Any other
-  form is `404`.
-- `GET /runs` is ordered by identifier, which the server gives when the upload starts. When two
-  uploads overlap, this order can differ from the order of `created-at`.
-- For a very short time after the worker takes a run, the run can show `state: queued` with
-  `queue-position: null`.
-- An empty `from` or `follow` is `400`. A `from` above the number of records of the run is `400`.
-- After `503` with the type `input-full`, the problem has `written`, the number of bytes that the
-  command took. The client sends the rest of its bytes after `Retry-After`. Another request can
-  write between the part that was written and the rest. A client that needs an order sends one
-  request at a time.
-- A client that sends a cancel again after a cut gets `409` (`run-finished`) when the run has
-  ended. It treats that as success.
-- When a response ends without `server-result`, the client asks `GET /runs/{identifier}`. A
-  `finished` run holds `exit-code` and `stopped-by`, and the client does not connect again.
+A client that reads the interface directly finds the rules in [the
+reference](../reference/test-server-api.md): the form of a run identifier, the order of
+`GET /runs`, the bad parameters, the input after `503 input-full`, a cancel after a cut, and a
+response that ends without `server-result`.
 
 A client that has the version 0.2.0 or older sends the image to the old address
 `POST /targets/{name}/run`. The server reads the body and answers `410` with the type
 `client-too-old`: the message tells the user to update `nanoflash`.
 
 In `server-result`, `exit-code` is the exit code of `nanoflash`, or 128 + the signal number when
-a signal stopped it (137 when the server stopped it), or 255 when the server could not get it. It
-is `null` for a run that never started. `stopped-by` tells why the server ended the run:
+a signal stopped it (137 when the server stopped it), or 255 when the server could not start the command or
+could not get its exit code. It is `null` for a run that never left the queue. `stopped-by` tells why the server ended the run:
 `cancel`, `deadline`, `queue-wait`, `output-limit`, `storage-failure` or `shutdown`.

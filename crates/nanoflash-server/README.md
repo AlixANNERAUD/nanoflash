@@ -3,7 +3,7 @@
 A hardware test server for [nanoflash](https://github.com/AlixANNERAUD/nanoflash). It runs on the
 machine the boards are plugged into. It takes a firmware image over HTTP, runs it on one board
 with `nanoflash run`, and keeps the output and the result for the client to read. The client is
-`nanoflash run --remote`. The server keeps each test as a run with its own address. The
+`nanoflash run --remote`. The server keeps each run of an image as a resource with its own address. The
 [OpenAPI document](https://alixanneraud.github.io/nanoflash/test-server/openapi.json) describes
 the interface.
 
