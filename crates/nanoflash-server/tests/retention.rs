@@ -120,7 +120,7 @@ async fn an_active_run_is_never_deleted() {
     assert_eq!(run["state"], "running", "{run}");
     assert!(file.exists());
     // The active run finishes and stays: it is alone under the size. Another run that passes
-    // the size alone makes the sweep delete the older run first.
+    // the size alone makes the sweep delete the finished run, and then the new one.
     std::fs::write(server.path("release"), "").unwrap();
     server.wait_finished(&active).await;
     let flooded = create(&server, "board-2", FLOOD).await;

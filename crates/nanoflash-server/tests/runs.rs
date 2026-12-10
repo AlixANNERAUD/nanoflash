@@ -794,8 +794,8 @@ async fn queue_wait_finishes_a_queued_run_without_a_client() {
 /// answer does not need a token, and the server does not queue a run.
 #[tokio::test]
 async fn the_old_endpoint_answers_410_after_reading_the_body() {
-    // The image is larger than the buffers of the sockets, so that a handler that answers before
-    // it reads the body is seen: the connection would close with unread data.
+    // The buffers of a loopback connection can hold this image, so this case alone does not see a
+    // handler that answers before it reads the body. The case of a slow body below sees it.
     let server = Server::start(&[
         ("client-timeout", "\"1s\""),
         ("maximum-image-size", "\"8 MiB\""),
