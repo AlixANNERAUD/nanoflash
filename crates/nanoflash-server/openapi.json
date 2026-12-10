@@ -1,0 +1,1592 @@
+{
+  "components": {
+    "schemas": {
+      "ChipInformation": {
+        "description": "What the backend found out about the chip.",
+        "properties": {
+          "chip": {
+            "description": "The chip, such as `esp32-s3`.",
+            "type": "string"
+          },
+          "erases_to_end": {
+            "description": "Whether the bootloader erases from an offset to the end of the flash only.",
+            "type": "boolean"
+          },
+          "flash_size": {
+            "description": "The size of the flash in bytes, when the backend could read it.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "enum": [
+                  "espressif",
+                  "samba",
+                  "stk500v1",
+                  "stk500v2",
+                  "avr109"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "The protocol of the bootloader. The known values are `espressif`, `samba`, `stk500v1`, `stk500v2` and `avr109`. A later version can add values."
+          },
+          "secure_download_mode": {
+            "type": "boolean"
+          },
+          "usb": {
+            "description": "The USB identity of the port, when it has one.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UsbIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "writable_from": {
+            "description": "The lowest flash offset that the bootloader writes, when it protects the flash below.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "writable_to": {
+            "description": "The end of the flash that the bootloader writes, when the bootloader is at the top of the flash.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "protocol",
+          "chip",
+          "flash_size",
+          "secure_download_mode",
+          "usb",
+          "writable_from",
+          "writable_to",
+          "erases_to_end"
+        ],
+        "type": "object"
+      },
+      "ConnectedRecord": {
+        "description": "`nanoflash` opened the port of the board to read its output.",
+        "properties": {
+          "event": {
+            "const": "connected"
+          },
+          "port": {
+            "description": "The name of the port, or its USB identity as `vendor:product` in hexadecimal.",
+            "type": "string"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "event",
+          "port"
+        ],
+        "type": "object"
+      },
+      "DefmtFrame": {
+        "properties": {
+          "device_timestamp": {
+            "description": "The timestamp of the board, formatted, when the firmware defines one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trace",
+                  "debug",
+                  "info",
+                  "warn",
+                  "error",
+                  null
+                ]
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ],
+            "description": "The level of the message, when it has one. The known values are `trace`, `debug`, `info`, `warn` and `error`. A later version can add values."
+          },
+          "location": {
+            "description": "Where the statement is, when the ELF file has debug information for it.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DefmtLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "description": "The formatted message.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "message",
+          "device_timestamp",
+          "location"
+        ],
+        "type": "object"
+      },
+      "DefmtLocation": {
+        "properties": {
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "line": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "module": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "file",
+          "line",
+          "module"
+        ],
+        "type": "object"
+      },
+      "DefmtRecord": {
+        "description": "A defmt frame that `nanoflash` decoded. The image must be the ELF file of a firmware that has a defmt table.",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "event"
+              ]
+            },
+            {
+              "required": [
+                "record"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "defmt": {
+            "$ref": "#/components/schemas/DefmtFrame"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "defmt"
+        ],
+        "type": "object"
+      },
+      "DisconnectedRecord": {
+        "description": "The board left. `nanoflash` waits for it to come back.",
+        "properties": {
+          "event": {
+            "const": "disconnected"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "event"
+        ],
+        "type": "object"
+      },
+      "ErrorObject": {
+        "description": "One error. Each `kind` has its own members next to the three that this schema names.",
+        "properties": {
+          "class": {
+            "anyOf": [
+              {
+                "enum": [
+                  "input",
+                  "device",
+                  "verification",
+                  "interrupted"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Who can fix the error. The known values are `input` (the image, the manifest or the options), `device` (the board, the port or the cable), `verification` (what was written differs from what reads back) and `interrupted`. A later version can add values."
+          },
+          "kind": {
+            "description": "The kind of the error, in lowercase words with hyphens.",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "message": {
+            "description": "The error for a person.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "class",
+          "message"
+        ],
+        "type": "object"
+      },
+      "ErrorRecord": {
+        "description": "`nanoflash` failed. The `server-result` record follows with the exit code.",
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ErrorObject"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "event": {
+            "const": "error"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "event",
+          "errors"
+        ],
+        "type": "object"
+      },
+      "FlashReport": {
+        "description": "What `nanoflash` did. A later version can add members.",
+        "properties": {
+          "board": {
+            "description": "The identifier of the board that was flashed.",
+            "type": "string"
+          },
+          "chip": {
+            "$ref": "#/components/schemas/ChipInformation"
+          },
+          "images": {
+            "description": "The images that were written, by offset.",
+            "items": {
+              "$ref": "#/components/schemas/WrittenImage"
+            },
+            "type": "array"
+          },
+          "verified": {
+            "description": "Whether `nanoflash` checked what it wrote. It does not check when it is told not to, and not in secure download mode.",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/Warning"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "board",
+          "chip",
+          "images",
+          "verified",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "FlashedRecord": {
+        "description": "`nanoflash` flashed the board. It comes before the output of the application.",
+        "properties": {
+          "event": {
+            "const": "flashed"
+          },
+          "report": {
+            "$ref": "#/components/schemas/FlashReport"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "event",
+          "report"
+        ],
+        "type": "object"
+      },
+      "LineRecord": {
+        "description": "A line of the output of the board. It has none of the members `event`, `defmt` and `record`, which tell the other records apart. The server drops a line of the command that is longer than 64 KiB (65536 bytes) and sends a `server-log` record in its place.",
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "event"
+              ]
+            },
+            {
+              "required": [
+                "defmt"
+              ]
+            },
+            {
+              "required": [
+                "record"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "complete": {
+            "const": false,
+            "description": "Present, and `false`, when the output ended or was cut before a line end. A line is cut at 65536 bytes."
+          },
+          "line": {
+            "description": "The text, without the line end. Bytes that are not UTF-8 are replaced with U+FFFD.",
+            "type": "string"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "line"
+        ],
+        "type": "object"
+      },
+      "MalformedDefmtRecord": {
+        "description": "A defmt frame that `nanoflash` could not decode.",
+        "properties": {
+          "event": {
+            "const": "malformed_defmt_frame"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "event"
+        ],
+        "type": "object"
+      },
+      "ProblemDetail": {
+        "description": "The body of an error response: a problem detail (RFC 9457).",
+        "properties": {
+          "detail": {
+            "description": "The message for a person. It names the target, the client or the values.",
+            "type": "string"
+          },
+          "error": {
+            "description": "The same text as `detail`. Clients of the first versions of the server read this member.",
+            "type": "string"
+          },
+          "status": {
+            "description": "The HTTP status of the response.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "A short name of the cause. It is the same for every problem of one type.",
+            "type": "string"
+          },
+          "type": {
+            "description": "The address of the section of the reference page that describes the cause. The part after `#` names the cause.",
+            "type": "string"
+          },
+          "written": {
+            "description": "Only for `input-full`: the number of bytes that the server wrote before the pipe stayed full.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "error"
+        ],
+        "type": "object"
+      },
+      "ResultRecord": {
+        "dependentRequired": {
+          "line": [
+            "matched"
+          ],
+          "matched": [
+            "line"
+          ]
+        },
+        "description": "How the run of `nanoflash` ended, when it ended with a result. It comes after the output of the board.",
+        "properties": {
+          "event": {
+            "const": "result"
+          },
+          "line": {
+            "description": "The line that contained the text. Present with `matched`.",
+            "type": "string"
+          },
+          "matched": {
+            "description": "The text that decided the result. Present when a line decided.",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passed",
+                  "failed",
+                  "timed-out",
+                  "interrupted",
+                  null
+                ]
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ],
+            "description": "How the run ended. `passed`: the `until` text appeared, or the time limit passed without a `fail-on` text and without an `until` text, or a replay ended without an `until` text. `failed`: a `fail-on` text appeared. `timed-out`: the time limit passed before the `until` text appeared, or a replay ended before it appeared. `interrupted`: a signal, a closed pipe or the user stopped a run that had end conditions. `null`: the run stopped without end conditions. `null` comes only from `nanoflash monitor --json`, never through the server, which always passes a time limit. A later version can add values."
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "event",
+          "result"
+        ],
+        "type": "object"
+      },
+      "RunState": {
+        "description": "Where a run is in its life.",
+        "enum": [
+          "queued",
+          "running",
+          "finished"
+        ],
+        "type": "string"
+      },
+      "RunView": {
+        "description": "A run as the interface shows it. The members are in kebab case.",
+        "properties": {
+          "client": {
+            "description": "The name of the client that created the run.",
+            "type": "string"
+          },
+          "created-at": {
+            "description": "RFC 3339, UTC, with milliseconds.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "exit-code": {
+            "description": "The exit code of the command: `null` while the run did not end, and when it never started.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fail-on": {
+            "description": "The texts that fail the run when a line contains one of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "finished-at": {
+            "description": "RFC 3339, UTC, with milliseconds. `null` while the run is not finished.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identifier": {
+            "description": "A UUID version 7, given when the upload of the image starts.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "queue-position": {
+            "description": "1 for the run that starts next on the target, `null` when the run is not queued. For a very\nshort time after the worker takes a run, a queued run can have `null`.",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "records": {
+            "description": "The number of records in the output so far.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started-at": {
+            "description": "RFC 3339, UTC, with milliseconds. `null` while the run did not start.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/RunState"
+          },
+          "stopped-by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Stop",
+                "description": "Why the server ended the run. `null` when the command ended by itself and nothing cut it.\n`output-limit` and `storage-failure` can come with an `exit-code` that is not `null`: the\ncommand ended by itself, and the server then stopped reading its output. The `exit-code`\nis then the exit code of the command, and the output is not complete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "description": "The name of the target.",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "The time limit of the command, in whole seconds, as the server uses it.",
+            "type": "string"
+          },
+          "until": {
+            "description": "The text that ends the run when a line contains it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "identifier",
+          "target",
+          "client",
+          "state",
+          "created-at",
+          "records",
+          "fail-on",
+          "timeout"
+        ],
+        "type": "object"
+      },
+      "ServerLogRecord": {
+        "description": "A note of the server for the client: a line that the command wrote on standard error, or a note that the server writes about the run (the deadline of the run passed and the server stopped the command, the server stops and stopped the command, the output stayed open after the command ended, or a line of the command was dropped because it was too long). It is not a record of `nanoflash`.",
+        "properties": {
+          "record": {
+            "const": "server-log"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "record",
+          "text"
+        ],
+        "type": "object"
+      },
+      "ServerResultRecord": {
+        "description": "The last line of the stream: how the run ended.",
+        "properties": {
+          "exit-code": {
+            "description": "The exit code of `nanoflash`: 0 for success, 1 for an input error, 2 for a device error, 3 for a verification error, 4 when a `fail-on` text appeared, 5 when the time limit passed before the `until` text appeared, 6 when a signal or a closed pipe interrupted a run that had end conditions. It is 128 plus the number of the signal when a signal stopped the command (137 when the server stopped it), and 255 when the server could not get the exit code or could not start the command. It is `null` for a run that never started: the command did not run, so it has no exit code.",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "record": {
+            "const": "server-result"
+          },
+          "stopped-by": {
+            "anyOf": [
+              {
+                "enum": [
+                  null,
+                  "cancel",
+                  "deadline",
+                  "queue-wait",
+                  "output-limit",
+                  "storage-failure",
+                  "shutdown"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Why the server ended the run. It is `null` when the command ended by itself and the server did not stop reading its output. It can be `output-limit` or `storage-failure` for a command that ended by itself: the server then stopped reading its output, and `exit-code` is the exit code of the command, not a failure of the command. A client takes the exit code from `exit-code` when it is not `null`, and reads `stopped-by` alone only for a run that has no exit code. The known values are `cancel` (a client cancelled the run), `deadline` (the deadline of the run passed), `queue-wait` (the run waited for the board for the `queue-wait` of the server and never started), `output-limit` (the output of the run reached the maximum size), `storage-failure` (the server could not write the output of the run) and `shutdown` (the server stopped). A later version can add values."
+          },
+          "timed-out-by-server": {
+            "description": "Whether the server stopped the command at its deadline: the `timeout` of the request, rounded up to whole seconds, plus the `flash-allowance` of the server. It is `true` exactly when `stopped-by` is `deadline`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "record",
+          "exit-code",
+          "timed-out-by-server",
+          "stopped-by"
+        ],
+        "type": "object"
+      },
+      "Stop": {
+        "description": "Why the server stopped a run.",
+        "enum": [
+          "deadline",
+          "cancel",
+          "queue-wait",
+          "output-limit",
+          "storage-failure",
+          "shutdown"
+        ],
+        "type": "string"
+      },
+      "StreamLine": {
+        "description": "One line of the stream of a run: one JSON value without a line end. Exactly one record schema accepts a known record. The schemas of the records accept members that they do not name, so these members tell the records apart: the records of the server have the member `record` with a constant value; the records of `nanoflash` with an `event` have the member `event` with a constant value, which differs for each record; `DefmtRecord` has the member `defmt`; `LineRecord` has the member `line` and none of `event`, `defmt` and `record`. A client must ignore a record that no schema accepts, such as a record with a new `event` value, because a new version of `nanoflash` or of the server can add records.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LineRecord"
+          },
+          {
+            "$ref": "#/components/schemas/DefmtRecord"
+          },
+          {
+            "$ref": "#/components/schemas/MalformedDefmtRecord"
+          },
+          {
+            "$ref": "#/components/schemas/ConnectedRecord"
+          },
+          {
+            "$ref": "#/components/schemas/DisconnectedRecord"
+          },
+          {
+            "$ref": "#/components/schemas/FlashedRecord"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorRecord"
+          },
+          {
+            "$ref": "#/components/schemas/ResultRecord"
+          },
+          {
+            "$ref": "#/components/schemas/ServerLogRecord"
+          },
+          {
+            "$ref": "#/components/schemas/ServerResultRecord"
+          }
+        ]
+      },
+      "TargetStatus": {
+        "description": "A target of a client, as `GET /targets` shows it.",
+        "properties": {
+          "busy": {
+            "description": "A run or a recovery uses the board.",
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "queued": {
+            "description": "The number of runs that wait for the board.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "busy",
+          "queued"
+        ],
+        "type": "object"
+      },
+      "Timestamp": {
+        "description": "The time of the record on the machine of the server: RFC 3339, UTC, with milliseconds, such as `2026-06-25T00:01:18.000Z`.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "UsbIdentity": {
+        "properties": {
+          "product": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "serial_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vendor": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "vendor",
+          "product",
+          "serial_number"
+        ],
+        "type": "object"
+      },
+      "Warning": {
+        "description": "Something that the user may want to know. It does not stop the flash. Each `kind` has its own members.",
+        "properties": {
+          "kind": {
+            "description": "The kind of the warning, in lowercase words with hyphens.",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "message": {
+            "description": "The warning for a person.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "type": "object"
+      },
+      "WrittenImage": {
+        "properties": {
+          "label": {
+            "description": "The partition of the image, or `image at 0x<offset>`.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "The flash offset of the first byte.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size": {
+            "description": "The size in bytes.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "offset",
+          "size"
+        ],
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "description": "The token of a client of the configuration of the server.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "The hardware test server of nanoflash: it takes a firmware image, runs it on a board with `nanoflash run`, and streams the output and the result.",
+    "license": {
+      "identifier": "MIT OR Apache-2.0",
+      "name": "MIT OR Apache-2.0"
+    },
+    "title": "nanoflash-server",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "description": "The answer needs no token. Use it for a check of a proxy or of a supervisor.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The server runs. The body is `ok`."
+          }
+        },
+        "security": [],
+        "summary": "Tell that the server runs"
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "description": "The answer needs no token. The server makes the document once, when it starts.",
+        "operationId": "getOpenApiDocument",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The OpenAPI document, version 3.1."
+          }
+        },
+        "security": [],
+        "summary": "Read the OpenAPI document of the interface"
+      }
+    },
+    "/runs": {
+      "get": {
+        "description": "The answer holds the runs of the targets that the client may use, newest first by identifier. When two uploads overlap, this order can differ from the order of `created-at`.",
+        "operationId": "listRuns",
+        "parameters": [
+          {
+            "description": "Keep the runs of the target with this name. A name that no target has, or that the client cannot use, gives an empty list.",
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The runs."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `bad-parameter`: a parameter is not valid."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `unauthorized`: the token is missing or unknown.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List the runs of the client"
+      }
+    },
+    "/runs/{identifier}": {
+      "get": {
+        "description": "For a very short time after the worker takes a run, the run can show `state` `queued` with `queue-position` `null`.",
+        "operationId": "getRun",
+        "parameters": [
+          {
+            "description": "The identifier of the run, in lower-case hyphenated form.",
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "The run."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `unauthorized`: the token is missing or unknown.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `run-not-found`: no run has this identifier, the run expired, or the client cannot use the target of the run."
+          }
+        },
+        "summary": "Read a run"
+      }
+    },
+    "/runs/{identifier}/cancel": {
+      "post": {
+        "description": "A queued run leaves its queue at once and finishes with `stopped-by` `cancel`. A running run gets a stop request: the server kills the command, reads its last output and recovers the board. The answer does not wait for the stop. When the command ended at the same time, the first ending wins and the cancel is a success.",
+        "operationId": "cancelRun",
+        "parameters": [
+          {
+            "description": "The identifier of the run, in lower-case hyphenated form.",
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "The server accepted the cancel. The body is the run."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `unauthorized`: the token is missing or unknown.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `run-not-found`: no run has this identifier, the run expired, or the client cannot use the target of the run."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `run-finished`: the run is finished. A client that sends a cancel again after a cut treats this answer as a success."
+          }
+        },
+        "summary": "Cancel a run"
+      }
+    },
+    "/runs/{identifier}/input": {
+      "post": {
+        "description": "The server writes the bytes to the standard input of the command. `204` means that the bytes are in the pipe, not that the board got them. The pipe stays open until the command ends. `nanoflash run` in line mode sends each line to the board at `\n`. After `503` with `written`, send the rest of the bytes after `Retry-After`. Another request can write between the part that was written and the rest. A client that needs an order sends one request at a time.",
+        "operationId": "sendInput",
+        "parameters": [
+          {
+            "description": "The identifier of the run, in lower-case hyphenated form.",
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The bytes, at most 65536.",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The bytes are in the pipe of the command."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `bad-parameter`: the server cannot read the body."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `unauthorized`: the token is missing or unknown.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `run-not-found`: no run has this identifier, the run expired, or the client cannot use the target of the run."
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `input-too-slow`: the body came slower than `client-timeout`."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `run-not-running` (the run is queued, or its command closed its standard input) or `run-finished`."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `input-too-large`: the body is more than 65536 bytes."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `input-full`: the command did not read its standard input. The member `written` tells how many bytes are in the pipe.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the rest of the bytes.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Send input to the command of a run"
+      }
+    },
+    "/runs/{identifier}/output": {
+      "get": {
+        "description": "The body holds the records of the run from the record `from`, one JSON object on each line: the records of `nanoflash run --json`, the notes `server-log` and the last record `server-result`. With `follow=true`, the response stays open until the run is finished, also for a queued run. A followed response gets an empty line after 15 seconds without a record. An empty line is not a record: skip it. To resume after a cut, count the complete lines that are not empty and ask again with `from` set to the count.",
+        "operationId": "readOutput",
+        "parameters": [
+          {
+            "description": "The identifier of the run, in lower-case hyphenated form.",
+            "in": "path",
+            "name": "identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The index of the first record to send. The default is 0. A value above the number of records is a problem.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`true`: wait for new records until the run is finished. The default is `false`: send the records that exist now.",
+            "in": "query",
+            "name": "follow",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "x-oai-itemSchema": {
+                  "$ref": "#/components/schemas/StreamLine"
+                }
+              }
+            },
+            "description": "The records, as `application/x-ndjson`. Each line is a `StreamLine`.",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Accel-Buffering": {
+                "description": "`no`: a proxy of the nginx family passes each line at once.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `bad-parameter`: a parameter is not valid, or `from` is more than the number of records."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `unauthorized`: the token is missing or unknown.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `run-not-found`: no run has this identifier, the run expired, or the client cannot use the target of the run."
+          }
+        },
+        "summary": "Read the output of a run"
+      }
+    },
+    "/targets": {
+      "get": {
+        "description": "The answer holds the targets that the client may use. `busy` stays `true` while a run or a recovery uses the board.",
+        "operationId": "listTargets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TargetStatus"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The targets of the client."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `unauthorized`: the token is missing or unknown.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List the targets of the client"
+      }
+    },
+    "/targets/{name}/run": {
+      "post": {
+        "deprecated": true,
+        "description": "The server reads and discards the body, then answers `410`. Use `POST /targets/{name}/runs`. The answer needs no token.",
+        "operationId": "runOnTargetOldInterface",
+        "parameters": [
+          {
+            "description": "The name of the target. The server does not use it.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The image. The server discards it.",
+          "required": true
+        },
+        "responses": {
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `image-too-slow`: the image did not arrive in time."
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `client-too-old`: the server has a new interface."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `image-too-large`: the image is more than `maximum-image-size`."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `server-stopping`: the server is stopping."
+          }
+        },
+        "security": [],
+        "summary": "The interface of the first versions of the server"
+      }
+    },
+    "/targets/{name}/runs": {
+      "post": {
+        "description": "The answer comes when the whole image is on the disk of the server. It does not wait for the board. The run is `queued` until its turn. The runs of a target start in the order in which their images were complete. `queue-wait` of the server limits how long a run stays queued.",
+        "operationId": "createRun",
+        "parameters": [
+          {
+            "description": "The name of the target.",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A text. The run ends with the result `passed` when a line of output contains it.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A text. The run ends with the result `failed` when a line of output contains it. Repeat the parameter for more texts.",
+            "explode": true,
+            "in": "query",
+            "name": "fail-on",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "style": "form"
+          },
+          {
+            "description": "The time limit of the command, such as `60s`. The server lowers a value above its `maximum-timeout`.",
+            "in": "query",
+            "name": "timeout",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              }
+            }
+          },
+          "description": "The image: an ELF file, an Intel HEX file or a binary file.",
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunView"
+                }
+              }
+            },
+            "description": "The run exists and is queued.",
+            "headers": {
+              "Cache-Control": {
+                "description": "`no-store`",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "The relative reference `../../runs/{identifier}`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `bad-parameter` (a parameter of the query is not valid) or `empty-image` (the body is empty)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `unauthorized`: the token is missing or unknown.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "`Bearer`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `forbidden-target`: the client cannot use the target."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `unknown-target`: no target has this name."
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `image-too-slow`: the image did not arrive in time."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `image-too-large`: the image is more than `maximum-image-size`."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Problem `queue-full` (the queue of the target is full), `server-stopping` or `server-failure`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before a new try.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Create a run of an image on a target"
+      }
+    }
+  },
+  "security": [
+    {
+      "bearer": []
+    }
+  ]
+}
