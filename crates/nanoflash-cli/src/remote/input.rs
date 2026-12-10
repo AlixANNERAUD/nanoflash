@@ -16,8 +16,9 @@ use std::time::Duration;
 
 /// How long one request of the input can take.
 const INPUT_LIMIT: Duration = Duration::from_secs(30);
-/// How many times the command sends the same piece of a line. The server answers `503` when the
-/// pipe of the command is full, and the command waits for the time that the server gives.
+/// How many times in a row the command sends the same piece of a line without a byte written.
+/// The server answers `503` when the pipe of the command is full, and the command waits for the
+/// time that the server gives. A try that writes bytes does not count.
 const INPUT_ATTEMPTS: u32 = 10;
 /// The most bytes that the server takes in one request of input.
 const MAXIMUM_INPUT: usize = 64 * 1024;
@@ -61,7 +62,7 @@ impl InputForwarder {
     ///
     /// A line that the server did not take because the pipe was full is sent again after the
     /// wait that the server asks for, from the first byte that the server did not write. After
-    /// `INPUT_ATTEMPTS` tries the command stops. A failure of the connection also stops it: the
+    /// `INPUT_ATTEMPTS` tries in a row that wrote nothing the command stops. A failure of the connection also stops it: the
     /// server may have the line already, and a second copy would reach the board twice.
     pub fn forward(
         mut self,
@@ -145,10 +146,11 @@ impl InputForwarder {
                     }
                 }
                 503 => {
-                    tries += 1;
                     let wait = retry_wait(response.retry_after.as_deref());
-                    let written = written(response.body);
-                    rest = rest.get(written.min(rest.len())..).unwrap_or_default();
+                    let written = written(response.body).min(rest.len());
+                    // Only a try that wrote nothing counts: a pipe that takes bytes moves on.
+                    tries = if written > 0 { 0 } else { tries + 1 };
+                    rest = rest.get(written..).unwrap_or_default();
                     if rest.is_empty() {
                         return Sent::Taken;
                     }
@@ -598,6 +600,20 @@ mod tests {
             "{:?}",
             outcome.notes
         );
+    }
+
+    #[test]
+    fn a_try_that_writes_bytes_does_not_count_toward_the_attempts() {
+        // Each refusal writes one byte: the line of 20 bytes needs more refusals than the
+        // attempts, and it still arrives.
+        let mut script: Vec<Result<Response, String>> = (0..19)
+            .map(|_| Ok(response(503, Some("1"), r#"{"written":1}"#)))
+            .collect();
+        script.push(Ok(response(204, None, "")));
+        let outcome = forward(b"aaaaaaaaaaaaaaaaaaa\n", script);
+        assert_eq!(outcome.bodies.len(), 20);
+        assert_eq!(outcome.bodies[19], b"\n".to_vec());
+        assert!(outcome.notes.is_empty(), "{:?}", outcome.notes);
     }
 
     #[test]
