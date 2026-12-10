@@ -87,7 +87,14 @@ pub fn configuration(settings: &str) -> Configuration {
 /// The state of a server with the configuration of [`configuration`], and the sender that stops
 /// it.
 pub fn state(directory: &Path, settings: &str) -> (Arc<State>, watch::Sender<bool>) {
-    let configuration = configuration(settings);
+    state_of(directory, configuration(settings))
+}
+
+/// [`state`] for the configuration `configuration`.
+pub fn state_of(
+    directory: &Path,
+    configuration: Configuration,
+) -> (Arc<State>, watch::Sender<bool>) {
     let targets = configuration
         .targets
         .iter()

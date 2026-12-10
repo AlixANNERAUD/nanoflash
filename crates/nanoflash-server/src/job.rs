@@ -705,8 +705,23 @@ async fn read_line<R: AsyncRead + Unpin>(
     }
 }
 
-/// Run the recovery command `recover` of a target, for at most `limit`, and log the result.
-pub async fn recover(recover: &[String], limit: Duration, description: &str) {
+/// How the recovery command ended, when the server did not fail to wait for it.
+enum Recovery {
+    Ended(ExitStatus),
+    /// The command passed its time limit, and the server stopped it.
+    TimedOut,
+    /// The server stops: it stopped the command, and does not wait for the board.
+    ServerStopped,
+}
+
+/// Run the recovery command `recover` of a target, for at most `limit`, and log the result. The
+/// stop of the server (`shutdown`) stops the command at once, with its process group.
+pub async fn recover(
+    recover: &[String],
+    limit: Duration,
+    description: &str,
+    shutdown: &mut watch::Receiver<bool>,
+) {
     let Some((program, arguments)) = recover.split_first() else {
         return;
     };
@@ -731,8 +746,13 @@ pub async fn recover(recover: &[String], limit: Duration, description: &str) {
     let status = tokio::select! {
         status = child.wait() => status.map_err(|error| {
             eprintln!("{description}: cannot wait for the recovery command: {error}");
-        }).map(Some),
-        () = tokio::time::sleep(limit) => kill(&mut child, group, description).await.map(|_| None),
+        }).map(Recovery::Ended),
+        () = tokio::time::sleep(limit) => {
+            kill(&mut child, group, description).await.map(|_| Recovery::TimedOut)
+        }
+        () = stopping(shutdown) => {
+            kill(&mut child, group, description).await.map(|_| Recovery::ServerStopped)
+        }
     };
     stop_group(group);
     let output = match tokio::time::timeout(DRAIN_TIME, &mut collect).await {
@@ -751,17 +771,20 @@ pub async fn recover(recover: &[String], limit: Duration, description: &str) {
         format!(": {output}")
     };
     match status {
-        Ok(Some(status)) if status.success() => {
+        Ok(Recovery::Ended(status)) if status.success() => {
             eprintln!("{description}: the recovery command succeeded{suffix}");
         }
-        Ok(Some(status)) => eprintln!(
+        Ok(Recovery::Ended(status)) => eprintln!(
             "{description}: the recovery command failed with exit code {}{suffix}",
             exit_code(status)
         ),
-        Ok(None) => eprintln!(
+        Ok(Recovery::TimedOut) => eprintln!(
             "{description}: the recovery command did not end within {}, the server stopped it{suffix}",
             configuration::format_duration(limit)
         ),
+        Ok(Recovery::ServerStopped) => {
+            eprintln!("{description}: the server stops, it stopped the recovery command{suffix}")
+        }
         Err(()) => {}
     }
 }

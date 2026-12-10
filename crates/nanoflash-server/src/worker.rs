@@ -341,9 +341,15 @@ async fn run_one(
     )
     .await;
     // The next run of the target starts only after the recovery. When the server stops, the
-    // board stays as it is.
+    // board stays as it is, and a recovery that runs stops with the server.
     if outcome.needs_recovery() && !target.recover.is_empty() && !*shutdown.borrow() {
-        job::recover(&target.recover, configuration.recover_timeout, &description).await;
+        job::recover(
+            &target.recover,
+            configuration.recover_timeout,
+            &description,
+            shutdown,
+        )
+        .await;
     }
     drop(running);
 }
@@ -543,6 +549,53 @@ mod tests {
             ]
         );
         worker.abort();
+    }
+
+    /// The recovery of a board does not hold the stop of the server back: the server stops the
+    /// recovery command, and the worker finishes the queued runs.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_stop_of_the_server_ends_a_recovery() {
+        let directory = testing::directory();
+        let mut configuration =
+            testing::configuration("queue-length = 4\nrecover-timeout = \"60s\"\n");
+        let identifier_file = directory.path().join("recovery-process");
+        // The shell becomes `sleep`: the process of the file is the command that must end.
+        configuration.targets[0].recover = vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            format!("echo $$ > {}; exec sleep 60", identifier_file.display()),
+        ];
+        let (state, stop) = testing::state_of(directory.path(), configuration);
+        // The exit code 2 of the command is a device error: the board is recovered.
+        let first = testing::run(directory.path(), "first", "exit 2\n");
+        let queued = testing::run(directory.path(), "queued", "exit 0\n");
+        let worker = spawn(Arc::clone(&state), 0);
+        enqueue(&state, &first);
+        enqueue(&state, &queued);
+        let start = Instant::now();
+        while !identifier_file.exists() {
+            assert!(start.elapsed() < WAIT, "the recovery did not start");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        stop.send(true).unwrap();
+        finished(&queued).await;
+        assert_eq!(
+            queued.snapshot().outcome.unwrap().stop,
+            Some(Stop::Shutdown)
+        );
+        tokio::time::timeout(WAIT, worker)
+            .await
+            .expect("the worker did not end")
+            .unwrap();
+        // The recovery command is gone, not left to its time limit.
+        let identifier: i32 = std::fs::read_to_string(&identifier_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let gone = nix::sys::signal::kill(nix::unistd::Pid::from_raw(identifier), None);
+        assert_eq!(gone, Err(nix::errno::Errno::ESRCH));
     }
 
     /// When the server stops, the queued runs finish without a start and the worker ends.
