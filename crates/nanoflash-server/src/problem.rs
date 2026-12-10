@@ -1,13 +1,18 @@
 //! The errors of the HTTP interface.
 //!
-//! Every error has a type, a status and a message (the detail). The body of an error response
-//! is `{"error": <detail>}`.
+//! Every error has a type, a status and a message (the detail). The body of an error response is
+//! a problem detail (RFC 9457) with `Content-Type: application/problem+json`. The member `error`
+//! repeats `detail`: the released client reads `error`, so that the message of an error that it
+//! does not know reaches its user.
 
 use axum::body::Body;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use std::time::Duration;
+
+/// The address of the page that explains each type of error. The name of the type is the anchor.
+const TYPE_BASE: &str = "https://alixanneraud.github.io/nanoflash/reference/test-server-api.html";
 
 /// The cause of an error. One status can have several causes.
 // The runs and the input of a later change use the variants that nothing builds yet.
@@ -36,7 +41,6 @@ pub enum ProblemType {
 
 impl ProblemType {
     /// The name of the cause, as the reference page of the interface names it.
-    #[allow(dead_code)]
     pub fn slug(self) -> &'static str {
         match self {
             Self::Unauthorized => "unauthorized",
@@ -80,27 +84,26 @@ impl ProblemType {
         }
     }
 
-    #[allow(dead_code)]
     pub fn title(self) -> &'static str {
         match self {
-            Self::Unauthorized => "The request has no valid token",
+            Self::Unauthorized => "The token is missing or unknown",
             Self::ForbiddenTarget => "The client cannot use the target",
-            Self::UnknownTarget => "The target does not exist",
-            Self::BadParameter => "A parameter or the request is not valid",
+            Self::UnknownTarget => "No target has this name",
+            Self::BadParameter => "A parameter is not valid",
             Self::ImageTooLarge => "The image is too large",
             Self::ImageTooSlow => "The image did not arrive in time",
             Self::EmptyImage => "The request has no image",
             Self::QueueFull => "The queue of the target is full",
-            Self::RunNotFound => "The run does not exist",
-            Self::RunNotRunning => "The run does not take input",
+            Self::RunNotFound => "No run has this identifier",
+            Self::RunNotRunning => "The run is not running",
             Self::RunFinished => "The run is finished",
             Self::InputTooLarge => "The input is too large",
-            Self::InputFull => "The input of the command is full",
-            Self::NotFound => "The address does not exist",
-            Self::MethodNotAllowed => "The method is not allowed for the address",
+            Self::InputFull => "The standard input of the command is full",
+            Self::NotFound => "No such address",
+            Self::MethodNotAllowed => "The method is not allowed",
             Self::ServerStopping => "The server is stopping",
             Self::ServerFailure => "The server failed",
-            Self::ClientTooOld => "The client is too old for this server",
+            Self::ClientTooOld => "This client is too old for the server",
         }
     }
 }
@@ -114,7 +117,6 @@ pub struct Problem {
     /// When the client can try again.
     pub retry_after: Option<Duration>,
     /// The bytes that a write took before it failed.
-    #[allow(dead_code)]
     pub written: Option<u64>,
 }
 
@@ -135,23 +137,37 @@ impl Problem {
     }
 }
 
+/// The body of an error response.
 #[derive(Serialize)]
-struct ErrorBody<'a> {
+struct Document<'a> {
+    #[serde(rename = "type")]
+    kind: String,
+    title: &'static str,
+    status: u16,
+    detail: &'a str,
     error: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    written: Option<u64>,
 }
 
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
-        let body = serde_json::to_vec(&ErrorBody {
+        let status = self.kind.status();
+        let body = serde_json::to_vec(&Document {
+            kind: format!("{TYPE_BASE}#{}", self.kind.slug()),
+            title: self.kind.title(),
+            status: status.as_u16(),
+            detail: &self.detail,
             error: &self.detail,
+            written: self.written,
         })
         .unwrap_or_default();
         let mut response = Response::new(Body::from(body));
-        *response.status_mut() = self.kind.status();
+        *response.status_mut() = status;
         let headers = response.headers_mut();
         headers.insert(
             header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json"),
+            HeaderValue::from_static("application/problem+json"),
         );
         if self.kind == ProblemType::Unauthorized {
             headers.insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));

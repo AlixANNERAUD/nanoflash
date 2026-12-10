@@ -36,17 +36,19 @@ async fn authentication() {
     let (status, headers, body) = server.call("GET", "/targets", None, "").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(headers["www-authenticate"], "Bearer");
-    let error: Value = serde_json::from_str(&body).unwrap();
-    assert!(error["error"].as_str().unwrap().contains("Authorization"));
+    let error = problem(status, &headers, &body, "unauthorized");
+    assert!(error["detail"].as_str().unwrap().contains("Authorization"));
 
     let (response, _) = server.send("GET", "/targets", None, "").await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    let (status, _, body) = server
+    let (status, headers, body) = server
         .call("GET", "/targets", Some("wrong-token"), "")
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, "{\"error\":\"unknown token\"}");
+    assert_eq!(headers["www-authenticate"], "Bearer");
+    let error = problem(status, &headers, &body, "unauthorized");
+    assert_eq!(error["detail"], "unknown token");
 
     // A malformed header.
     let stream = TcpStream::connect(&server.address).await.unwrap();
@@ -92,18 +94,27 @@ async fn authentication() {
 #[tokio::test]
 async fn errors_before_the_run() {
     let server = Server::start(&[]);
-    let (status, records) = server.run("board-3", "", "exit 0").await;
+    let refused = |path: String, body: String| {
+        let server = &server;
+        async move {
+            let (status, headers, text) = server.call("POST", &path, Some(TOKEN), body).await;
+            (status, headers, text)
+        }
+    };
+    let (status, headers, body) = refused("/targets/board-3/run".into(), "exit 0".into()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(records[0]["error"].as_str().unwrap().contains("board-3"));
+    let error = problem(status, &headers, &body, "forbidden-target");
+    assert!(error["detail"].as_str().unwrap().contains("board-3"));
 
-    let (status, records) = server.run("board-9", "", "exit 0").await;
+    let (status, headers, body) = refused("/targets/board-9/run".into(), "exit 0".into()).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert!(records[0]["error"].as_str().unwrap().contains("board-9"));
+    let error = problem(status, &headers, &body, "unknown-target");
+    assert!(error["detail"].as_str().unwrap().contains("board-9"));
 
-    let image = "#".repeat(4097);
-    let (status, records) = server.run("board-1", "", &image).await;
+    let (status, headers, body) = refused("/targets/board-1/run".into(), "#".repeat(4097)).await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert!(records[0]["error"].as_str().unwrap().contains("4 KiB"));
+    let error = problem(status, &headers, &body, "image-too-large");
+    assert!(error["detail"].as_str().unwrap().contains("4 KiB"));
 
     for query in [
         "?timeout=soon",
@@ -113,20 +124,24 @@ async fn errors_before_the_run() {
         "?until=a&until=b",
         "?fail-on=a%0Ab",
     ] {
-        let (status, records) = server.run("board-1", query, "exit 0").await;
+        let (status, headers, body) =
+            refused(format!("/targets/board-1/run{query}"), "exit 0".into()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
-        assert!(records[0]["error"].is_string(), "{query}");
+        problem(status, &headers, &body, "bad-parameter");
     }
-    let (status, _) = server.run("board-1", "", "").await;
+    let (status, headers, body) = refused("/targets/board-1/run".into(), String::new()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+    problem(status, &headers, &body, "empty-image");
 
-    let (status, headers, _) = server
+    let (status, headers, body) = server
         .call("GET", "/targets/board-1/run", Some(TOKEN), "")
         .await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(headers["allow"], "POST");
-    let (status, _, _) = server.call("GET", "/other", Some(TOKEN), "").await;
+    problem(status, &headers, &body, "method-not-allowed");
+    let (status, headers, body) = server.call("GET", "/other", Some(TOKEN), "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    problem(status, &headers, &body, "not-found");
 }
 
 /// An image sent in chunks, without its length, is refused once it passes the maximum.

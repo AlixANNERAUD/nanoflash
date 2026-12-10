@@ -18,6 +18,10 @@ use tokio::net::TcpStream;
 
 pub mod schema;
 
+/// The start of the `type` member of every problem detail.
+pub const PROBLEM_BASE: &str =
+    "https://alixanneraud.github.io/nanoflash/reference/test-server-api.html";
+
 pub const TOKEN: &str = "token-of-the-continuous-integration";
 pub const OTHER_TOKEN: &str = "token-of-another-client";
 
@@ -208,6 +212,28 @@ pub async fn call(
     let headers = response.headers().clone();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     (status, headers, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// Check that `body` is the problem detail with the type `slug` and the status `status`, and return
+/// it. The member `error` repeats `detail`: the released client reads it.
+pub fn problem(status: StatusCode, headers: &hyper::HeaderMap, body: &str, slug: &str) -> Value {
+    assert_eq!(
+        headers["content-type"], "application/problem+json",
+        "{status}: {body}"
+    );
+    let value: Value =
+        serde_json::from_str(body).unwrap_or_else(|failure| panic!("{failure}: {body}"));
+    assert_eq!(value["type"], format!("{PROBLEM_BASE}#{slug}"), "{body}");
+    assert_eq!(value["status"], status.as_u16(), "{body}");
+    assert!(
+        value["title"]
+            .as_str()
+            .is_some_and(|title| !title.is_empty()),
+        "{body}"
+    );
+    assert!(value["detail"].is_string(), "{body}");
+    assert_eq!(value["error"], value["detail"], "{body}");
+    value
 }
 
 /// Write the configuration, the manifest and return the path of the configuration and its text.
