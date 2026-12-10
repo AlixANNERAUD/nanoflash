@@ -19,7 +19,7 @@ allow = [
     # serialport, used as a dependency only (docs/src/explanation/prior-art.md)
     "MPL-2.0",
     "Unicode-3.0",
-    # subtle, through rustls (the remote mode)
+    # subtle, through rustls (the remote mode) and nanoflash-server
     "BSD-3-Clause",
     # rustls-webpki and untrusted, through ureq and rustls (the remote mode)
     "ISC",
