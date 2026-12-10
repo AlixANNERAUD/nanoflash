@@ -1069,10 +1069,16 @@ mod tests {
                 stop: None
             }
         );
-        // The first line is the arguments that the fake command prints.
-        assert!(lines[0].starts_with("{\"arguments\":"), "{lines:?}");
+        // The fake command prints its arguments on standard output. Standard output and standard
+        // error have no order between them, so the line has no fixed index.
+        let arguments = lines
+            .iter()
+            .filter(|line| line.starts_with("{\"arguments\":"))
+            .count();
+        assert_eq!(arguments, 1, "{lines:?}");
         assert!(lines.iter().all(|line| !line.is_empty()), "{lines:?}");
-        assert_eq!(lines[1..].len(), 3, "{lines:?}");
+        // The arguments, the line of the command, the warning, and the result.
+        assert_eq!(lines.len(), 4, "{lines:?}");
         assert!(lines.contains(&"{\"a\":1}".to_string()), "{lines:?}");
         assert!(
             lines.contains(&"{\"record\":\"server-log\",\"text\":\"a warning\"}".to_string()),
