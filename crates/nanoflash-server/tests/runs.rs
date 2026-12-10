@@ -330,6 +330,29 @@ async fn the_runs_list_is_newest_first_and_filtered_by_target() {
     }
 }
 
+/// One run has one address: the hyphenated identifier in lower case. The other spellings of the
+/// same UUID name no run.
+#[tokio::test]
+async fn a_run_has_one_address() {
+    let server = Server::start(&[]);
+    let (status, _, run) = server.create("board-1", "", "exit 0\n").await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    let identifier = run["identifier"].as_str().unwrap();
+    let (status, _) = server.get_run(identifier).await;
+    assert_eq!(status, StatusCode::OK);
+    for spelling in [
+        identifier.replace('-', ""),
+        identifier.to_uppercase(),
+        format!("urn:uuid:{identifier}"),
+    ] {
+        let (status, headers, body) = server
+            .call("GET", &format!("/runs/{spelling}"), Some(TOKEN), "")
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{spelling}: {body}");
+        problem(status, &headers, &body, "run-not-found");
+    }
+}
+
 /// A queued run is cancelled at once: it finishes without a start, and its place in the queue is
 /// free. The board is not touched, so no recovery runs.
 #[tokio::test]

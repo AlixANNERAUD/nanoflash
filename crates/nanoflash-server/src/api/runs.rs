@@ -122,8 +122,11 @@ pub fn run_of(state: &ServerState, caller: &Caller, identifier: &str) -> Result<
             format!("no run has the identifier \"{identifier}\""),
         )
     };
+    // One run has one address: `parse_str` also reads the forms without hyphens, with braces, and
+    // with the prefix `urn:uuid:`, and it reads capital letters.
     let run = Uuid::parse_str(identifier)
         .ok()
+        .filter(|parsed| parsed.hyphenated().to_string() == identifier)
         .and_then(|identifier| state.store.get(identifier))
         .ok_or_else(not_found)?;
     if caller.may_use(state, run.target) {
