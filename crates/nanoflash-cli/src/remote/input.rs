@@ -62,8 +62,9 @@ impl InputForwarder {
     ///
     /// A line that the server did not take because the pipe was full is sent again after the
     /// wait that the server asks for, from the first byte that the server did not write. After
-    /// `INPUT_ATTEMPTS` tries in a row that wrote nothing the command stops. A failure of the connection also stops it: the
-    /// server may have the line already, and a second copy would reach the board twice.
+    /// `INPUT_ATTEMPTS` tries in a row that wrote nothing the command stops. A failure of the
+    /// connection also stops it: the server may have the line already, and a second copy would
+    /// reach the board twice.
     pub fn forward(
         mut self,
         send: &mut dyn FnMut(&Request<'_>) -> Result<Response, String>,
