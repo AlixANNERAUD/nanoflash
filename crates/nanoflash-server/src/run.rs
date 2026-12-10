@@ -414,6 +414,22 @@ impl Run {
             Ok(slot) => slot,
             Err(_) => return Err(InputFailure::Full { written: 0 }),
         };
+        let result = Self::write_to_pipe(&mut slot, bytes, deadline, &mut pipe).await;
+        // `close_input` found the lock taken and left the pipe to this writer. A write that
+        // ended in the same moment must not keep the pipe open.
+        if *self.pipe.borrow() == InputPipe::Closed {
+            *slot = None;
+        }
+        result
+    }
+
+    /// Write all of `bytes` to the pipe in `slot`, until `deadline`, or until the pipe is closed.
+    async fn write_to_pipe(
+        slot: &mut Option<ChildStdin>,
+        bytes: &[u8],
+        deadline: Instant,
+        pipe: &mut watch::Receiver<InputPipe>,
+    ) -> Result<(), InputFailure> {
         let mut written: usize = 0;
         while written < bytes.len() {
             let Some(input) = slot.as_mut() else {
