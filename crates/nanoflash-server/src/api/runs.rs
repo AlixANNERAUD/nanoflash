@@ -426,14 +426,15 @@ mod tests {
         queue.push(queue.reserve().unwrap(), Arc::clone(&run));
 
         // Poll the cancel once and never again: hyper drops the handler when the connection
-        // closes.
+        // closes. The first poll usually waits for the deletion of the image, but a fast disk can
+        // end it at once: the run must be finished in both cases.
         let cancel = cancel_run(&state, &run);
         tokio::pin!(cancel);
-        let polled = std::future::poll_fn(|context| {
-            std::task::Poll::Ready(cancel.as_mut().poll(context).is_pending())
+        std::future::poll_fn(|context| {
+            let _ = cancel.as_mut().poll(context);
+            std::task::Poll::Ready(())
         })
         .await;
-        assert!(polled, "the cancel did not wait");
 
         assert_eq!(run.snapshot().state, RunState::Finished);
         assert_eq!(
