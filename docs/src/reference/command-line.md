@@ -556,7 +556,7 @@ Behaviour:
   `--timeout` (60 minutes plus 20 minutes). The extra 20 minutes cover the queue and the flash,
   which happen before the first device line. After a cut, the next request has a new limit. The
   request for the state of the run has a limit of 30 seconds, a request of input has 30 seconds
-  and the cancel has 500 milliseconds. The default `queue-wait` of the server is 15 minutes. A
+  and the cancel has 2 seconds. The default `queue-wait` of the server is 15 minutes. A
   server that has a longer `queue-wait` can keep a run queued for more time than the output
   request of the client allows. The client then reads the output again, as after a cut.
 - **Proxies.** For an `https://` address, the command uses the proxy of the environment
@@ -568,7 +568,7 @@ Behaviour:
   before the first request on: while it uploads the image, while it reads the stream and while
   it waits for a place in the queue. A signal before that, while the command checks its
   arguments and reads the image, has its usual effect. When the server has created the run, the
-  command first sends `POST <address>/runs/<identifier>/cancel` with a limit of 500 milliseconds:
+  command first sends `POST <address>/runs/<identifier>/cancel` with a limit of 2 seconds:
   the server stops a running run (it kills the command and recovers the board before the next
   run) and removes a queued run from the queue. The answer `202` and the answer `409` (the run
   is over) are a success. When the cancel fails, the command writes
@@ -595,7 +595,7 @@ Behaviour:
   always. When the server has sent its `server-result`, a signal changes nothing, and the exit
   code is the one of the server.
 - **Signals and a full pipe.** A reader that has stopped reading the output can block the
-  command in a write. The signal still ends the command: after 1 second the command exits and
+  command in a write. The signal still ends the command: after 3 seconds the command exits and
   writes nothing. The exit code is the code of the result that the command has written or is
   writing: the result of the run, the result of the server, or the failure that the command
   reports. When the signal handler is writing its own `interrupted` result, or when no result is

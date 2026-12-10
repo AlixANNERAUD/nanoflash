@@ -59,10 +59,12 @@ const LIST_LIMIT: Duration = Duration::from_secs(30);
 /// `--queue-wait` bounds the time, and this bounds the count when `Retry-After` is 0.
 const MAXIMUM_ATTEMPTS: u32 = 100;
 /// How long the handler of a signal can take to end the command. See `interrupted`.
-const SIGNAL_LIMIT: Duration = Duration::from_secs(1);
-/// How long the request that cancels the run can take. It is part of `SIGNAL_LIMIT`: the handler
-/// still needs time to write the result, and the watchdog ends the command at `SIGNAL_LIMIT`.
-const CANCEL_LIMIT: Duration = Duration::from_millis(500);
+const SIGNAL_LIMIT: Duration = Duration::from_secs(3);
+/// How long the request that cancels the run can take: the connection, the TLS handshake and the
+/// request on a slow link. It is part of `SIGNAL_LIMIT`: the handler still needs time to write
+/// the result, and the watchdog ends the command at `SIGNAL_LIMIT`, so `CANCEL_LIMIT` stays
+/// shorter.
+const CANCEL_LIMIT: Duration = Duration::from_secs(2);
 /// How long the command waits before it sends again, when the server gives no `Retry-After`.
 const DEFAULT_RETRY_WAIT: Duration = Duration::from_secs(5);
 /// The shortest wait before the command sends again. A `Retry-After` of 0 would make the command
@@ -1494,9 +1496,14 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
         let _ = std::thread::Builder::new()
             .name("standard-input".to_string())
             .spawn(move || {
-                forwarder.forward(&mut client::send, &mut std::thread::sleep, &mut |text| {
-                    shared.late_note(text, &mut io::stderr());
-                });
+                // One client for the whole input: each line then reuses the connection, and
+                // pays no new handshake.
+                let client = client::Client::new(&forwarder.url);
+                forwarder.forward(
+                    &mut |request| client.send(request),
+                    &mut std::thread::sleep,
+                    &mut |text| shared.late_note(text, &mut io::stderr()),
+                );
             });
     };
     let mut install = |interrupt: Interrupt, shared: Arc<Shared>| {
@@ -4105,6 +4112,14 @@ mod tests {
             accept: JSON,
             limit: CANCEL_LIMIT,
         }
+    }
+
+    #[test]
+    fn the_cancel_has_two_seconds_and_the_watchdog_outlasts_it() {
+        assert_eq!(CANCEL_LIMIT, Duration::from_secs(2));
+        assert_eq!(SIGNAL_LIMIT, Duration::from_secs(3));
+        // The handler still needs time to write the result after the cancel.
+        assert!(CANCEL_LIMIT < SIGNAL_LIMIT);
     }
 
     #[test]
