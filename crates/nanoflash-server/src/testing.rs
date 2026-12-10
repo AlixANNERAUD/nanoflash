@@ -48,6 +48,15 @@ pub fn run(directory: &Path, name: &str, script: &str) -> Arc<Run> {
 
 /// [`run`] with the maximum output `maximum`.
 pub fn run_with_maximum(directory: &Path, name: &str, script: &str, maximum: u64) -> Arc<Run> {
+    let output = OutputFile {
+        path: directory.join(name).join("output.ndjson"),
+        maximum,
+    };
+    run_in(directory, name, script, output)
+}
+
+/// [`run`] with the output file `output`.
+pub fn run_in(directory: &Path, name: &str, script: &str, output: OutputFile) -> Arc<Run> {
     let directory = directory.join(name);
     std::fs::create_dir_all(&directory).unwrap();
     let image = directory.join("image.bin");
@@ -59,10 +68,7 @@ pub fn run_with_maximum(directory: &Path, name: &str, script: &str, maximum: u64
         parameters(),
         directory.clone(),
         image,
-        OutputFile {
-            path: directory.join("output.ndjson"),
-            maximum,
-        },
+        output,
     )
     .unwrap()
 }

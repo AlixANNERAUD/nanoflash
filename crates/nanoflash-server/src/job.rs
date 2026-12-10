@@ -208,7 +208,10 @@ struct Sink {
     reported: AtomicBool,
     /// A line was dropped, because the output reached its maximum.
     over_limit: AtomicBool,
-    /// Wakes the wait for the end of the output when the output reaches its maximum.
+    /// A line was lost, because the server could not write it.
+    storage_failed: AtomicBool,
+    /// Wakes the wait for the end of the output when the output reaches its maximum or cannot be
+    /// written: the output grows no more.
     reached: Notify,
 }
 
@@ -222,8 +225,31 @@ impl Sink {
         }
     }
 
-    fn over_limit(&self) -> bool {
-        self.over_limit.load(Ordering::Relaxed)
+    /// A write to the output failed: stop the command. The first failure goes to the log.
+    fn write_failed(&self, run: &Run, error: &std::io::Error, description: &str) {
+        self.report(error, description);
+        if !self.storage_failed.swap(true, Ordering::Relaxed) {
+            let _ = run.request_stop(Stop::StorageFailure);
+            self.reached.notify_one();
+        }
+    }
+
+    /// Tell the log that the output cannot be written, once.
+    fn report(&self, error: &std::io::Error, description: &str) {
+        if !self.reported.swap(true, Ordering::Relaxed) {
+            eprintln!("{description}: cannot write the output: {error}");
+        }
+    }
+
+    /// The stop that the writes to the output caused, when they did.
+    fn stop(&self) -> Option<Stop> {
+        if self.over_limit.load(Ordering::Relaxed) {
+            Some(Stop::OutputLimit)
+        } else if self.storage_failed.load(Ordering::Relaxed) {
+            Some(Stop::StorageFailure)
+        } else {
+            None
+        }
     }
 }
 
@@ -291,6 +317,10 @@ pub async fn execute(
         Some(Stop::Shutdown) => {
             Some("nanoflash-server: the server stops, it stopped the command".to_string())
         }
+        Some(Stop::StorageFailure) => Some(
+            "nanoflash-server: the server could not write the output of the run, it stopped the command"
+                .to_string(),
+        ),
         Some(Stop::OutputLimit) => Some(format!(
             "nanoflash-server: the output of the run reached maximum-output-size ({}), the server stopped the command",
             nanoflash::quantity::format(run.maximum_output_size())
@@ -346,13 +376,13 @@ pub async fn execute(
 }
 
 /// Add `record` to the output of the run. A record that cannot be written is dropped, and the
-/// first one goes to the log. A record that the maximum of the output refuses is dropped, and the
-/// command is stopped.
+/// first one goes to the log, and the command is stopped. A record that the maximum of the output
+/// refuses is dropped, and the command is stopped.
 fn store(run: &Run, record: &[u8], description: &str, sink: &Sink) {
     match run.append(record) {
         Append::Written => {}
         Append::OverLimit => sink.limit_reached(run),
-        Append::Failed(error) => report(&error, description, sink),
+        Append::Failed(error) => sink.write_failed(run, &error, description),
     }
 }
 
@@ -360,13 +390,7 @@ fn store(run: &Run, record: &[u8], description: &str, sink: &Sink) {
 /// does not limit it.
 fn store_last(run: &Run, record: &[u8], description: &str, sink: &Sink) {
     if let Append::Failed(error) = run.append_last(record) {
-        report(&error, description, sink);
-    }
-}
-
-fn report(error: &std::io::Error, description: &str, sink: &Sink) {
-    if !sink.reported.swap(true, Ordering::Relaxed) {
-        eprintln!("{description}: cannot write the output of the run: {error}");
+        sink.report(&error, description);
     }
 }
 
@@ -451,8 +475,9 @@ async fn watch_command(
 
     let dropped = pipes_open && !drain(run, pipes, client_timeout, shutdown, sink).await;
     // A command that ended by itself can leave a process that floods the output. The output
-    // limit stops the reading, and the outcome tells it, unless another stop came first.
-    let stop = stop.or_else(|| sink.over_limit().then_some(Stop::OutputLimit));
+    // limit stops the reading, and the outcome tells it, unless another stop came first. A
+    // failed write tells it the same way.
+    let stop = stop.or_else(|| sink.stop());
     let outcome = Outcome {
         exit_code: Some(status.map_or(255, exit_code)),
         stop,
@@ -463,9 +488,9 @@ async fn watch_command(
 /// Wait until `pipes` has passed on the rest of the output. Stop it [`DRAIN_TIME`] after the end
 /// of the command or after its last line, whichever is later, and at the latest at the end of
 /// the longer of the client timeout and [`DRAIN_LIMIT`]. When the server stops, move this end
-/// to at most [`DRAIN_TIME`] after the stop. When the output reaches its maximum, stop at once.
-/// Return `false` when it stopped the output because it stayed open: the output limit has its
-/// own note.
+/// to at most [`DRAIN_TIME`] after the stop. When the output reaches its maximum or cannot be
+/// written, stop at once. Return `false` when it stopped the output because it stayed open: the
+/// output limit and the failed write have their own notes.
 async fn drain(
     run: &Run,
     mut pipes: Pin<&mut impl Future<Output = ()>>,
@@ -970,6 +995,66 @@ mod tests {
         // The lines before the note fit in the maximum.
         assert!(output.len() - last <= 4096);
         assert!(lines.len() > 100, "{} lines", lines.len());
+        assert_eq!(run.snapshot().state, crate::run::RunState::Finished);
+    }
+
+    /// A command that runs on after the server lost its first line is stopped at once, and the
+    /// board is recovered. `/dev/full` fails every write.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_failed_write_stops_the_command_with_storage_failure() {
+        let directory = testing::directory();
+        let run = testing::run_in(
+            directory.path(),
+            "run",
+            "echo x\nsleep 10\n",
+            crate::output::OutputFile {
+                path: "/dev/full".into(),
+                maximum: testing::MAXIMUM_OUTPUT_SIZE,
+            },
+        );
+        let invocation = Invocation {
+            command: testing::fake_command(),
+            image: run.image.clone(),
+            manifest: "board.toml".into(),
+            board: None,
+            port: "/dev/null".into(),
+            until: None,
+            fail_on: Vec::new(),
+            timeout: Duration::from_secs(20),
+        };
+        run.start().unwrap();
+        let (_stop, shutdown) = watch::channel(false);
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(2),
+            execute(
+                &run,
+                invocation,
+                Instant::now() + Duration::from_secs(20),
+                Duration::from_secs(5),
+                shutdown,
+                "test",
+            ),
+        )
+        .await
+        .expect("the command was not stopped");
+        assert_eq!(
+            outcome,
+            Outcome {
+                exit_code: Some(137),
+                stop: Some(Stop::StorageFailure)
+            }
+        );
+        assert!(outcome.needs_recovery());
+        // The records are not in the output: the output is complete up to its last whole record.
+        assert_eq!(
+            *run.progress().borrow(),
+            crate::run::Progress {
+                records: 0,
+                length: 0,
+                finished: true
+            }
+        );
         assert_eq!(run.snapshot().state, crate::run::RunState::Finished);
     }
 

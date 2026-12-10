@@ -547,6 +547,32 @@ mod tests {
         );
     }
 
+    /// A write that fails publishes nothing and leaves the output as it was. `/dev/full` fails
+    /// every write with "no space left on the device".
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_write_reports_a_failure() {
+        let directory = testing::directory();
+        let run = testing::run_in(
+            directory.path(),
+            "run",
+            "exit 0\n",
+            OutputFile {
+                path: PathBuf::from("/dev/full"),
+                maximum: testing::MAXIMUM_OUTPUT_SIZE,
+            },
+        );
+        assert!(matches!(
+            run.append(b"{\"a\":1}\n"),
+            crate::run::Append::Failed(_)
+        ));
+        assert!(matches!(
+            run.append_last(b"{\"a\":1}\n"),
+            crate::run::Append::Failed(_)
+        ));
+        assert_eq!(*run.progress().borrow(), Progress::default());
+    }
+
     #[test]
     fn a_record_is_one_line() {
         let directory = testing::directory();

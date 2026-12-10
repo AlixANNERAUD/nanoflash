@@ -54,12 +54,9 @@ pub enum Stop {
     Cancel,
     /// The run waited for the board for the queue wait of the server.
     QueueWait,
-    // The failure of the storage of the output, in a later change, builds the last but one
-    // variant.
     /// The output of the run reached the maximum.
     OutputLimit,
     /// The server could not write the output of the run.
-    #[allow(dead_code)]
     StorageFailure,
     /// The server stops.
     Shutdown,
@@ -612,27 +609,6 @@ mod tests {
         for stop in [None, Some(Stop::Cancel), Some(Stop::Shutdown)] {
             assert!(!outcome(137, stop).timed_out_by_server());
         }
-    }
-
-    /// A write that fails publishes nothing and leaves the output as it was.
-    #[test]
-    fn a_failed_write_publishes_nothing() {
-        let directory = testing::directory();
-        let run = Run::create(
-            Uuid::now_v7(),
-            0,
-            "client".to_string(),
-            testing::parameters(),
-            directory.path().to_path_buf(),
-            directory.path().join("image.bin"),
-            OutputFile {
-                path: PathBuf::from("/dev/full"),
-                maximum: 1 << 20,
-            },
-        )
-        .unwrap();
-        assert!(matches!(run.append(b"{\"a\":1}\n"), Append::Failed(_)));
-        assert_eq!(*run.progress().borrow(), Progress::default());
     }
 
     #[test]
