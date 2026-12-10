@@ -64,6 +64,9 @@ pub struct OutputWriter {
     checkpoints: Vec<u64>,
     /// A failed write left bytes in the file that the server could not remove.
     broken: bool,
+    /// A write failed: no later [`OutputWriter::append`] writes, so that the output has no
+    /// record after a record that was lost.
+    failed: bool,
 }
 
 impl OutputWriter {
@@ -82,6 +85,7 @@ impl OutputWriter {
             length: 0,
             checkpoints: Vec::new(),
             broken: false,
+            failed: false,
         })
     }
 
@@ -102,12 +106,15 @@ impl OutputWriter {
     /// Append one record, then publish it through `progress`. `line` is one whole line: it ends
     /// with a line end, and has no other one. A line that would make the output longer than the
     /// maximum is not written: the answer is [`Appended::OverLimit`], and so is the answer to
-    /// every later call.
+    /// every later call. After a write that failed, every later call fails and writes nothing.
     pub fn append(
         &mut self,
         line: &[u8],
         progress: &watch::Sender<Progress>,
     ) -> io::Result<Appended> {
+        if self.failed {
+            return Err(io::Error::other("an earlier write to the output failed"));
+        }
         let size = u64::try_from(line.len()).unwrap_or(u64::MAX);
         if self.over || self.length.saturating_add(size) > self.maximum {
             self.over = true;
@@ -151,6 +158,7 @@ impl OutputWriter {
             if file.set_len(self.length).is_err() {
                 self.broken = true;
             }
+            self.failed = true;
             return Err(error);
         }
         if self.records.is_multiple_of(CHECKPOINT_INTERVAL) {
@@ -576,6 +584,38 @@ mod tests {
             crate::run::Append::Failed(_)
         ));
         assert_eq!(*run.progress().borrow(), Progress::default());
+    }
+
+    /// After a failed write, `append` writes nothing, even when the disk works again, and
+    /// `append_last` still writes. `/dev/full` fails the first write, then the file is replaced
+    /// by a healthy one and the failed cut is undone, as a cut of a full disk succeeds.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_append_is_final_but_the_last_records_are_written() {
+        let directory = testing::directory();
+        let path = directory.path().join("output.ndjson");
+        let (progress, _receiver) = watch::channel(Progress::default());
+        let mut writer = OutputWriter::create(&path, 1000).unwrap();
+        writer.file = Some(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        );
+        assert!(writer.append(b"1\n", &progress).is_err());
+        writer.file = Some(
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap(),
+        );
+        writer.broken = false;
+
+        assert!(writer.append(b"2\n", &progress).is_err());
+        assert_eq!(progress.borrow().records, 0);
+        writer.append_last(b"last\n", &progress).unwrap();
+        assert_eq!(progress.borrow().records, 1);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "last\n");
     }
 
     #[test]
