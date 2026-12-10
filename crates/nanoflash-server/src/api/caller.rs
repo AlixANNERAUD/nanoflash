@@ -2,7 +2,7 @@
 
 use crate::authentication;
 use crate::problem::{Problem, ProblemType};
-use crate::server::State;
+use crate::state::State;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum_extra::TypedHeader;

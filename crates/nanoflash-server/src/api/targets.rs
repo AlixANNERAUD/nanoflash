@@ -1,60 +1,35 @@
 //! The targets: the list of the targets of a client, and the run of an image on one target.
+//!
+//! `POST /targets/{name}/run` is the interface of the first versions of the server. It creates a
+//! run, waits for it to start and streams its output. It stays until the resource interface of
+//! the runs replaces it.
 
 use super::caller::Caller;
 use super::upload;
 use crate::configuration::{self, Configuration};
-use crate::job::{self, Invocation, Stop};
+use crate::output;
 use crate::problem::{Problem, ProblemType};
-use crate::server::{self, ConnectionAbort};
-use axum::Extension;
+use crate::run::{Parameters, Run, RunDirectory, RunState, Stop};
+use crate::server;
+use crate::state::State as ServerState;
 use axum::body::Body;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
-use hyper::body::{Body as HttpBody, Frame};
+use futures_util::Stream;
 use serde::Serialize;
-use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Duration;
-use tokio::sync::mpsc;
 use tokio::time::Instant;
+use uuid::Uuid;
 
 /// The most `fail-on` parameters a request can give.
 const MAXIMUM_FAIL_ON: usize = 64;
 
 /// The longest text of `until` and `fail-on`, in bytes.
 const MAXIMUM_TEXT: usize = 1024;
-
-/// The number of output lines the server holds for a slow client before the command waits.
-const CHANNEL_LINES: usize = 64;
-
-/// The prefix of the directory of each job in the directory of the jobs.
-pub const JOB_PREFIX: &str = "job-";
-
-/// The lines of a job, as the job task sends them. The body ends when the task drops its
-/// sender. When the client disconnects, the server drops the body, and the task sees that its
-/// sender is closed.
-struct ChannelBody {
-    receiver: mpsc::Receiver<Bytes>,
-}
-
-impl HttpBody for ChannelBody {
-    type Data = Bytes;
-    type Error = Infallible;
-
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        context: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        self.get_mut()
-            .receiver
-            .poll_recv(context)
-            .map(|line| line.map(|line| Ok(Frame::data(line))))
-    }
-}
 
 #[derive(Serialize)]
 struct TargetStatus<'a> {
@@ -63,12 +38,12 @@ struct TargetStatus<'a> {
 }
 
 /// `GET /targets`: the targets that the client may use, and whether each one is busy.
-pub async fn list(State(state): State<Arc<server::State>>, caller: Caller) -> Response {
+pub async fn list(State(state): State<Arc<ServerState>>, caller: Caller) -> Response {
     let list: Vec<TargetStatus<'_>> = state
         .configuration
         .targets
         .iter()
-        .zip(&state.queues)
+        .zip(&state.targets)
         .enumerate()
         .filter(|(index, _)| {
             state
@@ -89,14 +64,6 @@ pub async fn list(State(state): State<Arc<server::State>>, caller: Caller) -> Re
         HeaderValue::from_static("application/json"),
     );
     response
-}
-
-/// The parameters of `POST /targets/{name}/run`.
-#[derive(Debug, PartialEq, Eq)]
-struct Parameters {
-    until: Option<String>,
-    fail_on: Vec<String>,
-    timeout: Duration,
 }
 
 fn parameters(query: Option<&str>, configuration: &Configuration) -> Result<Parameters, String> {
@@ -186,14 +153,39 @@ fn storage_failure() -> Problem {
     )
 }
 
-/// `POST /targets/{name}/run`: take the image in the body, wait for the target, run the image and
-/// stream the output.
+/// A run that its client leaves is stopped. A client leaves when it drops the response, or the
+/// request while the run is queued.
+struct CancelOnDrop(Arc<Run>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        // A run that is finished, or whose command ended, does not change.
+        let _ = self.0.request_stop(Stop::Cancel);
+    }
+}
+
+/// The output of a run, from its first record, for a client that stays: when the stream is
+/// dropped before the run is finished, the run is cancelled.
+struct Followed {
+    stream: Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>,
+    _cancel: CancelOnDrop,
+}
+
+impl Stream for Followed {
+    type Item = std::io::Result<Bytes>;
+
+    fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.get_mut().stream.as_mut().poll_next(context)
+    }
+}
+
+/// `POST /targets/{name}/run`: take the image in the body, queue a run, wait for it to start and
+/// stream its output.
 pub async fn run(
-    State(state): State<Arc<server::State>>,
+    State(state): State<Arc<ServerState>>,
     caller: Caller,
     Path(name): Path<String>,
     RawQuery(query): RawQuery,
-    Extension(ConnectionAbort(abort)): Extension<ConnectionAbort>,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, Problem> {
@@ -212,8 +204,7 @@ pub async fn run(
             format!("no target is named \"{name}\""),
         ));
     };
-    let (Some(target), Some(queue)) = (configuration.targets.get(index), state.queues.get(index))
-    else {
+    let Some(queue) = state.targets.get(index) else {
         return Err(Problem::new(
             ProblemType::ServerFailure,
             "the target has no queue",
@@ -237,7 +228,7 @@ pub async fn run(
         return Err(upload::too_large(maximum));
     }
 
-    let Some(ticket) = queue.enter() else {
+    let Some(reservation) = queue.reserve() else {
         return Err(Problem::new(
             ProblemType::QueueFull,
             format!("the queue of the target \"{name}\" is full"),
@@ -247,15 +238,14 @@ pub async fn run(
     let deadline = Instant::now()
         .checked_add(configuration.queue_wait)
         .unwrap_or_else(server::far_future);
-    let directory = match tempfile::Builder::new()
-        .prefix(JOB_PREFIX)
-        .tempdir_in(&state.jobs_directory)
-    {
+    let identifier = Uuid::now_v7();
+    // A failure from here on deletes the directory.
+    let mut directory = match RunDirectory::create(&state.runs_directory, identifier) {
         Ok(directory) => directory,
         Err(failure) => {
             eprintln!(
-                "cannot create a job directory in {}: {failure}",
-                state.jobs_directory.display()
+                "cannot create a run directory in {}: {failure}",
+                state.runs_directory.display()
             );
             return Err(storage_failure());
         }
@@ -269,10 +259,10 @@ pub async fn run(
         }
     };
     let mut shutdown = state.shutdown.clone();
-    // `biased`: once the server stops, no new job starts, even when the other branch is ready too.
+    // `biased`: once the server stops, no new run starts, even when the other branch is ready too.
     let received = tokio::select! {
         biased;
-        () = job::stopping(&mut shutdown) => return Err(stopping()),
+        () = crate::job::stopping(&mut shutdown) => return Err(stopping()),
         received = upload::receive(
             body,
             &mut file,
@@ -287,115 +277,63 @@ pub async fn run(
         eprintln!("cannot write an image in {}: {failure}", image.display());
         return Err(storage_failure());
     }
-    let size = received.size;
 
-    let waited = tokio::select! {
-        biased;
-        () = job::stopping(&mut shutdown) => return Err(stopping()),
-        waited = tokio::time::timeout_at(deadline, queue.wait(ticket)) => waited,
-    };
-    let permit = match waited {
-        Ok(Some(permit)) => permit,
-        Ok(None) => {
-            return Err(Problem::new(
-                ProblemType::ServerFailure,
-                "the queue is closed",
-            ));
+    let output = directory.path().join("output.ndjson");
+    let size = received.size;
+    let run = match Run::create(
+        identifier,
+        index,
+        client.name.clone(),
+        parameters,
+        directory.path().to_path_buf(),
+        image,
+        output,
+    ) {
+        Ok(run) => run,
+        Err(failure) => {
+            eprintln!(
+                "cannot write the output of a run in {}: {failure}",
+                directory.path().display()
+            );
+            return Err(storage_failure());
         }
-        Err(_) => {
-            return Err(Problem::new(
+    };
+    // The run owns the directory from now on.
+    directory.keep();
+    eprintln!(
+        "target {name}, client {}, run {identifier}: image of {size} bytes",
+        client.name
+    );
+    state.store.insert(Arc::clone(&run));
+    // The client that leaves cancels its run, whether it is queued or running.
+    let cancel = CancelOnDrop(Arc::clone(&run));
+    let mut states = run.state_changes();
+    queue.push(reservation, Arc::clone(&run));
+
+    // The wait is bounded by the queue wait of the server, and by the stop of the server: the
+    // queue ends a queued run after the queue wait, and the worker ends it when the server
+    // stops.
+    let _ = states.wait_for(|state| *state != RunState::Queued).await;
+    if run.started_at().is_none() {
+        return Err(match run.outcome().and_then(|outcome| outcome.stop) {
+            Some(Stop::QueueWait) => Problem::new(
                 ProblemType::QueueFull,
                 format!(
                     "the target \"{name}\" stayed busy for {}",
                     configuration::format_duration(configuration.queue_wait)
                 ),
             )
-            .retry_after(configuration.default_timeout));
-        }
-    };
-
-    let invocation = Invocation {
-        command: configuration.command.clone(),
-        image,
-        manifest: target.manifest.clone(),
-        board: target.board.clone(),
-        port: target.port.clone(),
-        until: parameters.until,
-        fail_on: parameters.fail_on,
-        timeout: parameters.timeout,
-    };
-    let description = format!("target {name}, client {}", client.name);
-    if *shutdown.borrow() {
-        return Err(stopping());
+            .retry_after(configuration.default_timeout),
+            Some(Stop::Shutdown) => stopping(),
+            _ => Problem::new(ProblemType::ServerFailure, "the run did not start"),
+        });
     }
-    let child = match invocation.spawn(directory.path()) {
-        Ok(child) => child,
-        Err(failure) => {
-            eprintln!(
-                "{description}: cannot start {}: {failure}",
-                configuration.command.display()
-            );
-            return Err(Problem::new(
-                ProblemType::ServerFailure,
-                "the server cannot start nanoflash",
-            ));
-        }
-    };
-    eprintln!("{description}: run started, image of {size} bytes");
 
-    // The time limit of the command, rounded up to whole seconds as the command gets it, and the
-    // time of the flash.
-    let limit = Duration::from_secs(job::whole_seconds(parameters.timeout))
-        .saturating_add(configuration.flash_allowance);
-    let run_deadline = Instant::now()
-        .checked_add(limit)
-        .unwrap_or_else(server::far_future);
-    let recover = target.recover.clone();
-    let recover_timeout = configuration.recover_timeout;
-    let (sender, receiver) = mpsc::channel(CHANNEL_LINES);
-    let watch = job::Watch {
-        sender,
-        deadline: run_deadline,
-        client_timeout: configuration.client_timeout,
-        shutdown: state.shutdown.clone(),
+    let stream = Followed {
+        stream: Box::pin(output::follow(run, 0, true)),
+        _cancel: cancel,
     };
-    let running = state.running.enter();
-    tokio::spawn(async move {
-        let _running = running;
-        let outcome = job::supervise(child, watch, &description).await;
-        let stop = match outcome.stop {
-            None => "",
-            Some(Stop::Deadline) => ", stopped at the deadline",
-            Some(Stop::Disconnected) => ", stopped because the client disconnected",
-            Some(Stop::Stalled) => ", stopped because the client stopped reading",
-            Some(Stop::Shutdown) => ", stopped because the server stops",
-        };
-        // A client can stop reading after a command that ended at the deadline or at the stop
-        // of the server too.
-        let stall = if outcome.stalled_after_end {
-            ", the client stopped reading after the command ended"
-        } else {
-            ""
-        };
-        eprintln!(
-            "{description}: run ended with exit code {}{stop}{stall}",
-            outcome.exit_code
-        );
-        if outcome.client_stalled() {
-            // The response cannot end while the client does not read: close the connection.
-            abort.notify_one();
-        }
-        if let Err(failure) = directory.close() {
-            eprintln!("{description}: cannot delete the image: {failure}");
-        }
-        if outcome.needs_recovery() && !recover.is_empty() {
-            job::recover(&recover, recover_timeout, &description).await;
-        }
-        // The next job of the target starts only after the recovery.
-        drop(permit);
-    });
-
-    let mut response = Response::new(Body::new(ChannelBody { receiver }));
+    let mut response = Response::new(Body::from_stream(stream));
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,

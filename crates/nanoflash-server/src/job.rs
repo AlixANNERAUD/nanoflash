@@ -1,26 +1,29 @@
-//! One job: run `nanoflash run` on a board and send its output to the client, line by line.
+//! One job: run `nanoflash run` on a board and write its output to the run.
 //!
 //! The command runs in its own process group, without a shell, with standard input closed. The
-//! server stops the whole group when the deadline passes, when the client disconnects or stops
-//! reading, and when the server stops. Each line of standard output goes to the client as it is;
-//! each line of standard error goes as a `server-log` record. The last line is always the
-//! `server-result` record, when the client still reads.
+//! server stops the whole group when the deadline passes, when the run is stopped, and when the
+//! server stops. Each line of standard output goes to the output of the run as it is, except
+//! the empty ones; each line of standard error goes as a `server-log` record. The last line is
+//! always the `server-result` record.
 //!
-//! Every wait of a job is bounded, so that a job always ends and gives the board back, whatever
-//! the client does.
+//! The job writes to a file and never waits for a reader. Every wait of a job is bounded, so
+//! that a job always ends and gives the board back.
 
 use crate::configuration;
+use crate::run::{Append, Outcome, Run, Stop};
+use crate::server;
 use bytes::Bytes;
 use serde::Serialize;
 use std::ffi::OsString;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -42,20 +45,13 @@ const DRAIN_LIMIT: Duration = Duration::from_secs(10);
 /// How long the server waits for a command after `SIGKILL`.
 const KILL_TIME: Duration = Duration::from_secs(5);
 
-/// The longest time the server waits to send the last records of a run.
-const LAST_RECORDS_TIME: Duration = Duration::from_secs(10);
-
-/// The longest time the server waits to send the last records of a run when the server stops.
-const SHUTDOWN_RECORDS_TIME: Duration = Duration::from_secs(5);
-
 /// The longest time a job takes after the server starts to stop: the wait for the command after
-/// `SIGKILL`, the rest of its output, and the last records.
-pub const SHUTDOWN_JOB_TIME: Duration = KILL_TIME
-    .saturating_add(DRAIN_TIME)
-    .saturating_add(SHUTDOWN_RECORDS_TIME);
+/// `SIGKILL`, and the rest of its output.
+pub const SHUTDOWN_JOB_TIME: Duration = KILL_TIME.saturating_add(DRAIN_TIME);
 
-/// The exit code of `nanoflash` for a device error.
-const DEVICE_ERROR: i32 = 2;
+/// The directory for the temporary files of the command, in the directory of the run. The server
+/// deletes it when the command ends.
+const SCRATCH: &str = "tmp";
 
 /// What the server passes to `nanoflash run`.
 #[derive(Debug)]
@@ -107,8 +103,8 @@ impl Invocation {
         arguments
     }
 
-    /// Start the command, in `directory`.
-    pub fn spawn(&self, directory: &Path) -> std::io::Result<Child> {
+    /// Start the command, in `directory`. Its temporary files go to `scratch`.
+    pub fn spawn(&self, directory: &Path, scratch: &Path) -> std::io::Result<Child> {
         let mut command = Command::new(&self.command);
         command
             .args(self.arguments())
@@ -116,9 +112,9 @@ impl Invocation {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            // The temporary files of nanoflash stay in the job directory, which the server
-            // deletes after the run.
-            .env("TMPDIR", directory)
+            // The temporary files of nanoflash stay in a directory that the server deletes after
+            // the run.
+            .env("TMPDIR", scratch)
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
@@ -141,64 +137,11 @@ pub fn format_timeout(timeout: Duration) -> String {
     format!("{}s", whole_seconds(timeout))
 }
 
-/// Why the server stopped a command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stop {
-    /// The deadline of the run passed.
-    Deadline,
-    /// The client disconnected.
-    Disconnected,
-    /// The client did not read the output for the client timeout.
-    Stalled,
-    /// The server stops.
-    Shutdown,
-}
-
-/// How a job ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Outcome {
-    /// The exit code of the command; `128 + signal` when a signal stopped it, 255 when the
-    /// server could not get it.
-    pub exit_code: i32,
-    /// Why the server stopped the command, when it did.
-    pub stop: Option<Stop>,
-    /// The client did not read the output for the client timeout after the command ended. This
-    /// alone does not recover the board, but it does not prevent a recovery either: see
-    /// [`Outcome::needs_recovery`].
-    pub stalled_after_end: bool,
-}
-
-impl Outcome {
-    /// Whether the client did not read the output for the client timeout, during the run or
-    /// after it. The response cannot end then: the server closes the connection.
-    pub fn client_stalled(&self) -> bool {
-        self.stop == Some(Stop::Stalled) || self.stalled_after_end
-    }
-
-    /// Whether the server stopped the command at its deadline.
-    pub fn timed_out_by_server(&self) -> bool {
-        self.stop == Some(Stop::Deadline)
-    }
-
-    /// Whether the board may need its recovery command: the server stopped the command during
-    /// the run, or the command reported a device error. A stop of the server does not recover:
-    /// the server ends. A client that stops reading after the command ended does not change
-    /// the result: the board is recovered after a device error (exit code 2) or the deadline,
-    /// and not after a command that ended without a device error.
-    pub fn needs_recovery(&self) -> bool {
-        match self.stop {
-            Some(Stop::Deadline | Stop::Disconnected | Stop::Stalled) => true,
-            Some(Stop::Shutdown) => false,
-            None => self.exit_code == DEVICE_ERROR,
-        }
-    }
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
 struct ResultRecord {
     record: &'static str,
-    exit_code: i32,
+    exit_code: Option<i32>,
     timed_out_by_server: bool,
 }
 
@@ -232,18 +175,6 @@ fn json_line(record: &impl Serialize) -> Bytes {
     Bytes::from(line)
 }
 
-/// What a job watches besides its command.
-pub struct Watch {
-    /// The lines for the response.
-    pub sender: mpsc::Sender<Bytes>,
-    /// The deadline of the run.
-    pub deadline: Instant,
-    /// How long the client can stay without reading the output.
-    pub client_timeout: Duration,
-    /// Becomes `true` when the server stops.
-    pub shutdown: watch::Receiver<bool>,
-}
-
 /// Wait until `shutdown` becomes `true`. Wait forever when its sender is gone.
 pub async fn stopping(shutdown: &mut watch::Receiver<bool>) {
     raised(shutdown).await;
@@ -256,48 +187,191 @@ async fn raised(flag: &mut watch::Receiver<bool>) {
     }
 }
 
-/// Watch `child` until it ends, the deadline passes, the client disconnects or stops reading,
-/// or the server stops. Send its output to the client as it comes, then the `server-result`
-/// record.
-pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) -> Outcome {
+/// Wait until a stop is requested for the run, and return it. Wait forever when the run is
+/// gone.
+async fn requested(stops: &mut watch::Receiver<Option<Stop>>) -> Stop {
+    if let Ok(stop) = stops.wait_for(|stop| stop.is_some()).await
+        && let Some(stop) = *stop
+    {
+        return stop;
+    }
+    std::future::pending::<Stop>().await
+}
+
+/// Run `invocation` for `run`, until its command ends, the deadline passes, a stop is requested
+/// for the run, or the server stops. Write the output of the command to the run as it comes,
+/// then the `server-result` record. Delete the image, and finish the run.
+pub async fn execute(
+    run: &Run,
+    invocation: Invocation,
+    deadline: Instant,
+    client_timeout: Duration,
+    mut shutdown: watch::Receiver<bool>,
+    description: &str,
+) -> Outcome {
+    // The first failure to write the output goes to the log. A later one adds nothing.
+    let reported = AtomicBool::new(false);
+    let scratch = run.directory.join(SCRATCH);
+    let spawned = match tokio::fs::create_dir(&scratch).await {
+        Ok(()) => invocation.spawn(&run.directory, &scratch),
+        Err(error) => Err(error),
+    };
+    let (outcome, dropped) = match spawned {
+        Ok(child) => {
+            watch_command(
+                run,
+                child,
+                deadline,
+                client_timeout,
+                &mut shutdown,
+                description,
+                &reported,
+            )
+            .await
+        }
+        Err(error) => {
+            eprintln!(
+                "{description}: cannot start {}: {error}",
+                invocation.command.display()
+            );
+            store(
+                run,
+                &log_record(&format!(
+                    "nanoflash-server: cannot start nanoflash: {error}"
+                )),
+                description,
+                &reported,
+            );
+            let outcome = Outcome {
+                exit_code: Some(255),
+                stop: run.command_ended(),
+            };
+            (outcome, false)
+        }
+    };
+
+    let note = match outcome.stop {
+        Some(Stop::Deadline) => {
+            Some("nanoflash-server: the deadline of the run passed, the server stopped the command")
+        }
+        Some(Stop::Shutdown) => Some("nanoflash-server: the server stops, it stopped the command"),
+        _ => None,
+    };
+    if dropped {
+        store(
+            run,
+            &log_record(
+                "nanoflash-server: the output stayed open after the command ended, the server stopped reading it",
+            ),
+            description,
+            &reported,
+        );
+    }
+    if let Some(note) = note {
+        store(run, &log_record(note), description, &reported);
+    }
+    store(run, &result_record(&outcome), description, &reported);
+
+    let stop = match outcome.stop {
+        None => "",
+        Some(Stop::Deadline) => ", stopped at the deadline",
+        Some(Stop::Cancel) => ", stopped by a cancel",
+        Some(Stop::QueueWait) => ", stopped because the run waited for the board too long",
+        Some(Stop::OutputLimit) => ", stopped at the output limit",
+        Some(Stop::StorageFailure) => ", stopped because the output cannot be written",
+        Some(Stop::Shutdown) => ", stopped because the server stops",
+    };
+    match outcome.exit_code {
+        Some(code) => eprintln!("{description}: run ended with exit code {code}{stop}"),
+        None => eprintln!("{description}: run ended without an exit code{stop}"),
+    }
+    // The run is finished only after this: a reader that sees the end of the output finds the
+    // directory of the run clean.
+    if let Err(error) = tokio::fs::remove_dir_all(&scratch).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "{description}: cannot delete {}: {error}",
+            scratch.display()
+        );
+    }
+    if let Err(error) = tokio::fs::remove_file(&run.image).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        eprintln!("{description}: cannot delete the image: {error}");
+    }
+    run.finish(outcome);
+    outcome
+}
+
+/// Add `record` to the output of the run. A record that cannot be written is dropped, and the
+/// first one goes to the log.
+fn store(run: &Run, record: &[u8], description: &str, reported: &AtomicBool) {
+    if let Append::Failed(error) = run.append(record)
+        && !reported.swap(true, Ordering::Relaxed)
+    {
+        eprintln!("{description}: cannot write the output of the run: {error}");
+    }
+}
+
+/// What ended the wait for the command.
+enum Ended {
+    /// The command ended on its own.
+    Exited(std::io::Result<ExitStatus>),
+    /// The server must stop the command.
+    Stop(Stop),
+}
+
+/// Watch `child` until it ends, the deadline passes, a stop is requested for the run, or the
+/// server stops, and write its output to the run. Return how it ended, and whether the output
+/// stayed open after the command ended, so that the server stopped reading it.
+async fn watch_command(
+    run: &Run,
+    mut child: Child,
+    deadline: Instant,
+    client_timeout: Duration,
+    shutdown: &mut watch::Receiver<bool>,
+    description: &str,
+    reported: &AtomicBool,
+) -> (Outcome, bool) {
     // The identifier is gone once the command has ended: keep it for its process group.
     let group = child.id();
-    // Becomes `true` when the client does not take a line within the client timeout.
-    let (stalled_sender, mut stalled) = watch::channel(false);
-    let stalled_sender = Arc::new(stalled_sender);
-    let mut readers = Vec::with_capacity(2);
-    if let Some(stdout) = child.stdout.take() {
-        readers.push(Reader::start(
-            stdout,
-            Stream::Output,
-            &watch,
-            &stalled_sender,
-        ));
-    }
-    if let Some(stderr) = child.stderr.take() {
-        readers.push(Reader::start(
-            stderr,
-            Stream::Error,
-            &watch,
-            &stalled_sender,
-        ));
-    }
-
-    let stop = tokio::select! {
-        status = child.wait() => {
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    // The lines of both streams, in this task: dropping the future closes both streams.
+    let pipes = async {
+        tokio::join!(
+            forward(run, stdout, Stream::Output, description, reported),
+            forward(run, stderr, Stream::Error, description, reported),
+        );
+    };
+    let mut pipes = std::pin::pin!(pipes);
+    // The future ends once both streams are closed, which can happen before the command ends.
+    let mut pipes_open = true;
+    let mut stops = run.stop_requested();
+    let ended = loop {
+        tokio::select! {
+            status = child.wait() => break Ended::Exited(status),
+            () = tokio::time::sleep_until(deadline) => break Ended::Stop(Stop::Deadline),
+            stop = requested(&mut stops) => break Ended::Stop(stop),
+            () = stopping(shutdown) => break Ended::Stop(Stop::Shutdown),
+            () = &mut pipes, if pipes_open => pipes_open = false,
+        }
+    };
+    // The stop that wins is the first one that the run accepted: a stop that comes later
+    // changes nothing.
+    let (status, stop) = match ended {
+        Ended::Exited(status) => {
             let status = status.map_err(|error| {
                 eprintln!("{description}: cannot wait for the command: {error}");
             });
-            Ok(status)
+            (status, run.command_ended())
         }
-        () = tokio::time::sleep_until(watch.deadline) => Err(Stop::Deadline),
-        () = watch.sender.closed() => Err(Stop::Disconnected),
-        () = raised(&mut stalled) => Err(Stop::Stalled),
-        () = stopping(&mut watch.shutdown) => Err(Stop::Shutdown),
-    };
-    let (status, stop) = match stop {
-        Ok(status) => (status, None),
-        Err(stop) => (kill(&mut child, group, description).await, Some(stop)),
+        Ended::Stop(requested) => {
+            let _ = run.request_stop(requested);
+            let stop = run.command_ended();
+            (kill(&mut child, group, description).await, stop)
+        }
     };
     // Processes that the command started may still hold the output open. The group identifier
     // is the one of the command, which is collected now: if no process of the group is left,
@@ -306,223 +380,52 @@ pub async fn supervise(mut child: Child, mut watch: Watch, description: &str) ->
     // this exact identifier at this moment is hit.
     stop_group(group);
 
-    let client_gone = matches!(stop, Some(Stop::Disconnected | Stop::Stalled));
-    let mut dropped = false;
-    let mut stalled_after_end = false;
-    if client_gone {
-        // Nobody reads the rest of the output.
-        for reader in readers {
-            reader.stop().await;
-        }
-    } else {
-        // When the server stops, the drain lasts at most DRAIN_TIME.
-        let start = Instant::now();
-        let mut end = start + watch.client_timeout.max(DRAIN_LIMIT);
-        let mut shutdown = watch.shutdown.clone();
-        for reader in readers {
-            if stalled_after_end {
-                reader.stop().await;
-                continue;
-            }
-            match reader
-                .drain(start, &mut end, &mut stalled, &mut shutdown)
-                .await
-            {
-                Drained::Ended => {}
-                Drained::Dropped => dropped = true,
-                Drained::Stalled => stalled_after_end = true,
-            }
-        }
-    }
-
+    let dropped = pipes_open && !drain(run, pipes, client_timeout, shutdown).await;
     let outcome = Outcome {
-        exit_code: status.map_or(255, exit_code),
+        exit_code: Some(status.map_or(255, exit_code)),
         stop,
-        stalled_after_end,
     };
-    let note = match stop {
-        Some(Stop::Deadline) => {
-            Some("nanoflash-server: the deadline of the run passed, the server stopped the command")
-        }
-        Some(Stop::Shutdown) => Some("nanoflash-server: the server stops, it stopped the command"),
-        _ => None,
+    (outcome, dropped)
+}
+
+/// Wait until `pipes` has passed on the rest of the output. Stop it [`DRAIN_TIME`] after the end
+/// of the command or after its last line, whichever is later, and at the latest at the end of
+/// the longer of the client timeout and [`DRAIN_LIMIT`]. When the server stops, move this end
+/// to at most [`DRAIN_TIME`] after the stop. Return `false` when it stopped the output.
+async fn drain(
+    run: &Run,
+    mut pipes: Pin<&mut impl Future<Output = ()>>,
+    client_timeout: Duration,
+    shutdown: &mut watch::Receiver<bool>,
+) -> bool {
+    // The silence is the time without a change of the progress of the output.
+    let mut progress = run.progress();
+    progress.borrow_and_update();
+    let start = Instant::now();
+    let after = |instant: Instant, duration: Duration| {
+        instant
+            .checked_add(duration)
+            .unwrap_or_else(server::far_future)
     };
-    if !client_gone && !stalled_after_end {
-        let mut records = Vec::with_capacity(3);
-        if dropped {
-            records.push(log_record(
-                "nanoflash-server: the output stayed open after the command ended, the server stopped reading it",
-            ));
-        }
-        if let Some(note) = note {
-            records.push(log_record(note));
-        }
-        records.push(result_record(&outcome));
-        // The last records together cost at most one wait.
-        let limit = if *watch.shutdown.borrow() {
-            SHUTDOWN_RECORDS_TIME
-        } else {
-            watch.client_timeout.min(LAST_RECORDS_TIME)
-        };
-        let records_end = Instant::now() + limit;
-        for record in records {
-            let sent = tokio::time::timeout_at(records_end, watch.sender.send(record)).await;
-            if !matches!(sent, Ok(Ok(()))) {
-                break;
+    let mut end = after(start, client_timeout.max(DRAIN_LIMIT));
+    let mut quiet_end = after(start, DRAIN_TIME);
+    let mut shortened = false;
+    loop {
+        tokio::select! {
+            biased;
+            () = &mut pipes => return true,
+            () = raised(shutdown), if !shortened => {
+                shortened = true;
+                end = end.min(after(Instant::now(), DRAIN_TIME));
             }
-        }
-    }
-    outcome
-}
-
-/// The task that passes the lines of one output stream of the command to the client.
-struct Reader {
-    task: JoinHandle<()>,
-    activity: Arc<Activity>,
-}
-
-/// How [`Reader::drain`] ended.
-enum Drained {
-    /// The output ended, or the client disconnected.
-    Ended,
-    /// The output stayed open, and the server stopped reading it.
-    Dropped,
-    /// The client did not take a line within the client timeout.
-    Stalled,
-}
-
-/// The value of [`Activity::idle_since`] while the task sends a line to the client.
-const SENDING: u64 = u64::MAX;
-
-/// What the task of a [`Reader`] tells about its work.
-struct Activity {
-    /// The start of the task.
-    start: Instant,
-    /// When the task last started to wait for the command, in milliseconds after `start`:
-    /// when the last line arrived, or when its send to the client ended, if this was later.
-    /// [`SENDING`] while the task waits for the client.
-    idle_since: AtomicU64,
-    /// Told when a send to the client ends.
-    sent: Notify,
-}
-
-impl Activity {
-    fn new() -> Activity {
-        Activity {
-            start: Instant::now(),
-            idle_since: AtomicU64::new(0),
-            sent: Notify::new(),
-        }
-    }
-
-    /// The task waits for the client.
-    fn sending(&self) {
-        self.idle_since.store(SENDING, Ordering::Release);
-    }
-
-    /// The task waits for the command again.
-    fn idle(&self) {
-        let elapsed = u64::try_from(self.start.elapsed().as_millis()).unwrap_or(SENDING - 1);
-        self.idle_since
-            .store(elapsed.min(SENDING - 1), Ordering::Release);
-        self.sent.notify_one();
-    }
-
-    /// When the task started to wait for the command, or `None` while it waits for the client.
-    fn idle_since(&self) -> Option<Instant> {
-        match self.idle_since.load(Ordering::Acquire) {
-            SENDING => None,
-            milliseconds => Some(
-                self.start
-                    .checked_add(Duration::from_millis(milliseconds))
-                    .unwrap_or(self.start),
-            ),
-        }
-    }
-}
-
-impl Reader {
-    fn start(
-        stream: impl AsyncRead + Unpin + Send + 'static,
-        kind: Stream,
-        watch: &Watch,
-        stalled: &Arc<watch::Sender<bool>>,
-    ) -> Reader {
-        let activity = Arc::new(Activity::new());
-        let task = tokio::spawn(forward(
-            stream,
-            kind,
-            Forward {
-                sender: watch.sender.clone(),
-                client_timeout: watch.client_timeout,
-                stalled: Arc::clone(stalled),
-                activity: Arc::clone(&activity),
-            },
-        ));
-        Reader { task, activity }
-    }
-
-    /// Wait until the task has passed on the rest of the output, at most until `end`. Stop it
-    /// [`DRAIN_TIME`] after its last line, or after `start` (the end of the command) if this is
-    /// later, while the task does not wait for the client: a send to the client ends within the
-    /// client timeout. Stop it at once when the client stops reading (`stalled`). When the
-    /// server stops (`shutdown`), move `end` to at most [`DRAIN_TIME`] after the stop.
-    async fn drain(
-        mut self,
-        start: Instant,
-        end: &mut Instant,
-        stalled: &mut watch::Receiver<bool>,
-        shutdown: &mut watch::Receiver<bool>,
-    ) -> Drained {
-        enum Event {
-            Stalled,
-            Ended,
-            Shutdown,
-            Progress,
-        }
-        let quiet_end = |since: Instant| since.max(start) + DRAIN_TIME;
-        let mut shortened = false;
-        loop {
-            let until = match self.activity.idle_since() {
-                Some(since) => (*end).min(quiet_end(since)),
-                None => *end,
-            };
-            let event = tokio::select! {
-                biased;
-                () = raised(stalled) => Event::Stalled,
-                _ = &mut self.task => Event::Ended,
-                () = raised(shutdown), if !shortened => Event::Shutdown,
-                () = self.activity.sent.notified() => Event::Progress,
-                () = tokio::time::sleep_until(until) => Event::Progress,
-            };
-            match event {
-                Event::Stalled => {
-                    self.stop().await;
-                    return Drained::Stalled;
+            changed = progress.changed() => {
+                if changed.is_err() {
+                    return false;
                 }
-                Event::Ended => return Drained::Ended,
-                Event::Shutdown => {
-                    shortened = true;
-                    *end = (*end).min(Instant::now() + DRAIN_TIME);
-                }
-                Event::Progress => {}
+                quiet_end = after(Instant::now(), DRAIN_TIME);
             }
-            let now = Instant::now();
-            let quiet = self
-                .activity
-                .idle_since()
-                .is_some_and(|since| now >= quiet_end(since));
-            if now >= *end || quiet {
-                self.stop().await;
-                return Drained::Dropped;
-            }
+            () = tokio::time::sleep_until(end.min(quiet_end)) => return false,
         }
-    }
-
-    /// Stop the task, and wait until it has ended: no line of it follows.
-    async fn stop(mut self) {
-        self.task.abort();
-        let _ = (&mut self.task).await;
     }
 }
 
@@ -584,49 +487,52 @@ enum Stream {
     Error,
 }
 
-/// What [`forward`] needs.
-struct Forward {
-    sender: mpsc::Sender<Bytes>,
-    client_timeout: Duration,
-    /// Set when the client does not take a line within the client timeout.
-    stalled: Arc<watch::Sender<bool>>,
-    activity: Arc<Activity>,
-}
-
-/// Send each line of `stream` to the client, until the end of the stream, until the client
-/// disconnects, or until the client does not take a line within the client timeout.
-async fn forward(stream: impl AsyncRead + Unpin, kind: Stream, forward: Forward) {
+/// Add each line of `stream` to the output of the run, until the end of the stream. A line of
+/// standard error becomes a `server-log` record. An empty line of standard output is not a
+/// record: an empty line of the response means that the server is alive.
+async fn forward<R: AsyncRead + Unpin>(
+    run: &Run,
+    stream: Option<R>,
+    kind: Stream,
+    description: &str,
+    reported: &AtomicBool,
+) {
+    let Some(stream) = stream else {
+        return;
+    };
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
     loop {
         line.clear();
-        let message = match read_line(&mut reader, &mut line).await {
+        match read_line(&mut reader, &mut line).await {
             Ok(Line::End) | Err(_) => return,
-            Ok(Line::TooLong) => log_record(&format!(
-                "nanoflash-server: a line of the command was longer than {MAXIMUM_LINE} bytes and was dropped"
-            )),
+            Ok(Line::TooLong) => store(
+                run,
+                &log_record(&format!(
+                    "nanoflash-server: a line of the command was longer than {MAXIMUM_LINE} bytes and was dropped"
+                )),
+                description,
+                reported,
+            ),
             Ok(Line::Complete) => match kind {
                 Stream::Output => {
                     if line.last() != Some(&b'\n') {
                         line.push(b'\n');
                     }
-                    Bytes::copy_from_slice(&line)
+                    if line.len() > 1 {
+                        store(run, &line, description, reported);
+                    }
                 }
                 Stream::Error => {
                     let text = String::from_utf8_lossy(&line);
-                    log_record(text.trim_end_matches(['\n', '\r']))
+                    store(
+                        run,
+                        &log_record(text.trim_end_matches(['\n', '\r'])),
+                        description,
+                        reported,
+                    );
                 }
             },
-        };
-        forward.activity.sending();
-        match tokio::time::timeout(forward.client_timeout, forward.sender.send(message)).await {
-            Ok(Ok(())) => forward.activity.idle(),
-            // The client disconnected.
-            Ok(Err(_)) => return,
-            Err(_) => {
-                forward.stalled.send_replace(true);
-                return;
-            }
         }
     }
 }
@@ -771,6 +677,7 @@ fn collect_output(child: &mut Child) -> JoinHandle<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing;
 
     #[test]
     fn timeouts_round_up_to_seconds() {
@@ -782,9 +689,8 @@ mod tests {
     #[test]
     fn records() {
         let outcome = Outcome {
-            exit_code: 3,
+            exit_code: Some(3),
             stop: None,
-            stalled_after_end: false,
         };
         assert_eq!(
             result_record(&outcome),
@@ -797,38 +703,10 @@ mod tests {
     }
 
     #[test]
-    fn recovery() {
-        let outcome = |exit_code, stop| Outcome {
-            exit_code,
-            stop,
-            stalled_after_end: false,
-        };
-        assert!(outcome(2, None).needs_recovery());
-        assert!(!outcome(0, None).needs_recovery());
-        assert!(!outcome(4, None).needs_recovery());
-        for stop in [Stop::Deadline, Stop::Disconnected, Stop::Stalled] {
-            assert!(outcome(137, Some(stop)).needs_recovery());
-        }
-        assert!(!outcome(137, Some(Stop::Shutdown)).needs_recovery());
-        assert!(outcome(137, Some(Stop::Deadline)).timed_out_by_server());
-        assert!(!outcome(137, Some(Stop::Stalled)).timed_out_by_server());
-        // The command ended on its own: the board needs no recovery, the connection closes.
-        let after_end = Outcome {
-            exit_code: 0,
-            stop: None,
-            stalled_after_end: true,
-        };
-        assert!(!after_end.needs_recovery());
-        assert!(after_end.client_stalled());
-        assert!(outcome(137, Some(Stop::Stalled)).client_stalled());
-        assert!(!outcome(0, None).client_stalled());
-    }
-
-    #[test]
     fn arguments() {
         let invocation = Invocation {
             command: "nanoflash".into(),
-            image: "/state/job/image.elf".into(),
+            image: "/state/run/image.elf".into(),
             manifest: "/boards/board.toml".into(),
             board: Some("nano33ble".into()),
             port: "/dev/ttyACM0".into(),
@@ -845,7 +723,7 @@ mod tests {
             arguments,
             [
                 "run",
-                "/state/job/image.elf",
+                "/state/run/image.elf",
                 "--board",
                 "/boards/board.toml",
                 "--board-identifier",
@@ -889,5 +767,117 @@ mod tests {
             read_line(&mut reader, &mut line).await.unwrap(),
             Line::End
         ));
+    }
+
+    /// Run `script` as the image of a run, with the fake command of the integration tests, and
+    /// return the output file of the run.
+    async fn output_of(script: &str) -> (Vec<String>, Outcome, tempfile::TempDir) {
+        let directory = testing::directory();
+        let run = testing::run(directory.path(), "run", script);
+        let invocation = Invocation {
+            command: testing::fake_command(),
+            image: run.image.clone(),
+            manifest: "board.toml".into(),
+            board: None,
+            port: "/dev/null".into(),
+            until: None,
+            fail_on: Vec::new(),
+            timeout: Duration::from_secs(5),
+        };
+        run.start().unwrap();
+        let (_stop, shutdown) = watch::channel(false);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let outcome = execute(
+            &run,
+            invocation,
+            deadline,
+            Duration::from_secs(5),
+            shutdown,
+            "test",
+        )
+        .await;
+        let lines = std::fs::read_to_string(run.output_path())
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        (lines, outcome, directory)
+    }
+
+    #[tokio::test]
+    async fn empty_lines_of_the_command_are_not_stored() {
+        let (lines, outcome, directory) =
+            output_of("echo\necho '{\"a\":1}'\necho 'a warning' >&2\n").await;
+        assert_eq!(
+            outcome,
+            Outcome {
+                exit_code: Some(0),
+                stop: None
+            }
+        );
+        // The first line is the arguments that the fake command prints.
+        assert!(lines[0].starts_with("{\"arguments\":"), "{lines:?}");
+        assert!(lines.iter().all(|line| !line.is_empty()), "{lines:?}");
+        assert_eq!(lines[1..].len(), 3, "{lines:?}");
+        assert!(lines.contains(&"{\"a\":1}".to_string()), "{lines:?}");
+        assert!(
+            lines.contains(&"{\"record\":\"server-log\",\"text\":\"a warning\"}".to_string()),
+            "{lines:?}"
+        );
+        assert_eq!(
+            lines.last().unwrap(),
+            "{\"record\":\"server-result\",\"exit-code\":0,\"timed-out-by-server\":false}"
+        );
+        // The image and the temporary files are gone, the output stays.
+        let mut names: Vec<_> = std::fs::read_dir(directory.path().join("run"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["output.ndjson"]);
+    }
+
+    #[tokio::test]
+    async fn a_command_that_cannot_start_gives_exit_code_255() {
+        let directory = testing::directory();
+        let run = testing::run(directory.path(), "run", "exit 0\n");
+        let invocation = Invocation {
+            command: directory.path().join("missing-command"),
+            image: run.image.clone(),
+            manifest: "board.toml".into(),
+            board: None,
+            port: "/dev/null".into(),
+            until: None,
+            fail_on: Vec::new(),
+            timeout: Duration::from_secs(5),
+        };
+        run.start().unwrap();
+        let (_stop, shutdown) = watch::channel(false);
+        let outcome = execute(
+            &run,
+            invocation,
+            Instant::now() + Duration::from_secs(20),
+            Duration::from_secs(5),
+            shutdown,
+            "test",
+        )
+        .await;
+        assert_eq!(
+            outcome,
+            Outcome {
+                exit_code: Some(255),
+                stop: None
+            }
+        );
+        assert!(!outcome.needs_recovery());
+        let output = std::fs::read_to_string(run.output_path()).unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("nanoflash-server: cannot start nanoflash:"),
+            "{lines:?}"
+        );
+        assert!(lines[1].contains("\"exit-code\":255"), "{lines:?}");
+        assert_eq!(run.state(), crate::run::RunState::Finished);
     }
 }

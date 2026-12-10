@@ -42,18 +42,15 @@ async fn wait_free(server: &Server, target: &str, limit: Duration) -> bool {
 }
 
 /// A client that reads the header of the response and then nothing more must not hold the
-/// board: after the client timeout, the server stops the command, recovers the board and
-/// closes the connection.
+/// board: a write to it stays blocked, and after the client timeout the server closes the
+/// connection and cancels the run. The server stops the command and recovers the board.
 #[tokio::test]
 async fn stalled_client_gives_the_board_back() {
     let server = Server::start(&[("client-timeout", "\"1s\"")]);
+    // The output is larger than the buffers of the connection. The command goes on after it.
+    let script = "yes '{\"line\":\"a line of output\"}' | head -c 16777216\nsleep 10\n";
     let (response, _connection) = server
-        .send(
-            "POST",
-            "/targets/board-1/run",
-            Some(TOKEN),
-            "yes '{\"line\":\"a line of output\"}'\n",
-        )
+        .send("POST", "/targets/board-1/run", Some(TOKEN), script)
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     server.wait_busy("board-1").await;
@@ -65,10 +62,7 @@ async fn stalled_client_gives_the_board_back() {
     );
     assert!(wait_file(&server.path("recovered")).await);
     let log = log(&server);
-    assert!(
-        log.contains("stopped because the client stopped reading"),
-        "{log}"
-    );
+    assert!(log.contains("stopped by a cancel"), "{log}");
     assert!(log.contains("closed, the client stopped reading"), "{log}");
     drop(response);
 }
@@ -145,45 +139,6 @@ async fn output_held_open_after_the_end() {
         silence >= Duration::from_millis(1500) && silence <= Duration::from_millis(3500),
         "the server read the output for {silence:?} after the last line"
     );
-}
-
-/// A client that stops reading after the command ended does not hold the board: the server
-/// stops reading the output after the client timeout, closes the connection and runs no
-/// recovery, because the command ended on its own.
-#[tokio::test]
-async fn client_stalled_after_the_end() {
-    let server = Server::start(&[("client-timeout", "\"1s\"")]);
-    let writer = server.path("writer");
-    // A process of a new session writes output without end after the command ended.
-    let script = format!(
-        "setsid sh -c 'echo $$ > {}; exec yes \"{{\\\"line\\\":\\\"a line of output\\\"}}\"' &\n{}",
-        writer.display(),
-        session_started(&writer)
-    );
-    let (response, _connection) = server
-        .send("POST", "/targets/board-1/run", Some(TOKEN), script)
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let start = Instant::now();
-    // The client keeps the response and the connection, and reads nothing.
-    let free = wait_free(&server, "board-1", Duration::from_secs(10)).await;
-    let elapsed = start.elapsed();
-    kill_process(&writer);
-    let log = log(&server);
-    assert!(free, "the board stayed busy, log: {log}");
-    assert!(
-        elapsed < Duration::from_secs(5),
-        "the board was busy for {elapsed:?}, log: {log}"
-    );
-    assert!(
-        log.contains(
-            "run ended with exit code 0, the client stopped reading after the command ended"
-        ),
-        "{log}"
-    );
-    assert!(log.contains("closed, the client stopped reading"), "{log}");
-    assert!(!server.path("recovered").exists());
-    drop(response);
 }
 
 #[tokio::test]

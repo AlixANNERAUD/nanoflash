@@ -178,10 +178,14 @@ async fn streamed_lines_and_result() {
         .collect();
 
     let arguments = arguments(&records);
-    let state = server.path("state/jobs");
     assert_eq!(arguments[0], "run");
-    assert!(arguments[1].starts_with(&format!("{}/job-", state.display())));
-    assert!(arguments[1].ends_with("/image.bin"));
+    // The image is `<state>/runs/<identifier>/image.bin`.
+    let image = Path::new(&arguments[1]);
+    let run_directory = image.parent().unwrap();
+    assert_eq!(run_directory.parent().unwrap(), server.path("state/runs"));
+    let identifier = run_directory.file_name().unwrap().to_str().unwrap();
+    assert!(uuid::Uuid::parse_str(identifier).is_ok(), "{identifier}");
+    assert_eq!(image.file_name().unwrap(), "image.bin");
     // The timeout of 1 h is clamped to the maximum of 10 s.
     assert_eq!(
         arguments[2..],
@@ -220,9 +224,66 @@ async fn streamed_lines_and_result() {
     );
     assert_eq!(output.len(), 4);
 
-    // The image is deleted after the run.
-    let leftovers: Vec<_> = std::fs::read_dir(&state).unwrap().collect();
-    assert!(leftovers.is_empty(), "{leftovers:?}");
+    // The run is finished when the response ends, and the server deleted the image before that:
+    // the directory of the run keeps the output only. The wait is a bound for a slow machine.
+    let names = wait_for_names(run_directory, &["output.ndjson"]).await;
+    assert_eq!(names, ["output.ndjson"], "{names:?}");
+    // The output file holds the records that the client got.
+    assert_eq!(
+        std::fs::read(run_directory.join("output.ndjson")).unwrap(),
+        body
+    );
+}
+
+/// The sorted names in `directory`, as soon as they are `expected`, or after 5 s.
+async fn wait_for_names(directory: &Path, expected: &[&str]) -> Vec<String> {
+    let start = Instant::now();
+    loop {
+        let mut names: Vec<String> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        if names == expected || start.elapsed() > Duration::from_secs(5) {
+            return names;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// An empty line of the command is not a record: the response has none.
+#[tokio::test]
+async fn empty_lines_of_the_command_are_not_sent() {
+    let server = Server::start(&[]);
+    let (status, records) = server
+        .run("board-1", "", "echo\necho '{\"line\":1}'\n")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        output(&records),
+        [
+            serde_json::json!({"line": 1}),
+            serde_json::json!({"record": "server-result", "exit-code": 0, "timed-out-by-server": false})
+        ]
+    );
+}
+
+/// The runs do not survive a restart: the server deletes the runs of the process before, and the
+/// jobs of an older server.
+#[tokio::test]
+async fn a_restart_deletes_the_runs() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let (path, _) = write_configuration(directory.path(), &[]);
+    let state = directory.path().join("state");
+    std::fs::create_dir_all(state.join("runs/old")).unwrap();
+    std::fs::write(state.join("runs/old/output.ndjson"), "{}\n").unwrap();
+    std::fs::create_dir_all(state.join("jobs/job-old")).unwrap();
+    let server = Server::launch(directory, server_command(&path));
+    assert!(!state.join("runs/old").exists());
+    assert!(!state.join("jobs/job-old").exists());
+    // The directory of the runs is there for the next runs.
+    assert!(state.join("runs").is_dir());
+    drop(server);
 }
 
 #[tokio::test]

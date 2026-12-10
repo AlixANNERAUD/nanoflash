@@ -8,7 +8,7 @@ pub mod targets;
 pub mod upload;
 
 use crate::problem::{Problem, ProblemType};
-use crate::server::State;
+use crate::state::State;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::http::{HeaderValue, StatusCode, header};

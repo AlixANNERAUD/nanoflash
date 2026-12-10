@@ -4,12 +4,12 @@
 //! addresses and their handlers are in `api`.
 
 use crate::api;
-use crate::api::targets::JOB_PREFIX;
 use crate::configuration::{self, Configuration};
 use crate::connection::WriteLimit;
 use crate::job;
-use crate::queue::Queue;
-use axum::Extension;
+use crate::state::{Counter, State};
+use crate::store::Store;
+use crate::worker::{self, TargetQueue};
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
@@ -17,10 +17,9 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
 
 /// How long the server waits before it accepts again after an error, such as too many open
@@ -33,53 +32,12 @@ const SHUTDOWN_TIME: Duration = Duration::from_secs(15);
 // A job that the stop of the server stops ends before the server.
 const _: () = assert!(job::SHUTDOWN_JOB_TIME.as_millis() < SHUTDOWN_TIME.as_millis());
 
-/// The configuration, the queue of each target and what the server needs to stop.
-pub struct State {
-    pub configuration: Configuration,
-    /// The queue of each target, at the index of the target in the configuration.
-    pub queues: Vec<Queue>,
-    /// The directory of the jobs, below the state directory.
-    pub jobs_directory: PathBuf,
-    /// Becomes `true` when the server stops.
-    pub shutdown: watch::Receiver<bool>,
-    /// The jobs that run, so that the server waits for them when it stops.
-    pub running: Arc<Counter>,
-}
-
-/// A number of running tasks.
-#[derive(Default)]
-pub struct Counter(AtomicUsize);
-
-/// One running task of a [`Counter`].
-pub struct Running(Arc<Counter>);
-
-impl Counter {
-    pub fn enter(self: &Arc<Self>) -> Running {
-        self.0.fetch_add(1, Ordering::AcqRel);
-        Running(Arc::clone(self))
-    }
-
-    fn count(&self) -> usize {
-        self.0.load(Ordering::Acquire)
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.0.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// A request extension that a job uses to close the connection of its client.
-#[derive(Clone)]
-pub struct ConnectionAbort(pub Arc<Notify>);
-
 /// Listen on the address of the configuration and serve requests until the process gets
 /// `SIGINT` or `SIGTERM`. Then stop accepting, stop the jobs, and wait for them and for the
 /// connections for at most [`SHUTDOWN_TIME`].
 pub async fn serve(configuration: Configuration) -> Result<(), String> {
     // The lock is held until the server ends.
-    let (_lock, jobs_directory) = prepare_state_directory(&configuration.state_directory)?;
+    let (_lock, runs_directory) = prepare_state_directory(&configuration.state_directory)?;
     let listener = TcpListener::bind(configuration.listen)
         .await
         .map_err(|error| format!("cannot listen on {}: {error}", configuration.listen))?;
@@ -88,10 +46,10 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
         .map_err(|error| format!("cannot read the address of the server: {error}"))?;
     // The tests read the port from this line.
     println!("listening on http://{address}");
-    let queues = configuration
+    let targets = configuration
         .targets
         .iter()
-        .map(|_| Queue::new(configuration.queue_length))
+        .map(|_| TargetQueue::new(configuration.queue_length, configuration.queue_wait))
         .collect();
     let maximum_connections = configuration.maximum_connections;
     let connections = Arc::new(Semaphore::new(maximum_connections));
@@ -99,11 +57,16 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
     let running = Arc::new(Counter::default());
     let state = Arc::new(State {
         configuration,
-        queues,
-        jobs_directory,
+        targets,
+        store: Store::default(),
+        runs_directory,
         shutdown,
         running: Arc::clone(&running),
     });
+    // One worker for each target: it owns the board.
+    let workers: Vec<_> = (0..state.configuration.targets.len())
+        .map(|index| worker::spawn(Arc::clone(&state), index))
+        .collect();
 
     let signal = shutdown_signal();
     tokio::pin!(signal);
@@ -135,7 +98,11 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
     drop(listener);
     let _ = stop.send(true);
     let end = Instant::now() + SHUTDOWN_TIME;
-    while (running.count() > 0 || connections.available_permits() < maximum_connections)
+    // A worker ends after its run, and after it finished the queued runs. A connection ends
+    // after the output of its run.
+    while (running.count() > 0
+        || workers.iter().any(|worker| !worker.is_finished())
+        || connections.available_permits() < maximum_connections)
         && Instant::now() < end
     {
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -146,19 +113,16 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
     Ok(())
 }
 
-/// Serve the requests of one connection. The connection ends when the client closes it, when
-/// a job tells that its client stopped reading, or when the server stops.
+/// Serve the requests of one connection. The connection ends when the client closes it, when a
+/// write to the client stays blocked for the client timeout, or when the server stops.
 async fn connection(
     state: Arc<State>,
     stream: TcpStream,
     peer: SocketAddr,
     _permit: OwnedSemaphorePermit,
 ) {
-    let abort = Arc::new(Notify::new());
-    let router =
-        api::router(Arc::clone(&state)).layer(Extension(ConnectionAbort(Arc::clone(&abort))));
-    let service = TowerToHyperService::new(router);
     let client_timeout = state.configuration.client_timeout;
+    let service = TowerToHyperService::new(api::router(Arc::clone(&state)));
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(client_timeout)
@@ -170,10 +134,6 @@ async fn connection(
     let mut shutdown = state.shutdown.clone();
     let result = tokio::select! {
         result = connection.as_mut() => Some(result),
-        () = abort.notified() => {
-            eprintln!("connection from {peer}: closed, the client stopped reading");
-            None
-        }
         () = job::stopping(&mut shutdown) => {
             // Finish the response in progress, then close.
             connection.as_mut().graceful_shutdown();
@@ -204,8 +164,9 @@ fn timed_out(error: &(dyn Error + 'static)) -> bool {
 }
 
 /// Create the state directory, private to the user of the server, and lock it, so that a second
-/// server refuses it. Create the directory of the jobs in it, and delete the jobs that a stopped
-/// server left there. Return the lock file and the directory of the jobs.
+/// server refuses it. Delete the runs that a stopped server left, and the jobs that an older
+/// server left. Create the directory of the runs in it. Return the lock file and the directory of
+/// the runs.
 fn prepare_state_directory(directory: &Path) -> Result<(std::fs::File, PathBuf), String> {
     let create = |path: &Path| {
         let mut builder = std::fs::DirBuilder::new();
@@ -244,18 +205,19 @@ fn prepare_state_directory(directory: &Path) -> Result<(std::fs::File, PathBuf),
             ));
         }
     }
-    let jobs = directory.join("jobs");
-    create(&jobs)?;
-    let entries = std::fs::read_dir(&jobs)
-        .map_err(|error| format!("state-directory: cannot read {}: {error}", jobs.display()))?;
-    for entry in entries.flatten() {
-        let stale = entry.file_name().to_string_lossy().starts_with(JOB_PREFIX)
-            && entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if stale && let Err(error) = std::fs::remove_dir_all(entry.path()) {
-            eprintln!("cannot delete {}: {error}", entry.path().display());
+    // Runs do not survive a restart: a client that asks for a run of the old process gets 404.
+    // Older servers kept the images of their jobs in `jobs`.
+    for stale in ["runs", "jobs"] {
+        let path = directory.join(stale);
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!("cannot delete {}: {error}", path.display()),
         }
     }
-    Ok((lock, jobs))
+    let runs = directory.join("runs");
+    create(&runs)?;
+    Ok((lock, runs))
 }
 
 async fn shutdown_signal() {

@@ -1,9 +1,14 @@
 //! Helpers of the unit tests.
 
+use crate::configuration::{self, Configuration};
 use crate::run::{Parameters, Run};
-use std::path::Path;
+use crate::state::{Counter, State};
+use crate::store::Store;
+use crate::worker::TargetQueue;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 /// A new empty directory in the target directory of Cargo, not in the temporary directory of the
@@ -26,6 +31,11 @@ pub fn parameters() -> Parameters {
     }
 }
 
+/// The `nanoflash` command of the integration tests: it runs its image as a shell script.
+pub fn fake_command() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-nanoflash")
+}
+
 /// A queued run for the first target, in the directory `name` of `directory`, with the shell
 /// script `script` as its image.
 pub fn run(directory: &Path, name: &str, script: &str) -> Arc<Run> {
@@ -43,4 +53,38 @@ pub fn run(directory: &Path, name: &str, script: &str) -> Arc<Run> {
         directory.join("output.ndjson"),
     )
     .unwrap()
+}
+
+/// A configuration with one target, `board-1`, and the fake command. `settings` are more
+/// top-level fields.
+pub fn configuration(settings: &str) -> Configuration {
+    let boards = Path::new(env!("CARGO_MANIFEST_DIR")).join("../nanoflash/tests/boards");
+    let text = format!(
+        "listen = \"127.0.0.1:0\"\nstate-directory = \"state\"\ncommand = {:?}\n{settings}\n[[target]]\nname = \"board-1\"\nmanifest = \"nano33ble.toml\"\nport = \"/dev/null\"\n",
+        fake_command().display().to_string()
+    );
+    configuration::parse(&text, &boards).unwrap()
+}
+
+/// The state of a server with the configuration of [`configuration`], and the sender that stops
+/// it.
+pub fn state(directory: &Path, settings: &str) -> (Arc<State>, watch::Sender<bool>) {
+    let configuration = configuration(settings);
+    let targets = configuration
+        .targets
+        .iter()
+        .map(|_| TargetQueue::new(configuration.queue_length, configuration.queue_wait))
+        .collect();
+    let runs_directory = directory.join("runs");
+    std::fs::create_dir_all(&runs_directory).unwrap();
+    let (stop, shutdown) = watch::channel(false);
+    let state = State {
+        configuration,
+        targets,
+        store: Store::default(),
+        runs_directory,
+        shutdown,
+        running: Arc::new(Counter::default()),
+    };
+    (Arc::new(state), stop)
 }
