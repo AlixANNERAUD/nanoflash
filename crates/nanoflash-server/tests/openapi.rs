@@ -299,8 +299,7 @@ async fn answers_match_their_schemas() {
         accepts(&target_schema, target, "a target");
     }
 
-    // Problems without the member `written`. Only `input-full` has it, and this test does not
-    // make one.
+    // Problems without the member `written`. Only `input-full` has it, and its own test checks it.
     let problem_schema = schema(&document, "ProblemDetail");
     let (status, headers, body) = server.call("GET", "/runs/not-a-run", Some(TOKEN), "").await;
     let detail = problem(status, &headers, &body, "run-not-found");
@@ -316,4 +315,53 @@ async fn answers_match_their_schemas() {
     for record in &records {
         accepts(&line_schema, record, "a record");
     }
+}
+
+/// The problem `input-full` is the only one with the member `written`. A real body of it, from a
+/// command that does not read its standard input, matches the schema `ProblemDetail`.
+#[tokio::test]
+async fn the_input_full_problem_matches_the_schema() {
+    let server = Server::start(&[("client-timeout", "\"1s\"")]);
+    let (status, _, run) = server.create("board-1", "", "sleep 10\n".to_string()).await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    let identifier = run["identifier"].as_str().unwrap();
+    wait_running(&server, identifier).await;
+
+    let (headers, body, _) = fill_pipe(&server, identifier).await;
+    let detail = problem(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &headers,
+        &body,
+        "input-full",
+    );
+    let written = detail["written"].as_u64();
+    assert!(
+        written.is_some_and(|written| written <= 65536),
+        "the member written is missing or too long: {detail}"
+    );
+    let document = document();
+    accepts(
+        &schema(&document, "ProblemDetail"),
+        &detail,
+        "the problem input-full",
+    );
+
+    // The schema does not accept `written` of another type: the check is not vacuous.
+    let mut wrong = detail.clone();
+    wrong["written"] = json!("many");
+    assert!(
+        !schema(&document, "ProblemDetail").is_valid(&wrong),
+        "a text for written passed the schema"
+    );
+
+    let (status, _, body) = server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/cancel"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    server.wait_finished(identifier).await;
 }

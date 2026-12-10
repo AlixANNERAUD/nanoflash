@@ -535,3 +535,51 @@ pub async fn wait_stopped(path: &Path) -> bool {
     }
     false
 }
+
+/// Wait at most 10 s until the run `identifier` is running.
+pub async fn wait_running(server: &Server, identifier: &str) {
+    let start = Instant::now();
+    loop {
+        let (status, run) = server.get_run(identifier).await;
+        assert_eq!(status, StatusCode::OK, "{run}");
+        if run["state"] == "running" {
+            return;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "the run did not start: {run}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// `POST /runs/{identifier}/input`.
+pub async fn input(
+    server: &Server,
+    identifier: &str,
+    body: impl Into<bytes::Bytes>,
+) -> (StatusCode, hyper::HeaderMap, String) {
+    server
+        .call(
+            "POST",
+            &format!("/runs/{identifier}/input"),
+            Some(TOKEN),
+            body,
+        )
+        .await
+}
+
+/// Send requests of 64 KiB until one answers `503`: the pipe of the command is full. The size of
+/// the pipe depends on the system, so the test sends at most 64 requests (4 MiB). Return the
+/// answer, and the time that the request waited.
+pub async fn fill_pipe(server: &Server, identifier: &str) -> (hyper::HeaderMap, String, Duration) {
+    for _ in 0..64 {
+        let start = Instant::now();
+        let (status, headers, body) = input(server, identifier, vec![b'a'; 65536]).await;
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            return (headers, body, start.elapsed());
+        }
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    panic!("the pipe of the command did not fill");
+}
