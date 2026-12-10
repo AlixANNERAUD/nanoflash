@@ -170,6 +170,15 @@ struct Shared {
     /// The address that cancels the run on the server. The command sets it once, when the server
     /// has created the run. The handler of a signal sends the cancel there.
     run: OnceLock<String>,
+    /// The command has finished (see `State::finished`). The flag is outside the lock, so that
+    /// the handler of a signal and the forwarder of the input can read it while a write holds
+    /// the lock.
+    ended: AtomicBool,
+    /// The handler of a signal has started. From then on the handler decides how the command
+    /// ends: a record of the server that comes while the cancel is on its way does not finish
+    /// the run and does not give a result. Without this, the `server-result` of the cancelled
+    /// run (137) could win over the `interrupted` result and the exit code 6.
+    interrupting: AtomicBool,
 }
 
 /// The value of `Shared::code` when no code was set.
@@ -200,12 +209,19 @@ impl Shared {
             }),
             code: AtomicU16::new(NO_CODE),
             run: OnceLock::new(),
+            ended: AtomicBool::new(false),
+            interrupting: AtomicBool::new(false),
         })
     }
 
     /// Sets the exit code for the watchdog of the handler. See `Shared::code`.
     fn set_code(&self, code: u8) {
         self.code.store(u16::from(code), Ordering::SeqCst);
+    }
+
+    /// Whether the handler of a signal has started.
+    fn interrupting(&self) -> bool {
+        self.interrupting.load(Ordering::SeqCst)
     }
 
     /// The exit code for the watchdog of the handler, when the command set one.
@@ -259,7 +275,9 @@ impl<'a> Printer<'a> {
                 if let Some(last) = bytes.last() {
                     shared.at_line_start = *last == b'\n';
                 }
-                if let Some(code) = self.pending_result.take() {
+                if let Some(code) = self.pending_result.take()
+                    && !self.shared.interrupting()
+                {
                     shared.result = Some(code);
                 }
                 Ok(())
@@ -276,7 +294,9 @@ impl<'a> Printer<'a> {
     fn note(&mut self, text: &str) {
         let mut shared = locked(&self.shared);
         let _ = writeln!(self.err, "{}", plain(text));
-        if let Some(code) = self.pending_result.take() {
+        if let Some(code) = self.pending_result.take()
+            && !self.shared.interrupting()
+        {
             shared.result = Some(code);
         }
     }
@@ -294,9 +314,15 @@ impl<'a> Printer<'a> {
     /// ends. The command calls it before it writes the last record of the server, before it
     /// reports a failure and before it returns, so a signal after that point changes nothing,
     /// and the watchdog of a handler that waits for a blocked write ends the command with `code`.
+    ///
+    /// After the handler of a signal has started, the handler decides: the call changes nothing.
     fn finish(&self, code: u8) {
+        if self.shared.interrupting() {
+            return;
+        }
         self.shared.set_code(code);
         locked(&self.shared).finished = true;
+        self.shared.ended.store(true, Ordering::SeqCst);
     }
 
     /// Shows a line of the device. An incomplete line has no line ending, as in the monitor.
@@ -1152,6 +1178,13 @@ fn run(
         Ok(code) => *code,
         Err(fault) => fault.code,
     });
+    // A signal that arrived during the run: the handler ends the process with its own code, 6 or
+    // the code of the result that the output already says. The command must not return first, or
+    // its code (137 for a run that the cancel killed) would win. The handler ends within
+    // `SIGNAL_LIMIT`, so the wait is bounded.
+    if printer.shared.interrupting() {
+        (services.sleep)(SIGNAL_LIMIT.saturating_mul(2));
+    }
     match outcome {
         Ok(code) => code,
         Err(fault) => {
@@ -1251,9 +1284,13 @@ fn interrupted(
         });
         // The watchdog ends when this closure ends and drops the sender.
         let _ended = ended;
+        // From here on, the handler decides how the command ends.
+        shared.interrupting.store(true, Ordering::SeqCst);
         // The cancel goes before the lock: a main thread that is blocked in a write holds the
-        // lock, and the server must still stop the run.
-        if let Some(address) = shared.run.get()
+        // lock, and the server must still stop the run. It does not go when the command has
+        // finished: the run is over.
+        if !shared.ended.load(Ordering::SeqCst)
+            && let Some(address) = shared.run.get()
             && !cancel(address)
         {
             let _ = writeln!(
@@ -2395,6 +2432,101 @@ mod tests {
             err.text(),
             "result: interrupted, the run was not complete\n"
         );
+    }
+
+    #[test]
+    fn a_record_after_the_signal_does_not_end_the_run() {
+        // The handler has started and the cancel is on its way. The server stops the command and
+        // sends its `server-result` (137, `stopped-by: cancel`) before the handler takes the lock.
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        printer.shared.interrupting.store(true, Ordering::SeqCst);
+        let records = lines(&[
+            r#"{"event":"result","result":"passed","matched":"done","line":"done"}"#,
+            r#"{"record":"server-result","exit-code":137,"stopped-by":"cancel","timed-out-by-server":false}"#,
+        ]);
+        assert_eq!(stream(records.as_bytes(), &mut printer).unwrap(), 137);
+        printer.finish(137);
+        // Neither the result of the run nor the end of the command was recorded.
+        assert!(!locked(&printer.shared).finished);
+        assert_eq!(locked(&printer.shared).result, None);
+        assert!(!printer.shared.ended.load(Ordering::SeqCst));
+        // The handler writes `interrupted` and asks for exit code 6.
+        let exits = signal(&printer.shared, &interrupt(true), false, &out, &err);
+        assert_eq!(exits, [6]);
+        assert!(
+            err.text()
+                .ends_with("result: interrupted, the run was not complete\n")
+        );
+    }
+
+    #[test]
+    fn the_command_waits_for_the_handler_of_a_signal_before_it_returns() {
+        // A signal that arrives during the run: the command returns only after a wait that the
+        // handler can use to end the process.
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let shared = std::cell::RefCell::new(None);
+        let mut script = run_responses(&lines(&[RESULT_0])).into_iter();
+        let mut send = |_: &Request<'_>| script.next().unwrap();
+        let mut install = |_: Interrupt, state: Arc<Shared>| {
+            state.interrupting.store(true, Ordering::SeqCst);
+            *shared.borrow_mut() = Some(state);
+        };
+        let waits = std::cell::RefCell::new(Vec::new());
+        let mut sleep = |duration: Duration| waits.borrow_mut().push(duration);
+        let mut services = Services {
+            available: true,
+            token: Some("t".to_string()),
+            send: &mut send,
+            sleep: &mut sleep,
+            install: &mut install,
+            forward_input: &mut |_| {},
+        };
+        let mut printed = Printed::default();
+        let code = run(
+            &arguments("http://lab", Some(&image)),
+            &mut services,
+            &mut printed.out,
+            &mut printed.err,
+        );
+        assert_eq!(code, 0);
+        assert_eq!(*waits.borrow(), [SIGNAL_LIMIT * 2]);
+    }
+
+    #[test]
+    fn no_cancel_goes_out_when_the_command_has_finished() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        printer
+            .shared
+            .run
+            .set("http://lab/runs/r1/cancel".to_string())
+            .unwrap();
+        printer.finish(0);
+        assert!(printer.shared.ended.load(Ordering::SeqCst));
+        let cancels = Mutex::new(Vec::new());
+        let exits = Mutex::new(Vec::new());
+        interrupted(
+            &printer.shared,
+            &interrupt(true),
+            false,
+            &mut out.clone(),
+            &mut err.clone(),
+            &|code| exits.lock().unwrap().push(code),
+            &|address| {
+                cancels.lock().unwrap().push(address.to_string());
+                false
+            },
+            Duration::from_secs(30),
+        );
+        // No request, no message about it, and the command keeps its own exit code.
+        assert!(cancels.lock().unwrap().is_empty());
+        assert!(exits.lock().unwrap().is_empty());
+        assert_eq!(err.text(), "");
     }
 
     #[test]
