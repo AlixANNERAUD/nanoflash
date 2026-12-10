@@ -7,6 +7,117 @@ mod common;
 
 use common::*;
 use hyper::StatusCode;
+use serde_json::Value;
+use std::time::{Duration, Instant};
+
+/// A script that prints one line of about 200 bytes.
+const SHORT: &str = "printf '{\"line\":\"%s\"}\\n' \"$(head -c 200 /dev/zero | tr '\\0' x)\"\n";
+
+/// Wait at most 10 s until `GET /runs/{identifier}` answers `404`.
+async fn wait_gone(server: &Server, identifier: &str) -> Value {
+    let start = Instant::now();
+    loop {
+        let (status, body) = server.get_run(identifier).await;
+        if status == StatusCode::NOT_FOUND {
+            return body;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "the run {identifier} stayed: {status} {body}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The directory of the run `identifier`.
+fn directory_of(server: &Server, identifier: &str) -> std::path::PathBuf {
+    server.path(&format!("state/runs/{identifier}"))
+}
+
+/// Create a run of `script` on `target`, and return its identifier.
+async fn create(server: &Server, target: &str, script: &str) -> String {
+    let (status, _, run) = server.create(target, "", script.to_string()).await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    run["identifier"].as_str().unwrap().to_string()
+}
+
+/// A finished run answers for `run-retention`, then its run and its output are `404`, and its
+/// directory is gone.
+#[tokio::test]
+async fn a_finished_run_expires_after_run_retention() {
+    let server = Server::start(&[("run-retention", "\"1s\"")]);
+    let identifier = create(&server, "board-1", "exit 0\n").await;
+    let run = server.wait_finished(&identifier).await;
+    assert_eq!(run["state"], "finished");
+    let (status, records) = server.output(&identifier, "").await;
+    assert_eq!(status, StatusCode::OK, "{records:?}");
+    assert!(directory_of(&server, &identifier).exists());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (status, headers, body) = server
+        .call("GET", &format!("/runs/{identifier}"), Some(TOKEN), "")
+        .await;
+    problem(status, &headers, &body, "run-not-found");
+    let (status, headers, body) = server
+        .call(
+            "GET",
+            &format!("/runs/{identifier}/output"),
+            Some(TOKEN),
+            "",
+        )
+        .await;
+    problem(status, &headers, &body, "run-not-found");
+    assert!(!directory_of(&server, &identifier).exists());
+}
+
+/// Past `run-storage-size`, the oldest finished runs go first, whatever their age.
+#[tokio::test]
+async fn the_storage_size_deletes_the_oldest_finished_runs_first() {
+    let server = Server::start(&[("run-storage-size", "\"1 KiB\"")]);
+    let mut identifiers = Vec::new();
+    for _ in 0..3 {
+        let identifier = create(&server, "board-1", SHORT).await;
+        let run = server.wait_finished(&identifier).await;
+        assert_eq!(run["exit-code"], 0, "{run}");
+        identifiers.push(identifier);
+    }
+    // A run is about 650 bytes: two of them pass the size, so the older of two goes.
+    wait_gone(&server, &identifiers[0]).await;
+    assert!(!directory_of(&server, &identifiers[0]).exists());
+    let (status, run) = server.get_run(&identifiers[2]).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert!(directory_of(&server, &identifiers[2]).exists());
+}
+
+/// A run that is not finished stays, whatever its output: the size counts finished runs only.
+#[tokio::test]
+async fn an_active_run_is_never_deleted() {
+    let server = Server::start(&[("run-storage-size", "\"1 KiB\"")]);
+    let script = format!("yes '{{\"line\":\"x\"}}' | head -c 4096\n{}", held(&server));
+    let active = create(&server, "board-1", &script).await;
+    // The output of the active run is longer than 4 KiB.
+    let file = directory_of(&server, &active).join("output.ndjson");
+    let start = Instant::now();
+    while std::fs::metadata(&file).map(|data| data.len()).unwrap_or(0) < 4096 {
+        assert!(start.elapsed() < Duration::from_secs(10), "no output");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // A finished run of 1.5 KiB passes the size alone: its removal shows that a sweep ran.
+    let finished = create(
+        &server,
+        "board-2",
+        "i=0\nwhile [ $i -lt 6 ]; do printf '{\"line\":\"%s\"}\\n' \"$(head -c 200 /dev/zero | tr '\\0' x)\"; i=$((i + 1)); done\n",
+    )
+    .await;
+    wait_gone(&server, &finished).await;
+    let (status, run) = server.get_run(&active).await;
+    assert_eq!(status, StatusCode::OK, "{run}");
+    assert_eq!(run["state"], "running", "{run}");
+    assert!(file.exists());
+    // Once it is finished, its 4 KiB pass the size alone: it goes like the other one.
+    std::fs::write(server.path("release"), "").unwrap();
+    wait_gone(&server, &active).await;
+    assert!(!directory_of(&server, &active).exists());
+}
 
 /// A command that prints lines without end reaches `maximum-output-size`. The server stops it,
 /// writes a note and the result, and recovers the board.

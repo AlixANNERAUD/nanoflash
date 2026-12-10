@@ -8,7 +8,7 @@ use crate::configuration::{self, Configuration};
 use crate::connection::WriteLimit;
 use crate::job;
 use crate::state::{Counter, State};
-use crate::store::Store;
+use crate::store::{self, Store};
 use crate::worker::{self, TargetQueue};
 use hyper::server::conn::http1;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -73,6 +73,8 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
     let workers: Vec<_> = (0..state.configuration.targets.len())
         .map(|index| worker::spawn(Arc::clone(&state), index))
         .collect();
+    // One task deletes the finished runs that retention gives up.
+    let sweeper = store::spawn_sweeper(Arc::clone(&state));
 
     let signal = shutdown_signal();
     tokio::pin!(signal);
@@ -108,6 +110,7 @@ pub async fn serve(configuration: Configuration) -> Result<(), String> {
     // after the output of its run.
     while (running.count() > 0
         || workers.iter().any(|worker| !worker.is_finished())
+        || !sweeper.is_finished()
         || connections.available_permits() < maximum_connections)
         && Instant::now() < end
     {
@@ -211,15 +214,27 @@ fn prepare_state_directory(directory: &Path) -> Result<(std::fs::File, PathBuf),
             ));
         }
     }
-    // Runs do not survive a restart: a client that asks for a run of the old process gets 404.
-    // Older servers kept the images of their jobs in `jobs`.
-    for stale in ["runs", "jobs"] {
-        let path = directory.join(stale);
-        match std::fs::remove_dir_all(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!("cannot delete {}: {error}", path.display()),
+    // Runs do not survive a restart: a client that asks for a run of the old process gets 404. A
+    // run of the old process that stays would hold the disk, and no task would delete it, so the
+    // server refuses to start when it cannot delete the directory of the runs.
+    let path = directory.join("runs");
+    match std::fs::remove_dir_all(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "state-directory: cannot delete {}, which a stopped server left: {error}",
+                path.display()
+            ));
         }
+    }
+    // Older servers kept the images of their jobs in `jobs`. Nothing reads them: the failure of
+    // their deletion goes to the log only.
+    let path = directory.join("jobs");
+    match std::fs::remove_dir_all(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!("cannot delete {}: {error}", path.display()),
     }
     let runs = directory.join("runs");
     create(&runs)?;

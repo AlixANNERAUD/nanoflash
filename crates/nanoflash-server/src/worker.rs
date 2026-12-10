@@ -119,21 +119,22 @@ impl TargetQueue {
             inner.closed
         };
         if closed {
-            finish_unstarted(&run, Stop::Shutdown, self);
+            // The caller is a handler: the deletion of the image waits in its own task.
+            let queue = self.clone();
+            tokio::spawn(async move { finish_unstarted(&run, Stop::Shutdown, &queue).await });
             return;
         }
         self.shared.wake.notify_one();
         let queue = self.clone();
         tokio::spawn(async move {
             let mut states = run.state_changes();
-            tokio::select! {
-                () = tokio::time::sleep(queue.shared.queue_wait) => {
-                    if queue.remove(run.identifier).is_some() {
-                        finish_unstarted(&run, Stop::QueueWait, &queue);
-                    }
-                }
+            let waited = tokio::select! {
+                () = tokio::time::sleep(queue.shared.queue_wait) => true,
                 // The run started, or finished: nothing to wait for.
-                _ = states.wait_for(|state| *state != crate::run::RunState::Queued) => {}
+                _ = states.wait_for(|state| *state != crate::run::RunState::Queued) => false,
+            };
+            if waited && queue.remove(run.identifier).is_some() {
+                finish_unstarted(&run, Stop::QueueWait, &queue).await;
             }
         });
     }
@@ -202,7 +203,7 @@ impl TargetQueue {
 /// End a run that never started: `stop` is the reason, unless another stop came first. The output
 /// of the run tells the reason in a `server-log` record, then ends with the `server-result`
 /// record, which has no exit code. Delete the image, which nothing runs.
-pub fn finish_unstarted(run: &Run, stop: Stop, queue: &TargetQueue) {
+pub async fn finish_unstarted(run: &Run, stop: Stop, queue: &TargetQueue) {
     let _ = run.request_stop(stop);
     let stop = run.command_ended().unwrap_or(stop);
     let note = match stop {
@@ -229,7 +230,7 @@ pub fn finish_unstarted(run: &Run, stop: Stop, queue: &TargetQueue) {
             );
         }
     }
-    if let Err(error) = std::fs::remove_file(&run.image)
+    if let Err(error) = tokio::fs::remove_file(&run.image).await
         && error.kind() != std::io::ErrorKind::NotFound
     {
         eprintln!("run {}: cannot delete the image: {error}", run.identifier);
@@ -259,7 +260,7 @@ async fn work(state: Arc<State>, target: usize) {
         queue.idle();
     }
     for run in queue.close() {
-        finish_unstarted(&run, Stop::Shutdown, queue);
+        finish_unstarted(&run, Stop::Shutdown, queue).await;
     }
 }
 
@@ -273,7 +274,7 @@ async fn run_one(
     let configuration = &state.configuration;
     let Some(target) = configuration.targets.get(run.target) else {
         eprintln!("run {}: the target has no configuration", run.identifier);
-        finish_unstarted(run, Stop::Cancel, queue);
+        finish_unstarted(run, Stop::Cancel, queue).await;
         return;
     };
     let description = format!(
@@ -281,11 +282,11 @@ async fn run_one(
         target.name, run.client, run.identifier
     );
     if *shutdown.borrow() {
-        finish_unstarted(run, Stop::Shutdown, queue);
+        finish_unstarted(run, Stop::Shutdown, queue).await;
         return;
     }
     if let Err(stop) = run.start() {
-        finish_unstarted(run, stop, queue);
+        finish_unstarted(run, stop, queue).await;
         return;
     }
     let running = state.running.enter();
@@ -562,6 +563,7 @@ mod tests {
         // A run that joins after the stop finishes at once.
         let late = testing::run(directory.path(), "late", "exit 0\n");
         enqueue(&state, &late);
+        finished(&late).await;
         assert_eq!(late.snapshot().outcome.unwrap().stop, Some(Stop::Shutdown));
         assert_eq!(output_lines(&late).len(), 2);
     }

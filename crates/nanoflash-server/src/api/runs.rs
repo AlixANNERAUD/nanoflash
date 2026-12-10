@@ -181,11 +181,11 @@ pub async fn get(
 /// cause, changes nothing and is a success. A finished run is a `run-finished` problem.
 ///
 /// Every cancel of a run goes through this function.
-pub fn cancel_run(state: &ServerState, run: &Arc<Run>) -> Result<(), Problem> {
+pub async fn cancel_run(state: &ServerState, run: &Arc<Run>) -> Result<(), Problem> {
     if let Some(queue) = state.targets.get(run.target)
         && queue.remove(run.identifier).is_some()
     {
-        finish_unstarted(run, Stop::Cancel, queue);
+        finish_unstarted(run, Stop::Cancel, queue).await;
         return Ok(());
     }
     match run.request_stop(Stop::Cancel) {
@@ -205,7 +205,7 @@ pub async fn cancel(
     RunIdentifier(identifier): RunIdentifier,
 ) -> Result<(StatusCode, Json<RunView>), Problem> {
     let run = run_of(&state, &caller, &identifier)?;
-    cancel_run(&state, &run)?;
+    cancel_run(&state, &run).await?;
     Ok((StatusCode::ACCEPTED, Json(view(&state, &run))))
 }
 

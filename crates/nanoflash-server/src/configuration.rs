@@ -29,6 +29,11 @@ pub struct Configuration {
     pub maximum_image_size: u64,
     /// The largest output of one run, in bytes. Past it, the server stops the command.
     pub maximum_output_size: u64,
+    /// How long a finished run and its output stay after the end of the run.
+    pub run_retention: Duration,
+    /// The largest total output of the finished runs, in bytes. Past it, the oldest finished
+    /// runs go first.
+    pub run_storage_size: u64,
     /// The time limit of the monitor phase when the request gives none.
     pub default_timeout: Duration,
     /// The largest time limit of the monitor phase that a request can get.
@@ -115,6 +120,8 @@ struct RawConfiguration {
     state_directory: Option<PathBuf>,
     maximum_image_size: Option<String>,
     maximum_output_size: Option<String>,
+    run_retention: Option<String>,
+    run_storage_size: Option<String>,
     default_timeout: Option<String>,
     maximum_timeout: Option<String>,
     flash_allowance: Option<String>,
@@ -197,6 +204,8 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
     let maximum_image_size = size_field("maximum-image-size", raw.maximum_image_size, "16 MiB")?;
 
     let maximum_output_size = size_field("maximum-output-size", raw.maximum_output_size, "32 MiB")?;
+    let run_retention = duration_field("run-retention", raw.run_retention, "1h", false)?;
+    let run_storage_size = size_field("run-storage-size", raw.run_storage_size, "1 GiB")?;
 
     let default_timeout = duration_field("default-timeout", raw.default_timeout, "60s", false)?;
     let maximum_timeout = duration_field("maximum-timeout", raw.maximum_timeout, "10m", false)?;
@@ -325,6 +334,8 @@ pub fn parse(text: &str, base: &Path) -> Result<Configuration, ConfigurationErro
         state_directory,
         maximum_image_size,
         maximum_output_size,
+        run_retention,
+        run_storage_size,
         default_timeout,
         maximum_timeout,
         flash_allowance,
@@ -489,6 +500,8 @@ mod tests {
         assert_eq!(configuration.command, PathBuf::from("nanoflash"));
         assert_eq!(configuration.maximum_image_size, 16 << 20);
         assert_eq!(configuration.maximum_output_size, 32 << 20);
+        assert_eq!(configuration.run_retention, Duration::from_secs(3600));
+        assert_eq!(configuration.run_storage_size, 1 << 30);
         assert_eq!(configuration.default_timeout, Duration::from_secs(60));
         assert_eq!(configuration.maximum_timeout, Duration::from_secs(600));
         assert_eq!(configuration.flash_allowance, Duration::from_secs(300));
@@ -562,6 +575,8 @@ mod tests {
         assert!(error_of(&minimal("queue-wait = \"soon\"")).contains("queue-wait"));
         assert!(error_of(&minimal("maximum-image-size = \"big\"")).contains("maximum-image-size"));
         assert!(error_of(&minimal("maximum-output-size = \"0\"")).contains("maximum-output-size"));
+        assert!(error_of(&minimal("run-retention = \"0s\"")).contains("run-retention"));
+        assert!(error_of(&minimal("run-storage-size = \"big\"")).contains("run-storage-size"));
         assert!(
             error_of(&minimal("").replace("listen = \"127.0.0.1:0\"", "listen = \"here\""))
                 .contains("listen")

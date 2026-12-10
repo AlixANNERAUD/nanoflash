@@ -13,11 +13,11 @@ use jiff::Timestamp;
 use serde::Serialize;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
@@ -188,6 +188,8 @@ struct Life {
     state: RunState,
     started_at: Option<Timestamp>,
     finished_at: Option<Timestamp>,
+    /// The moment the run finished, on the monotonic clock: retention counts from it.
+    finished_instant: Option<Instant>,
     outcome: Option<Outcome>,
     /// The stop that was accepted, if any.
     stop: Option<Stop>,
@@ -214,6 +216,8 @@ pub struct Run {
     progress: watch::Sender<Progress>,
     stops: watch::Sender<Option<Stop>>,
     states: watch::Sender<RunState>,
+    /// Wakes the task that deletes old runs when this run finishes.
+    finish_notice: OnceLock<Arc<Notify>>,
     life: Mutex<Life>,
     /// The standard input of the command. A write holds the lock for its whole time, so that the
     /// bytes of two requests never mix. The state of the pipe is in `pipe`, which a write can
@@ -247,10 +251,12 @@ impl Run {
             progress: watch::channel(Progress::default()).0,
             stops: watch::channel(None).0,
             states: watch::channel(RunState::Queued).0,
+            finish_notice: OnceLock::new(),
             life: Mutex::new(Life {
                 state: RunState::Queued,
                 started_at: None,
                 finished_at: None,
+                finished_instant: None,
                 outcome: None,
                 stop: None,
                 ended: false,
@@ -269,6 +275,30 @@ impl Run {
             started_at: life.started_at,
             finished_at: life.finished_at,
             outcome: life.outcome,
+        }
+    }
+
+    /// The moment the run finished, on the monotonic clock. `None` until the run is finished.
+    pub fn finished_instant(&self) -> Option<Instant> {
+        lock(&self.life).finished_instant
+    }
+
+    /// The number of bytes of the output so far.
+    pub fn output_length(&self) -> u64 {
+        self.progress.borrow().length
+    }
+
+    /// Wake `notice` when the run finishes, or at once when it is finished already. Only the
+    /// first call has an effect.
+    pub fn notify_on_finish(&self, notice: Arc<Notify>) {
+        if self.finish_notice.set(notice).is_ok() && self.finished_instant().is_some() {
+            self.notify_finished();
+        }
+    }
+
+    fn notify_finished(&self) {
+        if let Some(notice) = self.finish_notice.get() {
+            notice.notify_one();
         }
     }
 
@@ -458,6 +488,7 @@ impl Run {
             }
             life.state = RunState::Finished;
             life.finished_at = Some(Timestamp::now());
+            life.finished_instant = Some(Instant::now());
             life.outcome = Some(outcome);
             self.states.send_replace(RunState::Finished);
         }
@@ -465,6 +496,7 @@ impl Run {
         // After the state: a reader that sees the end of the output finds the run finished.
         self.progress
             .send_modify(|progress| progress.finished = true);
+        self.notify_finished();
     }
 }
 

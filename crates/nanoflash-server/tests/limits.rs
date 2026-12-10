@@ -352,6 +352,54 @@ async fn upload_timeout() {
     assert!(response.starts_with("HTTP/1.1 408"), "{response}");
 }
 
+/// The runs of a stopped server do not survive: a server that cannot delete them does not
+/// start, because no task would ever delete them. The test needs a user that the permissions
+/// bind, so it does nothing for the superuser.
+#[tokio::test]
+async fn a_server_that_cannot_delete_the_old_runs_does_not_start() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let (path, _) = write_configuration(directory.path(), &[]);
+    let old = directory.path().join("state/runs/old");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("output.ndjson"), "{}\n").unwrap();
+    // A directory that nobody can write to keeps its file.
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let mut child = server_command(&path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // A server that starts does not end: the test gives it 10 s to refuse.
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let ended = child.try_wait().unwrap().is_some();
+    if !ended {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output();
+    let kept = old.join("output.ndjson").exists();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let output = output.unwrap();
+    if !kept {
+        // The superuser deleted the file in spite of the permissions: nothing to check.
+        return;
+    }
+    assert!(ended, "the server started with runs of a stopped server");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("state-directory: cannot delete")
+            && stderr.contains("state/runs")
+            && stderr.contains("which a stopped server left"),
+        "{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("listening"));
+}
+
 /// A second server refuses the state directory of the first, and a server deletes only the
 /// jobs that a stopped server left in the directory of the jobs.
 #[tokio::test]

@@ -8,6 +8,11 @@
 //! The file has no index of its own. The writer keeps, in memory, the byte offset of every
 //! [`CHECKPOINT_INTERVAL`]th record. To find record `n`, a reader starts at the checkpoint
 //! before it and skips at most `CHECKPOINT_INTERVAL - 1` lines.
+//!
+//! [`OutputWriter::append`] writes to the file synchronously, on the thread of the task that
+//! calls it. It assumes a local and healthy disk: a write to a disk that hangs (a network
+//! file system that does not answer) blocks that thread. The directory of the runs must be on a
+//! local disk.
 
 use crate::run::{Progress, Run};
 use bytes::Bytes;
