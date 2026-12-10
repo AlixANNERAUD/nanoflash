@@ -1,7 +1,9 @@
 //! End-to-end tests of `nanoflash run --remote`, against a fake HTTP server.
 //!
-//! The fake server is a `TcpListener` on a local port. It answers each connection with the next
-//! reply of its script and records the request it got. A test that needs no request, such as a
+//! The fake server is a `TcpListener` on a local port. It handles each connection on its own
+//! thread. It answers a request with the first reply of its script that no request used and whose
+//! route matches the request line, and it records the request. A reply without a route matches
+//! every request. A request without a reply gets `404`. A test that needs no request, such as a
 //! missing token, checks that the record is empty.
 #![cfg(feature = "remote")]
 
@@ -21,7 +23,7 @@ const IMAGE: &[u8] = b"\x7fELF-not-really-an-image\x00\x01\x02";
 /// What the fake server got.
 #[derive(Debug, Clone)]
 struct Recorded {
-    /// The method and the target, such as `POST /targets/board-1/run?until=done`.
+    /// The method and the target, such as `POST /targets/board-1/runs?until=done`.
     request_line: String,
     /// The header names in lower case, with their values.
     headers: Vec<(String, String)>,
@@ -54,15 +56,36 @@ enum Body {
 }
 
 struct Reply {
+    /// The start of the request line that the reply answers, such as `POST /runs/r1/input`. The
+    /// reply answers every request without it.
+    route: Option<String>,
     status: u16,
     headers: Vec<(&'static str, String)>,
     body: Body,
 }
 
 impl Reply {
+    /// The answer of the creation of a run: `201` and the run, in the state `queued`.
+    fn created(identifier: &str) -> Reply {
+        Reply {
+            route: None,
+            status: 201,
+            headers: Vec::new(),
+            body: Body::Fixed(
+                serde_json::json!({
+                    "identifier": identifier,
+                    "target": "board-1",
+                    "state": "queued",
+                })
+                .to_string(),
+            ),
+        }
+    }
+
     /// A successful run that streams `lines`.
     fn stream(lines: &[&str]) -> Reply {
         Reply {
+            route: None,
             status: 200,
             headers: Vec::new(),
             body: Body::Stream {
@@ -75,6 +98,7 @@ impl Reply {
     /// A stream that stops without its end.
     fn cut(lines: &[&str]) -> Reply {
         let Reply {
+            route,
             status,
             headers,
             body,
@@ -83,6 +107,7 @@ impl Reply {
             unreachable!("stream makes a stream")
         };
         Reply {
+            route,
             status,
             headers,
             body: Body::Stream {
@@ -95,6 +120,7 @@ impl Reply {
     /// A run that sends `lines` and then goes on for ever.
     fn hold(lines: &[&str]) -> Reply {
         Reply {
+            route: None,
             status: 200,
             headers: Vec::new(),
             body: Body::Hold(lines.iter().map(|line| format!("{line}\n")).collect()),
@@ -105,15 +131,36 @@ impl Reply {
     /// reading.
     fn flood(stalled: &Arc<AtomicBool>) -> Reply {
         Reply {
+            route: None,
             status: 200,
             headers: Vec::new(),
             body: Body::Flood(Arc::clone(stalled)),
         }
     }
 
-    /// An error response with the JSON body of the contract.
+    /// An error response with the problem detail of the contract.
     fn error(status: u16, message: &str) -> Reply {
         Reply {
+            route: None,
+            status,
+            headers: Vec::new(),
+            body: Body::Fixed(
+                serde_json::json!({
+                    "type": "https://example.test/problems#error",
+                    "title": "Error",
+                    "status": status,
+                    "detail": message,
+                    "error": message,
+                })
+                .to_string(),
+            ),
+        }
+    }
+
+    /// An error response of the old interface: the member `error` and no `type`.
+    fn old_error(status: u16, message: &str) -> Reply {
+        Reply {
+            route: None,
             status,
             headers: Vec::new(),
             body: Body::Fixed(serde_json::json!({ "error": message }).to_string()),
@@ -123,6 +170,7 @@ impl Reply {
     /// A response with a JSON body.
     fn json(body: &str) -> Reply {
         Reply {
+            route: None,
             status: 200,
             headers: Vec::new(),
             body: Body::Fixed(body.to_string()),
@@ -153,6 +201,8 @@ impl Server {
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        201 => "Created",
+        204 => "No Content",
         308 => "Permanent Redirect",
         401 => "Unauthorized",
         404 => "Not Found",
@@ -162,7 +212,27 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::io::Result<()> {
+/// The replies of the script that no request used yet.
+type Script = Mutex<Vec<Option<Reply>>>;
+
+/// Takes the first unused reply that answers `request_line`.
+fn take_reply(script: &Script, request_line: &str) -> Reply {
+    let mut script = script.lock().expect("the script is not poisoned");
+    for slot in script.iter_mut() {
+        let matches = slot.as_ref().is_some_and(|reply| {
+            reply
+                .route
+                .as_deref()
+                .is_none_or(|prefix| request_line.starts_with(prefix))
+        });
+        if matches && let Some(reply) = slot.take() {
+            return reply;
+        }
+    }
+    Reply::old_error(404, "the fake server has no reply for this request")
+}
+
+fn handle(stream: TcpStream, script: &Script, log: &Mutex<Vec<Recorded>>) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
@@ -192,6 +262,7 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
         .unwrap_or(0);
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
+    let reply = take_reply(script, &request_line);
     log.lock()
         .expect("the record is not poisoned")
         .push(Recorded {
@@ -205,6 +276,7 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
         reply.status,
         reason(reply.status)
     );
+    let reply = &reply;
     for (name, value) in &reply.headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -274,7 +346,7 @@ fn handle(stream: TcpStream, reply: &Reply, log: &Mutex<Vec<Recorded>>) -> std::
     out.shutdown(Shutdown::Both)
 }
 
-/// Starts a server that answers one connection for each reply, in order.
+/// Starts a server with the replies of `replies`.
 fn serve(replies: Vec<Reply>) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a local port is free");
     let address = format!(
@@ -283,14 +355,15 @@ fn serve(replies: Vec<Reply>) -> Server {
     );
     let requests = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&requests);
-    // The thread ends with the test process: a test that sends fewer requests leaves it
-    // waiting in `accept`.
+    let script: Arc<Script> = Arc::new(Mutex::new(replies.into_iter().map(Some).collect()));
+    // The threads end with the test process: a test that sends fewer requests leaves the
+    // listener waiting in `accept`.
     std::thread::spawn(move || {
-        for reply in replies {
-            let Ok((stream, _)) = listener.accept() else {
-                return;
-            };
-            let _ = handle(stream, &reply, &log);
+        while let Ok((stream, _)) = listener.accept() {
+            let (script, log) = (Arc::clone(&script), Arc::clone(&log));
+            std::thread::spawn(move || {
+                let _ = handle(stream, &script, &log);
+            });
         }
     });
     Server { address, requests }
@@ -357,13 +430,16 @@ const RESULT_3: &str = r#"{"record":"server-result","exit-code":3,"timed-out-by-
 fn the_output_is_printed_and_the_exit_code_is_the_one_of_the_server() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[
-        r#"{"timestamp":"2026-12-07T10:00:00.000Z","event":"connected","port":"/dev/ttyACM0"}"#,
-        r#"{"timestamp":"2026-12-07T10:00:01.000Z","line":"hello"}"#,
-        r#"{"timestamp":"2026-12-07T10:00:02.000Z","line":"world"}"#,
-        r#"{"record":"server-log","text":"cargo test: 1 test failed"}"#,
-        RESULT_3,
-    ])]);
+    let server = serve(vec![
+        Reply::created("r1"),
+        Reply::stream(&[
+            r#"{"timestamp":"2026-12-07T10:00:00.000Z","event":"connected","port":"/dev/ttyACM0"}"#,
+            r#"{"timestamp":"2026-12-07T10:00:01.000Z","line":"hello"}"#,
+            r#"{"timestamp":"2026-12-07T10:00:02.000Z","line":"world"}"#,
+            r#"{"record":"server-log","text":"cargo test: 1 test failed"}"#,
+            RESULT_3,
+        ]),
+    ]);
     let output = run(
         &[
             "run",
@@ -383,25 +459,35 @@ fn the_output_is_printed_and_the_exit_code_is_the_one_of_the_server() {
     );
 
     let requests = server.requests();
-    assert_eq!(requests.len(), 1);
-    let request = &requests[0];
-    assert_eq!(request.request_line, "POST /targets/board-1/run");
+    assert_eq!(requests.len(), 2);
+    let creation = &requests[0];
+    assert_eq!(creation.request_line, "POST /targets/board-1/runs");
     assert_eq!(
-        request.header("authorization"),
-        Some(format!("Bearer {TOKEN}").as_str())
-    );
-    assert_eq!(
-        request.header("content-type"),
+        creation.header("content-type"),
         Some("application/octet-stream")
     );
-    assert_eq!(request.body, IMAGE);
+    assert_eq!(creation.header("accept"), Some("application/json"));
+    assert_eq!(creation.body, IMAGE);
+    let output = &requests[1];
+    assert_eq!(
+        output.request_line,
+        "GET /runs/r1/output?from=0&follow=true"
+    );
+    assert_eq!(output.header("accept"), Some("application/x-ndjson"));
+    assert!(output.body.is_empty());
+    for request in &requests {
+        assert_eq!(
+            request.header("authorization"),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
+    }
 }
 
 #[test]
 fn the_token_is_sent_in_no_other_place() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let server = serve(vec![Reply::created("r1"), Reply::stream(&[RESULT_0])]);
     let output = run(
         &[
             "run",
@@ -414,8 +500,9 @@ fn the_token_is_sent_in_no_other_place() {
         Some(TOKEN),
     );
     assert_eq!(output.status.code(), Some(0));
-    let request = &server.requests()[0];
-    assert!(!request.request_line.contains(TOKEN));
+    for request in &server.requests() {
+        assert!(!request.request_line.contains(TOKEN));
+    }
     assert!(!text(&output.stdout).contains(TOKEN));
     assert!(!text(&output.stderr).contains(TOKEN));
 }
@@ -424,7 +511,7 @@ fn the_token_is_sent_in_no_other_place() {
 fn the_end_conditions_are_percent_encoded_in_the_query() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let server = serve(vec![Reply::created("r1"), Reply::stream(&[RESULT_0])]);
     let output = run(
         &[
             "run",
@@ -447,7 +534,11 @@ fn the_end_conditions_are_percent_encoded_in_the_query() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(
         server.requests()[0].request_line,
-        "POST /lab/targets/board.1_a-b/run?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=a%26b%3Dc&timeout=30s"
+        "POST /lab/targets/board.1_a-b/runs?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=a%26b%3Dc&timeout=30s"
+    );
+    assert_eq!(
+        server.requests()[1].request_line,
+        "GET /lab/runs/r1/output?from=0&follow=true"
     );
 }
 
@@ -462,7 +553,7 @@ fn json_lines_pass_through_unchanged() {
         r#"{"timestamp":"2026-12-07T10:00:02.000Z","defmt":{"level":"info","message":"x","device_timestamp":null,"location":null}}"#,
         RESULT_3,
     ];
-    let server = serve(vec![Reply::stream(&lines)]);
+    let server = serve(vec![Reply::created("r1"), Reply::stream(&lines)]);
     let output = run(
         &[
             "run",
@@ -484,7 +575,7 @@ fn json_lines_pass_through_unchanged() {
 fn a_missing_token_is_an_input_error_and_nothing_is_sent() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let server = serve(vec![Reply::created("r1"), Reply::stream(&[RESULT_0])]);
     let output = run(
         &[
             "run",
@@ -529,7 +620,10 @@ fn a_missing_token_is_an_input_error_and_nothing_is_sent() {
 fn a_stream_that_ends_without_a_result_is_a_failure_of_the_device() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::cut(&[r#"{"line":"partial output"}"#])]);
+    let server = serve(vec![
+        Reply::created("r1"),
+        Reply::cut(&[r#"{"line":"partial output"}"#]),
+    ]);
     let output = run(
         &[
             "run",
@@ -550,7 +644,10 @@ fn a_stream_that_ends_without_a_result_is_a_failure_of_the_device() {
         text(&output.stderr)
     );
 
-    let server = serve(vec![Reply::cut(&[r#"{"line":"partial output"}"#])]);
+    let server = serve(vec![
+        Reply::created("r1"),
+        Reply::cut(&[r#"{"line":"partial output"}"#]),
+    ]);
     let output = run(
         &[
             "run",
@@ -608,14 +705,53 @@ fn the_errors_before_the_run_print_their_message_and_status() {
 }
 
 #[test]
+fn an_old_server_is_told_apart_from_an_unknown_target() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let arguments = |address: &str| {
+        run(
+            &[
+                "run",
+                "--remote",
+                address,
+                "--target",
+                "board-1",
+                path_text(&image),
+            ],
+            Some(TOKEN),
+        )
+    };
+    // A server of the old interface has no path for a run: `404` and a body without `type`.
+    let server = serve(vec![Reply::old_error(404, "no such address")]);
+    let output = arguments(&server.address);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stderr),
+        "error: the server is older than this client: update nanoflash-server\n"
+    );
+    assert_eq!(server.requests().len(), 1);
+
+    // A server of this interface answers an unknown target with a problem detail.
+    let server = serve(vec![Reply::error(404, "no target named board-1")]);
+    let output = arguments(&server.address);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("(HTTP 404): no target named board-1"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
 fn a_redirect_names_the_address_to_use() {
     let directory = scratch();
     let image = image(directory.path());
     let server = serve(vec![Reply {
+        route: None,
         status: 308,
         headers: vec![(
             "Location",
-            "https://lab.example/targets/board-1/run".to_string(),
+            "https://lab.example/targets/board-1/runs".to_string(),
         )],
         body: Body::Fixed(String::new()),
     }]);
@@ -632,7 +768,7 @@ fn a_redirect_names_the_address_to_use() {
     );
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        text(&output.stderr).contains("https://lab.example/targets/board-1/run"),
+        text(&output.stderr).contains("https://lab.example/targets/board-1/runs"),
         "{}",
         text(&output.stderr)
     );
@@ -645,7 +781,11 @@ fn a_full_queue_is_an_error_unless_the_command_waits() {
     let image = image(directory.path());
     let busy = || Reply::error(503, "the queue holds 8 runs").with_header("Retry-After", "0");
 
-    let server = serve(vec![busy(), Reply::stream(&[RESULT_0])]);
+    let server = serve(vec![
+        busy(),
+        Reply::created("r1"),
+        Reply::stream(&[RESULT_0]),
+    ]);
     let output = run(
         &[
             "run",
@@ -669,6 +809,7 @@ fn a_full_queue_is_an_error_unless_the_command_waits() {
     let server = serve(vec![
         busy(),
         busy(),
+        Reply::created("r1"),
         Reply::stream(&[r#"{"line":"ran"}"#, RESULT_0]),
     ]);
     let output = run(
@@ -693,12 +834,17 @@ fn a_full_queue_is_an_error_unless_the_command_waits() {
         2
     );
     let requests = server.requests();
-    assert_eq!(requests.len(), 3);
-    assert!(requests.iter().all(|request| request.body == IMAGE));
+    assert_eq!(requests.len(), 4);
+    assert!(requests[..3].iter().all(|request| request.body == IMAGE));
+    assert_eq!(
+        requests[3].request_line,
+        "GET /runs/r1/output?from=0&follow=true"
+    );
 
     // A wait that the server asks for and the option does not allow ends the command at once.
     let server = serve(vec![
         Reply::error(503, "the queue holds 8 runs").with_header("Retry-After", "120"),
+        Reply::created("r1"),
         Reply::stream(&[RESULT_0]),
     ]);
     let output = run(
@@ -866,10 +1012,10 @@ fn the_options_of_a_local_board_are_refused_with_remote() {
 fn cargo_nanoflash_accepts_the_remote_mode_as_a_cargo_runner() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[
-        r#"{"line":"from the board"}"#,
-        RESULT_0,
-    ])]);
+    let server = serve(vec![
+        Reply::created("r1"),
+        Reply::stream(&[r#"{"line":"from the board"}"#, RESULT_0]),
+    ]);
     // Cargo runs `cargo-nanoflash nanoflash <runner arguments> <executable>`: the image is the
     // last argument.
     let output = run_program(
@@ -894,7 +1040,7 @@ fn cargo_nanoflash_accepts_the_remote_mode_as_a_cargo_runner() {
 fn the_end_conditions_are_refused_before_the_request_as_on_a_local_run() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let server = serve(vec![Reply::created("r1"), Reply::stream(&[RESULT_0])]);
     for (option, value, words) in [
         ("--timeout", "1.5s", "is not an integer"),
         ("--timeout", "0s", "is zero"),
@@ -935,10 +1081,10 @@ fn the_end_conditions_are_refused_before_the_request_as_on_a_local_run() {
     );
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let requests = server.requests();
-    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.len(), 2);
     assert_eq!(
         requests[0].request_line,
-        "POST /targets/board-1/run?timeout=120s"
+        "POST /targets/board-1/runs?timeout=120s"
     );
 }
 
@@ -946,11 +1092,14 @@ fn the_end_conditions_are_refused_before_the_request_as_on_a_local_run() {
 fn the_result_record_is_printed_as_a_note_and_its_line_is_not_output() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[
-        r#"{"timestamp":"2026-12-07T10:00:01.000Z","line":"thread main panicked"}"#,
-        r#"{"timestamp":"2026-12-07T10:00:01.000Z","event":"result","result":"failed","matched":"panicked","line":"thread main panicked"}"#,
-        r#"{"record":"server-result","exit-code":4,"timed-out-by-server":false}"#,
-    ])]);
+    let server = serve(vec![
+        Reply::created("r1"),
+        Reply::stream(&[
+            r#"{"timestamp":"2026-12-07T10:00:01.000Z","line":"thread main panicked"}"#,
+            r#"{"timestamp":"2026-12-07T10:00:01.000Z","event":"result","result":"failed","matched":"panicked","line":"thread main panicked"}"#,
+            r#"{"record":"server-result","exit-code":4,"timed-out-by-server":false}"#,
+        ]),
+    ]);
     let output = run(
         &[
             "run",
@@ -971,7 +1120,7 @@ fn the_result_record_is_printed_as_a_note_and_its_line_is_not_output() {
 fn a_target_name_that_is_not_a_path_segment_is_refused_before_the_request() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let server = serve(vec![Reply::created("r1"), Reply::stream(&[RESULT_0])]);
     for name in ["..", ".", "a/b", "my board"] {
         let output = run(
             &[
@@ -1001,7 +1150,7 @@ fn a_target_name_that_is_not_a_path_segment_is_refused_before_the_request() {
 fn an_http_address_does_not_use_the_proxy_of_the_environment() {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![Reply::stream(&[RESULT_0])]);
+    let server = serve(vec![Reply::created("r1"), Reply::stream(&[RESULT_0])]);
     let proxy = TcpListener::bind("127.0.0.1:0").expect("a local port is free");
     let proxy_address = format!("http://{}", proxy.local_addr().expect("an address"));
     proxy.set_nonblocking(true).expect("the listener can poll");
@@ -1022,7 +1171,7 @@ fn an_http_address_does_not_use_the_proxy_of_the_environment() {
     }
     let output = command.output().expect("the binary runs");
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    assert_eq!(server.requests().len(), 1);
+    assert_eq!(server.requests().len(), 2);
     assert!(
         proxy.accept().is_err(),
         "the command connected to the proxy"
@@ -1038,25 +1187,26 @@ enum Ready {
     ErrorLine,
 }
 
-/// Starts the command against a server that sends `reply`, waits until `ready`, sends it
+/// Starts the command against a server that sends `replies`, waits until `ready`, sends it
 /// `signal`, and returns its output. A run that the server holds open, or a queue that is full,
 /// can end only by the signal.
 #[cfg(unix)]
 fn run_until_signal(
-    reply: Reply,
+    replies: Vec<Reply>,
     extra: &[&str],
     ready: &Ready,
     signal: &str,
 ) -> (Output, Server, String) {
     let directory = scratch();
     let image = image(directory.path());
-    let server = serve(vec![reply]);
+    let server = serve(replies);
     let mut arguments = vec!["run", "--remote", &server.address, "--target", "board-1"];
     arguments.extend_from_slice(extra);
     arguments.push(path_text(&image));
     let mut command =
         command_without_proxy(env!("CARGO_BIN_EXE_nanoflash"), &arguments, Some(TOKEN));
     let mut child = command
+        .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -1100,7 +1250,7 @@ fn run_until_signal(
 fn a_signal_during_a_run_with_end_conditions_exits_with_6() {
     for signal in ["INT", "TERM", "HUP"] {
         let (output, server, _) = run_until_signal(
-            Reply::hold(&[r#"{"line":"hello"}"#]),
+            vec![Reply::created("r1"), Reply::hold(&[r#"{"line":"hello"}"#])],
             &["--until", "all tests passed"],
             &Ready::Output(6),
             signal,
@@ -1117,7 +1267,7 @@ fn a_signal_during_a_run_with_end_conditions_exits_with_6() {
             "result: interrupted, the run was not complete\n",
             "{signal}"
         );
-        assert_eq!(server.requests().len(), 1);
+        assert_eq!(server.requests().len(), 2);
     }
 }
 
@@ -1125,7 +1275,10 @@ fn a_signal_during_a_run_with_end_conditions_exits_with_6() {
 #[test]
 fn a_signal_closes_an_open_device_line_before_the_result() {
     let (output, _, _) = run_until_signal(
-        Reply::hold(&[r#"{"line":"login: ","complete":false}"#]),
+        vec![
+            Reply::created("r1"),
+            Reply::hold(&[r#"{"line":"login: ","complete":false}"#]),
+        ],
         &["--until", "all tests passed"],
         &Ready::Output(7),
         "INT",
@@ -1143,7 +1296,7 @@ fn a_signal_closes_an_open_device_line_before_the_result() {
 #[test]
 fn a_signal_in_the_json_mode_ends_with_the_result_record() {
     let (output, _, _) = run_until_signal(
-        Reply::hold(&[r#"{"line":"hello"}"#]),
+        vec![Reply::created("r1"), Reply::hold(&[r#"{"line":"hello"}"#])],
         &["--timeout", "1h", "--json"],
         &Ready::Output(r#"{"line":"hello"}"#.len() + 1),
         "INT",
@@ -1163,7 +1316,7 @@ fn a_signal_in_the_json_mode_ends_with_the_result_record() {
 #[test]
 fn a_signal_during_a_run_without_end_conditions_exits_with_0_as_a_local_run_does() {
     let (output, _, _) = run_until_signal(
-        Reply::hold(&[r#"{"line":"hello"}"#]),
+        vec![Reply::created("r1"), Reply::hold(&[r#"{"line":"hello"}"#])],
         &[],
         &Ready::Output(6),
         "INT",
@@ -1179,7 +1332,7 @@ fn a_signal_while_the_command_waits_for_a_place_in_the_queue_exits_with_6() {
     // waits, and the signal ends the wait.
     let busy = Reply::error(503, "queue full").with_header("Retry-After", "30");
     let (output, server, _) = run_until_signal(
-        busy,
+        vec![busy],
         &["--until", "done", "--queue-wait", "10m"],
         &Ready::ErrorLine,
         "TERM",
@@ -1202,7 +1355,7 @@ fn a_signal_ends_the_command_while_standard_output_is_full() {
     let directory = scratch();
     let image = image(directory.path());
     let stalled = Arc::new(AtomicBool::new(false));
-    let server = serve(vec![Reply::flood(&stalled)]);
+    let server = serve(vec![Reply::created("r1"), Reply::flood(&stalled)]);
     let mut command = command_without_proxy(
         env!("CARGO_BIN_EXE_nanoflash"),
         &[
@@ -1265,7 +1418,12 @@ fn a_signal_after_the_result_of_the_run_adds_no_result() {
     let reply = || Reply::hold(&[r#"{"line":"done"}"#, RESULT]);
 
     // Text: the note is on standard error. The signal comes after it.
-    let (output, _, _) = run_until_signal(reply(), &["--until", "done"], &Ready::ErrorLine, "INT");
+    let (output, _, _) = run_until_signal(
+        vec![Reply::created("r1"), reply()],
+        &["--until", "done"],
+        &Ready::ErrorLine,
+        "INT",
+    );
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(text(&output.stdout), "done\n");
     assert_eq!(text(&output.stderr), "result: passed, found \"done\"\n");
@@ -1273,7 +1431,7 @@ fn a_signal_after_the_result_of_the_run_adds_no_result() {
     // JSON: the two lines are on standard output. The signal comes after them.
     let both = format!("{}\n{RESULT}\n", r#"{"line":"done"}"#);
     let (output, _, _) = run_until_signal(
-        reply(),
+        vec![Reply::created("r1"), reply()],
         &["--until", "done", "--json"],
         &Ready::Output(both.len()),
         "INT",

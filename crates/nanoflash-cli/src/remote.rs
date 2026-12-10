@@ -1,10 +1,12 @@
 //! `nanoflash run --remote`: runs an image on a board of a hardware test server.
 //!
-//! The command sends the image to the server with `POST <address>/targets/<name>/run`. The
-//! server flashes a board, watches it and streams one JSON record per line. The command prints
-//! the records as `nanoflash run` prints what it sees on a local board, and it exits with the
-//! exit code that the last record, `server-result`, holds. `GET <address>/targets` lists the
-//! targets of the server.
+//! The command sends the image to the server with `POST <address>/targets/<name>/runs`. The
+//! server answers with the run, a resource that has an identifier. The command then reads the
+//! output of the run with `GET <address>/runs/<identifier>/output?follow=true`: the server
+//! flashes a board, watches it and streams one JSON record per line. The command prints the
+//! records as `nanoflash run` prints what it sees on a local board, and it exits with the exit
+//! code that the last record, `server-result`, holds. `GET <address>/targets` lists the targets
+//! of the server.
 //!
 //! Every request has the header `Authorization: Bearer <token>`. The token comes from the
 //! environment variable `NANOFLASH_TOKEN`. A command-line argument would show the token to every
@@ -15,6 +17,7 @@
 //! `tests/remote.rs`.
 
 mod client;
+mod follow;
 
 use crate::device::{FlashSummary, summary_text};
 use crate::monitor::defmt::DefmtFrame;
@@ -25,7 +28,7 @@ use client::{Method, Request, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
-use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, ErrorKind, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -44,10 +47,9 @@ pub const TOKEN_VARIABLE: &str = "NANOFLASH_TOKEN";
 /// How long the command lets a run last when `--timeout` is absent. The server has its own
 /// limit; this one only keeps a stuck connection from lasting for ever.
 const DEFAULT_RUN_LIMIT: Duration = Duration::from_secs(60 * 60);
-/// What the command adds to the time of the run. The response starts only after the server has
-/// taken a board and flashed it, and the queue of the server can hold the request before that.
-/// The server sends nothing while a request waits. The default `queue-wait` of the server is
-/// 15 minutes, and the flash needs a few minutes more, so the margin is 20 minutes.
+/// What the command adds to the time of the run. A run can wait in the queue of the server before
+/// it starts, and the flash needs a few minutes. The default `queue-wait` of the server is 15
+/// minutes, so the margin is 20 minutes.
 const RESPONSE_MARGIN: Duration = Duration::from_secs(20 * 60);
 /// How long the list of the targets can take.
 const LIST_LIMIT: Duration = Duration::from_secs(30);
@@ -633,8 +635,9 @@ fn end_fault(failure: Failure) -> Fault {
     }
 }
 
-/// The address of the request that runs `target`, with the end conditions as its query.
-fn run_url(base: &str, end: &EndConditions, target: &str) -> String {
+/// The address of the request that creates a run on `target`, with the end conditions as its
+/// query.
+fn creation_url(base: &str, end: &EndConditions, target: &str) -> String {
     let mut query = Vec::new();
     if let Some(text) = &end.until {
         query.push(format!("until={}", percent_encode(text)));
@@ -645,7 +648,7 @@ fn run_url(base: &str, end: &EndConditions, target: &str) -> String {
     if let Some(timeout) = end.timeout {
         query.push(format!("timeout={}", duration_text(timeout)));
     }
-    let mut url = format!("{base}/targets/{}/run", percent_encode(target));
+    let mut url = format!("{base}/targets/{}/runs", percent_encode(target));
     if !query.is_empty() {
         url.push('?');
         url.push_str(&query.join("&"));
@@ -663,32 +666,44 @@ fn retry_wait(header: Option<&str>) -> Duration {
         .max(MINIMUM_RETRY_WAIT)
 }
 
-/// The message of the body of an error response: the member `error` of a JSON object, else the
-/// start of the text.
-fn error_detail(body: impl Read) -> String {
+/// The message of the body of an error response, and whether the body is a problem detail of
+/// the server (RFC 9457, with the member `type`).
+///
+/// The message is the member `detail`, else the member `error`, else the start of the text. A
+/// server of the old interface answers with a body that has `error` and no `type`.
+fn error_detail(body: impl Read) -> (String, bool) {
     let mut bytes = Vec::new();
     let _ = body.take(MAXIMUM_BODY).read_to_end(&mut bytes);
     let text = String::from_utf8_lossy(&bytes);
-    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text)
-        && let Some(Value::String(message)) = map.get("error")
-    {
-        return message.clone();
+    let mut typed = false;
+    if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) {
+        typed = map.get("type").is_some_and(Value::is_string);
+        for member in ["detail", "error"] {
+            if let Some(Value::String(message)) = map.get(member) {
+                return (message.clone(), typed);
+            }
+        }
     }
     let text: String = text.trim().chars().take(MAXIMUM_DETAIL).collect();
     if text.is_empty() {
-        "the server gave no message".to_string()
+        ("the server gave no message".to_string(), typed)
     } else {
-        text
+        (text, typed)
     }
 }
 
-/// The failure of a response that is not the stream of a run: the status and the message of
-/// the server. A redirect and a refusal of the request are input errors. A status that can pass
+/// The failure of a response that the command did not expect: the status and the message of the
+/// server. A redirect and a refusal of the request are input errors. A status that can pass
 /// (408), a failure of the server and an unexpected success status are device errors.
 fn http_fault(response: Response) -> Fault {
     let status = response.status;
     let location = response.location.clone();
-    let detail = error_detail(response.body);
+    let (detail, _) = error_detail(response.body);
+    fault_of(status, location, &detail)
+}
+
+/// The failure for `status`, with the message `detail` of the server.
+fn fault_of(status: u16, location: Option<String>, detail: &str) -> Fault {
     let (code, what) = match status {
         300..=399 => (
             1,
@@ -714,11 +729,13 @@ fn http_fault(response: Response) -> Fault {
         429 => (2, "the server asks for fewer requests".to_string()),
         503 => (2, "the queue of the server is full".to_string()),
         500.. => (2, "the server failed".to_string()),
-        // 200 is the stream. Another success status is an answer that the contract does not
-        // have: the command cannot tell what the server did with the image.
-        201..=299 => (
+        // The caller handles the success status that it expects. Another one is an answer that
+        // the contract does not have: the command cannot tell what the server did with the
+        // image.
+        200..=299 => (
             2,
-            "the server answered with a success status that is not the stream of a run".to_string(),
+            "the server answered with a success status that the command does not expect here"
+                .to_string(),
         ),
         _ => (1, "the server refused the request".to_string()),
     };
@@ -732,33 +749,70 @@ fn http_fault(response: Response) -> Fault {
     }
 }
 
+/// The failure of a creation that the server answered with 404. A server of the old interface
+/// has no path for a run: its body has no `type`. A server of this interface answers 404 for an
+/// unknown target, with a problem detail.
+fn creation_fault(response: Response) -> Fault {
+    let location = response.location.clone();
+    let (detail, typed) = error_detail(response.body);
+    if typed {
+        return fault_of(404, location, &detail);
+    }
+    Fault {
+        status: Some(404),
+        ..Fault::input("the server is older than this client: update nanoflash-server")
+    }
+}
+
 /// The failure to reach the server.
 fn connection_fault(address: &str, message: &str) -> Fault {
     Fault::device(format!("cannot reach the server at {address}: {message}"))
 }
 
-/// Shows the records of the stream. Returns the exit code of the last record, `server-result`.
+/// How a read of the output of a run ended.
+#[derive(Debug)]
+enum Streamed {
+    /// The last record, `server-result`, came: the exit code of the run.
+    Result(u8),
+    /// The connection failed or closed before `server-result`, or in the middle of a record. The
+    /// text says why.
+    Cut(String),
+}
+
+/// Shows the records of the stream, and counts them in `received`. Returns the exit code of the
+/// last record, `server-result`.
 ///
 /// With JSON, each line is written as the server sent it. Without it, each record is shown as
-/// the local command shows it. A stream that ends without `server-result` is a failure of the
-/// connection or of the server: the command cannot tell whether the run ended.
-fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fault> {
+/// the local command shows it. `received` counts the complete lines that are not empty: a
+/// client that asks for the output again after a cut gives this count as `from`. An empty line is
+/// a keep-alive line of the server: it is not a record. A last line without its line ending is
+/// not complete: it is a cut, and it is not counted. A stream that ends without `server-result`
+/// is a cut too: the command cannot tell whether the run ended.
+fn stream(
+    mut reader: impl BufRead,
+    printer: &mut Printer<'_>,
+    received: &mut u64,
+) -> Result<Streamed, Fault> {
     let mut line = Vec::new();
     loop {
         line.clear();
-        let count = (&mut reader)
+        let count = match (&mut reader)
             // The limit and the longest line ending (2 bytes), and one more byte that shows a
             // record that is too long.
             .take(MAXIMUM_RECORD + 3)
             .read_until(b'\n', &mut line)
-            .map_err(|error| {
-                Fault::device(format!(
+        {
+            Ok(count) => count,
+            Err(error) => {
+                return Ok(Streamed::Cut(format!(
                     "the connection failed before the server sent its result: {error}"
-                ))
-            })?;
+                )));
+            }
+        };
         if count == 0 {
-            return Err(Fault::device(
-                "the server closed the connection before it sent its result: the run may not have ended, check the server",
+            return Ok(Streamed::Cut(
+                "the server closed the connection before it sent its result: the run may not have ended, check the server"
+                    .to_string(),
             ));
         }
         let ending = if line.ends_with(b"\r\n") {
@@ -771,6 +825,11 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
                 "the server sent a record of more than {MAXIMUM_RECORD} bytes"
             )));
         }
+        if ending == 0 {
+            return Ok(Streamed::Cut(
+                "the server closed the connection in the middle of a record".to_string(),
+            ));
+        }
         let content = line.trim_ascii_end();
         if content.is_empty() {
             continue;
@@ -780,6 +839,7 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
         let record: Value = serde_json::from_slice(content).map_err(|error| {
             Fault::device(format!("the server sent a line that is not JSON: {error}"))
         })?;
+        *received = received.saturating_add(1);
         if record.get("event").and_then(Value::as_str) == Some("result") {
             // The run reports its result. A signal from here on prints no second result, and
             // the command ends with the exit code of this one, until `server-result` comes.
@@ -798,7 +858,7 @@ fn stream(mut reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fau
             printer.write(&passed)?;
         }
         if is_result {
-            return result_code(&record, printer);
+            return result_code(&record, printer).map(Streamed::Result);
         }
         if printer.mode != Mode::JsonLines {
             printer.show(&record)?;
@@ -815,17 +875,41 @@ fn server_exit_code(record: &Value) -> Option<u8> {
 
 /// The exit code of the record `server-result`.
 fn result_code(record: &Value, printer: &mut Printer<'_>) -> Result<u8, Fault> {
-    let Some(code) = server_exit_code(record) else {
-        return Err(Fault::device(
-            "the result of the server has no exit-code, so the command cannot tell whether the run succeeded",
-        ));
+    ending_code(
+        record.get("exit-code").and_then(Value::as_i64),
+        record.get("stopped-by").and_then(Value::as_str),
+        record.get("timed-out-by-server").and_then(Value::as_bool) == Some(true),
+        printer,
+    )
+}
+
+/// The exit code of a run that ended on the server, from the values that the record
+/// `server-result` or the run holds.
+///
+/// A run that never started has no exit code. The member `stopped-by` then says why, and the
+/// command fails with exit code 2.
+fn ending_code(
+    exit_code: Option<i64>,
+    stopped_by: Option<&str>,
+    timed_out: bool,
+    printer: &mut Printer<'_>,
+) -> Result<u8, Fault> {
+    let Some(code) = exit_code else {
+        return Err(Fault::device(match stopped_by {
+            Some("queue-wait") => {
+                "the queue of the server is full: the run waited for the board for the queue-wait of the server and did not start"
+            }
+            Some("cancel") => "the run was cancelled on the server before it started",
+            Some("shutdown") => "the server stopped before the run started",
+            _ => {
+                "the result of the server has no exit-code, so the command cannot tell whether the run succeeded"
+            }
+        }));
     };
-    if record.get("timed-out-by-server").and_then(Value::as_bool) == Some(true)
-        && printer.mode != Mode::JsonLines
-    {
+    if (timed_out || stopped_by == Some("deadline")) && printer.mode != Mode::JsonLines {
         printer.note("the server stopped the run at its time limit");
     }
-    Ok(code)
+    Ok(u8::try_from(code).unwrap_or(1))
 }
 
 /// The HTTP client and the sleep, as functions: the tests give others.
@@ -960,7 +1044,7 @@ fn execute(
         .unwrap_or(Duration::ZERO);
     let image = std::fs::read(image_path)
         .map_err(|error| Fault::input(format!("cannot read {}: {error}", image_path.display())))?;
-    let url = run_url(&base, &end, target);
+    let url = creation_url(&base, &end, target);
     let limit = end
         .timeout
         .unwrap_or(DEFAULT_RUN_LIMIT)
@@ -981,12 +1065,16 @@ fn execute(
             url: &url,
             token: &token,
             body: Some(&image),
-            accept: NDJSON,
+            accept: JSON,
             limit,
         })
         .map_err(|message| connection_fault(arguments.address, &message))?;
         match response.status {
-            200 => return stream(BufReader::new(response.body), printer),
+            201 => {
+                let run = follow::created(response, &base)?;
+                return follow::follow(&run, &token, limit, services, printer);
+            }
+            404 => return Err(creation_fault(response)),
             // 503 is the full queue of the server. A proxy in front of the server can answer 429.
             // Both mean "send again later".
             503 | 429 => {
@@ -1200,6 +1288,7 @@ mod tests {
     use nanoflash::flash::{FlashReport, WrittenImage};
     use nanoflash::manifest::Protocol;
     use std::fs;
+    use std::io::BufReader;
 
     /// A response with a body that the test gives.
     fn response(status: u16, body: &str) -> Response {
@@ -1208,6 +1297,28 @@ mod tests {
             retry_after: None,
             location: None,
             body: Box::new(io::Cursor::new(body.as_bytes().to_vec())),
+        }
+    }
+
+    /// The answer of the creation of a run: 201 and the run, in the state `queued`.
+    fn created(identifier: &str) -> Response {
+        response(
+            201,
+            &json!({"identifier": identifier, "target": "board-1", "state": "queued"}).to_string(),
+        )
+    }
+
+    /// The responses of a run that streams `stream`: its creation, then its output.
+    fn run_responses(stream: &str) -> Vec<Result<Response, String>> {
+        vec![Ok(created("r1")), Ok(response(200, stream))]
+    }
+
+    /// `super::stream` for a test that reads a whole stream: a cut is a failure of the device.
+    fn stream(reader: impl BufRead, printer: &mut Printer<'_>) -> Result<u8, Fault> {
+        let mut received = 0;
+        match super::stream(reader, printer, &mut received)? {
+            Streamed::Result(code) => Ok(code),
+            Streamed::Cut(reason) => Err(Fault::device(reason)),
         }
     }
 
@@ -1411,8 +1522,8 @@ mod tests {
     fn the_end_conditions_are_the_query() {
         let none = EndConditions::from_arguments(EndArguments::default()).unwrap();
         assert_eq!(
-            run_url("https://x/lab", &none, "board-1"),
-            "https://x/lab/targets/board-1/run"
+            creation_url("https://x/lab", &none, "board-1"),
+            "https://x/lab/targets/board-1/runs"
         );
         let fail_on = ["panicked at".to_string(), "FAIL & more".to_string()];
         let all = EndConditions::from_arguments(EndArguments {
@@ -1422,8 +1533,8 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            run_url("https://x", &all, "my board/\u{e9}"),
-            "https://x/targets/my%20board%2F%C3%A9/run?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=FAIL%20%26%20more&timeout=120s"
+            creation_url("https://x", &all, "my board/\u{e9}"),
+            "https://x/targets/my%20board%2F%C3%A9/runs?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=FAIL%20%26%20more&timeout=120s"
         );
     }
 
@@ -1441,19 +1552,37 @@ mod tests {
 
     #[test]
     fn an_error_body_gives_its_message() {
+        // The member `error` of the old interface, without `type`.
         assert_eq!(
             error_detail(&br#"{"error":"unknown target \"x\""}"#[..]),
-            "unknown target \"x\""
+            ("unknown target \"x\"".to_string(), false)
         );
-        assert_eq!(error_detail(&b"Bad Gateway\n"[..]), "Bad Gateway");
+        // A problem detail: `detail` first, and the body has a `type`.
+        assert_eq!(
+            error_detail(
+                &br#"{"type":"https://x/#a","detail":"the detail","error":"the error"}"#[..]
+            ),
+            ("the detail".to_string(), true)
+        );
+        assert_eq!(
+            error_detail(&br#"{"type":"https://x/#a","error":"the error"}"#[..]),
+            ("the error".to_string(), true)
+        );
+        assert_eq!(
+            error_detail(&b"Bad Gateway\n"[..]),
+            ("Bad Gateway".to_string(), false)
+        );
         assert_eq!(
             error_detail(&br#"{"message":"other"}"#[..]),
-            r#"{"message":"other"}"#
+            (r#"{"message":"other"}"#.to_string(), false)
         );
-        assert_eq!(error_detail(&b""[..]), "the server gave no message");
+        assert_eq!(
+            error_detail(&b""[..]),
+            ("the server gave no message".to_string(), false)
+        );
         let long = "x".repeat(1000);
         assert_eq!(
-            error_detail(long.as_bytes()).chars().count(),
+            error_detail(long.as_bytes()).0.chars().count(),
             MAXIMUM_DETAIL
         );
     }
@@ -1472,8 +1601,9 @@ mod tests {
             (500, 2, "the server failed"),
             (418, 1, "refused the request"),
             (408, 2, "gave up waiting"),
-            (201, 2, "not the stream of a run"),
-            (204, 2, "not the stream of a run"),
+            (200, 2, "success status that the command does not expect"),
+            (201, 2, "success status that the command does not expect"),
+            (204, 2, "success status that the command does not expect"),
         ] {
             let fault = fault(status);
             assert_eq!(fault.code, code, "{status}");
@@ -1741,11 +1871,45 @@ mod tests {
             assert_eq!(fault.code, 2);
             assert!(fault.message.contains("before it sent its result"));
         }
-        // A last line that has no line ending is a record too.
+    }
+
+    #[test]
+    fn a_last_line_without_its_line_ending_is_a_cut_and_is_not_counted() {
+        for mode in [Mode::Human, Mode::JsonLines] {
+            let mut printed = Printed::default();
+            let mut printer = Printer::new(mode, &mut printed.out, &mut printed.err);
+            let mut received = 0;
+            let text = format!(
+                "{}\n{{\"line\":\"b\"}}\n{{\"record\":\"server-res",
+                "{\"line\":\"a\"}"
+            );
+            let streamed = super::stream(text.as_bytes(), &mut printer, &mut received).unwrap();
+            let Streamed::Cut(reason) = streamed else {
+                panic!("{streamed:?}");
+            };
+            assert!(reason.contains("middle of a record"), "{reason}");
+            assert_eq!(received, 2, "{mode:?}");
+        }
+        // The line of the result without its line ending is not complete either.
         let mut printed = Printed::default();
         let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        let mut received = 0;
         let text = r#"{"record":"server-result","exit-code":5}"#;
-        assert_eq!(stream(text.as_bytes(), &mut printer).unwrap(), 5);
+        let streamed = super::stream(text.as_bytes(), &mut printer, &mut received).unwrap();
+        assert!(matches!(streamed, Streamed::Cut(_)), "{streamed:?}");
+        assert_eq!(received, 0);
+    }
+
+    #[test]
+    fn empty_lines_are_not_records_and_are_not_counted() {
+        let mut printed = Printed::default();
+        let mut printer = Printer::new(Mode::Human, &mut printed.out, &mut printed.err);
+        let mut received = 0;
+        let text = format!("\n{}\n\r\n{}\n\n", r#"{"line":"a"}"#, RESULT_0);
+        let streamed = super::stream(text.as_bytes(), &mut printer, &mut received).unwrap();
+        assert!(matches!(streamed, Streamed::Result(0)), "{streamed:?}");
+        assert_eq!(received, 2);
+        assert_eq!(printed.out(), "a\n");
     }
 
     /// A reader that fails after its bytes.
@@ -1863,22 +2027,32 @@ mod tests {
             ..arguments("https://lab.example/", Some(&image))
         };
         let ok = lines(&[r#"{"line":"hello"}"#, RESULT_0]);
-        let (code, printed, sent, waits) =
-            run_with(&arguments, Some("tok-1"), vec![Ok(response(200, &ok))]);
+        let (code, printed, sent, waits) = run_with(&arguments, Some("tok-1"), run_responses(&ok));
         assert_eq!(code, 0);
         assert_eq!(printed.out(), "hello\n");
         assert!(waits.is_empty());
+        let limit = Duration::from_secs(30) + RESPONSE_MARGIN;
         assert_eq!(
             sent,
-            [Sent {
-                method: Method::Post,
-                url: "https://lab.example/targets/board-1/run?until=done&fail-on=panic&timeout=30s"
-                    .to_string(),
-                token: "tok-1".to_string(),
-                body: Some(vec![1, 2, 3]),
-                accept: NDJSON,
-                limit: Duration::from_secs(30) + RESPONSE_MARGIN,
-            }]
+            [
+                Sent {
+                    method: Method::Post,
+                    url: "https://lab.example/targets/board-1/runs?until=done&fail-on=panic&timeout=30s"
+                        .to_string(),
+                    token: "tok-1".to_string(),
+                    body: Some(vec![1, 2, 3]),
+                    accept: JSON,
+                    limit,
+                },
+                Sent {
+                    method: Method::Get,
+                    url: "https://lab.example/runs/r1/output?from=0&follow=true".to_string(),
+                    token: "tok-1".to_string(),
+                    body: None,
+                    accept: NDJSON,
+                    limit,
+                },
+            ]
         );
     }
 
@@ -1890,9 +2064,10 @@ mod tests {
         let (_, _, sent, _) = run_with(
             &arguments("http://127.0.0.1:1", Some(&image)),
             Some("t"),
-            vec![Ok(response(200, &lines(&[RESULT_0])))],
+            run_responses(&lines(&[RESULT_0])),
         );
         assert_eq!(sent[0].limit, DEFAULT_RUN_LIMIT + RESPONSE_MARGIN);
+        assert_eq!(sent[1].limit, DEFAULT_RUN_LIMIT + RESPONSE_MARGIN);
     }
 
     #[test]
@@ -2432,7 +2607,7 @@ mod tests {
         let image = directory.path().join("app.bin");
         fs::write(&image, b"x").unwrap();
         let shared = std::cell::RefCell::new(None);
-        let mut script = vec![Ok(response(200, "{\"line\":\"a\"}\n"))].into_iter();
+        let mut script = run_responses("{\"line\":\"a\"}\n").into_iter();
         let mut send = |_: &Request<'_>| script.next().unwrap();
         let mut sleep = |_: Duration| {};
         let mut install = |_: Interrupt, state: Arc<Shared>| {
@@ -2484,9 +2659,14 @@ mod tests {
         let (code, _, sent, waits, installed) = run_with_interrupts(
             &waiting,
             Some("t"),
-            vec![Ok(busy()), Ok(busy()), Ok(response(200, &ok))],
+            vec![
+                Ok(busy()),
+                Ok(busy()),
+                Ok(created("r1")),
+                Ok(response(200, &ok)),
+            ],
         );
-        assert_eq!((code, sent.len(), waits.len()), (0, 3, 2));
+        assert_eq!((code, sent.len(), waits.len()), (0, 4, 2));
         assert_eq!(installed.len(), 1);
         assert_eq!(installed[0].1, 0);
         assert_eq!(installed[0].0.ending, Ending::Interrupted);
@@ -2562,7 +2742,8 @@ mod tests {
             (404, "unknown target"),
             (413, "too big"),
         ] {
-            let body = format!("{{\"error\":\"{error}\"}}");
+            // A problem detail: its `detail` is the message.
+            let body = json!({"type": "https://x/#a", "detail": error, "error": error}).to_string();
             let (code, printed, sent, _) = run_with(
                 &arguments("http://lab", Some(&image)),
                 Some("t"),
@@ -2595,10 +2776,15 @@ mod tests {
         let (code, printed, sent, waits) = run_with(
             &arguments,
             Some("t"),
-            vec![Ok(busy("4")), Ok(busy("3")), Ok(response(200, &ok))],
+            vec![
+                Ok(busy("4")),
+                Ok(busy("3")),
+                Ok(created("r1")),
+                Ok(response(200, &ok)),
+            ],
         );
         assert_eq!(code, 0);
-        assert_eq!(sent.len(), 3);
+        assert_eq!(sent.len(), 4);
         assert_eq!(waits, [Duration::from_secs(4), Duration::from_secs(3)]);
         assert_eq!(printed.out(), "in\n");
         assert!(
@@ -2642,10 +2828,10 @@ mod tests {
         let (code, printed, sent, waits) = run_with(
             &with_wait,
             Some("t"),
-            vec![Ok(limited()), Ok(response(200, &ok))],
+            vec![Ok(limited()), Ok(created("r1")), Ok(response(200, &ok))],
         );
         assert_eq!(code, 0);
-        assert_eq!(sent.len(), 2);
+        assert_eq!(sent.len(), 3);
         assert_eq!(waits, [Duration::from_secs(2)]);
         assert!(
             printed.err().starts_with(
@@ -2848,6 +3034,68 @@ mod tests {
     }
 
     #[test]
+    fn an_old_server_gives_a_clear_message() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        let (code, printed, sent, _) = run_with(
+            &arguments("http://lab", Some(&image)),
+            Some("t"),
+            vec![Ok(response(404, r#"{"error":"no such address"}"#))],
+        );
+        assert_eq!(code, 1);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            printed.err(),
+            "error: the server is older than this client: update nanoflash-server\n"
+        );
+        // A problem detail of a new server is an unknown target.
+        let (code, printed, _, _) = run_with(
+            &arguments("http://lab", Some(&image)),
+            Some("t"),
+            vec![Ok(response(
+                404,
+                r#"{"type":"https://x/#unknown-target","detail":"no target board-1","error":"no target board-1"}"#,
+            ))],
+        );
+        assert_eq!(code, 1);
+        assert!(
+            printed.err().contains("(HTTP 404): no target board-1"),
+            "{}",
+            printed.err()
+        );
+    }
+
+    #[test]
+    fn a_run_that_never_started_ends_with_a_message_of_its_cause() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"x").unwrap();
+        for (stopped_by, message) in [
+            (
+                "queue-wait",
+                "the queue of the server is full: the run waited for the board for the queue-wait of the server and did not start",
+            ),
+            (
+                "cancel",
+                "the run was cancelled on the server before it started",
+            ),
+            ("shutdown", "the server stopped before the run started"),
+        ] {
+            let result = format!(
+                r#"{{"record":"server-result","exit-code":null,"stopped-by":"{stopped_by}","timed-out-by-server":false}}"#
+            );
+            let (code, printed, _, _) = run_with(
+                &arguments("http://lab", Some(&image)),
+                Some("t"),
+                run_responses(&lines(&[&result])),
+            );
+            assert_eq!(code, 2, "{stopped_by}");
+            assert_eq!(printed.err(), format!("error: {message}\n"), "{stopped_by}");
+        }
+    }
+
+    #[test]
     fn a_failure_in_json_mode_is_the_last_line_of_the_lines() {
         let directory = scratch();
         let image = directory.path().join("app.bin");
@@ -2859,7 +3107,7 @@ mod tests {
         let (code, printed, _, _) = run_with(
             &arguments,
             Some("t"),
-            vec![Ok(response(200, &lines(&[r#"{"line":"x"}"#])))],
+            run_responses(&lines(&[r#"{"line":"x"}"#])),
         );
         assert_eq!(code, 2);
         let out = printed.out();
