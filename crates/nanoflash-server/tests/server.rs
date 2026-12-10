@@ -16,6 +16,7 @@ use hyper::Request;
 use hyper::StatusCode;
 use hyper_util::rt::TokioIo;
 use serde_json::Value;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -490,6 +491,37 @@ fn configuration_errors() {
     let output = Command::new(binary()).output().unwrap();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--configuration"));
+}
+
+/// A token with a byte that a `Bearer` header cannot carry: a request would never match its
+/// digest, so `hash-token` refuses it and names the byte.
+#[test]
+fn hash_token_refuses_a_byte_that_a_header_cannot_carry() {
+    let refused: [(&[u8], &str); 4] = [
+        ("tok\u{e9}n".as_bytes(), "0xC3"),
+        (b"tok\x7fen", "0x7F"),
+        (b"tok\x01en", "0x01"),
+        (b"two words", "white space"),
+    ];
+    for (token, reason) in refused {
+        let mut child = Command::new(binary())
+            .arg("hash-token")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(token).unwrap();
+        let output = child.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{token:?}: {stderr}");
+        assert!(output.stdout.is_empty(), "{token:?}: a digest was printed");
+        assert!(stderr.contains("Bearer"), "{token:?}: {stderr}");
+        assert!(stderr.contains(reason), "{token:?}: {stderr}");
+    }
+    // Every visible ASCII byte is accepted.
+    let visible: String = (0x21..=0x7e).map(char::from).collect();
+    assert_eq!(hash(&visible).len(), 64);
 }
 
 #[test]

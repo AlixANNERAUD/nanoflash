@@ -106,6 +106,14 @@ fn hash_token() -> ExitCode {
         eprintln!("error: the token contains white space, which a Bearer header cannot carry");
         return ExitCode::FAILURE;
     }
+    // The caller reads the token from a `Bearer` header, which carries visible ASCII only. A token
+    // with another byte has a digest that no request matches.
+    if let Some(byte) = token.iter().find(|byte| !(0x21..=0x7E).contains(*byte)) {
+        eprintln!(
+            "error: the token contains the byte 0x{byte:02X}, which a Bearer header cannot carry (a token has the bytes 0x21 to 0x7E only)"
+        );
+        return ExitCode::FAILURE;
+    }
     let digest = authentication::format_digest(&authentication::digest(token));
     let mut stdout = io::stdout().lock();
     match writeln!(stdout, "{digest}").and_then(|()| stdout.flush()) {
