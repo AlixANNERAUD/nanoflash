@@ -489,7 +489,11 @@ Behaviour:
   `{"record":"server-result","exit-code":<n>,"stopped-by":<text or null>,"timed-out-by-server":<bool>}`.
   The command exits with `exit-code`. A code that does not fit an exit status, such as a negative
   number, becomes 1. When `stopped-by` is `"deadline"` or `timed-out-by-server` is `true`, the
-  command also writes a note on standard error. A run that never started has `exit-code: null`.
+  command also writes a note on standard error. When `stopped-by` is `"output-limit"` or
+  `"storage-failure"`, the command also writes a note on standard error: the output of the run is
+  not complete.
+  The exit code is then the `exit-code` of the run, which can be the exit code of a command that
+  ended by itself. A run that never started has `exit-code: null`.
   The command then fails with exit code 2 and a message for the value of `stopped-by`:
   `queue-wait` (the run waited for the board for the `queue-wait` of the server and did not
   start), `cancel` (the run was cancelled on the server before it started) and `shutdown` (the

@@ -60,7 +60,7 @@ pub struct Configuration {
 /// A board that the server runs images on.
 #[derive(Debug)]
 pub struct Target {
-    /// The name in the address `/targets/{name}/run`.
+    /// The name in the address `/targets/{name}/runs`.
     pub name: String,
     /// The board manifest, absolute.
     pub manifest: PathBuf,

@@ -1,7 +1,8 @@
 //! `nanoflash-server`: a hardware test server.
 //!
 //! The server runs on the machine the boards are plugged into. It takes a firmware image over
-//! HTTP, runs it on one board with `nanoflash run`, and streams the output and the result back.
+//! HTTP, runs it on one board with `nanoflash run`, and keeps the output and the result for the
+//! client to read.
 //! The guide describes it in "Run a hardware test server".
 
 #![forbid(unsafe_code)]
