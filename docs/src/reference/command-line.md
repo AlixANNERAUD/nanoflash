@@ -264,8 +264,10 @@ Behaviour:
   with an unknown USB identity (a UART bridge), and sets DTR for a board with a known AVR or SAM-BA
   identity.
 - When the device leaves, the monitor waits up to 30 s for the same device and opens it again.
-  The input that it reads while no port is open waits, up to 64 KiB, and goes to the device when
-  its port is open. Input above this limit is dropped with a note.
+- While no port is open (at the start, before the device is there, and after the device left),
+  the monitor keeps the input that it reads, up to 64 KiB, and sends it when the port is open.
+  When the input passes this limit, the monitor drops all the input until the port is open, and
+  prints one note.
 
 ```console
 $ nanoflash monitor --board hardware/nano33ble/manifest.toml

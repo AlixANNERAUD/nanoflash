@@ -241,8 +241,9 @@ impl Stream {
 
 /// Opens the port of `target`. Tries once at least, then until `options.reconnect_timeout`
 /// has passed or the time limit of the run has passed. Looks at the input between two tries,
-/// and adds the input to send to `pending`: the device gets it when its port is open. Input
-/// above [`PENDING_INPUT_LIMIT`] is dropped with a note.
+/// and adds the input to send to `pending`: the device gets it when its port is open. When the
+/// input passes [`PENDING_INPUT_LIMIT`], the monitor drops all the input until the port is open,
+/// with one note: the device never gets input with a gap in it.
 ///
 /// A run needs its device: the time limit that passes while no port is open is an error, as
 /// the reconnect timeout is, and never a pass.
@@ -259,6 +260,7 @@ async fn open_within<P: MonitorPorts>(
 ) -> Result<Opened<P::Port>, Error> {
     let start = Instant::now();
     let mut cause = None;
+    let mut dropping = false;
     loop {
         match ports.open_target(target, options.baud_rate).await {
             Ok(port) => return Ok(Opened::Port(port)),
@@ -275,13 +277,19 @@ async fn open_within<P: MonitorPorts>(
                 .into());
         }
         match console.input() {
-            Input::Send(bytes) if pending.len().saturating_add(bytes.len()) <= PENDING_INPUT_LIMIT => {
+            Input::Send(bytes)
+                if !dropping
+                    && pending.len().saturating_add(bytes.len()) <= PENDING_INPUT_LIMIT =>
+            {
                 pending.extend_from_slice(&bytes);
             }
-            Input::Send(bytes) => console.note(&format!(
-                "no port is open and {PENDING_INPUT_LIMIT} bytes of input wait: {} bytes of input are dropped",
-                bytes.len()
-            )),
+            Input::Send(_) if dropping => {}
+            Input::Send(_) => {
+                dropping = true;
+                console.note(&format!(
+                    "no port is open and the input that waits would pass {PENDING_INPUT_LIMIT} bytes: the input is dropped until the port is open"
+                ));
+            }
             Input::Quit => return Ok(Opened::Quit),
             Input::Nothing => {}
         }
@@ -785,6 +793,49 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, Error::from(denied));
         assert!(error.to_string().contains("Permission denied"), "{error}");
+    }
+
+    #[test]
+    fn the_input_kept_while_no_port_is_open_is_bounded() {
+        let mut ports = FailingPorts {
+            error: TransportError::NotFound {
+                filter: "2341:805a".to_string(),
+            },
+            tries: 0,
+        };
+        // The first two parts fill the limit exactly. After the third part, which does not fit,
+        // the fourth part is dropped too, although it is smaller: the device gets no gap.
+        let mut console = ScriptedConsole::new(vec![
+            Input::Send(vec![b'a'; PENDING_INPUT_LIMIT - 1]),
+            Input::Send(b"b".to_vec()),
+            Input::Send(b"cc".to_vec()),
+            Input::Send(Vec::new()),
+            Input::Send(b"d".to_vec()),
+        ]);
+        let options = MonitorOptions {
+            reconnect_timeout: Duration::from_secs(2),
+            ..options(false, false, false)
+        };
+        let end = EndConditions::default();
+        let timer = Timer::start(&end);
+        let mut pending = Vec::new();
+        let result = block_on(open_within(
+            &mut ports,
+            &arduino(),
+            &options,
+            &mut console,
+            &timer,
+            &mut pending,
+        ));
+        assert!(result.is_err());
+        assert_eq!(pending.len(), PENDING_INPUT_LIMIT);
+        assert_eq!(pending.last(), Some(&b'b'));
+        let drops = console
+            .notes
+            .iter()
+            .filter(|note| note.contains("dropped"))
+            .count();
+        assert_eq!(drops, 1, "{:?}", console.notes);
     }
 
     #[test]
