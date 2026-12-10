@@ -759,14 +759,20 @@ async fn queue_wait_finishes_a_queued_run_without_a_client() {
 /// answer does not need a token, and the server does not queue a run.
 #[tokio::test]
 async fn the_old_endpoint_answers_410_after_reading_the_body() {
-    let server = Server::start(&[("client-timeout", "\"1s\"")]);
+    // The image is larger than the buffers of the sockets, so that a handler that answers before
+    // it reads the body is seen: the connection would close with unread data.
+    let server = Server::start(&[
+        ("client-timeout", "\"1s\""),
+        ("maximum-image-size", "\"8 MiB\""),
+    ]);
     let head = |length: usize| {
         format!(
             "POST /targets/board-1/run HTTP/1.1\r\nhost: test\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n"
         )
     };
 
-    let (status, headers, body) = raw_exchange(&server, &head(4096), &[b'a'; 4096]).await;
+    let image = vec![b'a'; 4 << 20];
+    let (status, headers, body) = raw_exchange(&server, &head(image.len()), &image).await;
     assert_eq!(status, StatusCode::GONE, "{body}");
     let value = problem(status, &headers, &body, "client-too-old");
     assert_eq!(
@@ -781,7 +787,8 @@ async fn the_old_endpoint_answers_410_after_reading_the_body() {
     problem(status, &headers, &body, "client-too-old");
 
     // The limits of the upload still hold.
-    let (status, headers, body) = raw_exchange(&server, &head(4097), &[b'a'; 4097]).await;
+    // The length that the head declares is enough: the server answers before it reads.
+    let (status, headers, body) = raw_exchange(&server, &head(8 << 20 | 1), b"").await;
     assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
     problem(status, &headers, &body, "image-too-large");
     let (status, headers, body) = raw_exchange(&server, &head(100), b"exit 0\n").await;
