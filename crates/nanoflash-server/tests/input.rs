@@ -58,6 +58,21 @@ async fn input(
         .await
 }
 
+/// Send requests of 64 KiB until one answers `503`: the pipe of the command is full. The size of
+/// the pipe depends on the system, so the test sends at most 64 requests (4 MiB). Return the
+/// answer, and the time that the request waited.
+async fn fill_pipe(server: &Server, identifier: &str) -> (hyper::HeaderMap, String, Duration) {
+    for _ in 0..64 {
+        let start = Instant::now();
+        let (status, headers, body) = input(server, identifier, vec![b'a'; 65536]).await;
+        if status == StatusCode::SERVICE_UNAVAILABLE {
+            return (headers, body, start.elapsed());
+        }
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    panic!("the pipe of the command did not fill");
+}
+
 /// Wait at most 10 s until the file `path` holds `expected`.
 async fn wait_content(path: &Path, expected: &[u8]) {
     let start = Instant::now();
@@ -212,14 +227,13 @@ async fn input_above_64_kib_is_413() {
 async fn a_command_that_does_not_read_gives_503_within_the_client_timeout() {
     let server = Server::start(&[("client-timeout", "\"1s\"")]);
     let identifier = start(&server, "sleep 10\n").await;
-    let (status, _, body) = input(&server, &identifier, vec![b'a'; 65536]).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-
-    let start = Instant::now();
-    let (status, headers, body) = input(&server, &identifier, vec![b'b'; 65536]).await;
-    let waited = start.elapsed();
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-    let value = problem(status, &headers, &body, "input-full");
+    let (headers, body, waited) = fill_pipe(&server, &identifier).await;
+    let value = problem(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &headers,
+        &body,
+        "input-full",
+    );
     assert_eq!(headers["retry-after"], "1");
     let written = value["written"].as_u64().unwrap();
     assert!(written <= 65536, "{written}");
@@ -262,11 +276,10 @@ async fn a_command_that_closed_its_input_gives_409() {
 /// ends, and the request gets a `409`, not a wait for the client timeout.
 #[tokio::test]
 async fn a_blocked_input_does_not_hold_the_run_back() {
-    // The client timeout is the default, 30 s: the test ends far before.
-    let server = Server::start(&[]);
+    // The client timeout is 3 s: the cancel must end the request far before.
+    let server = Server::start(&[("client-timeout", "\"3s\"")]);
     let identifier = start(&server, "sleep 10\n").await;
-    let (status, _, body) = input(&server, &identifier, vec![b'a'; 65536]).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    fill_pipe(&server, &identifier).await;
     let blocked = {
         let address = server.address.clone();
         let path = format!("/runs/{identifier}/input");
@@ -281,7 +294,7 @@ async fn a_blocked_input_does_not_hold_the_run_back() {
     cancel(&server, &identifier).await;
     let (status, headers, body) = blocked.await.unwrap();
     assert!(
-        start.elapsed() < Duration::from_secs(5),
+        start.elapsed() < Duration::from_secs(2),
         "the run and the request ended after {:?}",
         start.elapsed()
     );
