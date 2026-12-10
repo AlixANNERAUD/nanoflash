@@ -244,6 +244,30 @@ async fn a_command_that_does_not_read_gives_503_within_the_client_timeout() {
     cancel(&server, &identifier).await;
 }
 
+/// A body that stops before its announced length gives a `408` after the client timeout, and
+/// nothing reaches the command.
+#[tokio::test]
+async fn a_body_that_stops_gives_408_within_the_client_timeout() {
+    let server = Server::start(&[("client-timeout", "\"1s\"")]);
+    let file = server.path("received");
+    let identifier = start(&server, &copy_to(&file)).await;
+    assert!(wait_file(&file).await);
+    let head = format!(
+        "POST /runs/{identifier}/input HTTP/1.1\r\nhost: test\r\nconnection: close\r\nauthorization: Bearer {TOKEN}\r\ncontent-length: 100\r\n\r\n"
+    );
+    let start = Instant::now();
+    let (status, headers, body) = raw_exchange(&server, &head, b"abc").await;
+    let waited = start.elapsed();
+    assert_eq!(status, StatusCode::REQUEST_TIMEOUT, "{body}");
+    problem(status, &headers, &body, "input-too-slow");
+    assert!(
+        waited >= Duration::from_secs(1) && waited <= Duration::from_secs(3),
+        "the answer took {waited:?}"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"");
+    cancel(&server, &identifier).await;
+}
+
 /// A command that closed its standard input takes no more input.
 #[tokio::test]
 async fn a_command_that_closed_its_input_gives_409() {

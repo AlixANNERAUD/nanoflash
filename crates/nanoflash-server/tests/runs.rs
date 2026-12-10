@@ -753,44 +753,6 @@ async fn queue_wait_finishes_a_queued_run_without_a_client() {
     assert!(!server.path("recovered").exists());
 }
 
-/// Send `head` and `body` on a new connection, and read the answer until the server closes the
-/// connection. Return the status, the headers and the body of the answer.
-async fn raw_exchange(
-    server: &Server,
-    head: &str,
-    body: &[u8],
-) -> (StatusCode, hyper::HeaderMap, String) {
-    let mut stream = TcpStream::connect(&server.address).await.unwrap();
-    let mut request = head.as_bytes().to_vec();
-    request.extend_from_slice(body);
-    // The server can answer, and close the connection, before it reads the whole request.
-    let _ = stream.write_all(&request).await;
-    let mut received = Vec::new();
-    tokio::time::timeout(Duration::from_secs(10), stream.read_to_end(&mut received))
-        .await
-        .expect("the server did not close the connection")
-        .ok();
-    let text = String::from_utf8_lossy(&received).into_owned();
-    let (head, body) = text.split_once("\r\n\r\n").expect(&text);
-    let mut lines = head.lines();
-    let status = lines.next().unwrap();
-    let code = status.split(' ').nth(1).unwrap().parse::<u16>().unwrap();
-    let mut headers = hyper::HeaderMap::new();
-    for line in lines {
-        let (name, value) = line.split_once(':').unwrap();
-        headers.append(
-            hyper::header::HeaderName::from_bytes(name.trim().to_ascii_lowercase().as_bytes())
-                .unwrap(),
-            hyper::header::HeaderValue::from_str(value.trim()).unwrap(),
-        );
-    }
-    (
-        StatusCode::from_u16(code).unwrap(),
-        headers,
-        body.to_string(),
-    )
-}
-
 /// The first versions of the interface used `POST /targets/{name}/run`. The server reads the
 /// image within the limits of the new interface, as the released client sends it before it reads
 /// an answer, and then answers `410` with the message that this client shows to its user. The
