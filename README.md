@@ -51,7 +51,8 @@ and one format.
 ## Quick start
 
 Install the command from crates.io. `cargo binstall` downloads the binary of the release for
-your host. `cargo install` builds it with Rust 1.95 or later:
+your host. `cargo install` builds it with Rust 1.95 or later. The library `nanoflash` needs
+Rust 1.88 or later:
 
 ```console
 $ cargo binstall nanoflash-cli

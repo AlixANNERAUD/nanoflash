@@ -2,7 +2,8 @@
 name = "nanoflash-cli"
 version = "0.2.0"
 edition.workspace = true
-rust-version.workspace = true
+# The command needs a newer Rust than the library: espflash 4.7 declares Rust 1.95.
+rust-version = "1.95"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true

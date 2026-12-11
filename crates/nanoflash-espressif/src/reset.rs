@@ -58,7 +58,7 @@ pub(crate) async fn enter_download_mode<S: SerialPort>(
 ) -> Result<(), Error> {
     match sequence {
         ResetSequence::EspressifClassic => {
-            let hold = if attempt.is_multiple_of(2) { 50 } else { 500 };
+            let hold = if attempt % 2 == 0 { 50 } else { 500 };
             let steps: [Step; 5] = [
                 (false, false, 0),
                 (true, true, 0),

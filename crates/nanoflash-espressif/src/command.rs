@@ -145,11 +145,11 @@ pub(crate) fn parse_md5(data: &[u8]) -> Option<[u8; 16]> {
         return None;
     }
     let mut digest = [0_u8; 16];
-    for (slot, pair) in digest.iter_mut().zip(data.as_chunks::<2>().0) {
-        let [high, low] = pair;
-        let high = digit(*high)?;
-        let low = digit(*low)?;
-        *slot = high << 4 | low;
+    for (slot, pair) in digest.iter_mut().zip(data.chunks_exact(2)) {
+        let &[high, low] = pair else {
+            return None;
+        };
+        *slot = digit(high)? << 4 | digit(low)?;
     }
     Some(digest)
 }

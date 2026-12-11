@@ -560,25 +560,26 @@ impl<'p, P: PortProvider> AvrBackend<'p, P> {
                 bytes = bytes.get(start..).unwrap_or_default();
             }
             message.extend_from_slice(bytes);
-            if length.is_none()
-                && let Some(header) = message
+            if length.is_none() {
+                if let Some(header) = message
                     .get(..stk500v2::HEADER_LENGTH)
                     .and_then(|header| <[u8; stk500v2::HEADER_LENGTH]>::try_from(header).ok())
-            {
-                let Some(whole) = stk500v2::message_length(header) else {
-                    return Ok(Frame::Broken(format!(
-                        "the message header {} announces a body over {} bytes",
-                        hexadecimal(&header),
-                        stk500v2::MAXIMUM_BODY
-                    )));
-                };
-                length = Some(whole);
+                {
+                    let Some(whole) = stk500v2::message_length(header) else {
+                        return Ok(Frame::Broken(format!(
+                            "the message header {} announces a body over {} bytes",
+                            hexadecimal(&header),
+                            stk500v2::MAXIMUM_BODY
+                        )));
+                    };
+                    length = Some(whole);
+                }
             }
-            if let Some(length) = length
-                && message.len() >= length
-            {
-                message.truncate(length);
-                return Ok(Frame::Message(message));
+            if let Some(length) = length {
+                if message.len() >= length {
+                    message.truncate(length);
+                    return Ok(Frame::Message(message));
+                }
             }
         }
     }

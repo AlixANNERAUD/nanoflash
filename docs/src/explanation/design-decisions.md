@@ -38,7 +38,11 @@ These would make nanoflash a failure even if it worked:
 
 ## Constraints
 
-- Stable Rust, edition 2024, minimum supported version 1.95. The library is `no_std` with `alloc`.
+- Stable Rust, edition 2024. The library is `no_std` with `alloc`.
+- Each published crate declares its own minimum supported Rust version. The latest releases of its
+  dependencies set the floor, and 1.85 is the first version with edition 2024. `nanoflash` and
+  `nanoflash-flash` need 1.88 (`sha2`). The command `nanoflash-cli` needs 1.95 (`espflash`). The
+  other crates of the library need 1.85.
 - Licence MIT OR Apache-2.0 for every crate. No code is ported from implementations under other
   licences. They serve as behaviour references only.
 - Identifiers, documentation and messages spell words out (`device`, `directory`,
