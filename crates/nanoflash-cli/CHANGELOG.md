@@ -5,6 +5,71 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/AlixANNERAUD/nanoflash/compare/nanoflash-cli-v0.2.0...nanoflash-cli-v0.3.0) - 2026-12-11
+
+### Added
+
+- *(cli)* [**breaking**] create a run on the server and follow its output
+- *(cli)* resume the output of a remote run after a cut
+- *(cli)* forward standard input lines to a remote run
+- *(cli)* cancel the remote run on a signal
+- *(cli)* say when the server cut the output of a remote run
+- *(cli)* send the bytes of a pipe unchanged with --raw
+- *(cli)* accept --raw with --remote
+- *(cli)* send the keys of a terminal with run --remote --raw
+- *(cli)* show the unfinished line after a silence with --json and --raw
+
+### Changed
+
+- *(cli)* give the remote client a method and an accepted type
+- *(cli)* read the input of a remote run from a byte source
+
+### Documentation
+
+- make the last wording of the follow-up exact
+- describe the drop of waiting input exactly in every page
+- *(cli)* describe --raw of run for a terminal, a pipe and --remote
+- name the timeout step of a replay and the cut of a long line
+- make the texts of partial lines exact and wrap them
+
+### Fixed
+
+- *(cli)* write an argument error of run --json as one JSON line
+- *(cli)* give up after 300 seconds of waits, not 301
+- *(cli)* let the handler of a signal decide how the command ends
+- *(cli)* print the notes of the input forwarder through the printer lock
+- *(cli)* send the input again while the run is queued
+- *(cli)* count only the input tries that wrote nothing
+- *(cli)* print one result when a signal arrives before the end of the run
+- *(cli)* keep the input that the monitor reads while it waits for the port
+- *(cli)* bound the input that the monitor keeps while no port is open
+- *(cli)* drop all the input after the limit until the port is open
+- *(cli)* cancel the run when the follow of its output fails
+- *(cli)* do not send the image again when the server stops or fails
+- *(cli)* do not count the cuts of connections that worked as lost patience
+- *(cli)* keep one connection for the input and give the cancel 2 seconds
+- *(cli)* take about:blank as a full queue, and other small fixes of the client
+- *(cli)* take every ready chunk of input in one pass
+- *(cli)* keep one input at most 64 KiB when ready chunks are joined
+- *(cli)* add carriage returns to the JSON output of a raw terminal
+- *(cli)* restore the raw terminal after a terminal error
+- *(cli)* restore the raw terminal once under a lock
+- *(cli)* make the idle flush of a replay independent of the clock
+
+### Miscellaneous
+
+- *(cli)* check that the released client prints the message of a 410
+- *(cli)* wrap a long comment of the input forwarder
+- *(cli)* check that the input after a drop is dropped too
+- *(cli)* require ureq 3.6
+- *(cli)* check that a closed standard input under --raw keeps the exit code
+- *(cli)* check that a second restore of the terminal waits
+
+### Other
+
+- Merge branch 't3/remote-raw-input' into integration/raw-input
+- Merge branch 't3/flush-partial-line-raw-json' into integration/raw-input
+
 ## [0.2.0](https://github.com/AlixANNERAUD/nanoflash/compare/nanoflash-cli-v0.1.4...nanoflash-cli-v0.2.0) - 2026-12-08
 
 ### Added
