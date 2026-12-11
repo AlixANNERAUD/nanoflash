@@ -141,7 +141,9 @@ recovers the board before the next run. The command also cancels the run when it
 the output any more, for example when `head` closes the pipe of `cargo run | head`. If the cancel
 does not reach the server within 2 seconds, the command says so, and the run ends at its time
 limit on the server. With `--until`,
-`--fail-on` or `--timeout`, the exit code of Ctrl-C is 6, as on a local run. If the connection
+`--fail-on` or `--timeout`, the exit code of Ctrl-C is 6, as on a local run. `cargo run -- --raw`
+sends each key that you type to the board on the server, with one HTTP round trip for each burst
+of keys. It needs a server of the same version as the command. If the connection
 breaks during the run, the command reads the output again from where it stopped. [The reference](../reference/command-line.md#remote-mode) lists the
 options, the exit codes and what the command does when the server is busy.
 
