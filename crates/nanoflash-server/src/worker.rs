@@ -323,6 +323,7 @@ async fn run_one(
         until: run.parameters.until.clone(),
         fail_on: run.parameters.fail_on.clone(),
         timeout: run.parameters.timeout,
+        raw: run.parameters.raw,
     };
     // The time limit of the command, rounded up to whole seconds as the command gets it, and the
     // time of the flash.

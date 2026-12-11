@@ -72,6 +72,7 @@ async fn creation_answers_201_with_the_run_and_its_location() {
             "finished-at",
             "identifier",
             "queue-position",
+            "raw",
             "records",
             "started-at",
             "state",
@@ -86,6 +87,7 @@ async fn creation_answers_201_with_the_run_and_its_location() {
     assert_eq!(run["until"], "READY");
     assert_eq!(run["fail-on"], serde_json::json!(["PANIC", "ERROR"]));
     assert_eq!(run["timeout"], "3s");
+    assert_eq!(run["raw"], false);
     let created = run["created-at"].as_str().unwrap();
     assert!(is_time(created), "{created}");
     let created: jiff::Timestamp = created.parse().unwrap();
@@ -98,6 +100,53 @@ async fn creation_answers_201_with_the_run_and_its_location() {
     let (status, records) = server.output(identifier, "?follow=true").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result(&records)["exit-code"], 0);
+}
+
+/// `raw=true` gives the command `--raw` right after `--json`, and the run shows `raw`, in its own
+/// answer, in `GET /runs/{identifier}` and in `GET /runs`. `raw=false` and no `raw` give no
+/// `--raw`.
+#[tokio::test]
+async fn the_raw_parameter_gives_raw_mode_to_the_command() {
+    let server = Server::start(&[]);
+    for (query, raw) in [
+        ("", false),
+        ("?raw=false", false),
+        ("?raw=true", true),
+        ("?timeout=3s&raw=true", true),
+    ] {
+        let (status, _, run) = server.create("board-1", query, "exit 0\n").await;
+        assert_eq!(status, StatusCode::CREATED, "{query}: {run}");
+        assert_eq!(run["raw"], raw, "{query}");
+        let identifier = run["identifier"].as_str().unwrap();
+        let (_, records) = server.output(identifier, "?follow=true").await;
+        let arguments = arguments(&records);
+        let json = arguments.iter().position(|text| text == "--json").unwrap();
+        assert_eq!(
+            arguments.get(json + 1).map(String::as_str) == Some("--raw"),
+            raw,
+            "{query}: {arguments:?}"
+        );
+        assert_eq!(
+            arguments.iter().filter(|text| *text == "--raw").count(),
+            usize::from(raw),
+            "{query}: {arguments:?}"
+        );
+        let finished = server.wait_finished(identifier).await;
+        assert_eq!(finished["raw"], raw, "{query}");
+        let (status, view) = server.get_run(identifier).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(view["raw"], raw, "{query}");
+        let (status, _, list) = server.call("GET", "/runs", Some(TOKEN), "").await;
+        assert_eq!(status, StatusCode::OK);
+        let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+        let listed = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["identifier"] == identifier)
+            .unwrap();
+        assert_eq!(listed["raw"], raw, "{query}");
+    }
 }
 
 /// A request with `Expect: 100-continue` is refused before the client sends its image: the server

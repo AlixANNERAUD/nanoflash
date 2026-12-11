@@ -55,7 +55,8 @@ The list holds only the targets that the client can use.
   "stopped-by": null,
   "until": "all tests passed",
   "fail-on": ["panicked"],
-  "timeout": "60s"
+  "timeout": "60s",
+  "raw": false
 }
 ```
 
@@ -71,6 +72,7 @@ The list holds only the targets that the client can use.
 | `exit-code` | The exit code of the command. `null` until the run ends, and for a run that never left the queue. 255 when the server could not start the command or could not get its exit code. |
 | `stopped-by` | Why the server ended the run. See the next list. |
 | `until`, `fail-on`, `timeout` | The end conditions of the request. `timeout` is the value that the server uses after it limits the request to `maximum-timeout`. |
+| `raw` | `true` when the request asked for raw input mode (see "Create a run"). `false` for line mode. |
 
 Values of `stopped-by`:
 
@@ -95,6 +97,9 @@ The server deletes a finished run after `run-retention`. It deletes the oldest f
 | `until` | A text. The run ends with the result `passed` when a line of output contains it. |
 | `fail-on` | A text. The run ends with the result `failed` when a line contains it. Repeat the parameter for more texts. |
 | `timeout` | The time limit of the command, such as `60s`. The server lowers a value above its `maximum-timeout`. |
+| `raw` | `true` or `false`. The default is `false`. With `true`, the server starts the command with `--raw`, and the command sends the bytes of the input requests to the board unchanged (see "Input"). An empty value, any other value and a value that is given twice give `400 bad-parameter`. |
+
+`raw=true` needs a `nanoflash` command on the server that accepts `--raw` with a pipe on standard input. An older command refuses `--raw`, and the run fails. An older server refuses the parameter `raw` with `400 bad-parameter`, because it does not know it.
 
 The server checks the request in this order: the token (`401`), the name of the target (`404`), the access of the client (`403`), the parameters (`400`), the declared `Content-Length` (`413`), a place in the queue (`503`), then the body (`408`, `413`, `400`, or `503` when the server stops or fails during the upload). A request that fails creates nothing.
 
@@ -154,7 +159,7 @@ A response can also end without `server-result`, for example when the server can
 - `204` means that the bytes are in the pipe of the command. It does not mean that the board got them. An empty body gives `204` and writes nothing.
 - Only a `running` run takes input. A `queued` run, and a run whose command closed its standard input, give `409 run-not-running`. A `finished` run gives `409 run-finished`.
 - The server checks the state of the run before it reads the body.
-- `nanoflash run` in line mode sends each line to the board at `\n`. Input without a line end waits in the command. The command reads its standard input only after the flash: input that the server gets during the flash stays in the pipe, up to the capacity of the pipe (64 KiB on Linux). Above it, the answer is `503 input-full`. While the command waits for the serial port of the application, it keeps up to 64 KiB of the lines that it reads and sends them when the port is open. The application can still be starting then: send input when the output of the board shows that it is ready, for example with a `line` record that the board prints when it starts.
+- In line mode (the default), `nanoflash run` sends each line to the board at `\n`. Input without a line end waits in the command. In raw mode (`raw=true` at the creation of the run), the command sends the bytes to the board as they come, unchanged: it does not wait for a line end. The command reads its standard input only after the flash: input that the server gets during the flash stays in the pipe, up to the capacity of the pipe (64 KiB on Linux). Above it, the answer is `503 input-full`. While the command waits for the serial port of the application, it keeps up to 64 KiB of input (lines in line mode, bytes in raw mode) and sends it when the port is open. When the input that waits would pass this limit, the command drops all input, also later input that fits, until the port is open. The application can still be starting then: send input when the output of the board shows that it is ready, for example with a `line` record that the board prints when it starts.
 - The pipe stays open until the command ends. The interface has no end-of-input request.
 - When the pipe stays full for `client-timeout`, the answer is `503 input-full` with `Retry-After: 1`. Its member `written` is the number of bytes that the server wrote. The client sends the rest of its bytes after `Retry-After`.
 - The bytes of two requests do not mix when the pipe takes each request whole. After `input-full`, another request can write between the part that was written and the rest. A client that needs an order sends one request at a time.
