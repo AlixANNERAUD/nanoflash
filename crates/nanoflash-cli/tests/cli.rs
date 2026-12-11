@@ -2931,73 +2931,6 @@ fn run_json_raw_sends_the_bytes_of_a_pipe_unchanged() {
     assert_eq!(text(&output.stderr), "");
 }
 
-/// Runs `nanoflash <arguments>`, waits until a line of its standard output contains `marker`,
-/// then gives it `stdin`. Returns the whole output. The test fails when the marker does not come
-/// within 20 seconds.
-fn run_replaying_after_output(arguments: &[&str], marker: &str, stdin: &[u8]) -> Output {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::sync::mpsc;
-    use std::time::Duration;
-    let directory = scratch();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
-        .env("TMPDIR", directory.path())
-        .env_remove("CARGO_MANIFEST_DIR")
-        .env_remove("CARGO_MANIFEST_PATH")
-        .args(arguments)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("the nanoflash binary runs");
-    let mut input = child.stdin.take().unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let (sender, lines) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if sender.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let mut stderr = child.stderr.take().unwrap();
-    let errors = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes);
-        bytes
-    });
-    let mut seen = Vec::new();
-    loop {
-        match lines.recv_timeout(Duration::from_secs(20)) {
-            Ok(line) => {
-                let found = line.contains(marker);
-                seen.push(line);
-                if found {
-                    break;
-                }
-            }
-            Err(_) => {
-                let _ = child.kill();
-                panic!("no line with {marker:?} came: {seen:?}");
-            }
-        }
-    }
-    // The command may end before it reads everything.
-    let _ = input.write_all(stdin);
-    drop(input);
-    while let Ok(line) = lines.recv_timeout(Duration::from_secs(20)) {
-        seen.push(line);
-    }
-    reader.join().unwrap();
-    let status = child.wait().unwrap();
-    let mut stdout = seen.join("\n");
-    stdout.push('\n');
-    Output {
-        status,
-        stdout: stdout.into_bytes(),
-        stderr: errors.join().unwrap(),
-    }
-}
-
 /// The `line` records of the JSON lines in `stdout`, as pairs of the text and `complete`.
 fn line_records(stdout: &str) -> Vec<(String, bool)> {
     stdout
@@ -3012,10 +2945,11 @@ fn line_records(stdout: &str) -> Vec<(String, bool)> {
 }
 
 /// `monitor --json --raw` with a device that prints a prompt without a line feed: the prompt is a
-/// record with `"complete": false` after 100 ms of silence, before the device gets any input, and
-/// the next bytes start a new record. Without `--raw`, the prompt and the echo are one line.
+/// record with `"complete": false`, and the next bytes start a new record. A replay gives out the
+/// prompt when the transcript waits for input, so the records do not depend on when the input
+/// comes. Without `--raw`, the prompt and the echo are one line.
 #[test]
-fn monitor_json_raw_shows_a_prompt_after_a_silence() {
+fn monitor_json_raw_gives_out_a_prompt_when_the_replay_waits() {
     let directory = scratch();
     let transcript = directory.path().join("prompt.transcript");
     fs::write(
@@ -3023,7 +2957,7 @@ fn monitor_json_raw_shows_a_prompt_after_a_silence() {
         "! signals dtr=0 rts=0\n< \"$ \"\n> \"ls\\n\"\n< \"ls\\r\\na b\\r\\n\"\n",
     )
     .unwrap();
-    let output = run_replaying_after_output(
+    let output = run_replaying(
         &[
             "monitor",
             "--replay",
@@ -3031,7 +2965,6 @@ fn monitor_json_raw_shows_a_prompt_after_a_silence() {
             "--json",
             "--raw",
         ],
-        "\"line\":\"$ \"",
         b"ls\n",
     );
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
@@ -3069,7 +3002,7 @@ fn run_json_raw_matches_a_text_across_the_records_of_a_line() {
     )
     .unwrap();
     let application = images("application.elf");
-    let output = run_replaying_after_output(
+    let output = run_replaying(
         &[
             "run",
             path_text(&application),
@@ -3082,7 +3015,6 @@ fn run_json_raw_matches_a_text_across_the_records_of_a_line() {
             "--until",
             "$ ls",
         ],
-        "\"line\":\"$ \"",
         b"ls\n",
     );
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
