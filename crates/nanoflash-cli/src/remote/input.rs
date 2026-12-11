@@ -73,12 +73,13 @@ impl<R: Read + Send> ByteSource for Bytes<R> {
         let mut buffer = vec![0; MAXIMUM_INPUT];
         loop {
             match self.0.read(&mut buffer) {
-                Ok(0) | Err(_) => return None,
+                Ok(0) => return None,
                 Ok(count) => {
                     buffer.truncate(count);
                     return Some(buffer);
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return None,
             }
         }
     }

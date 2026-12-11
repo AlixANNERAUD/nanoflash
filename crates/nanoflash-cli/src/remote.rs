@@ -19,18 +19,20 @@
 mod client;
 mod follow;
 mod input;
+mod terminal;
 
 use crate::device::{FlashSummary, summary_text};
+use crate::monitor::console::add_carriage_returns;
 use crate::monitor::defmt::DefmtFrame;
 use crate::monitor::end::{EndArguments, EndConditions, Ending, Found, parse_duration};
 use crate::monitor::lines::{MALFORMED_TEXT, Record, defmt_text, json_line};
 use crate::output::{Failure, Mode, render};
 use client::{Method, Request, Response};
-use input::{Bytes, InputForwarder, Lines};
+use input::{ByteSource, Bytes, InputForwarder, Lines};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
-use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, IsTerminal, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -187,6 +189,12 @@ struct Shared {
     /// The command writes no text of its own: the mode is JSON lines. A note from another thread
     /// then writes nothing, as the notes of the follower do not.
     quiet: AtomicBool,
+    /// The terminal is in raw mode and standard output is that terminal: a line feed does not
+    /// return the cursor to the first column, so the command writes a carriage return before it.
+    raw_output: AtomicBool,
+    /// The terminal is in raw mode and standard error is that terminal: a note ends with a
+    /// carriage return and a line feed.
+    raw_error: AtomicBool,
 }
 
 /// The value of `Shared::code` when no code was set.
@@ -205,6 +213,9 @@ struct State {
     /// its output is read, so a signal can arrive between the two records. The result is then
     /// printed: the handler adds none and ends the command with this code.
     result: Option<u8>,
+    /// Whether the last byte that the command showed was a carriage return, for the translation
+    /// of the line feeds of a raw terminal (see `Shared::raw_output`).
+    after_carriage_return: bool,
 }
 
 impl Shared {
@@ -214,13 +225,35 @@ impl Shared {
                 at_line_start: true,
                 finished: false,
                 result: None,
+                after_carriage_return: false,
             }),
             code: AtomicU16::new(NO_CODE),
             run: OnceLock::new(),
             ended: AtomicBool::new(false),
             interrupting: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
+            raw_output: AtomicBool::new(false),
+            raw_error: AtomicBool::new(false),
         })
+    }
+
+    /// The end of a note on standard error: a raw terminal needs the carriage return.
+    fn error_ending(&self) -> &'static str {
+        if self.raw_error.load(Ordering::SeqCst) {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    }
+
+    /// The line ending that the command writes to standard output of its own, outside the lines
+    /// of the device: a raw terminal needs the carriage return.
+    fn output_ending(&self) -> &'static str {
+        if self.raw_output.load(Ordering::SeqCst) {
+            "\r\n"
+        } else {
+            "\n"
+        }
     }
 
     /// Sets the exit code for the watchdog of the handler. See `Shared::code`.
@@ -240,7 +273,7 @@ impl Shared {
         if state.finished || self.interrupting() {
             return;
         }
-        let _ = writeln!(err, "{}", plain(text));
+        let _ = write!(err, "{}{}", plain(text), self.error_ending());
     }
 
     /// Whether the handler of a signal has started.
@@ -313,7 +346,16 @@ impl<'a> Printer<'a> {
         if drop_result(&mut self.pending_result, &self.shared) {
             return Ok(());
         }
-        match self.out.write_all(bytes).and_then(|()| self.out.flush()) {
+        // A raw terminal does not move the cursor to the first column at a line feed. The records
+        // of the JSON modes stay as the server wrote them.
+        let shown;
+        let written = if self.mode == Mode::Human && self.shared.raw_output.load(Ordering::SeqCst) {
+            shown = add_carriage_returns(bytes, &mut shared.after_carriage_return);
+            shown.as_slice()
+        } else {
+            bytes
+        };
+        match self.out.write_all(written).and_then(|()| self.out.flush()) {
             Ok(()) => {
                 if let Some(last) = bytes.last() {
                     shared.at_line_start = *last == b'\n';
@@ -337,7 +379,7 @@ impl<'a> Printer<'a> {
         if drop_result(&mut self.pending_result, &self.shared) {
             return;
         }
-        let _ = writeln!(self.err, "{}", plain(text));
+        let _ = write!(self.err, "{}{}", plain(text), self.shared.error_ending());
         if let Some(code) = self.pending_result.take() {
             shared.result = Some(code);
         }
@@ -1064,6 +1106,9 @@ fn ending_code(
     Ok(code_of(Some(code)).unwrap_or(1))
 }
 
+/// Gives the source of the standard input of a run, or `None` for a run without input.
+type InputSource<'a> = dyn FnMut(&Arc<Shared>) -> Option<Box<dyn ByteSource>> + 'a;
+
 /// The HTTP client and the sleep, as functions: the tests give others.
 struct Services<'a> {
     /// Whether this build has the remote mode. The tests give `true`, whatever the build.
@@ -1076,8 +1121,12 @@ struct Services<'a> {
     /// request, so a signal while the command reads the image or checks its arguments has its
     /// usual effect.
     install: &'a mut dyn FnMut(Interrupt, Arc<Shared>),
+    /// Gives the source of the standard input, when the server has created the run. The
+    /// production code reads lines, bytes or the keys of a terminal (`standard_input`), and puts
+    /// the terminal in raw mode for the keys. `None` forwards no input.
+    input: &'a mut InputSource<'a>,
     /// Starts the forwarding of the standard input to the run. The command calls it once, when
-    /// the server has created the run. The production code starts a thread that sends the lines.
+    /// the server has created the run. The production code starts a thread that sends the bytes.
     forward_input: &'a mut dyn FnMut(InputForwarder),
 }
 
@@ -1230,19 +1279,15 @@ fn execute(
                 let run = follow::created(response, &base)?;
                 // Set once: the command creates one run.
                 let _ = printer.shared.run.set(run.cancel_url());
-                (services.forward_input)(InputForwarder {
-                    url: run.input_url(),
-                    run_url: run.run_url(),
-                    token: token.clone(),
-                    shared: Arc::clone(&printer.shared),
-                    // A lock of standard input cannot move to another thread, so the reader buffers by
-                    // itself.
-                    source: if arguments.raw {
-                        Box::new(Bytes::new(io::stdin()))
-                    } else {
-                        Box::new(Lines::new(BufReader::new(io::stdin())))
-                    },
-                });
+                if let Some(source) = (services.input)(&printer.shared) {
+                    (services.forward_input)(InputForwarder {
+                        url: run.input_url(),
+                        run_url: run.run_url(),
+                        token: token.clone(),
+                        shared: Arc::clone(&printer.shared),
+                        source,
+                    });
+                }
                 let outcome = follow::follow(&run, &token, limit, services, printer);
                 if outcome.is_err() {
                     cancel_after_failure(&run.cancel_url(), &token, services, printer);
@@ -1420,6 +1465,8 @@ fn interrupted(
     limit: Duration,
 ) {
     let code = interrupt.ending.exit_code();
+    // The endings of the lines depend on the terminal. Read them before the lock is taken.
+    let (output_ending, error_ending) = (shared.output_ending(), shared.error_ending());
     let exited = &AtomicBool::new(false);
     let leave = |code: u8| {
         if !exited.swap(true, Ordering::SeqCst) {
@@ -1459,7 +1506,7 @@ fn interrupted(
             && let Some(address) = shared.run.get()
             && !cancel(address)
         {
-            let _ = writeln!(err, "{CANCEL_FAILED_NOTE}");
+            let _ = write!(err, "{CANCEL_FAILED_NOTE}{error_ending}");
         }
         let mut shared = locked(shared);
         // The watchdog may have ended the command while this thread waited for the lock.
@@ -1488,11 +1535,11 @@ fn interrupted(
                 let _ = out.flush();
             } else {
                 if !shared.at_line_start {
-                    let _ = out.write_all(b"\n");
+                    let _ = out.write_all(output_ending.as_bytes());
                     let _ = out.flush();
                     shared.at_line_start = true;
                 }
-                let _ = writeln!(err, "{}", plain(&interrupt.note));
+                let _ = write!(err, "{}{error_ending}", plain(&interrupt.note));
             }
         }
         shared.finished = true;
@@ -1501,12 +1548,51 @@ fn interrupted(
     });
 }
 
+/// The source of the standard input of the run.
+///
+/// - Without `raw`: the lines of standard input.
+/// - With `raw` and a pipe or a file: the bytes of standard input, as they come.
+/// - With `raw` and a terminal: the keys. The terminal goes in raw mode here, and the command
+///   restores it at its end (`terminal::Restore`) and in the handler of a signal. Raw mode starts
+///   when the run exists, so that Ctrl-C is a signal during the upload and the wait for a place
+///   in the queue, as in any command.
+///
+/// When raw mode cannot start, a note says so, no input is forwarded and the run goes on.
+fn standard_input(
+    raw: bool,
+    shared: &Arc<Shared>,
+    quit: Option<terminal::Quit>,
+) -> Option<Box<dyn ByteSource>> {
+    if !raw {
+        return Some(Box::new(Lines::new(BufReader::new(io::stdin()))));
+    }
+    if !io::stdin().is_terminal() {
+        return Some(Box::new(Bytes::new(io::stdin())));
+    }
+    match terminal::start(shared, quit) {
+        Ok(keys) => Some(Box::new(keys)),
+        Err(message) => {
+            shared.late_note(
+                &format!("{message}: the run goes on without input"),
+                &mut io::stderr(),
+            );
+            None
+        }
+    }
+}
+
 /// `nanoflash run --remote`: runs the image on the server, or lists its targets. Prints on
 /// standard output and standard error, and returns the exit code.
 pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     let mut send = client::send;
     let mut sleep = std::thread::sleep;
     let json = arguments.json;
+    let raw = arguments.raw;
+    // A raw terminal goes back to its mode on every way out of this function, a panic included.
+    // `terminal::restore` does nothing while the terminal is not in raw mode.
+    let _restore = (raw && io::stdin().is_terminal()).then_some(terminal::Restore);
+    // The handler of a signal, for the Ctrl-C key of a raw terminal: it is not a signal there.
+    let quit: Arc<OnceLock<terminal::Quit>> = Arc::new(OnceLock::new());
     // The handler of a signal sends the cancel with this token.
     let cancel_token = bearer_token(std::env::var(TOKEN_VARIABLE).ok().as_deref()).ok();
     let mut forward_input = |forwarder: InputForwarder| {
@@ -1528,14 +1614,18 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
     let mut install = |interrupt: Interrupt, shared: Arc<Shared>| {
         // A second call of `set_handler` in one process fails: the first handler stays.
         let token = cancel_token.clone();
-        let _ = ctrlc::set_handler(move || {
+        let handler: terminal::Quit = Arc::new(move || {
             interrupted(
                 &shared,
                 &interrupt,
                 json,
                 &mut io::stdout(),
                 &mut io::stderr(),
-                &|code| std::process::exit(i32::from(code)),
+                // The process ends here without a drop: the terminal goes back first.
+                &|code| {
+                    terminal::restore();
+                    std::process::exit(i32::from(code))
+                },
                 &|address| {
                     token
                         .as_deref()
@@ -1544,13 +1634,17 @@ pub fn command(arguments: &RemoteArguments<'_>) -> ExitCode {
                 SIGNAL_LIMIT,
             );
         });
+        let _ = quit.set(Arc::clone(&handler));
+        let _ = ctrlc::set_handler(move || handler());
     };
+    let mut input = |shared: &Arc<Shared>| standard_input(raw, shared, quit.get().cloned());
     let mut services = Services {
         available: client::AVAILABLE,
         token: std::env::var(TOKEN_VARIABLE).ok(),
         send: &mut send,
         sleep: &mut sleep,
         install: &mut install,
+        input: &mut input,
         forward_input: &mut forward_input,
     };
     // No lock for the whole run: the handler of a signal writes to the same streams from
@@ -1713,6 +1807,7 @@ mod tests {
             send: &mut send,
             sleep: &mut sleep,
             install: &mut install,
+            input: &mut |_| Some(Box::new(Lines::new(io::empty()))),
             forward_input: &mut forward_input,
         };
         let mut printed = Printed::default();
@@ -2795,6 +2890,7 @@ mod tests {
             send: &mut send,
             sleep: &mut sleep,
             install: &mut install,
+            input: &mut |_| None,
             forward_input: &mut |_| {},
         };
         let mut printed = Printed::default();
@@ -2885,6 +2981,7 @@ mod tests {
             send: &mut send,
             sleep: &mut |_| {},
             install: &mut install,
+            input: &mut |_| None,
             forward_input: &mut |_| {},
         };
         let mut printed = Printed::default();
@@ -2925,6 +3022,82 @@ mod tests {
         printer.device_line("hello", true).unwrap();
         signal(&printer.shared, &interrupt(true), false, &out, &err);
         assert_eq!(out.text(), "hello\n");
+    }
+
+    /// A printer that shows its output on a raw terminal: both streams are the terminal.
+    fn raw_terminal(shared: &Shared) {
+        shared.raw_output.store(true, Ordering::SeqCst);
+        shared.raw_error.store(true, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_raw_terminal_gets_a_carriage_return_before_each_line_feed_of_the_device() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        raw_terminal(&printer.shared);
+        printer.write(b"a\nb\r").unwrap();
+        // A line feed that follows a carriage return of the previous write gets none.
+        printer.write(b"\nc\r\nd\n").unwrap();
+        printer.device_line("last", true).unwrap();
+        assert_eq!(out.text(), "a\r\nb\r\nc\r\nd\r\nlast\r\n");
+        // The line that is open at the end of a write is tracked on the bytes of the device.
+        assert!(locked(&printer.shared).at_line_start);
+    }
+
+    #[test]
+    fn a_terminal_that_is_not_raw_gets_the_device_output_unchanged() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        printer.device_line("a", true).unwrap();
+        printer.note("a note");
+        assert_eq!(out.text(), "a\n");
+        assert_eq!(err.text(), "a note\n");
+    }
+
+    #[test]
+    fn the_json_records_are_the_same_on_a_raw_terminal() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::JsonLines, &mut out_writer, &mut err_writer);
+        raw_terminal(&printer.shared);
+        printer.write(b"{\"line\":\"x\"}\n").unwrap();
+        assert_eq!(out.text(), "{\"line\":\"x\"}\n");
+    }
+
+    #[test]
+    fn the_notes_end_with_a_carriage_return_and_a_line_feed_on_a_raw_terminal() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        raw_terminal(&printer.shared);
+        printer.note("first");
+        printer.report(&Fault::input("bad"));
+        let late = Tape::default();
+        printer.shared.late_note("late", &mut late.clone());
+        assert_eq!(err.text(), "first\r\nerror: bad\r\n");
+        assert_eq!(late.text(), "late\r\n");
+        // Only the stream that is the terminal changes: standard error may be a file.
+        printer.shared.raw_error.store(false, Ordering::SeqCst);
+        printer.note("plain");
+        assert!(err.text().ends_with("plain\n"));
+    }
+
+    #[test]
+    fn a_signal_on_a_raw_terminal_ends_its_lines_with_a_carriage_return() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::Human, &mut out_writer, &mut err_writer);
+        raw_terminal(&printer.shared);
+        printer.device_line("login: ", false).unwrap();
+        let exits = signal(&printer.shared, &interrupt(true), false, &out, &err);
+        assert_eq!(exits, [6]);
+        assert_eq!(out.text(), "login: \r\n");
+        assert_eq!(
+            err.text(),
+            "result: interrupted, the run was not complete\r\n"
+        );
     }
 
     #[test]
@@ -3257,6 +3430,7 @@ mod tests {
             send: &mut send,
             sleep: &mut sleep,
             install: &mut install,
+            input: &mut |_| None,
             forward_input: &mut |_| {},
         };
         let mut printed = Printed::default();

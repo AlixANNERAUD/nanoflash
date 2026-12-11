@@ -73,7 +73,7 @@ fn control_byte(character: char) -> Option<u8> {
 }
 
 /// Whether `key` is Ctrl-C.
-fn is_quit(key: KeyEvent) -> bool {
+pub(crate) fn is_quit(key: KeyEvent) -> bool {
     key.kind != KeyEventKind::Release
         && key.modifiers.contains(KeyModifiers::CONTROL)
         && matches!(key.code, KeyCode::Char('c' | 'C'))
@@ -228,7 +228,7 @@ impl TerminalConsole {
 /// `bytes` with a carriage return before each line feed that has none, as a terminal in
 /// cooked mode shows it. `after_carriage_return` tells whether the byte before `bytes` was a
 /// carriage return and is updated.
-fn add_carriage_returns(bytes: &[u8], after_carriage_return: &mut bool) -> Vec<u8> {
+pub(crate) fn add_carriage_returns(bytes: &[u8], after_carriage_return: &mut bool) -> Vec<u8> {
     let mut shown = Vec::with_capacity(bytes.len());
     for &byte in bytes {
         if byte == b'\n' && !*after_carriage_return {
