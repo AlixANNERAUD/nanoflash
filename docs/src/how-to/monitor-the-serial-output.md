@@ -25,11 +25,14 @@ You can redirect the output to a file.
 
 - **Line mode** (default): each line of standard input goes to the board with `\n` at its end. When
   standard input ends, the monitor goes on showing the output.
-- **Raw mode** (`--raw`): standard input must be a terminal. Each key goes to the board as the
-  terminal encodes it, without waiting for the end of the line. The terminal goes back to its state
-  when the command ends.
+- **Raw mode** (`--raw`): each key goes to the board as the terminal encodes it, without waiting
+  for the end of the line. The terminal goes back to its state when the command ends. When
+  standard input is not a terminal, for example a pipe, the monitor sends its bytes to the board
+  unchanged. It does not split lines, does not change line endings and does not quit on the byte
+  `0x03`.
 
-Ctrl-C quits in both modes, and the exit code is 0. With `--until`, `--fail-on` or `--timeout`, the
+Ctrl-C quits in line mode and in raw mode on a terminal, and the exit code is 0. A signal quits in
+every mode. With `--until`, `--fail-on` or `--timeout`, the
 exit code is 6: see [End the run with a text or a time
 limit](#end-the-run-with-a-text-or-a-time-limit).
 
@@ -43,7 +46,7 @@ known USB identity.
 
 When the board leaves (a reset, or a sketch that restarts its USB device), the monitor waits up to
 30 s for the same device and opens it again. If the device does not come back, the exit code is 2.
-Exit code 1 is an input error, such as `--raw` without a terminal.
+Exit code 1 is an input error, such as an `--elf` file that does not exist.
 
 ## End the run with a text or a time limit
 

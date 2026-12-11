@@ -46,7 +46,8 @@ of `nanoflash run`:
 - `-- --baud-rate 9600` sets the baud rate of the serial output. `--flash-baud-rate` sets the baud
   rate of flashing, with the exceptions that [Espressif](../reference/supported-boards.md#espressif)
   lists.
-- `-- --raw` sends each key as you type it. The command checks for a terminal before it flashes.
+- `-- --raw` sends each key as you type it. When standard input is not a terminal, it sends the
+  bytes of standard input unchanged.
 - `-- --erase-all`, `-- --no-verify`, `-- --port <port>` and `-- --progress <format>` have the
   meaning that they have for `flash` and `monitor`.
 - `-- --json` prints the monitor as JSON lines, and the first line is the event `flashed` with the

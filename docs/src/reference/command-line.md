@@ -244,7 +244,7 @@ Shows what a board writes to its serial port and sends what you type.
 | `--board <manifest>` | The board manifest: its USB identities find the port, and `--reset` uses its protocol and reset sequence. By default the board of the Cargo package, if it names one. |
 | `--board-identifier <identifier>` | The board of the manifest, when it has several. |
 | `--baud-rate <rate>` | The baud rate of the serial output. Default 115200. `1200` is refused for a board whose reset is a 1200-baud touch. |
-| `--raw` | Send each key as the terminal encodes it, without waiting for the end of the line. Standard input must be a terminal. The terminal goes back to its state when the command ends. |
+| `--raw` | Send each key as the terminal encodes it, without waiting for the end of the line. The terminal goes back to its state when the command ends. When standard input is not a terminal, the command does not change a terminal: it sends the bytes of standard input to the device unchanged, as it reads them. It does not split lines, does not change line endings, and does not quit on the byte `0x03`. A signal still ends the command. When standard input ends, the command goes on. |
 | `--reset` | Reset the board into its application first, through its bootloader. It needs the protocol of the board: pass `--board`, or use a port with a known USB identity. |
 | `--elf <file>` | Decode the defmt frames of this ELF file in the output. A file with no defmt table, or with the `raw` encoding, is an input error. |
 | `--progress <format>` | How to report the progress of `--reset`. |
@@ -321,7 +321,7 @@ Flashes an application, then shows what it writes to its serial port: a runner f
 | `--baud-rate <rate>` | The baud rate of the serial output. Default 115200. |
 | `--flash-baud-rate <rate>` | The baud rate to flash at, as `--baud-rate` of `flash`, with the same exceptions. |
 | `--no-monitor` | Only flash. The output is then the output of `flash`. |
-| `--raw` | As for `monitor`. Conflicts with `--no-monitor`. The command checks for a terminal before it flashes. |
+| `--raw` | As for `monitor`. Conflicts with `--no-monitor`. The command flashes first and sends the input after that. |
 | `--progress <format>` | How to report the progress of flashing. |
 | `--until <text>` | End the run, and pass, when a line of output contains this text. See [End conditions](#end-conditions). Conflicts with `--no-monitor`. |
 | `--fail-on <text>` | End the run, and fail with exit code 4, when a line of output contains this text. Repeatable. Conflicts with `--no-monitor`. |
@@ -408,7 +408,7 @@ $ echo $?
   no result is printed.
 - The end conditions need no terminal. In line mode, standard input is read by a thread and is
   forwarded to the device. When it is closed, empty or `/dev/null`, the monitor goes on and the
-  end conditions end the run. Only `--raw` needs a terminal.
+  end conditions end the run. `--raw` needs no terminal either: see `--raw` of `monitor`.
 
 | Result | Exit code | When |
 | --- | --- | --- |
