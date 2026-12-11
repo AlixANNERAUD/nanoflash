@@ -321,7 +321,7 @@ Flashes an application, then shows what it writes to its serial port: a runner f
 | `--baud-rate <rate>` | The baud rate of the serial output. Default 115200. |
 | `--flash-baud-rate <rate>` | The baud rate to flash at, as `--baud-rate` of `flash`, with the same exceptions. |
 | `--no-monitor` | Only flash. The output is then the output of `flash`. |
-| `--raw` | As for `monitor`. Conflicts with `--no-monitor`. The command flashes first and sends the input after that. |
+| `--raw` | As for `monitor`. With `--remote`, standard input can also be a terminal or a pipe: see "Raw input" in [Remote mode](#remote-mode). Conflicts with `--no-monitor`. The command flashes first and sends the input after that. |
 | `--progress <format>` | How to report the progress of flashing. |
 | `--until <text>` | End the run, and pass, when a line of output contains this text. See [End conditions](#end-conditions). Conflicts with `--no-monitor`. |
 | `--fail-on <text>` | End the run, and fail with exit code 4, when a line of output contains this text. Repeatable. Conflicts with `--no-monitor`. |
@@ -558,10 +558,9 @@ Behaviour:
     server has created the run. Until then, Ctrl-C is a signal. The command sends each key as
     the terminal encodes it, as `nanoflash monitor --raw` does. The keys that come together go in
     one request, so a key reaches the board after one HTTP round trip: the latency of a key is
-    the latency of the network and of the server. Ctrl-C does what a signal does: the command
-    cancels the run and ends as a signal does: with exit code 6 when an end condition is set,
-    else with 0. The command puts the terminal
-    back in its mode when it ends, after a failure, after a signal and after a panic. On the
+    the latency of the network and of the server. Ctrl-C cancels the run. The exit code is 6 when
+    an end condition is set, else 0. The command puts the terminal back in its mode when it
+    ends, after a failure, after a signal and after a panic. On the
     terminal, the command writes a carriage return before each line feed of the output of the
     board, and its notes end with a carriage return and a line feed. With `--json`, the records
     are as the server sent them.
