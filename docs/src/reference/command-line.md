@@ -244,7 +244,7 @@ Shows what a board writes to its serial port and sends what you type.
 | `--board <manifest>` | The board manifest: its USB identities find the port, and `--reset` uses its protocol and reset sequence. By default the board of the Cargo package, if it names one. |
 | `--board-identifier <identifier>` | The board of the manifest, when it has several. |
 | `--baud-rate <rate>` | The baud rate of the serial output. Default 115200. `1200` is refused for a board whose reset is a 1200-baud touch. |
-| `--raw` | Send each key as the terminal encodes it, without waiting for the end of the line. The terminal goes back to its state when the command ends. When standard input is not a terminal, the command does not put a terminal in raw mode: it sends the bytes of standard input to the device unchanged, as it reads them. It does not split lines, does not change line endings, and does not quit on the byte `0x03`. A signal still ends the command. When standard input ends, or a read of it fails, the command goes on without input. With `--json`, a part of a line that waits is given out as a record with `"complete": false` after 100 ms without a byte of the device: see [Partial lines](#partial-lines). |
+| `--raw` | Send each key as the terminal encodes it, without waiting for the end of the line. The terminal goes back to its state when the command ends. When standard input is not a terminal, the command does not put a terminal in raw mode: it sends the bytes of standard input to the device unchanged, as it reads them. It does not split lines, does not change line endings, and does not quit on the byte `0x03`. A signal still ends the command. When standard input ends, or a read of it fails, the command goes on without input. With `--json`, a part of a line that waits is given out as a record with `"complete": false` after 100 ms without a byte of the device, or 200 ms after its first byte: see [Partial lines](#partial-lines). |
 | `--reset` | Reset the board into its application first, through its bootloader. It needs the protocol of the board: pass `--board`, or use a port with a known USB identity. |
 | `--elf <file>` | Decode the defmt frames of this ELF file in the output. A file with no defmt table, or with the `raw` encoding, is an input error. |
 | `--progress <format>` | How to report the progress of `--reset`. |
@@ -283,7 +283,7 @@ With `--json`, standard output has one compact JSON object per line. Each has a 
 
 | Record | Fields |
 | --- | --- |
-| A line of output | `line`. `"complete": false` is added for a part of a line without its line feed: the output ended or was cut, or, with `--raw`, the device sent no byte for 100 ms. See [Partial lines](#partial-lines). |
+| A line of output | `line`. `"complete": false` is added for a part of a line without its line feed: the output ended or was cut, or, with `--raw`, the device sent no byte for 100 ms, or the part waited 200 ms. See [Partial lines](#partial-lines). |
 | `connected` event | `event`, `port`. |
 | `disconnected` event | `event`. |
 | `error` event | `event`, `errors`. A failure is the last line. |
@@ -305,16 +305,24 @@ A record `line` has `"complete": false` when it holds a part of a line. Four cas
 - the output ended before a line feed (the end of the run, or the device left);
 - the line is longer than 64 KiB and the monitor cut it;
 - a defmt frame interrupted the line;
-- with `--json` and `--raw` together, the device sent no byte for 100 ms while a part of a line
-  waited. The monitor gives out the part and clears it. The next bytes start a new record.
+- with `--json` and `--raw` together, a part of a line waited and the device sent no byte for
+  100 ms, or the first byte of the part came 200 ms ago. The second limit gives out a part of a
+  device that sends a byte every 50 ms and never pauses. The monitor gives out the part and
+  clears it. The next bytes start a new record. A part that ends inside a character of several
+  bytes keeps the bytes of that character for the next part.
 
 The last case shows a prompt, such as `$ `, and the echo of typed keys before the line feed of the
 device. A record of this case carries the exact text of its bytes, also a carriage return at its
 end. The record that ends the line has no `complete` and holds only the bytes after the previous
-part. A program that needs the whole line joins the records up to the first one without
-`complete`. Without `--raw`, or without `--json`, nothing changes: the output of a line has one
-record, and the human output shows every byte at once. The `--until` and `--fail-on` texts see the
-whole line: see [End conditions](#end-conditions).
+part. A program that needs the whole line joins the records of a line. The line ends with the
+first record that has no `complete`, and with any record that is not a `line` record, such as a
+`defmt` record or the event `disconnected`: a part before such a record is never continued. A
+record of the other cases ends the line too. Without `--raw`, or without `--json`, nothing
+changes: the output of a line has one record, and the human output shows every byte at once. The
+`--until` and `--fail-on` texts see the whole line: see [End conditions](#end-conditions).
+
+A replayed session (`--replay`) has no pauses. It gives out the waiting part when its transcript
+waits for input, so the records do not depend on when the input comes.
 
 ### defmt frames
 
@@ -580,7 +588,8 @@ Behaviour:
     the terminal encodes it, as `nanoflash monitor --raw` does. The keys that come together go in
     one request, so a key reaches the board after one HTTP round trip: the latency of a key is
     the latency of the network and of the server. The output of the board shows as it comes: the
-    server command gives out a line without a line end after 100 ms of silence of the board (see
+    server command gives out a line without a line end after 100 ms of silence of the board, or
+    200 ms after its first byte (see
     [Partial lines](#partial-lines)), so a prompt or the echo of a key shows before the line
     feed, and the command prints it without a line feed. Ctrl-C does what a signal does: the command
     cancels the run and ends as a signal does: with exit code 6 when an end condition is set,

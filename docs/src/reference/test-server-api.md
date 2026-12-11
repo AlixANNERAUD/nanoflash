@@ -97,7 +97,7 @@ The server deletes a finished run after `run-retention`. It deletes the oldest f
 | `until` | A text. The run ends with the result `passed` when a line of output contains it. |
 | `fail-on` | A text. The run ends with the result `failed` when a line contains it. Repeat the parameter for more texts. |
 | `timeout` | The time limit of the command, such as `60s`. The server lowers a value above its `maximum-timeout`. |
-| `raw` | `true` or `false`. The default is `false`. With `true`, the server starts the command with `--raw`, and the command sends the bytes of the input requests to the board unchanged (see "Input"). In this mode, the command also gives out a part of a line that the board did not finish after 100 ms without a byte, as a `line` record with `"complete": false`: a prompt shows before its line feed (see "Output"). An empty value, any other value and a value that is given twice give `400 bad-parameter`. |
+| `raw` | `true` or `false`. The default is `false`. With `true`, the server starts the command with `--raw`, and the command sends the bytes of the input requests to the board unchanged (see "Input"). In this mode, the command also gives out a part of a line that the board did not finish after 100 ms without a byte, or 200 ms after its first byte, as a `line` record with `"complete": false`: a prompt shows before its line feed (see "Output"). An empty value, any other value and a value that is given twice give `400 bad-parameter`. |
 
 `raw=true` needs a `nanoflash` command on the server that accepts `--raw` with a pipe on standard input. An older command refuses `--raw`, and the run fails. An older server refuses the parameter `raw` with `400 bad-parameter`, because it does not know it.
 
@@ -146,7 +146,7 @@ An empty value, a value that is given twice and a value that is not valid give `
 - A client that does not read for `client-timeout` loses its connection. The run does not change.
 - The headers are `Content-Type: application/x-ndjson`, `Cache-Control: no-store` and `X-Accel-Buffering: no`. The route has no compression: it would hold the lines back.
 
-In raw mode, a `line` record can hold a part of a line: the record has `"complete": false` when the board sent no byte for 100 ms before the line feed. The next record, with the rest of the line, starts with the next bytes. A client that shows the output writes the text of a record with `"complete": false` without a line feed. The `until` and `fail-on` texts of the run see the whole line, not the parts. The member belongs to the record, not to the line of the response: a client counts the lines of the response as before.
+In raw mode, a `line` record can hold a part of a line: the record has `"complete": false` when the board sent no byte for 100 ms before the line feed, or when the part waited 200 ms from its first byte. A record that is not a `line` record, such as `defmt` or `disconnected`, ends the line: a part before it is never continued. The next record, with the rest of the line, starts with the next bytes. A client that shows the output writes the text of a record with `"complete": false` without a line feed. The `until` and `fail-on` texts of the run see the whole line, not the parts. The member belongs to the record, not to the line of the response: a client counts the lines of the response as before.
 
 ### Resume after a cut
 
