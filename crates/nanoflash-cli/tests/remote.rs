@@ -1649,6 +1649,51 @@ fn raw_standard_input_reaches_the_server_unchanged() {
     assert_eq!(input_bodies(&server).concat(), b"ab\r\n\x03no end");
 }
 
+/// With `--raw`, a standard input that closes at once does not end the run. The command goes on
+/// until the run ends and exits with the code of the run. It sends no input.
+#[test]
+fn a_closed_standard_input_under_raw_does_not_change_the_exit_code() {
+    let directory = scratch();
+    let image = image(directory.path());
+    let server = serve(vec![
+        Reply::created("r1"),
+        Reply::stream(&[r#"{"line":"hello"}"#, RESULT_3]),
+    ]);
+    let arguments = [
+        "run",
+        "--remote",
+        &server.address,
+        "--target",
+        "board-1",
+        "--raw",
+        path_text(&image),
+    ];
+    let mut command =
+        command_without_proxy(env!("CARGO_BIN_EXE_nanoflash"), &arguments, Some(TOKEN));
+    let mut child = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary starts");
+    // The pipe closes at once: the command reads an end of input.
+    drop(child.stdin.take());
+    let output = child.wait_with_output().expect("the command ends");
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "hello\n");
+    let requests = server.requests();
+    assert_eq!(
+        requests[0].request_line,
+        "POST /targets/board-1/runs?raw=true"
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.request_line != "POST /runs/r1/input"),
+        "{requests:?}"
+    );
+}
+
 /// Without `--raw`, the creation request has no new parameter: an older server must work.
 #[cfg(unix)]
 #[test]
