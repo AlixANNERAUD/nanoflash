@@ -26,7 +26,7 @@ use crate::monitor::end::{EndArguments, EndConditions, Ending, Found, parse_dura
 use crate::monitor::lines::{MALFORMED_TEXT, Record, defmt_text, json_line};
 use crate::output::{Failure, Mode, render};
 use client::{Method, Request, Response};
-use input::{InputForwarder, Lines};
+use input::{Bytes, InputForwarder, Lines};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -93,6 +93,9 @@ pub struct RemoteArguments<'a> {
     /// The longest total time to wait for a place in a full queue, such as `5m`; by default no
     /// wait.
     pub queue_wait: Option<&'a str>,
+    /// Send the keys of the terminal, or the bytes of standard input, unchanged: the server starts
+    /// the command of the run with `--raw`.
+    pub raw: bool,
     /// Print JSON.
     pub json: bool,
 }
@@ -714,8 +717,9 @@ fn end_fault(failure: Failure) -> Fault {
 }
 
 /// The address of the request that creates a run on `target`, with the end conditions as its
-/// query.
-fn creation_url(base: &str, end: &EndConditions, target: &str) -> String {
+/// query. With `raw`, the query has `raw=true`: a server of an older version refuses it, so
+/// without `raw` the query has no such parameter.
+fn creation_url(base: &str, end: &EndConditions, target: &str, raw: bool) -> String {
     let mut query = Vec::new();
     if let Some(text) = &end.until {
         query.push(format!("until={}", percent_encode(text)));
@@ -725,6 +729,9 @@ fn creation_url(base: &str, end: &EndConditions, target: &str) -> String {
     }
     if let Some(timeout) = end.timeout {
         query.push(format!("timeout={}", duration_text(timeout)));
+    }
+    if raw {
+        query.push("raw=true".to_string());
     }
     let mut url = format!("{base}/targets/{}/runs", percent_encode(target));
     if !query.is_empty() {
@@ -1159,13 +1166,14 @@ fn execute(
             ("--fail-on", !arguments.end.fail_on.is_empty()),
             ("--timeout", arguments.end.timeout.is_some()),
             ("--queue-wait", arguments.queue_wait.is_some()),
+            ("--raw", arguments.raw),
         ]
         .into_iter()
         .filter_map(|(name, present)| present.then_some(name))
         .collect();
         if !given.is_empty() {
             return Err(Fault::input(format!(
-                "--list-targets cannot be used with {}: the list takes no target and no end condition",
+                "--list-targets cannot be used with {}: the list takes no target, no end condition and no input",
                 given.join(", ")
             )));
         }
@@ -1192,7 +1200,7 @@ fn execute(
         .unwrap_or(Duration::ZERO);
     let image = std::fs::read(image_path)
         .map_err(|error| Fault::input(format!("cannot read {}: {error}", image_path.display())))?;
-    let url = creation_url(&base, &end, target);
+    let url = creation_url(&base, &end, target, arguments.raw);
     let limit = end
         .timeout
         .unwrap_or(DEFAULT_RUN_LIMIT)
@@ -1229,7 +1237,11 @@ fn execute(
                     shared: Arc::clone(&printer.shared),
                     // A lock of standard input cannot move to another thread, so the reader buffers by
                     // itself.
-                    source: Box::new(Lines::new(BufReader::new(io::stdin()))),
+                    source: if arguments.raw {
+                        Box::new(Bytes::new(io::stdin()))
+                    } else {
+                        Box::new(Lines::new(BufReader::new(io::stdin())))
+                    },
                 });
                 let outcome = follow::follow(&run, &token, limit, services, printer);
                 if outcome.is_err() {
@@ -1614,6 +1626,7 @@ mod tests {
             image,
             end: EndArguments::default(),
             queue_wait: None,
+            raw: false,
             json: false,
         }
     }
@@ -1796,7 +1809,7 @@ mod tests {
     fn the_end_conditions_are_the_query() {
         let none = EndConditions::from_arguments(EndArguments::default()).unwrap();
         assert_eq!(
-            creation_url("https://x/lab", &none, "board-1"),
+            creation_url("https://x/lab", &none, "board-1", false),
             "https://x/lab/targets/board-1/runs"
         );
         let fail_on = ["panicked at".to_string(), "FAIL & more".to_string()];
@@ -1807,9 +1820,52 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            creation_url("https://x", &all, "my board/\u{e9}"),
+            creation_url("https://x", &all, "my board/\u{e9}", false),
             "https://x/targets/my%20board%2F%C3%A9/runs?until=all%20tests%20passed&fail-on=panicked%20at&fail-on=FAIL%20%26%20more&timeout=120s"
         );
+    }
+
+    #[test]
+    fn raw_adds_one_parameter_and_without_it_nothing_is_added() {
+        let none = EndConditions::from_arguments(EndArguments::default()).unwrap();
+        assert_eq!(
+            creation_url("https://x/lab", &none, "board-1", true),
+            "https://x/lab/targets/board-1/runs?raw=true"
+        );
+        let all = EndConditions::from_arguments(EndArguments {
+            until: Some("ok"),
+            fail_on: &[],
+            timeout: Some("30s"),
+        })
+        .unwrap();
+        let with = creation_url("https://x", &all, "b", true);
+        assert_eq!(
+            with,
+            "https://x/targets/b/runs?until=ok&timeout=30s&raw=true"
+        );
+        // An older server refuses an unknown parameter: nothing new without `--raw`.
+        let without = creation_url("https://x", &all, "b", false);
+        assert_eq!(without, "https://x/targets/b/runs?until=ok&timeout=30s");
+        assert!(!without.contains("raw"));
+    }
+
+    #[test]
+    fn the_request_of_a_raw_run_has_raw_true() {
+        let directory = scratch();
+        let image = directory.path().join("app.bin");
+        fs::write(&image, b"\x01").unwrap();
+        for (raw, query) in [(true, "?raw=true"), (false, "")] {
+            let arguments = RemoteArguments {
+                raw,
+                ..arguments("https://lab.example", Some(&image))
+            };
+            let (_, _, sent, _) =
+                run_with(&arguments, Some("tok"), run_responses(&lines(&[RESULT_0])));
+            assert_eq!(
+                sent[0].url,
+                format!("https://lab.example/targets/board-1/runs{query}")
+            );
+        }
     }
 
     #[test]
@@ -2511,6 +2567,13 @@ mod tests {
                     ..list()
                 },
                 "--queue-wait",
+            ),
+            (
+                RemoteArguments {
+                    raw: true,
+                    ..list()
+                },
+                "--raw",
             ),
         ];
         for (arguments, option) in &cases {

@@ -1518,7 +1518,18 @@ fn a_signal_ends_the_command_while_standard_output_is_full() {
 /// a hold of the output. When the server has seen `inputs` requests of input, the command gets
 /// `SIGINT`. Returns the output and the server.
 #[cfg(unix)]
-fn run_with_piped_input(mut replies: Vec<Reply>, input: &[u8], inputs: usize) -> (Output, Server) {
+fn run_with_piped_input(replies: Vec<Reply>, input: &[u8], inputs: usize) -> (Output, Server) {
+    run_with_piped_input_and_options(replies, &[], input, inputs)
+}
+
+/// `run_with_piped_input` with more options for the command.
+#[cfg(unix)]
+fn run_with_piped_input_and_options(
+    mut replies: Vec<Reply>,
+    options: &[&str],
+    input: &[u8],
+    inputs: usize,
+) -> (Output, Server) {
     let directory = scratch();
     let image = image(directory.path());
     // The server takes the cancel that the signal sends.
@@ -1527,18 +1538,17 @@ fn run_with_piped_input(mut replies: Vec<Reply>, input: &[u8], inputs: usize) ->
         ..Reply::json("{}").route("POST /runs/r1/cancel")
     });
     let server = serve(replies);
-    let mut command = command_without_proxy(
-        env!("CARGO_BIN_EXE_nanoflash"),
-        &[
-            "run",
-            "--remote",
-            &server.address,
-            "--target",
-            "board-1",
-            path_text(&image),
-        ],
-        Some(TOKEN),
-    );
+    let mut arguments = vec![
+        "run",
+        "--remote",
+        &server.address,
+        "--target",
+        "board-1",
+        path_text(&image),
+    ];
+    arguments.extend_from_slice(options);
+    let mut command =
+        command_without_proxy(env!("CARGO_BIN_EXE_nanoflash"), &arguments, Some(TOKEN));
     let mut child = command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1615,6 +1625,47 @@ fn standard_input_lines_reach_the_server() {
             Some(format!("Bearer {TOKEN}").as_str())
         );
     }
+}
+
+/// With `--raw`, the creation request has `raw=true`, and a pipe on standard input gives its
+/// bytes to the server unchanged: the carriage return, the line feed and the byte of Ctrl-C
+/// (`0x03`, which is a byte like the others without a terminal).
+#[cfg(unix)]
+#[test]
+fn raw_standard_input_reaches_the_server_unchanged() {
+    let (output, server) = run_with_piped_input_and_options(
+        vec![
+            Reply::created("r1"),
+            Reply::hold(&[r#"{"line":"hello"}"#]).route("GET /runs/r1/output"),
+            Reply::no_content().route("POST /runs/r1/input"),
+        ],
+        &["--raw"],
+        b"ab\r\n\x03no end",
+        1,
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let creation = &server.requests()[0];
+    assert_eq!(creation.request_line, "POST /targets/board-1/runs?raw=true");
+    assert_eq!(input_bodies(&server).concat(), b"ab\r\n\x03no end");
+}
+
+/// Without `--raw`, the creation request has no new parameter: an older server must work.
+#[cfg(unix)]
+#[test]
+fn without_raw_the_creation_request_has_no_raw_parameter() {
+    let (_, server) = run_with_piped_input(
+        vec![
+            Reply::created("r1"),
+            Reply::hold(&[r#"{"line":"hello"}"#]).route("GET /runs/r1/output"),
+            Reply::no_content().route("POST /runs/r1/input"),
+        ],
+        b"one\n",
+        1,
+    );
+    assert_eq!(
+        server.requests()[0].request_line,
+        "POST /targets/board-1/runs"
+    );
 }
 
 /// Input that comes before the run starts is not lost: the server refuses it while the run is
