@@ -317,12 +317,14 @@ end. The record that ends the line has no `complete` and holds only the bytes af
 part. A program that needs the whole line joins the records of a line. The line ends with the
 first record that has no `complete`, and with any record that is not a `line` record, such as a
 `defmt` record or the event `disconnected`: a part before such a record is never continued. A
-record of the other cases ends the line too. Without `--raw`, or without `--json`, nothing
+record that is cut at 64 KiB looks like a part, so a joined line can be longer than the line that
+the end conditions check: they treat the cut as a line end. Without `--raw`, or without `--json`, nothing
 changes: the output of a line has one record, and the human output shows every byte at once. The
 `--until` and `--fail-on` texts see the whole line: see [End conditions](#end-conditions).
 
 A replayed session (`--replay`) has no pauses. It gives out the waiting part when its transcript
-waits for input, so the records do not depend on when the input comes.
+waits for input or reaches a `! timeout` step, so the records do not depend on when the input
+comes.
 
 ### defmt frames
 

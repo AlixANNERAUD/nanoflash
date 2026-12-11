@@ -24,8 +24,8 @@ pub const RECONNECT_INTERVAL: Duration = Duration::from_millis(250);
 /// A replayed session fails after this many empty reads in a row with no input.
 pub const REPLAY_IDLE_READS: u32 = 100;
 /// How long the device must send no byte before the monitor gives out the unfinished line, with
-/// `--json` and `--raw`. In a replayed session, the pause is the wait of the transcript for
-/// input: see `Stream::idle`.
+/// `--json` and `--raw`. In a replayed session, the pause is a wait of the transcript for input
+/// or a `! timeout` step: see `Stream::idle`.
 pub const IDLE_FLUSH: Duration = Duration::from_millis(100);
 /// How long a part of a line may wait, from its first byte, before the monitor gives it out
 /// although the device goes on sending bytes, with `--json` and `--raw`.
@@ -308,8 +308,8 @@ impl Stream {
     /// a byte every 50 ms never has a pause. Does nothing without `--json` and `--raw`.
     ///
     /// The time comes from the clock of the end conditions, so that a test can set it. With
-    /// `waiting`, the monitor reads a replayed session whose transcript waits for input: the
-    /// pause is a state of the replay, not of the clock, because a replay must not depend on how
+    /// `waiting`, the monitor reads a replayed session whose transcript waits for input or reaches
+    /// a `! timeout` step: the pause is a state of the replay, not of the clock, because a replay must not depend on how
     /// fast the reads come. The part is due at once.
     ///
     /// The end conditions do not check the part: they check the whole line when it ends.
@@ -522,8 +522,8 @@ pub async fn monitor<P: MonitorPorts>(
                     return conclude(&*ports, &mut stream, console, options, Ending::Stopped);
                 }
                 // A device that sends a byte often has no pause: its part of a line must not
-                // wait for the line end. A replay has no clock: it gives out the part when it
-                // waits for input.
+                // wait for the line end. A replay has no clock: it gives out the part at an
+                // empty read.
                 if ports.replay().is_none() {
                     stream.idle(console, options, false)?;
                 }
