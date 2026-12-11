@@ -76,11 +76,11 @@ pub async fn list(
     Json(list)
 }
 
-/// The query of `POST /targets/{name}/runs`: the end conditions of the run.
+/// The query of `POST /targets/{name}/runs`: the end conditions of the run, and its input mode.
 ///
-/// Each member is a list, also `until` and `timeout`, which have at most one value: the reader of
-/// the query takes an empty value of an `Option` for an absent one, and the server must refuse an
-/// empty text.
+/// Each member is a list, also `until`, `timeout` and `raw`, which have at most one value: the
+/// reader of the query takes an empty value of an `Option` for an absent one, and the server must
+/// refuse an empty text.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RunQuery {
@@ -90,6 +90,8 @@ pub struct RunQuery {
     fail_on: Vec<String>,
     #[serde(default)]
     timeout: Vec<String>,
+    #[serde(default)]
+    raw: Vec<String>,
 }
 
 /// The one value of the parameter `name`, or `None` when the query has no value for it.
@@ -136,10 +138,16 @@ impl RunQuery {
             }
             None => configuration.default_timeout,
         };
+        let raw = match single("raw", self.raw)?.as_deref() {
+            None | Some("false") => false,
+            Some("true") => true,
+            Some(_) => return Err(invalid("raw: the value must be true or false".to_string())),
+        };
         Ok(Parameters {
             until,
             fail_on,
             timeout,
+            raw,
         })
     }
 }
@@ -343,6 +351,7 @@ async fn queue_run(
         ("until" = Option<String>, Query, description = "A text. The run ends with the result `passed` when a line of output contains it."),
         ("fail-on" = Option<Vec<String>>, Query, style = Form, explode = true, description = "A text. The run ends with the result `failed` when a line of output contains it. Repeat the parameter for more texts."),
         ("timeout" = Option<String>, Query, description = "The time limit of the command, such as `60s`. The server lowers a value above its `maximum-timeout`."),
+        ("raw" = Option<bool>, Query, description = "`true`: the command runs in raw input mode and sends the bytes of `POST /runs/{identifier}/input` to the board unchanged. The default is `false`: the command runs in line mode. Raw mode needs a `nanoflash` command that accepts `--raw` with a pipe on standard input. With an older command, the run fails."),
     ),
     request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The image: an ELF file, an Intel HEX file or a binary file."),
     responses(

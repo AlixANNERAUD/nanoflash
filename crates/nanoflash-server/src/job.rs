@@ -73,6 +73,8 @@ pub struct Invocation {
     pub fail_on: Vec<String>,
     /// `--timeout`.
     pub timeout: Duration,
+    /// `--raw`.
+    pub raw: bool,
 }
 
 impl Invocation {
@@ -91,6 +93,9 @@ impl Invocation {
         arguments.push("--port".into());
         arguments.push((&self.port).into());
         arguments.push("--json".into());
+        if self.raw {
+            arguments.push("--raw".into());
+        }
         // The texts of the client are given with '=', so that a text that starts with '-' is
         // never read as an option.
         if let Some(until) = &self.until {
@@ -867,9 +872,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn arguments() {
-        let invocation = Invocation {
+    fn invocation(raw: bool) -> Invocation {
+        Invocation {
             command: "nanoflash".into(),
             image: "/state/run/image.elf".into(),
             manifest: "/boards/board.toml".into(),
@@ -878,14 +882,22 @@ mod tests {
             until: Some("-READY".into()),
             fail_on: vec!["PANIC".into(), "ERROR".into()],
             timeout: Duration::from_secs(30),
-        };
-        let arguments: Vec<String> = invocation
+            raw,
+        }
+    }
+
+    fn texts(invocation: &Invocation) -> Vec<String> {
+        invocation
             .arguments()
             .into_iter()
             .map(|argument| argument.into_string().unwrap())
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn arguments() {
         assert_eq!(
-            arguments,
+            texts(&invocation(false)),
             [
                 "run",
                 "/state/run/image.elf",
@@ -903,6 +915,16 @@ mod tests {
                 "30s",
             ]
         );
+    }
+
+    /// `--raw` comes right after `--json`, and nothing else changes.
+    #[test]
+    fn arguments_with_raw_mode() {
+        let mut expected = texts(&invocation(false));
+        let position = expected.iter().position(|text| text == "--json").unwrap();
+        expected.insert(position + 1, "--raw".to_string());
+        assert_eq!(texts(&invocation(true)), expected);
+        assert_eq!(expected[position + 1], "--raw");
     }
 
     #[tokio::test]
@@ -948,6 +970,7 @@ mod tests {
             until: None,
             fail_on: Vec::new(),
             timeout: Duration::from_secs(5),
+            raw: false,
         };
         run.start().unwrap();
         let (_stop, shutdown) = watch::channel(false);
@@ -985,6 +1008,7 @@ mod tests {
             until: None,
             fail_on: Vec::new(),
             timeout: Duration::from_secs(5),
+            raw: false,
         };
         run.start().unwrap();
         let (_stop, shutdown) = watch::channel(false);
@@ -1049,6 +1073,7 @@ mod tests {
             until: None,
             fail_on: Vec::new(),
             timeout: Duration::from_secs(20),
+            raw: false,
         };
         run.start().unwrap();
         let (_stop, shutdown) = watch::channel(false);
@@ -1148,6 +1173,7 @@ mod tests {
             until: None,
             fail_on: Vec::new(),
             timeout: Duration::from_secs(5),
+            raw: false,
         };
         run.start().unwrap();
         // A cancel that the run accepted before the start failed changes nothing: the board was

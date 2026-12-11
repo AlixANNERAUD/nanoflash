@@ -31,6 +31,8 @@ pub struct Parameters {
     pub until: Option<String>,
     pub fail_on: Vec<String>,
     pub timeout: Duration,
+    /// The command gets `--raw`: it sends the input of the client to the board unchanged.
+    pub raw: bool,
 }
 
 /// Where a run is in its life.
@@ -202,6 +204,8 @@ pub struct RunView {
     pub fail_on: Vec<String>,
     /// The time limit of the command, in whole seconds, as the server uses it.
     pub timeout: String,
+    /// `true`: the command sends the input of the run to the board unchanged (raw input mode).
+    pub raw: bool,
 }
 
 /// The changes of a run: they happen under one lock, so that the stop that wins is clear.

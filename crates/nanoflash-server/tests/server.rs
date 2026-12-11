@@ -124,6 +124,12 @@ async fn errors_before_the_run() {
         "?until=",
         "?until=a&until=b",
         "?fail-on=a%0Ab",
+        "?raw=",
+        "?raw=yes",
+        "?raw=1",
+        "?raw=TRUE",
+        "?raw=true&raw=true",
+        "?raw=true&raw=false",
     ] {
         let (status, headers, body) =
             refused(format!("/targets/board-1/runs{query}"), "exit 0".into()).await;

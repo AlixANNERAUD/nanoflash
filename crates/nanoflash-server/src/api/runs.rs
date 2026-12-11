@@ -110,6 +110,7 @@ pub fn view(state: &ServerState, run: &Run) -> RunView {
         until: run.parameters.until.clone(),
         fail_on: run.parameters.fail_on.clone(),
         timeout: job::format_timeout(run.parameters.timeout),
+        raw: run.parameters.raw,
     }
 }
 
@@ -308,7 +309,7 @@ pub async fn cancel(
     path = "/runs/{identifier}/input",
     operation_id = "sendInput",
     summary = "Send input to the command of a run",
-    description = "The server writes the bytes to the standard input of the command. `204` means that the bytes are in the pipe, not that the board got them. The pipe stays open until the command ends. `nanoflash run` in line mode sends each line to the board at `\n`. After `503` with `written`, send the rest of the bytes after `Retry-After`. Another request can write between the part that was written and the rest. A client that needs an order sends one request at a time.",
+    description = "The server writes the bytes to the standard input of the command. `204` means that the bytes are in the pipe, not that the board got them. The pipe stays open until the command ends. In line mode (the default), `nanoflash run` sends each line to the board at `\n`. In raw mode (`raw=true` at the creation of the run), the command sends the bytes to the board as they come, unchanged. After `503` with `written`, send the rest of the bytes after `Retry-After`. Another request can write between the part that was written and the rest. A client that needs an order sends one request at a time.",
     params(("identifier" = String, Path, description = "The identifier of the run, in lower-case hyphenated form.")),
     request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The bytes, at most 65536."),
     responses(

@@ -29,6 +29,7 @@ pub fn parameters() -> Parameters {
         until: None,
         fail_on: Vec::new(),
         timeout: Duration::from_secs(5),
+        raw: false,
     }
 }
 
