@@ -14,7 +14,7 @@ pub const MAXIMUM_LINE: usize = 65536;
 pub struct Line {
     /// The text, decoded as UTF-8 with replacement characters, without the line ending.
     pub text: String,
-    /// `false` when the output ended or was cut before a newline.
+    /// `false` when the output ended, was cut or paused before a newline.
     pub complete: bool,
 }
 
@@ -22,6 +22,9 @@ pub struct Line {
 #[derive(Debug, Default)]
 pub struct LineSplitter {
     pending: Vec<u8>,
+    /// The bytes of the current line that [`LineSplitter::flush_idle`] already gave out. They
+    /// count for [`MAXIMUM_LINE`], so that the current line stays bounded.
+    given: usize,
 }
 
 impl LineSplitter {
@@ -41,7 +44,7 @@ impl LineSplitter {
                 lines.push(self.take(true));
             } else {
                 self.pending.push(byte);
-                if self.pending.len() >= MAXIMUM_LINE {
+                if self.given.saturating_add(self.pending.len()) >= MAXIMUM_LINE {
                     lines.push(self.take(false));
                 }
             }
@@ -49,20 +52,77 @@ impl LineSplitter {
         lines
     }
 
-    /// The unfinished line, if there is one.
+    /// The unfinished line, if there is one. It ends the current line.
     pub fn flush(&mut self) -> Option<Line> {
         if self.pending.is_empty() {
+            self.given = 0;
             None
         } else {
             Some(self.take(false))
         }
     }
 
+    /// Whether bytes of the current line wait to be given out.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// The part of the current line that waits, as an incomplete line, if there is one. Unlike
+    /// [`LineSplitter::flush`], it does not end the current line: the next bytes go on with it, so
+    /// the next line that the splitter gives out holds only the bytes after this part.
+    ///
+    /// A part that ends inside a character of several bytes keeps the bytes of that character
+    /// (at most 3) for the next bytes, so that a pause does not split the character. When only
+    /// such bytes wait, there is nothing to give out.
+    pub fn flush_idle(&mut self) -> Option<Line> {
+        let count = self
+            .pending
+            .len()
+            .saturating_sub(unfinished_character(&self.pending));
+        if count == 0 {
+            return None;
+        }
+        let rest = self.pending.split_off(count);
+        let text = String::from_utf8_lossy(&self.pending).into_owned();
+        self.given = self.given.saturating_add(count);
+        self.pending = rest;
+        Some(Line {
+            text,
+            complete: false,
+        })
+    }
+
     fn take(&mut self, complete: bool) -> Line {
         let text = String::from_utf8_lossy(&self.pending).into_owned();
         self.pending.clear();
+        self.given = 0;
         Line { text, complete }
     }
+}
+
+/// The number of bytes at the end of `bytes` that start a UTF-8 character and wait for its
+/// other bytes: 0 to 3. Bytes that no continuation can make valid count for 0.
+fn unfinished_character(bytes: &[u8]) -> usize {
+    let length = bytes.len();
+    for count in 1..=3.min(length) {
+        let Some(&lead) = length.checked_sub(count).and_then(|at| bytes.get(at)) else {
+            return 0;
+        };
+        let needed = match lead {
+            0xC2..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF4 => 4,
+            _ => 0,
+        };
+        if needed > count {
+            return count;
+        }
+        // Only a continuation byte can belong to a character that started earlier.
+        if !(0x80..=0xBF).contains(&lead) {
+            return 0;
+        }
+    }
+    0
 }
 
 /// One record of the JSON lines of a monitor session.
@@ -233,6 +293,83 @@ mod tests {
         assert_eq!(lines[0].text.len(), MAXIMUM_LINE);
         assert!(!lines[0].complete);
         assert_eq!(splitter.flush(), Some(line("x", false)));
+    }
+
+    #[test]
+    fn an_idle_flush_gives_out_the_waiting_part_and_goes_on_with_the_line() {
+        let mut splitter = LineSplitter::new();
+        assert_eq!(splitter.flush_idle(), None);
+        assert!(splitter.push(b"$ ").is_empty());
+        assert!(splitter.has_pending());
+        assert_eq!(splitter.flush_idle(), Some(line("$ ", false)));
+        assert!(!splitter.has_pending());
+        assert_eq!(splitter.flush_idle(), None);
+        // The next line holds only the bytes after the part.
+        assert_eq!(splitter.push(b"ls\r\nx"), vec![line("ls", true)]);
+        assert_eq!(splitter.flush_idle(), Some(line("x", false)));
+        assert_eq!(splitter.flush(), None);
+    }
+
+    #[test]
+    fn the_parts_of_an_idle_flush_count_for_the_longest_line() {
+        let mut splitter = LineSplitter::new();
+        splitter.push(&vec![b'x'; 40000]);
+        assert_eq!(
+            splitter.flush_idle().map(|line| line.text.len()),
+            Some(40000)
+        );
+        let lines = splitter.push(&vec![b'y'; MAXIMUM_LINE]);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text.len(), MAXIMUM_LINE - 40000);
+        assert!(!lines[0].complete);
+        // The cut starts a new line: the bytes after it count from zero.
+        assert_eq!(splitter.flush(), Some(line(&"y".repeat(40000), false)));
+    }
+
+    #[test]
+    fn an_idle_flush_keeps_the_bytes_of_an_unfinished_character() {
+        let mut splitter = LineSplitter::new();
+        // The euro sign is E2 82 AC.
+        splitter.push(b"a\xe2");
+        assert_eq!(splitter.flush_idle(), Some(line("a", false)));
+        // Only the start of a character waits: nothing to give out.
+        assert!(splitter.has_pending());
+        assert_eq!(splitter.flush_idle(), None);
+        splitter.push(b"\x82");
+        assert_eq!(splitter.flush_idle(), None);
+        assert_eq!(splitter.push(b"\xac\n"), vec![line("\u{20ac}", true)]);
+        // A complete character, an invalid byte and an ending that no byte can finish go out.
+        splitter.push(b"\xe2\x82\xac\xff");
+        assert_eq!(splitter.flush_idle(), Some(line("\u{20ac}\u{fffd}", false)));
+        splitter.push(b"\xc0");
+        assert_eq!(splitter.flush_idle(), Some(line("\u{fffd}", false)));
+        assert!(!splitter.has_pending());
+    }
+
+    #[test]
+    fn the_end_of_a_character_is_found_at_the_end_of_the_bytes() {
+        assert_eq!(unfinished_character(b""), 0);
+        assert_eq!(unfinished_character(b"abc"), 0);
+        assert_eq!(unfinished_character(b"a\xc3"), 1);
+        assert_eq!(unfinished_character(b"\xc3\xa9"), 0);
+        assert_eq!(unfinished_character(b"\xe2\x82"), 2);
+        assert_eq!(unfinished_character(b"\xf0\x9f\x98"), 3);
+        assert_eq!(unfinished_character("\u{1f600}".as_bytes()), 0);
+        // Continuation bytes without a start, and a start that is too old, are not waiting.
+        assert_eq!(unfinished_character(b"\x82"), 0);
+        assert_eq!(unfinished_character(b"\xf0\x9f\x98\x80\x9f"), 0);
+        assert_eq!(unfinished_character(b"\xff"), 0);
+    }
+
+    #[test]
+    fn the_longest_line_cuts_through_the_bytes_of_a_character() {
+        // The 64 KiB cut does not wait for a character: the line is cut at that size.
+        let mut splitter = LineSplitter::new();
+        let mut bytes = vec![b'x'; MAXIMUM_LINE - 1];
+        bytes.push(0xe2);
+        let lines = splitter.push(&bytes);
+        assert_eq!(lines.len(), 1);
+        assert!(!lines[0].complete);
     }
 
     #[test]
