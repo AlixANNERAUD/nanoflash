@@ -58,6 +58,12 @@ until the port is open. Send input when the output of the board shows that it is
 `nanoflash run --remote` sends each complete line of its standard input. The server accepts
 input only for a `running` run: a `queued` or `finished` run answers `409`.
 
+To send bytes to the board without line handling, create the run with `raw=true`. The server
+then starts the command with `--raw`, and the command sends the bytes of each input request to
+the board as they come, unchanged. This needs a `nanoflash` command on the server that accepts
+`--raw` with a pipe on standard input. An older command refuses `--raw`, and the run fails. An
+older server refuses the parameter with `400 bad-parameter`.
+
 ### Bounds
 
 Every wait of a run is bounded, so that a run always ends and gives the board back:
