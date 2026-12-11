@@ -61,7 +61,7 @@
         },
         "complete": {
           "const": false,
-          "description": "Present, and `false`, when the output ended or was cut before a line end. A line is cut at 65536 bytes."
+          "description": "Present, and `false`, when the record holds a part of a line: the output ended or was cut before a line end, or, with `--raw`, the board sent no byte for 100 ms. A line is cut at 65536 bytes. After a pause, the later records hold the rest of the line."
         }
       },
       "not": {

@@ -44,6 +44,15 @@ code is in `monitor/end.rs`. These are the choices behind it.
   records. The unfinished line is checked when the run ends, so a last line without a line feed
   counts. A text is a plain substring, because a pattern needs a dependency and a syntax that the
   user must learn, and a test log rarely needs one.
+- **Partial lines.** With `--json` and `--raw`, the monitor gives out the unfinished line after
+  100 ms without a byte from the device, as a record with `"complete": false`. A remote shell
+  on the board shows its prompt and the echo of the keys only this way, because it never ends
+  them with a line feed. The idle check reads the clock of the end conditions, so a test moves
+  it by hand. Only `--raw` turns it on: a consumer of the JSON lines without `--raw` keeps whole
+  lines, and the human output needs no flush, because it shows every byte at once. The end
+  conditions do not check a part. They check the whole line when it ends, so a text that the
+  records split is found, and the memory for the line stays at the longest line size (64 KiB).
+  A prompt on a line that never ends does not match `--until`: the line has no end.
 - **Order.** `--fail-on` is checked before `--until` on the same line, so that a line such as
   `all tests passed, 1 error` fails.
 - **Evidence.** A pass needs evidence: an `--until` line, or the whole time limit with a device.
