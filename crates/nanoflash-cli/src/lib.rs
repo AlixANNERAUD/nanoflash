@@ -206,7 +206,7 @@ enum Command {
         /// Only flash: do not watch the serial output afterwards.
         #[arg(long)]
         no_monitor: bool,
-        /// Send each key as it is typed instead of a line at a time; Ctrl-C quits. When standard input is not a terminal, send its bytes unchanged.
+        /// Send input as it comes, not by line: the keys of a terminal (Ctrl-C quits) or the bytes of a pipe, also with --remote.
         #[arg(long, conflicts_with = "no_monitor")]
         raw: bool,
         /// Print one JSON document with --no-monitor, else one JSON object per line, with its time.
