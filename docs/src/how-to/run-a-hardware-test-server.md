@@ -53,9 +53,11 @@ in line mode sends a line to the board at its line end (`\n`): input without a l
 the command. The command reads its standard input only after the flash: input that arrives during
 the flash stays in the pipe, up to the capacity of the pipe (64 KiB on Linux), and the server
 answers `503 input-full` above it. While the command waits for the serial port of the board, it
-keeps up to 64 KiB of input and sends it when the port is open. Input above this limit is dropped
-until the port is open. Send input when the output of the board shows that it is ready.
-`nanoflash run --remote` sends each complete line of its standard input. The server accepts
+keeps up to 64 KiB of input and sends it when the port is open. When the input that waits would
+pass this limit, the command drops all input, also later input that fits, until the port is open.
+Send input when the output of the board shows that it is ready. `nanoflash run --remote` sends
+each complete line of its standard input, and with `--raw` the keys or the bytes of its standard
+input as they come. The server accepts
 input only for a `running` run: a `queued` or `finished` run answers `409`.
 
 To send bytes to the board without line handling, create the run with `raw=true`. The server

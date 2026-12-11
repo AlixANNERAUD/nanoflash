@@ -24,8 +24,8 @@ const MAXIMUM_LINE: u64 = 65536;
 const QUEUE_LENGTH: usize = 256;
 /// The size of the block that the reader thread of raw mode reads at once.
 const BLOCK_SIZE: usize = 4096;
-/// The most bytes of one input that joins several ready chunks. A single chunk can be larger: a
-/// line of `MAXIMUM_LINE` bytes is one chunk.
+/// The most bytes of one input that joins several ready chunks. A single chunk is at most this
+/// size: a longer line is cut at `MAXIMUM_LINE`, which has the same value.
 const JOINED_LIMIT: u64 = MAXIMUM_LINE;
 
 /// The bytes a terminal sends for `key`, or `None` for a key without bytes and for a key

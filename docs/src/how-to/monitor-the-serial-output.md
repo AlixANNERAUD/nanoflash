@@ -32,8 +32,9 @@ You can redirect the output to a file.
   `0x03`.
 
 Ctrl-C quits in every mode, and the exit code is 0. In raw mode with a pipe, the byte `0x03` of
-the pipe does not quit. A signal such as `SIGTERM` or `SIGHUP` also quits in every mode. With `--until`, `--fail-on` or `--timeout`, the exit code is 6: see [End
-the run with a text or a time limit](#end-the-run-with-a-text-or-a-time-limit).
+the pipe does not quit. A signal such as `SIGTERM` or `SIGHUP` also quits in every mode, with the
+same exit code. With `--until`, `--fail-on` or `--timeout`, the exit code is 6: see [End the run
+with a text or a time limit](#end-the-run-with-a-text-or-a-time-limit).
 
 ## Restart the board first
 
