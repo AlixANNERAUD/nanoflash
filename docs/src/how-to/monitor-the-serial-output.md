@@ -31,10 +31,9 @@ You can redirect the output to a file.
   unchanged. It does not split lines, does not change line endings and does not quit on the byte
   `0x03`.
 
-Ctrl-C quits in line mode and in raw mode on a terminal, and the exit code is 0. A signal quits in
-every mode. With `--until`, `--fail-on` or `--timeout`, the
-exit code is 6: see [End the run with a text or a time
-limit](#end-the-run-with-a-text-or-a-time-limit).
+Ctrl-C quits in every mode, and the exit code is 0. In raw mode with a pipe, the byte `0x03` of
+the pipe does not quit. With `--until`, `--fail-on` or `--timeout`, the exit code is 6: see [End
+the run with a text or a time limit](#end-the-run-with-a-text-or-a-time-limit).
 
 ## Restart the board first
 

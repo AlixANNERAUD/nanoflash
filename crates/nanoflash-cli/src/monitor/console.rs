@@ -24,6 +24,9 @@ const MAXIMUM_LINE: u64 = 65536;
 const QUEUE_LENGTH: usize = 256;
 /// The size of the block that the reader thread of raw mode reads at once.
 const BLOCK_SIZE: usize = 4096;
+/// The console stops to take ready chunks when it has this many bytes. One input is then at
+/// most this size plus one chunk.
+const JOINED_LIMIT: u64 = MAXIMUM_LINE;
 
 /// The bytes a terminal sends for `key`, or `None` for a key without bytes and for a key
 /// release. The encodings are those of xterm.
@@ -88,9 +91,9 @@ fn is_quit(key: KeyEvent) -> bool {
 /// What the reader thread tells the console.
 #[derive(Default)]
 struct Shared {
-    /// Lines sent to the console and not taken yet.
+    /// Chunks sent to the console and not taken yet.
     queued: AtomicUsize,
-    /// The reader thread sent its last line.
+    /// The reader thread sent its last chunk.
     done: AtomicBool,
 }
 
@@ -99,6 +102,24 @@ struct Shared {
 struct QueuedInput {
     receiver: Receiver<Vec<u8>>,
     shared: Arc<Shared>,
+}
+
+impl QueuedInput {
+    /// The chunks that are ready, joined, until `JOINED_LIMIT` bytes. One call takes every ready
+    /// chunk, so that input in small writes does not wait one pass of the monitor for each chunk.
+    fn take_ready(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        while (bytes.len() as u64) < JOINED_LIMIT {
+            match self.receiver.try_recv() {
+                Ok(chunk) => {
+                    self.shared.queued.fetch_sub(1, Ordering::SeqCst);
+                    bytes.extend_from_slice(&chunk);
+                }
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        bytes
+    }
 }
 
 /// Reads the next line of `source` with `\n` at its end, whatever its line ending was. A line
@@ -272,13 +293,14 @@ impl Console for TerminalConsole {
         }
         match &self.queue {
             None => self.keys(),
-            Some(input) => match input.receiver.try_recv() {
-                Ok(line) => {
-                    input.shared.queued.fetch_sub(1, Ordering::SeqCst);
-                    Input::Send(line)
+            Some(input) => {
+                let bytes = input.take_ready();
+                if bytes.is_empty() {
+                    Input::Nothing
+                } else {
+                    Input::Send(bytes)
                 }
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => Input::Nothing,
-            },
+            }
         }
     }
 
@@ -444,6 +466,27 @@ mod tests {
         let blocks: Vec<Vec<u8>> = receiver.iter().collect();
         assert_eq!(blocks, [&b"one"[..], b"two"]);
         assert!(shared.done.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_ready_chunks_are_taken_together_up_to_the_limit() {
+        let (sender, receiver) = sync_channel(QUEUE_LENGTH);
+        let shared = Arc::new(Shared::default());
+        let chunk = vec![b'x'; BLOCK_SIZE];
+        let count = usize::try_from(JOINED_LIMIT).unwrap() / BLOCK_SIZE + 2;
+        for _ in 0..count {
+            shared.queued.fetch_add(1, Ordering::SeqCst);
+            sender.send(chunk.clone()).unwrap();
+        }
+        let input = QueuedInput {
+            receiver,
+            shared: Arc::clone(&shared),
+        };
+        let first = input.take_ready();
+        assert_eq!(first.len() as u64, JOINED_LIMIT);
+        assert_eq!(input.take_ready().len(), BLOCK_SIZE * 2);
+        assert!(input.take_ready().is_empty());
+        assert_eq!(shared.queued.load(Ordering::SeqCst), 0);
     }
 
     #[test]

@@ -2211,7 +2211,6 @@ fn monitor_raw_sends_the_bytes_of_a_pipe_unchanged() {
     .unwrap();
     let output = monitor_replaying(&transcript, b"a\r\nb\n\x03c\x00\xff", &["--raw"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    // The output keeps the line endings of the device: only a terminal in raw mode changes them.
     assert_eq!(text(&output.stdout), "done\r\n");
     let stderr = text(&output.stderr);
     // The notes end with a line feed alone: only a terminal in raw mode needs a carriage return.
@@ -2892,6 +2891,43 @@ fn run_raw_sends_the_bytes_of_a_pipe_unchanged() {
         stdout.ends_with("hello from the sketch\r\nwent\r\n"),
         "{stdout}"
     );
+}
+
+/// `run --json --raw` with a pipe, as the hardware test server starts it: the bytes reach the
+/// device unchanged, standard output has only JSON lines and standard error has no note.
+#[test]
+fn run_json_raw_sends_the_bytes_of_a_pipe_unchanged() {
+    let board = nano_33_ble();
+    let directory = scratch();
+    let transcript = directory.path().join("run-json-raw-input.transcript");
+    let flashing = fs::read_to_string(run_transcript()).unwrap();
+    fs::write(
+        &transcript,
+        format!("{flashing}> \"go\\r\\n\\x03\"\n< \"went\\r\\n\"\n"),
+    )
+    .unwrap();
+    let application = images("application.elf");
+    let output = run_replaying(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--raw",
+            "--json",
+        ],
+        b"go\r\n\x03",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    for line in stdout.lines() {
+        serde_json::from_str::<serde_json::Value>(line)
+            .unwrap_or_else(|error| panic!("{error}: {line}"));
+    }
+    assert!(stdout.contains("went"), "{stdout}");
+    assert_eq!(text(&output.stderr), "");
 }
 
 #[cfg(unix)]
