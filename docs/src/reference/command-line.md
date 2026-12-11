@@ -560,10 +560,11 @@ Behaviour:
     one request, so a key reaches the board after one HTTP round trip: the latency of a key is
     the latency of the network and of the server. Ctrl-C cancels the run. The exit code is 6 when
     an end condition is set, else 0. The command puts the terminal back in its mode when it
-    ends, after a failure, after a signal and after a panic. On the
-    terminal, the command writes a carriage return before each line feed of the output of the
-    board, and its notes end with a carriage return and a line feed. With `--json`, the records
-    are as the server sent them.
+    ends, after a failure, after a signal and after a panic. After an error of the terminal, the
+    command stops to send keys and puts the terminal back in its mode: Ctrl-C is then a signal
+    again. While the terminal is in raw mode, the command writes a carriage return before each
+    line feed that it writes to a terminal, also with `--json`, and its notes end with a carriage
+    return and a line feed.
   - Without a terminal on standard input, the command reads standard input with `read` and sends
     the bytes unchanged. The byte `0x03` is a byte like the others, and the end of the input
     ends the forwarding.

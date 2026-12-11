@@ -2,10 +2,11 @@
 //!
 //! The command puts the terminal in raw mode when the run exists, and a thread reads the keys.
 //! The thread sends the bytes of the keys that came together to the forwarder of the input, as
-//! the local console of `nanoflash monitor --raw` encodes them. It reads the keys for as long as
-//! the command runs, even when the forwarding has stopped, because a raw terminal sends Ctrl-C as
-//! a key and not as a signal. Ctrl-C does what a signal does: it calls the handler of a signal,
-//! which cancels the run and ends the command with the exit code 6.
+//! the local console of `nanoflash monitor --raw` encodes them. It reads the keys until the command
+//! ends, even when the forwarding has stopped, because a raw terminal sends Ctrl-C as a key and not
+//! as a signal. After an error of the terminal, it restores the terminal and stops: Ctrl-C is then
+//! a signal again. Ctrl-C does what a signal does: it calls the handler of a signal, which cancels
+//! the run. The exit code is 6 when an end condition is set, else 0.
 //!
 //! The command restores the terminal on every way out (see `Restore` and `restore`).
 
@@ -15,9 +16,9 @@ use crate::monitor::console::{is_quit, key_bytes};
 use crossterm::event::{self, Event, KeyEvent};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use std::io::{self, IsTerminal};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// What the thread of the keys calls for Ctrl-C: the handler of a signal.
@@ -26,16 +27,27 @@ pub type Quit = Arc<dyn Fn() + Send + Sync>;
 /// How long the thread waits for a key before it looks at whether the command has finished.
 const KEY_WAIT: Duration = Duration::from_millis(100);
 
-/// Whether `start` has put the terminal in raw mode and nothing has restored it since.
-static RAW: AtomicBool = AtomicBool::new(false);
+/// Whether `start` has put the terminal in raw mode and nothing has restored it since. The lock
+/// is held while the mode changes, so a second `restore` waits until the first has restored the
+/// terminal. No other lock is taken while this one is held.
+static RAW: Mutex<bool> = Mutex::new(false);
 
 /// Puts the terminal back in the mode that it had before `start`. It does nothing unless `start`
 /// has put the terminal in raw mode, so every way out of the command can call it. The flag `RAW`
 /// is needed because `disable_raw_mode` of crossterm changes the console mode on Windows even
 /// when raw mode is off.
 pub fn restore() {
-    if RAW.swap(false, Ordering::SeqCst) {
+    restore_with(&RAW, &|| {
         let _ = disable_raw_mode();
+    });
+}
+
+/// Calls `disable` when `raw` is true, then makes `raw` false, with the lock held for both.
+fn restore_with(raw: &Mutex<bool>, disable: &dyn Fn()) {
+    let mut raw = raw.lock().unwrap_or_else(PoisonError::into_inner);
+    if *raw {
+        disable();
+        *raw = false;
     }
 }
 
@@ -66,8 +78,14 @@ fn gather(key: KeyEvent, bytes: &mut Vec<u8>) -> bool {
 /// The text of an error says why raw mode did not start. Raw mode has not started then, and the
 /// terminal is as it was.
 pub fn start(shared: &Arc<Shared>, quit: Option<Quit>) -> Result<Gathered, String> {
-    enable_raw_mode().map_err(|error| format!("cannot put the terminal in raw mode: {error}"))?;
-    RAW.store(true, Ordering::SeqCst);
+    {
+        // The lock is held from the change of the mode to the flag, so a `restore` that comes
+        // between the two waits and then restores the terminal.
+        let mut raw = RAW.lock().unwrap_or_else(PoisonError::into_inner);
+        enable_raw_mode()
+            .map_err(|error| format!("cannot put the terminal in raw mode: {error}"))?;
+        *raw = true;
+    }
     shared
         .raw_output
         .store(io::stdout().is_terminal(), Ordering::SeqCst);
@@ -115,9 +133,11 @@ fn read_keys(
     restore: &dyn Fn(),
 ) {
     let failed = || {
-        // The lock keeps the translation of a write that has started whole.
-        let _state = locked(shared);
+        // The terminal is restored before the lock is taken: a printer that is blocked in a write
+        // holds the lock. A carriage return before a line feed shows correctly on a normal
+        // terminal. The lock keeps the translation of a write that has started whole.
         restore();
+        let _state = locked(shared);
         shared.raw_output.store(false, Ordering::SeqCst);
         shared.raw_error.store(false, Ordering::SeqCst);
     };
@@ -354,9 +374,16 @@ mod tests {
 
     #[test]
     fn restore_does_nothing_unless_start_put_the_terminal_in_raw_mode() {
-        // The flag is false in a test process that did not call `start`.
-        assert!(!RAW.load(Ordering::SeqCst));
-        restore();
-        assert!(!RAW.load(Ordering::SeqCst));
+        let calls = std::cell::Cell::new(0);
+        let disable = || calls.set(calls.get() + 1);
+        let raw = Mutex::new(false);
+        restore_with(&raw, &disable);
+        assert_eq!(calls.get(), 0);
+        *raw.lock().unwrap() = true;
+        restore_with(&raw, &disable);
+        assert_eq!(calls.get(), 1);
+        assert!(!*raw.lock().unwrap());
+        restore_with(&raw, &disable);
+        assert_eq!(calls.get(), 1);
     }
 }
