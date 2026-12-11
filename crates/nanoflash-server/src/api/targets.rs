@@ -351,7 +351,7 @@ async fn queue_run(
         ("until" = Option<String>, Query, description = "A text. The run ends with the result `passed` when a line of output contains it."),
         ("fail-on" = Option<Vec<String>>, Query, style = Form, explode = true, description = "A text. The run ends with the result `failed` when a line of output contains it. Repeat the parameter for more texts."),
         ("timeout" = Option<String>, Query, description = "The time limit of the command, such as `60s`. The server lowers a value above its `maximum-timeout`."),
-        ("raw" = Option<bool>, Query, description = "`true`: the command runs in raw input mode and sends the bytes of `POST /runs/{identifier}/input` to the board unchanged. The default is `false`: the command runs in line mode. Raw mode needs a `nanoflash` command that accepts `--raw` with a pipe on standard input. With an older command, the run fails."),
+        ("raw" = Option<bool>, Query, description = "`true`: the command runs in raw input mode and sends the bytes of `POST /runs/{identifier}/input` to the board unchanged. The default is `false`: the command runs in line mode. Raw mode needs a `nanoflash` command that accepts `--raw` with a pipe on standard input. With an older command, the run fails: the command ends with an error before it watches the board."),
     ),
     request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The image: an ELF file, an Intel HEX file or a binary file."),
     responses(

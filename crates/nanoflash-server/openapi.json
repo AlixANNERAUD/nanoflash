@@ -1082,7 +1082,7 @@
     },
     "/runs/{identifier}/input": {
       "post": {
-        "description": "The server writes the bytes to the standard input of the command. `204` means that the bytes are in the pipe, not that the board got them. The pipe stays open until the command ends. In line mode (the default), `nanoflash run` sends each line to the board at `\n`. In raw mode (`raw=true` at the creation of the run), the command sends the bytes to the board as they come, unchanged. After `503` with `written`, send the rest of the bytes after `Retry-After`. Another request can write between the part that was written and the rest. A client that needs an order sends one request at a time.",
+        "description": "The server writes the bytes to the standard input of the command. `204` means that the bytes are in the pipe, not that the board got them. The pipe stays open until the command ends. In line mode (the default), `nanoflash run` sends each line to the board at `\\n`. In raw mode (`raw=true` at the creation of the run), the command sends the bytes to the board as they come, unchanged. After `503` with `written`, send the rest of the bytes after `Retry-After`. Another request can write between the part that was written and the rest. A client that needs an order sends one request at a time.",
         "operationId": "sendInput",
         "parameters": [
           {
@@ -1476,7 +1476,7 @@
             }
           },
           {
-            "description": "`true`: the command runs in raw input mode and sends the bytes of `POST /runs/{identifier}/input` to the board unchanged. The default is `false`: the command runs in line mode. Raw mode needs a `nanoflash` command that accepts `--raw` with a pipe on standard input. With an older command, the run fails.",
+            "description": "`true`: the command runs in raw input mode and sends the bytes of `POST /runs/{identifier}/input` to the board unchanged. The default is `false`: the command runs in line mode. Raw mode needs a `nanoflash` command that accepts `--raw` with a pipe on standard input. With an older command, the run fails: the command ends with an error before it watches the board.",
             "in": "query",
             "name": "raw",
             "required": false,
