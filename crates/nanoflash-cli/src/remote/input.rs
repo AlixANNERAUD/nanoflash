@@ -1,17 +1,22 @@
 //! The standard input of the command, forwarded to the run on the server.
 //!
-//! The command sends each complete line of its standard input with `POST /runs/<identifier>/input`,
-//! one request at a time, as the local `nanoflash run` sends the lines of its standard input to
-//! the device in line mode. The reader of the lines is the one of the monitor, so a line has the
-//! same ending (`\n`) on both paths.
+//! The command sends its standard input with `POST /runs/<identifier>/input`, one request at a
+//! time. Two kinds of source feed the forwarder, and only the reading differs:
+//!
+//! - In line mode, each request carries one complete line, as the local `nanoflash run` sends the
+//!   lines of its standard input to the device. The reader of the lines is the one of the monitor,
+//!   so a line has the same ending (`\n`) on both paths.
+//! - In raw mode (`--raw`), each request carries all the bytes that came since the previous
+//!   request, unchanged. The bytes are the keys of a terminal or what a pipe holds.
 
 use super::client::{Method, Request, Response};
 use super::{JSON, LIST_LIMIT, MAXIMUM_BODY, Problem, Shared, http_fault, plain, retry_wait};
 use crate::monitor::console::next_line;
 use serde_json::Value;
-use std::io::{BufRead, Read};
+use std::io::{BufRead, ErrorKind, Read};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 /// How long one request of the input can take.
@@ -29,7 +34,72 @@ const QUEUED_FIRST_WAIT: Duration = Duration::from_secs(1);
 /// The longest wait before the command sends a line again to a run that is `queued`.
 const QUEUED_LONGEST_WAIT: Duration = Duration::from_secs(5);
 
-/// What forwards the lines of `source` to the run at `url`.
+/// Where the bytes of the input come from. The forwarder asks for the next piece, and waits
+/// until the source has one.
+pub trait ByteSource: Send {
+    /// The next bytes of the input, at least one, or `None` when the input has ended. A piece
+    /// longer than `MAXIMUM_INPUT` is sent in several requests.
+    fn next_bytes(&mut self) -> Option<Vec<u8>>;
+}
+
+/// The lines of a reader, in line mode. Each piece is one line with `\n` at its end.
+pub struct Lines<R>(R);
+
+impl<R: BufRead + Send> Lines<R> {
+    pub fn new(reader: R) -> Self {
+        Lines(reader)
+    }
+}
+
+impl<R: BufRead + Send> ByteSource for Lines<R> {
+    fn next_bytes(&mut self) -> Option<Vec<u8>> {
+        next_line(&mut self.0)
+    }
+}
+
+/// The bytes of a reader as they come, in raw mode. One `read` gives all the bytes that are
+/// there, up to `MAXIMUM_INPUT`. A pipe that holds more is read in several pieces, and bytes
+/// that arrive while a request is on its way are in the next piece.
+pub struct Bytes<R>(R);
+
+impl<R: Read + Send> Bytes<R> {
+    pub fn new(reader: R) -> Self {
+        Bytes(reader)
+    }
+}
+
+impl<R: Read + Send> ByteSource for Bytes<R> {
+    fn next_bytes(&mut self) -> Option<Vec<u8>> {
+        let mut buffer = vec![0; MAXIMUM_INPUT];
+        loop {
+            match self.0.read(&mut buffer) {
+                Ok(0) | Err(_) => return None,
+                Ok(count) => {
+                    buffer.truncate(count);
+                    return Some(buffer);
+                }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            }
+        }
+    }
+}
+
+/// The pieces that another thread sends through a channel, such as the keys of a terminal. All
+/// the pieces that wait are joined into one, so that one request carries every byte that came
+/// since the previous request.
+pub struct Gathered(pub Receiver<Vec<u8>>);
+
+impl ByteSource for Gathered {
+    fn next_bytes(&mut self) -> Option<Vec<u8>> {
+        let mut bytes = self.0.recv().ok()?;
+        while let Ok(more) = self.0.try_recv() {
+            bytes.extend(more);
+        }
+        Some(bytes)
+    }
+}
+
+/// What forwards the bytes of `source` to the run at `url`.
 pub struct InputForwarder {
     /// The address that takes the input of the run.
     pub url: String,
@@ -37,8 +107,8 @@ pub struct InputForwarder {
     pub run_url: String,
     /// The token of the server.
     pub token: String,
-    /// The lines come from here: the standard input.
-    pub source: Box<dyn BufRead + Send>,
+    /// The bytes come from here: the standard input.
+    pub source: Box<dyn ByteSource>,
     /// What the printer and the handler of a signal share. The forwarder stops when the command
     /// has finished, and its notes go through it.
     pub shared: Arc<Shared>,
@@ -56,14 +126,15 @@ enum Sent {
 }
 
 impl InputForwarder {
-    /// Sends the lines of the source until the source ends, the run cannot take input, or a
-    /// request fails. `send`, `sleep` and `note` are the HTTP client, the sleep and the line of
-    /// standard error: the tests give others.
+    /// Sends the bytes of the source, a request for each piece of at most `MAXIMUM_INPUT` bytes,
+    /// until the source ends, the run cannot take input, or a request fails. `send`, `sleep` and
+    /// `note` are the HTTP client, the sleep and the line of standard error: the tests give
+    /// others.
     ///
-    /// A line that the server did not take because the pipe was full is sent again after the
+    /// A piece that the server did not take because the pipe was full is sent again after the
     /// wait that the server asks for, from the first byte that the server did not write. After
     /// `INPUT_ATTEMPTS` tries in a row that wrote nothing the command stops. A failure of the
-    /// connection also stops it: the server may have the line already, and a second copy would
+    /// connection also stops it: the server may have the bytes already, and a second copy would
     /// reach the board twice.
     pub fn forward(
         mut self,
@@ -71,8 +142,8 @@ impl InputForwarder {
         sleep: &mut dyn FnMut(Duration),
         note: &mut dyn FnMut(&str),
     ) {
-        while let Some(line) = next_line(&mut self.source) {
-            for piece in line.chunks(MAXIMUM_INPUT) {
+        while let Some(bytes) = self.source.next_bytes() {
+            for piece in bytes.chunks(MAXIMUM_INPUT) {
                 // The command has finished: nothing is sent, and nothing is said.
                 if self.shared.ended.load(Ordering::SeqCst) {
                     return;
@@ -251,11 +322,19 @@ mod tests {
     }
 
     fn forward(source: &'static [u8], script: Vec<Result<Response, String>>) -> Outcome {
+        forward_from(
+            Box::new(Lines::new(io::BufReader::new(Cursor::new(source)))),
+            script,
+        )
+    }
+
+    /// `forward` for a source that the test gives.
+    fn forward_from(source: Box<dyn ByteSource>, script: Vec<Result<Response, String>>) -> Outcome {
         let forwarder = InputForwarder {
             url: "http://lab/runs/r1/input".to_string(),
             run_url: "http://lab/runs/r1".to_string(),
             token: "tok".to_string(),
-            source: Box::new(io::BufReader::new(Cursor::new(source))),
+            source,
             shared: Shared::new(),
         };
         let mut script = script.into_iter();
@@ -336,7 +415,9 @@ mod tests {
             url: "http://lab/runs/r1/input".to_string(),
             run_url: "http://lab/runs/r1".to_string(),
             token: "tok".to_string(),
-            source: Box::new(io::BufReader::new(Cursor::new(&b"one\ntwo\n"[..]))),
+            source: Box::new(Lines::new(io::BufReader::new(Cursor::new(
+                &b"one\ntwo\n"[..],
+            )))),
             shared,
         };
         let mut sent = 0;
@@ -524,7 +605,7 @@ mod tests {
             url: "http://lab/runs/r1/input".to_string(),
             run_url: "http://lab/runs/r1".to_string(),
             token: "tok".to_string(),
-            source: Box::new(io::BufReader::new(Cursor::new(&b"one\n"[..]))),
+            source: Box::new(Lines::new(io::BufReader::new(Cursor::new(&b"one\n"[..])))),
             shared: Arc::clone(&shared),
         };
         let mut posts = 0;
@@ -652,5 +733,138 @@ mod tests {
         );
         let sizes: Vec<usize> = outcome.bodies.iter().map(Vec::len).collect();
         assert_eq!(sizes, [MAXIMUM_INPUT, 1]);
+    }
+
+    /// The pieces that a test source gives, one for each call.
+    struct Pieces(std::vec::IntoIter<Vec<u8>>);
+
+    impl ByteSource for Pieces {
+        fn next_bytes(&mut self) -> Option<Vec<u8>> {
+            self.0.next()
+        }
+    }
+
+    fn pieces(pieces: Vec<Vec<u8>>) -> Box<dyn ByteSource> {
+        Box::new(Pieces(pieces.into_iter()))
+    }
+
+    #[test]
+    fn raw_bytes_are_sent_unchanged_one_request_for_each_piece() {
+        // A carriage return, a line feed and the byte of Ctrl-C are bytes like the others.
+        let outcome = forward_from(
+            pieces(vec![b"ab\r\n".to_vec(), vec![0x03], b"no end".to_vec()]),
+            vec![
+                Ok(response(204, None, "")),
+                Ok(response(204, None, "")),
+                Ok(response(204, None, "")),
+            ],
+        );
+        assert_eq!(
+            outcome.bodies,
+            [b"ab\r\n".to_vec(), vec![0x03], b"no end".to_vec()]
+        );
+        assert!(outcome.waits.is_empty());
+        assert!(outcome.notes.is_empty());
+    }
+
+    #[test]
+    fn a_reader_in_raw_mode_gives_its_bytes_unchanged_up_to_the_maximum() {
+        let mut input = b"a\r\nb\x03".to_vec();
+        input.extend(std::iter::repeat_n(b'x', 2 * MAXIMUM_INPUT));
+        let expected = input.clone();
+        let outcome = forward_from(
+            Box::new(Bytes::new(Cursor::new(input))),
+            (0..4).map(|_| Ok(response(204, None, ""))).collect(),
+        );
+        // A read gives at most the maximum, so no request is longer than a request can be.
+        assert!(
+            outcome
+                .bodies
+                .iter()
+                .all(|body| body.len() <= MAXIMUM_INPUT)
+        );
+        assert_eq!(outcome.bodies.concat(), expected);
+        assert_eq!(outcome.bodies.len(), 3);
+        assert_eq!(outcome.bodies[0].len(), MAXIMUM_INPUT);
+    }
+
+    #[test]
+    fn a_piece_longer_than_the_maximum_is_split_at_the_maximum() {
+        let piece: Vec<u8> = (0..MAXIMUM_INPUT + 10).map(|index| index as u8).collect();
+        let outcome = forward_from(
+            pieces(vec![piece.clone()]),
+            vec![Ok(response(204, None, "")), Ok(response(204, None, ""))],
+        );
+        assert_eq!(outcome.bodies.len(), 2);
+        assert_eq!(outcome.bodies[0], piece[..MAXIMUM_INPUT]);
+        assert_eq!(outcome.bodies[1], piece[MAXIMUM_INPUT..]);
+    }
+
+    #[test]
+    fn the_pieces_that_wait_in_a_channel_are_one_request() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender.send(b"a".to_vec()).unwrap();
+        sender.send(b"b\r".to_vec()).unwrap();
+        sender.send(vec![0x03]).unwrap();
+        drop(sender);
+        let outcome = forward_from(
+            Box::new(Gathered(receiver)),
+            vec![Ok(response(204, None, ""))],
+        );
+        assert_eq!(outcome.bodies, [b"ab\r\x03".to_vec()]);
+    }
+
+    #[test]
+    fn a_full_pipe_in_raw_mode_sends_the_rest_from_the_first_unwritten_byte() {
+        let outcome = forward_from(
+            pieces(vec![b"hello".to_vec(), b"next".to_vec()]),
+            vec![
+                Ok(response(503, Some("1"), r#"{"written":2}"#)),
+                Ok(response(503, Some("2"), r#"{"written":0}"#)),
+                Ok(response(204, None, "")),
+                Ok(response(204, None, "")),
+            ],
+        );
+        assert_eq!(
+            outcome.bodies,
+            [
+                b"hello".to_vec(),
+                b"llo".to_vec(),
+                b"llo".to_vec(),
+                b"next".to_vec()
+            ]
+        );
+        assert_eq!(
+            outcome.waits,
+            [Duration::from_secs(1), Duration::from_secs(2)]
+        );
+        assert!(outcome.notes.is_empty());
+    }
+
+    #[test]
+    fn a_queued_run_in_raw_mode_gets_the_same_bytes_again() {
+        let outcome = forward_from(
+            pieces(vec![b"key".to_vec()]),
+            vec![
+                conflict("run-not-running"),
+                state("queued"),
+                Ok(response(204, None, "")),
+            ],
+        );
+        assert_eq!(outcome.bodies, [b"key".to_vec(), b"key".to_vec()]);
+        assert_eq!(outcome.waits, [QUEUED_FIRST_WAIT]);
+    }
+
+    #[test]
+    fn a_failure_in_raw_mode_stops_the_forwarding_with_a_note() {
+        let outcome = forward_from(
+            pieces(vec![b"a".to_vec(), b"b".to_vec()]),
+            vec![Err("connection reset".to_string())],
+        );
+        assert_eq!(outcome.bodies, [b"a".to_vec()]);
+        assert_eq!(
+            outcome.notes,
+            ["cannot send standard input to the run on the server: connection reset"]
+        );
     }
 }

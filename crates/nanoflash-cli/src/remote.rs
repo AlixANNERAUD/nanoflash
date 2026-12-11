@@ -26,7 +26,7 @@ use crate::monitor::end::{EndArguments, EndConditions, Ending, Found, parse_dura
 use crate::monitor::lines::{MALFORMED_TEXT, Record, defmt_text, json_line};
 use crate::output::{Failure, Mode, render};
 use client::{Method, Request, Response};
-use input::InputForwarder;
+use input::{InputForwarder, Lines};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -1229,7 +1229,7 @@ fn execute(
                     shared: Arc::clone(&printer.shared),
                     // A lock of standard input cannot move to another thread, so the reader buffers by
                     // itself.
-                    source: Box::new(BufReader::new(io::stdin())),
+                    source: Box::new(Lines::new(BufReader::new(io::stdin()))),
                 });
                 let outcome = follow::follow(&run, &token, limit, services, printer);
                 if outcome.is_err() {
