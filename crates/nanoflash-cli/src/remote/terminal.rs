@@ -43,7 +43,7 @@ pub fn restore() {
 }
 
 /// Calls `disable` when `raw` is true, then makes `raw` false, with the lock held for both.
-fn restore_with(raw: &Mutex<bool>, disable: &dyn Fn()) {
+fn restore_with(raw: &Mutex<bool>, disable: &(dyn Fn() + Sync)) {
     let mut raw = raw.lock().unwrap_or_else(PoisonError::into_inner);
     if *raw {
         disable();
@@ -79,19 +79,19 @@ fn gather(key: KeyEvent, bytes: &mut Vec<u8>) -> bool {
 /// terminal is as it was.
 pub fn start(shared: &Arc<Shared>, quit: Option<Quit>) -> Result<Gathered, String> {
     {
-        // The lock is held from the change of the mode to the flag, so a `restore` that comes
-        // between the two waits and then restores the terminal.
+        // The lock is held from the change of the mode to the flags, so a `restore` that comes
+        // between them waits and then restores the terminal.
         let mut raw = RAW.lock().unwrap_or_else(PoisonError::into_inner);
         enable_raw_mode()
             .map_err(|error| format!("cannot put the terminal in raw mode: {error}"))?;
         *raw = true;
+        shared
+            .raw_output
+            .store(io::stdout().is_terminal(), Ordering::SeqCst);
+        shared
+            .raw_error
+            .store(io::stderr().is_terminal(), Ordering::SeqCst);
     }
-    shared
-        .raw_output
-        .store(io::stdout().is_terminal(), Ordering::SeqCst);
-    shared
-        .raw_error
-        .store(io::stderr().is_terminal(), Ordering::SeqCst);
     let (sender, receiver) = channel();
     let thread_shared = Arc::clone(shared);
     let started = std::thread::Builder::new()
@@ -133,9 +133,10 @@ fn read_keys(
     restore: &dyn Fn(),
 ) {
     let failed = || {
-        // The terminal is restored before the lock is taken: a printer that is blocked in a write
-        // holds the lock. A carriage return before a line feed shows correctly on a normal
-        // terminal. The lock keeps the translation of a write that has started whole.
+        // The terminal is restored before the state lock is taken, because a printer that is
+        // blocked in a write holds that lock. A write in between still adds a carriage return
+        // before a line feed, which shows correctly on a normal terminal. The lock keeps the
+        // translation of a write that has started whole.
         restore();
         let _state = locked(shared);
         shared.raw_output.store(false, Ordering::SeqCst);
@@ -374,16 +375,60 @@ mod tests {
 
     #[test]
     fn restore_does_nothing_unless_start_put_the_terminal_in_raw_mode() {
-        let calls = std::cell::Cell::new(0);
-        let disable = || calls.set(calls.get() + 1);
+        let calls = AtomicUsize::new(0);
+        let disable = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+        };
         let raw = Mutex::new(false);
         restore_with(&raw, &disable);
-        assert_eq!(calls.get(), 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
         *raw.lock().unwrap() = true;
         restore_with(&raw, &disable);
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert!(!*raw.lock().unwrap());
         restore_with(&raw, &disable);
-        assert_eq!(calls.get(), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_second_restore_waits_until_the_first_has_restored_the_terminal() {
+        use std::sync::mpsc::sync_channel;
+        let raw = Arc::new(Mutex::new(true));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (entered, has_entered) = sync_channel(1);
+        let (release, released) = sync_channel::<()>(1);
+        let first = {
+            let raw = Arc::clone(&raw);
+            let calls = Arc::clone(&calls);
+            std::thread::spawn(move || {
+                let released = Mutex::new(released);
+                restore_with(&raw, &|| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    entered.send(()).unwrap();
+                    released.lock().unwrap().recv().unwrap();
+                });
+            })
+        };
+        has_entered.recv().unwrap();
+        let (done, is_done) = sync_channel(1);
+        let second = {
+            let raw = Arc::clone(&raw);
+            let calls = Arc::clone(&calls);
+            std::thread::spawn(move || {
+                restore_with(&raw, &|| {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                });
+                done.send(()).unwrap();
+            })
+        };
+        // The first restore has not finished, so the second one must wait. On a very slow machine
+        // the wait can also pass for a wrong `restore_with`, but it never fails a right one.
+        assert!(is_done.recv_timeout(Duration::from_millis(50)).is_err());
+        release.send(()).unwrap();
+        is_done.recv().unwrap();
+        first.join().unwrap();
+        second.join().unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(!*raw.lock().unwrap());
     }
 }
