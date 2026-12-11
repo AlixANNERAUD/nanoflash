@@ -2197,17 +2197,26 @@ fn run_argument_errors_follow_the_output_of_run() {
     assert_eq!(value["ok"], false);
 }
 
+/// With `--raw` and standard input that is not a terminal, the bytes of standard input reach the
+/// device unchanged: no line ending is added or changed, and 0x03 is not a quit byte. The
+/// transcript fails the command when the device receives other bytes.
 #[test]
-fn raw_needs_a_terminal() {
-    let board = nano_33_ble();
-    let transcript = monitor_transcript("monitor-nano33ble.transcript");
-    let output = monitor_replaying(&transcript, b"", &["--board", path_text(&board), "--raw"]);
-    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
-    assert!(
-        text(&output.stderr).contains("--raw needs a terminal on standard input"),
-        "{}",
-        text(&output.stderr)
-    );
+fn monitor_raw_sends_the_bytes_of_a_pipe_unchanged() {
+    let directory = scratch();
+    let transcript = directory.path().join("raw-input.transcript");
+    fs::write(
+        &transcript,
+        "! signals dtr=0 rts=0\n> \"a\\r\\nb\\n\\x03c\\x00\\xff\"\n< \"done\\r\\n\"\n",
+    )
+    .unwrap();
+    let output = monitor_replaying(&transcript, b"a\r\nb\n\x03c\x00\xff", &["--raw"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    // The output keeps the line endings of the device: only a terminal in raw mode changes them.
+    assert_eq!(text(&output.stdout), "done\r\n");
+    let stderr = text(&output.stderr);
+    // The notes end with a line feed alone: only a terminal in raw mode needs a carriage return.
+    assert!(stderr.contains("Ctrl-C quits\n"), "{stderr}");
+    assert!(!stderr.contains('\r'), "{stderr:?}");
 }
 
 #[test]
@@ -2850,10 +2859,20 @@ fn run_touch_rate_is_refused() {
     assert!(!stderr.contains("connecting"), "{stderr}");
 }
 
+/// As `monitor_raw_sends_the_bytes_of_a_pipe_unchanged`, for `run`: it flashes, then sends the
+/// bytes of the pipe unchanged.
 #[test]
-fn run_raw_needs_a_terminal_before_flashing() {
+fn run_raw_sends_the_bytes_of_a_pipe_unchanged() {
     let board = nano_33_ble();
-    let transcript = run_transcript();
+    let directory = scratch();
+    let transcript = directory.path().join("run-raw-input.transcript");
+    let flashing = fs::read_to_string(run_transcript()).unwrap();
+    // The device reads one line ending in a carriage return and a line feed, then answers.
+    fs::write(
+        &transcript,
+        format!("{flashing}> \"go\\r\\n\\x03\"\n< \"went\\r\\n\"\n"),
+    )
+    .unwrap();
     let application = images("application.elf");
     let output = run_replaying(
         &[
@@ -2865,16 +2884,14 @@ fn run_raw_needs_a_terminal_before_flashing() {
             path_text(&transcript),
             "--raw",
         ],
-        b"",
+        b"go\r\n\x03",
     );
-    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
-    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
     assert!(
-        stderr.contains("--raw needs a terminal on standard input"),
-        "{stderr}"
+        stdout.ends_with("hello from the sketch\r\nwent\r\n"),
+        "{stdout}"
     );
-    // Nothing was flashed: no progress line.
-    assert!(!stderr.contains("connecting"), "{stderr}");
 }
 
 #[cfg(unix)]

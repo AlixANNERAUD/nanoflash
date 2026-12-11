@@ -147,7 +147,7 @@ enum Command {
         /// The baud rate of the serial output.
         #[arg(long, default_value_t = 115_200)]
         baud_rate: u32,
-        /// Send each key as it is typed instead of a line at a time; Ctrl-C quits.
+        /// Send each key as it is typed instead of a line at a time; Ctrl-C quits. When standard input is not a terminal, send its bytes unchanged.
         #[arg(long)]
         raw: bool,
         /// Reset the board into its application first, through its bootloader.
@@ -206,7 +206,7 @@ enum Command {
         /// Only flash: do not watch the serial output afterwards.
         #[arg(long)]
         no_monitor: bool,
-        /// Send each key as it is typed instead of a line at a time; Ctrl-C quits.
+        /// Send each key as it is typed instead of a line at a time; Ctrl-C quits. When standard input is not a terminal, send its bytes unchanged.
         #[arg(long, conflicts_with = "no_monitor")]
         raw: bool,
         /// Print one JSON document with --no-monitor, else one JSON object per line, with its time.

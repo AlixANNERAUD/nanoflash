@@ -9,7 +9,7 @@ use crate::device::{
     self, Connection, MonitorOperation, flash_options, flash_output, flash_text,
     flash_with_progress, progress_format,
 };
-use crate::monitor::console::{self, TerminalConsole};
+use crate::monitor::console::TerminalConsole;
 use crate::monitor::defmt::DefmtDecoder;
 use crate::monitor::end::{EndArguments, EndConditions};
 use crate::monitor::lines::{Record, json_line};
@@ -357,9 +357,6 @@ impl MonitorOperation for RunOperation {
 pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
     // Everything that can be refused is refused before the device is touched.
     let end = EndConditions::from_arguments(arguments.end)?;
-    if !arguments.no_monitor {
-        console::require_terminal(arguments.raw)?;
-    }
     let (mut manifest, source) = source::load_manifest(arguments.board)?;
     with_application(
         &mut manifest,

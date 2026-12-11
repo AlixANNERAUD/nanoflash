@@ -1,6 +1,6 @@
 //! `nanoflash flash` and `nanoflash detect`: talking to a board, or replaying a transcript.
 
-use crate::monitor::console::{self, TerminalConsole};
+use crate::monitor::console::TerminalConsole;
 use crate::monitor::defmt::DefmtDecoder;
 use crate::monitor::end::{EndArguments, EndConditions};
 use crate::monitor::ports::{MonitorPorts, MonitorTarget};
@@ -757,7 +757,6 @@ fn defmt_decoder(path: &Path) -> Result<DefmtDecoder, Failure> {
 /// `nanoflash monitor`: shows what a board writes to its serial port until the user quits or an
 /// end condition ends the run.
 pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failure> {
-    console::require_terminal(arguments.raw)?;
     let end = EndConditions::from_arguments(arguments.end)?;
     let manifest = match arguments.board {
         Some(path) => Some(source::load_manifest(path)?.0),

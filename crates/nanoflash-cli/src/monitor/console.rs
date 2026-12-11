@@ -1,8 +1,11 @@
 //! The terminal side of the monitor: the keyboard, the screen and Ctrl-C.
 //!
-//! In line mode, a thread reads lines of standard input. In raw mode, the console reads the keys
-//! with `crossterm` and sends each key as a terminal encodes it. Ctrl-C quits in both modes: in
-//! raw mode as a key, and, in both modes, as a signal (`SIGINT`, `SIGTERM` and `SIGHUP`).
+//! In line mode, a thread reads lines of standard input. In raw mode with a terminal on standard
+//! input, the console reads the keys with `crossterm` and sends each key as a terminal encodes
+//! it. In raw mode without a terminal on standard input (a pipe or a file), a thread reads the
+//! bytes and the console sends them unchanged: no line split, no change of line endings and no
+//! quit byte. Ctrl-C quits in line mode and in raw mode with a terminal: in raw mode as a key,
+//! and, in every mode, as a signal (`SIGINT`, `SIGTERM` and `SIGHUP`).
 
 use super::{Console, Input};
 use crate::output::Failure;
@@ -16,8 +19,11 @@ use std::time::Duration;
 
 /// The longest line the console sends at once. A longer line is cut into pieces of this size.
 const MAXIMUM_LINE: u64 = 65536;
-/// How many lines of standard input wait for the device. The reader thread waits when it is full.
+/// How many chunks of standard input (lines, or blocks of bytes in raw mode) wait for the device.
+/// The reader thread waits when the queue is full.
 const QUEUE_LENGTH: usize = 256;
+/// The size of the block that the reader thread of raw mode reads at once.
+const BLOCK_SIZE: usize = 4096;
 
 /// The bytes a terminal sends for `key`, or `None` for a key without bytes and for a key
 /// release. The encodings are those of xterm.
@@ -79,18 +85,7 @@ fn is_quit(key: KeyEvent) -> bool {
         && matches!(key.code, KeyCode::Char('c' | 'C'))
 }
 
-/// Checks that raw mode has a terminal to work on. Call it before anything else is done, so
-/// that a mistake is reported before a device is touched.
-pub fn require_terminal(raw: bool) -> Result<(), Failure> {
-    if raw && !std::io::stdin().is_terminal() {
-        return Err(Failure::Input(
-            "--raw needs a terminal on standard input".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// What the reader thread of line mode tells the console.
+/// What the reader thread tells the console.
 #[derive(Default)]
 struct Shared {
     /// Lines sent to the console and not taken yet.
@@ -99,8 +94,9 @@ struct Shared {
     done: AtomicBool,
 }
 
-/// The lines of standard input, in line mode.
-struct LineInput {
+/// The chunks of standard input that the reader thread read: lines in line mode, blocks of bytes
+/// in raw mode without a terminal.
+struct QueuedInput {
     receiver: Receiver<Vec<u8>>,
     shared: Arc<Shared>,
 }
@@ -147,9 +143,33 @@ fn read_lines(
     shared.done.store(true, Ordering::SeqCst);
 }
 
+/// Reads blocks of `source` and sends each unchanged, until the end of the input. A read error
+/// ends the input like the end of the file.
+fn read_bytes(
+    mut source: impl Read,
+    sender: &std::sync::mpsc::SyncSender<Vec<u8>>,
+    shared: &Shared,
+) {
+    let mut block = [0u8; BLOCK_SIZE];
+    loop {
+        match source.read(&mut block) {
+            Ok(0) => break,
+            Ok(count) => {
+                shared.queued.fetch_add(1, Ordering::SeqCst);
+                if sender.send(block[..count].to_vec()).is_err() {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    shared.done.store(true, Ordering::SeqCst);
+}
+
 /// The terminal: standard input, standard output and standard error.
 pub struct TerminalConsole {
-    /// The terminal is in raw mode.
+    /// The terminal is in raw mode: standard input is a terminal and the user asked for `--raw`.
     raw: bool,
     /// A line feed of the output goes to the beginning of the next line: a terminal in raw mode
     /// does not do it.
@@ -160,20 +180,21 @@ pub struct TerminalConsole {
     quit: Arc<AtomicBool>,
     /// Standard output is closed.
     broken_pipe: bool,
-    /// The lines of standard input; `None` in raw mode.
-    lines: Option<LineInput>,
+    /// The chunks of standard input; `None` when the terminal is in raw mode.
+    queue: Option<QueuedInput>,
 }
 
 impl TerminalConsole {
-    /// Takes the keyboard. In raw mode, standard input must be a terminal: the terminal is put
-    /// in raw mode until the console is dropped. In line mode, a thread reads standard input.
+    /// Takes the keyboard. With `raw` and a terminal on standard input, the terminal is put in
+    /// raw mode until the console is dropped. Otherwise a thread reads standard input: lines
+    /// without `raw`, and blocks of bytes that the console sends unchanged with `raw`.
     pub fn new(raw: bool) -> Result<TerminalConsole, Failure> {
-        require_terminal(raw)?;
+        let terminal = raw && std::io::stdin().is_terminal();
         let quit = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&quit);
         ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))
             .map_err(|error| Failure::Input(format!("cannot handle Ctrl-C: {error}")))?;
-        let lines = if raw {
+        let queue = if terminal {
             enable_raw_mode().map_err(|error| {
                 Failure::Input(format!("cannot put the terminal in raw mode: {error}"))
             })?;
@@ -183,17 +204,21 @@ impl TerminalConsole {
             let shared = Arc::new(Shared::default());
             let reader = Arc::clone(&shared);
             std::thread::spawn(move || {
-                read_lines(std::io::stdin().lock(), &sender, &reader);
+                if raw {
+                    read_bytes(std::io::stdin().lock(), &sender, &reader);
+                } else {
+                    read_lines(std::io::stdin().lock(), &sender, &reader);
+                }
             });
-            Some(LineInput { receiver, shared })
+            Some(QueuedInput { receiver, shared })
         };
         Ok(TerminalConsole {
-            raw,
-            translate: raw && std::io::stdout().is_terminal(),
+            raw: terminal,
+            translate: terminal && std::io::stdout().is_terminal(),
             after_carriage_return: false,
             quit,
             broken_pipe: false,
-            lines,
+            queue,
         })
     }
 
@@ -245,7 +270,7 @@ impl Console for TerminalConsole {
         if self.broken_pipe || self.quit.load(Ordering::SeqCst) {
             return Input::Quit;
         }
-        match &self.lines {
+        match &self.queue {
             None => self.keys(),
             Some(input) => match input.receiver.try_recv() {
                 Ok(line) => {
@@ -258,7 +283,7 @@ impl Console for TerminalConsole {
     }
 
     fn input_closed(&self) -> bool {
-        match &self.lines {
+        match &self.queue {
             // A terminal never ends.
             None => false,
             // The thread sent everything and the console took everything.
@@ -341,6 +366,99 @@ mod tests {
         let lines: Vec<Vec<u8>> = receiver.iter().collect();
         assert_eq!(lines, [&b"a\n"[..], b"b\n", b"\n", b"last\n"]);
         assert_eq!(shared.queued.load(Ordering::SeqCst), 4);
+        assert!(shared.done.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn bytes_are_sent_unchanged() {
+        let (sender, receiver) = sync_channel(8);
+        let shared = Shared::default();
+        // A carriage return and line feed, a lone line feed, 0x03, and bytes that are not text.
+        let input = b"a\r\nb\n\x03c\x00\xff";
+        read_bytes(&input[..], &sender, &shared);
+        drop(sender);
+        let blocks: Vec<Vec<u8>> = receiver.iter().collect();
+        assert_eq!(blocks.concat(), input);
+        assert_eq!(shared.queued.load(Ordering::SeqCst), blocks.len());
+        assert!(shared.done.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn an_empty_input_closes_the_byte_input() {
+        let (sender, receiver) = sync_channel(8);
+        let shared = Shared::default();
+        read_bytes(&b""[..], &sender, &shared);
+        drop(sender);
+        assert_eq!(receiver.iter().count(), 0);
+        assert_eq!(shared.queued.load(Ordering::SeqCst), 0);
+        assert!(shared.done.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn bytes_are_cut_into_blocks() {
+        let (sender, receiver) = sync_channel(8);
+        let shared = Shared::default();
+        let input = vec![b'x'; BLOCK_SIZE * 2 + 5];
+        read_bytes(&input[..], &sender, &shared);
+        drop(sender);
+        let blocks: Vec<Vec<u8>> = receiver.iter().collect();
+        assert!(blocks.iter().all(|block| block.len() <= BLOCK_SIZE));
+        assert_eq!(blocks.concat(), input);
+    }
+
+    /// A source that fails after it gave some bytes, and one that is interrupted once.
+    struct Flaky {
+        steps: Vec<std::io::Result<Vec<u8>>>,
+    }
+
+    impl Read for Flaky {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if self.steps.is_empty() {
+                return Ok(0);
+            }
+            match self.steps.remove(0) {
+                Ok(bytes) => {
+                    buffer[..bytes.len()].copy_from_slice(&bytes);
+                    Ok(bytes.len())
+                }
+                Err(error) => Err(error),
+            }
+        }
+    }
+
+    #[test]
+    fn a_read_error_ends_the_byte_input_and_an_interruption_does_not() {
+        let (sender, receiver) = sync_channel(8);
+        let shared = Shared::default();
+        let source = Flaky {
+            steps: vec![
+                Ok(b"one".to_vec()),
+                Err(ErrorKind::Interrupted.into()),
+                Ok(b"two".to_vec()),
+                Err(ErrorKind::BrokenPipe.into()),
+                Ok(b"never".to_vec()),
+            ],
+        };
+        read_bytes(source, &sender, &shared);
+        drop(sender);
+        let blocks: Vec<Vec<u8>> = receiver.iter().collect();
+        assert_eq!(blocks, [&b"one"[..], b"two"]);
+        assert!(shared.done.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn the_byte_reader_waits_when_the_queue_is_full() {
+        let (sender, receiver) = sync_channel(1);
+        let shared = Arc::new(Shared::default());
+        let reader = Arc::clone(&shared);
+        let input = vec![b'x'; BLOCK_SIZE * 3];
+        let thread = std::thread::spawn(move || read_bytes(&input[..], &sender, &reader));
+        // The queue holds one block, so the reader cannot finish before the console takes some.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!shared.done.load(Ordering::SeqCst));
+        let received: usize = receiver.iter().map(|block| block.len()).sum();
+        thread.join().unwrap();
+        assert_eq!(received, BLOCK_SIZE * 3);
         assert!(shared.done.load(Ordering::SeqCst));
     }
 
