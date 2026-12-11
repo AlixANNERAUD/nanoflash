@@ -308,9 +308,9 @@ impl Stream {
     /// a byte every 50 ms never has a pause. Does nothing without `--json` and `--raw`.
     ///
     /// The time comes from the clock of the end conditions, so that a test can set it. With
-    /// `waiting`, the monitor reads a replayed session whose transcript waits for input or reaches
-    /// a `! timeout` step: the pause is a state of the replay, not of the clock, because a replay must not depend on how
-    /// fast the reads come. The part is due at once.
+    /// `waiting`, the monitor reads a replayed session whose transcript waits for input or
+    /// reaches a `! timeout` step: the pause is a state of the replay, not of the clock, because
+    /// a replay must not depend on how fast the reads come. The part is due at once.
     ///
     /// The end conditions do not check the part: they check the whole line when it ends.
     fn idle(

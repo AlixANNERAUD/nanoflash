@@ -316,15 +316,16 @@ device. A record of this case carries the exact text of its bytes, also a carria
 end. The record that ends the line has no `complete` and holds only the bytes after the previous
 part. A program that needs the whole line joins the records of a line. The line ends with the
 first record that has no `complete`, and with any record that is not a `line` record, such as a
-`defmt` record or the event `disconnected`: a part before such a record is never continued. A
-record that is cut at 64 KiB looks like a part, so a joined line can be longer than the line that
-the end conditions check: they treat the cut as a line end. Without `--raw`, or without `--json`, nothing
-changes: the output of a line has one record, and the human output shows every byte at once. The
-`--until` and `--fail-on` texts see the whole line: see [End conditions](#end-conditions).
+`defmt` record or the event `disconnected`: a part before such a record is never continued.
+Without `--raw`, or without `--json`, nothing changes: the output of a line has one record, and
+the human output shows every byte at once. A record that is cut at 64 KiB looks like a part, so a
+joined line can be longer than the line that the end conditions check: they treat the cut as a
+line end. The `--until` and `--fail-on` texts see the whole line: see [End
+conditions](#end-conditions).
 
 A replayed session (`--replay`) has no pauses. It gives out the waiting part when its transcript
-waits for input or reaches a `! timeout` step, so the records do not depend on when the input
-comes.
+waits for input or reaches a `! timeout` step, so the records do not depend on the speed of the
+reads.
 
 ### defmt frames
 
@@ -590,7 +591,7 @@ Behaviour:
     the terminal encodes it, as `nanoflash monitor --raw` does. The keys that come together go in
     one request, so a key reaches the board after one HTTP round trip: the latency of a key is
     the latency of the network and of the server. The output of the board shows as it comes: the
-    server command gives out a line without a line end after 100 ms of silence of the board, or
+    run command on the server gives out a part of a line after 100 ms of silence of the board, or
     200 ms after its first byte (see [Partial lines](#partial-lines)), so a prompt or the echo of
     a key shows before the line feed, and the command prints it without a line feed. Ctrl-C
     cancels the run. The exit code is 6 when an end condition is set, else 0. The command puts
@@ -598,7 +599,8 @@ Behaviour:
     panic. After an error of the terminal, the command stops sending keys and puts the terminal
     back in its mode: Ctrl-C is then a signal again. While the terminal is in raw mode, the
     command writes a carriage return before each line feed that it writes to a terminal, also
-    with `--json`, and its notes end with a carriage return and a line feed.
+    with `--json`, and its notes end with a carriage return and a line feed. When standard output
+    is not a terminal, the records of `--json` are as the server sent them.
   - Without a terminal on standard input, the command reads standard input with `read` and sends
     the bytes unchanged. The byte `0x03` is a byte like the others, and the end of the input
     ends the forwarding.
