@@ -346,10 +346,11 @@ impl<'a> Printer<'a> {
         if drop_result(&mut self.pending_result, &self.shared) {
             return Ok(());
         }
-        // A raw terminal does not move the cursor to the first column at a line feed. The records
-        // of the JSON modes stay as the server wrote them.
+        // A raw terminal does not move the cursor to the first column at a line feed. This holds
+        // for the records of the JSON mode too, as it does for the local console. Raw output is
+        // set only when standard output is a terminal.
         let shown;
-        let written = if self.mode == Mode::Human && self.shared.raw_output.load(Ordering::SeqCst) {
+        let written = if self.shared.raw_output.load(Ordering::SeqCst) {
             shown = add_carriage_returns(bytes, &mut shared.after_carriage_return);
             shown.as_slice()
         } else {
@@ -1531,7 +1532,10 @@ fn interrupted(
         if interrupt.announce {
             if json {
                 let record = json_line(SystemTime::now(), &Record::Ended(&interrupt.ending));
+                // The record ends with a line feed. A raw terminal needs the carriage return.
+                let record = record.trim_end_matches('\n');
                 let _ = out.write_all(record.as_bytes());
+                let _ = out.write_all(output_ending.as_bytes());
                 let _ = out.flush();
             } else {
                 if !shared.at_line_start {
@@ -3057,13 +3061,39 @@ mod tests {
     }
 
     #[test]
-    fn the_json_records_are_the_same_on_a_raw_terminal() {
+    fn the_json_records_end_with_a_carriage_return_on_a_raw_terminal() {
         let (out, err) = (Tape::default(), Tape::default());
         let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
         let mut printer = Printer::new(Mode::JsonLines, &mut out_writer, &mut err_writer);
         raw_terminal(&printer.shared);
         printer.write(b"{\"line\":\"x\"}\n").unwrap();
+        assert_eq!(out.text(), "{\"line\":\"x\"}\r\n");
+    }
+
+    #[test]
+    fn the_json_records_are_unchanged_when_standard_output_is_not_a_terminal() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let mut printer = Printer::new(Mode::JsonLines, &mut out_writer, &mut err_writer);
+        // The terminal is raw, and standard error is a terminal, but standard output is a file.
+        printer.shared.raw_error.store(true, Ordering::SeqCst);
+        printer.write(b"{\"line\":\"x\"}\n").unwrap();
         assert_eq!(out.text(), "{\"line\":\"x\"}\n");
+    }
+
+    #[test]
+    fn a_signal_in_the_json_mode_on_a_raw_terminal_ends_its_record_with_a_carriage_return() {
+        let (out, err) = (Tape::default(), Tape::default());
+        let (mut out_writer, mut err_writer) = (out.clone(), err.clone());
+        let printer = Printer::new(Mode::JsonLines, &mut out_writer, &mut err_writer);
+        raw_terminal(&printer.shared);
+        let exits = signal(&printer.shared, &interrupt(true), true, &out, &err);
+        assert_eq!(exits, [6]);
+        let text = out.text();
+        assert!(text.ends_with("}\r\n"));
+        assert_eq!(text.matches('\n').count(), 1);
+        let record: Value = serde_json::from_str(text.trim_end()).unwrap();
+        assert_eq!(record["result"], "interrupted");
     }
 
     #[test]
