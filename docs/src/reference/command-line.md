@@ -444,7 +444,7 @@ use the mode as a Cargo runner.
 | --- | --- |
 | `--remote <address>` | The address of the server: `http://` or `https://`, with a host and optionally a port and a path prefix, such as `https://tests.example.com`. The command adds `/targets/<name>/runs` and `/runs/<identifier>` to it. |
 | `--target <name>` | The target of the server that runs the image. Required, except with `--list-targets`. The name has letters, digits, `.`, `_` and `-`, and is not `.` or `..`: the name is a segment of the path, and a proxy that normalises paths must not send the request to another path. Any other name is an input error with no request. |
-| `--list-targets` | Print the targets of the server, with `busy` or `free` for each, and stop. The command takes no image, no `--target` and no end condition or `--queue-wait` then, and refuses them with exit code 1. With `--json`, one document: `{"ok":true,"targets":[{"name":"...","busy":false}]}`. |
+| `--list-targets` | Print the targets of the server, with `busy` or `free` for each, and stop. The command takes no image, no `--target` and no end condition, `--queue-wait` or `--raw` then, and refuses them with exit code 1. With `--json`, one document: `{"ok":true,"targets":[{"name":"...","busy":false}]}`. |
 | `--until <text>`, `--fail-on <text>`, `--timeout <duration>` | The end conditions of the run, with the rules of [End conditions](#end-conditions). The server checks them. The command checks the three values before it connects, and it refuses a bad value with exit code 1 and no request. It sends the limit as a whole number of seconds, or of milliseconds when the limit is not a whole number of seconds. |
 | `--queue-wait <duration>` | The longest total time to wait for a place when the queue of the server is full, so that the server cannot create the run. The duration has the form of `--timeout` and cannot be zero. Without the option, the command does not send again. The option does not limit the time that a created run waits for its board: the `queue-wait` of the server does. |
 | `--json` | Print the lines of the server unchanged, one JSON object per line. |
@@ -457,9 +457,10 @@ token. With an `http://` address, the token and the image cross the network with
 `https://` for a network that you do not control.
 
 `--remote` refuses the options of a local board: `--board`, `--board-identifier`, `--port`,
-`--erase-all`, `--no-verify`, `--flash-baud-rate`, `--no-monitor`, `--raw` and `--progress`. The
+`--erase-all`, `--no-verify`, `--flash-baud-rate`, `--no-monitor` and `--progress`. The
 server chooses the board, the baud rate and the flash options, so the command ignores
-`--baud-rate`. The options `--target`, `--list-targets`, `--until`, `--fail-on`, `--timeout` and
+`--baud-rate`. `--raw` works with `--remote`: see "Raw input" below. `--list-targets` refuses it.
+The options `--target`, `--list-targets`, `--until`, `--fail-on`, `--timeout` and
 `--queue-wait` need `--remote`. `--until`, `--fail-on` and `--timeout` work with and without it.
 
 Behaviour:
@@ -467,7 +468,9 @@ Behaviour:
 - **The request.** `POST <address>/targets/<name>/runs` with the file as the body
   (`application/octet-stream`). The command writes the end conditions as query parameters, with
   every byte except `A-Z a-z 0-9 - . _ ~` percent-encoded: `until`, `fail-on` (once for each
-  `--fail-on`) and `timeout`. The command reads the whole image before it connects, so a file that
+  `--fail-on`), `timeout` and `raw` (`raw=true`, only with `--raw`: without `--raw`, the command
+  sends no `raw` parameter, so that a server of an older version works). The command reads the
+  whole image before it connects, so a file that
   cannot be read is an input error with no request. The server answers `201` with the run, a JSON
   object with the member `identifier`. The command uses only that member to build the addresses
   of the next requests: `<address>/runs/<identifier>`, and `/output`, `/input` and `/cancel`
@@ -543,8 +546,32 @@ Behaviour:
   already, and a second copy would reach the board twice. The notes of the forwarding go
   through the same lock and mode as the other notes: with `--json` there is no text note, and
   there is none after the result. The forwarding stops when the command has finished. The output
-  does not depend on the input: the run goes on when the forwarding stops. `--raw` stays refused
-  with `--remote`. Each request has a limit of 30 seconds.
+  does not depend on the input: the run goes on when the forwarding stops. Each request has a
+  limit of 30 seconds.
+- **Raw input.** With `--raw`, the command sends `raw=true` in the creation request, and the
+  server starts the command of the run with `--raw`. The command sends the bytes of its standard
+  input unchanged, without waiting for a line end. Each request of input carries all the bytes
+  that came since the previous request, at most 65536 bytes, one request at a time. The retry
+  after `503`, the wait for a `queued` run and the end of the forwarding are the same as in line
+  mode.
+  - With a terminal on standard input, the command puts the terminal in raw mode when the
+    server has created the run. Until then, Ctrl-C is a signal. The command sends each key as
+    the terminal encodes it, as `nanoflash monitor --raw` does. The keys that come together go in
+    one request, so a key reaches the board after one HTTP round trip: the latency of a key is
+    the latency of the network and of the server. Ctrl-C does what a signal does: the command
+    cancels the run and ends as a signal does: with exit code 6 when an end condition is set,
+    else with 0. The command puts the terminal
+    back in its mode when it ends, after a failure, after a signal and after a panic. On the
+    terminal, the command writes a carriage return before each line feed of the output of the
+    board, and its notes end with a carriage return and a line feed. With `--json`, the records
+    are as the server sent them.
+  - Without a terminal on standard input, the command reads standard input with `read` and sends
+    the bytes unchanged. The byte `0x03` is a byte like the others, and the end of the input
+    ends the forwarding.
+  - `--raw` needs a server of this version, and a command on the server that accepts `--raw`
+    when its standard input is a pipe. A server of an older version refuses the unknown parameter
+    with `400` and the problem type `bad-parameter`: the command ends with exit code 1 and the
+    message `the server refused the parameters`.
 - **A full queue.** The status 503 with the problem type `queue-full`, without a problem type, or
   with a type that names no problem after `#` (such as `about:blank` of a proxy), means the queue of
   the server is full. A proxy in front of the server can answer 429 (too many requests), and the

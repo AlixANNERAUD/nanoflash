@@ -237,7 +237,6 @@ enum Command {
             conflicts_with = "no_verify",
             conflicts_with = "flash_baud_rate",
             conflicts_with = "no_monitor",
-            conflicts_with = "raw",
             conflicts_with = "progress",
             conflicts_with = "replay"
         )]
@@ -397,6 +396,7 @@ pub fn main_with(arguments: Vec<OsString>) -> ExitCode {
         fail_on,
         timeout,
         queue_wait,
+        raw,
         json,
         ..
     } = &arguments_parsed.command
@@ -412,6 +412,7 @@ pub fn main_with(arguments: Vec<OsString>) -> ExitCode {
                 timeout: timeout.as_deref(),
             },
             queue_wait: queue_wait.as_deref(),
+            raw: *raw,
             json: *json,
         });
     }
