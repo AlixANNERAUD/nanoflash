@@ -2211,6 +2211,7 @@ fn monitor_raw_sends_the_bytes_of_a_pipe_unchanged() {
     .unwrap();
     let output = monitor_replaying(&transcript, b"a\r\nb\n\x03c\x00\xff", &["--raw"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    // The output keeps the line endings of the device: only a terminal in raw mode changes them.
     assert_eq!(text(&output.stdout), "done\r\n");
     let stderr = text(&output.stderr);
     // The notes end with a line feed alone: only a terminal in raw mode needs a carriage return.

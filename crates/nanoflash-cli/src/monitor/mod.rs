@@ -243,7 +243,8 @@ impl Stream {
 /// has passed or the time limit of the run has passed. Looks at the input between two tries,
 /// and adds the input to send to `pending`: the device gets it when its port is open. When the
 /// input passes [`PENDING_INPUT_LIMIT`], the monitor drops all the input until the port is open,
-/// with one note: the device never gets input with a gap in it.
+/// with one note: the device gets the input that was kept, then the input that comes after the
+/// port is open.
 ///
 /// A run needs its device: the time limit that passes while no port is open is an error, as
 /// the reconnect timeout is, and never a pass.

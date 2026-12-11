@@ -14,7 +14,7 @@ use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use std::io::{BufRead, ErrorKind, IsTerminal, Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 
 /// The longest line the console sends at once. A longer line is cut into pieces of this size.
@@ -24,8 +24,8 @@ const MAXIMUM_LINE: u64 = 65536;
 const QUEUE_LENGTH: usize = 256;
 /// The size of the block that the reader thread of raw mode reads at once.
 const BLOCK_SIZE: usize = 4096;
-/// The console stops to take ready chunks when it has this many bytes. One input is then at
-/// most this size plus one chunk.
+/// The most bytes of one input that joins several ready chunks. A single chunk can be larger: a
+/// line of `MAXIMUM_LINE` bytes is one chunk.
 const JOINED_LIMIT: u64 = MAXIMUM_LINE;
 
 /// The bytes a terminal sends for `key`, or `None` for a key without bytes and for a key
@@ -102,23 +102,36 @@ struct Shared {
 struct QueuedInput {
     receiver: Receiver<Vec<u8>>,
     shared: Arc<Shared>,
+    /// A chunk that `take_ready` took and did not send, because the input would pass
+    /// `JOINED_LIMIT` with it. It comes first in the next input.
+    held: Option<Vec<u8>>,
 }
 
 impl QueuedInput {
-    /// The chunks that are ready, joined, until `JOINED_LIMIT` bytes. One call takes every ready
-    /// chunk, so that input in small writes does not wait one pass of the monitor for each chunk.
-    fn take_ready(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        while (bytes.len() as u64) < JOINED_LIMIT {
-            match self.receiver.try_recv() {
-                Ok(chunk) => {
-                    self.shared.queued.fetch_sub(1, Ordering::SeqCst);
-                    bytes.extend_from_slice(&chunk);
-                }
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+    /// The chunks that are ready, joined, as long as the input stays at `JOINED_LIMIT` bytes or
+    /// less. A chunk that would pass the limit waits for the next call, so one input is never
+    /// larger than one chunk or the limit. One call takes every ready chunk, so that input in small
+    /// writes does not wait one pass of the monitor for each chunk.
+    fn take_ready(&mut self) -> Vec<u8> {
+        let mut bytes = self.held.take().unwrap_or_default();
+        // `try_recv` fails when the queue is empty or the reader thread is gone.
+        while let Ok(chunk) = self.receiver.try_recv() {
+            self.shared.queued.fetch_sub(1, Ordering::SeqCst);
+            let joined = (bytes.len() as u64).saturating_add(chunk.len() as u64);
+            if !bytes.is_empty() && joined > JOINED_LIMIT {
+                self.held = Some(chunk);
+                break;
             }
+            bytes.extend_from_slice(&chunk);
         }
         bytes
+    }
+
+    /// The reader thread sent everything and the console took and sent everything.
+    fn closed(&self) -> bool {
+        self.held.is_none()
+            && self.shared.done.load(Ordering::SeqCst)
+            && self.shared.queued.load(Ordering::SeqCst) == 0
     }
 }
 
@@ -231,7 +244,11 @@ impl TerminalConsole {
                     read_lines(std::io::stdin().lock(), &sender, &reader);
                 }
             });
-            Some(QueuedInput { receiver, shared })
+            Some(QueuedInput {
+                receiver,
+                shared,
+                held: None,
+            })
         };
         Ok(TerminalConsole {
             raw: terminal,
@@ -291,7 +308,7 @@ impl Console for TerminalConsole {
         if self.broken_pipe || self.quit.load(Ordering::SeqCst) {
             return Input::Quit;
         }
-        match &self.queue {
+        match &mut self.queue {
             None => self.keys(),
             Some(input) => {
                 let bytes = input.take_ready();
@@ -309,10 +326,7 @@ impl Console for TerminalConsole {
             // A terminal never ends.
             None => false,
             // The thread sent everything and the console took everything.
-            Some(input) => {
-                input.shared.done.load(Ordering::SeqCst)
-                    && input.shared.queued.load(Ordering::SeqCst) == 0
-            }
+            Some(input) => input.closed(),
         }
     }
 
@@ -472,21 +486,33 @@ mod tests {
     fn the_ready_chunks_are_taken_together_up_to_the_limit() {
         let (sender, receiver) = sync_channel(QUEUE_LENGTH);
         let shared = Arc::new(Shared::default());
-        let chunk = vec![b'x'; BLOCK_SIZE];
-        let count = usize::try_from(JOINED_LIMIT).unwrap() / BLOCK_SIZE + 2;
-        for _ in 0..count {
+        let send = |chunk: Vec<u8>| {
             shared.queued.fetch_add(1, Ordering::SeqCst);
-            sender.send(chunk.clone()).unwrap();
+            sender.send(chunk).unwrap();
+        };
+        let limit = usize::try_from(JOINED_LIMIT).unwrap();
+        for _ in 0..limit / BLOCK_SIZE + 2 {
+            send(vec![b'a'; BLOCK_SIZE]);
         }
-        let input = QueuedInput {
+        // Two chunks that do not fit together, then a chunk of the largest size.
+        send(vec![b'b'; 40 * 1024]);
+        send(vec![b'c'; 40 * 1024]);
+        send(vec![b'd'; limit]);
+        shared.done.store(true, Ordering::SeqCst);
+        let mut input = QueuedInput {
             receiver,
             shared: Arc::clone(&shared),
+            held: None,
         };
-        let first = input.take_ready();
-        assert_eq!(first.len() as u64, JOINED_LIMIT);
-        assert_eq!(input.take_ready().len(), BLOCK_SIZE * 2);
+        assert_eq!(input.take_ready(), vec![b'a'; limit]);
+        let mut second = vec![b'a'; BLOCK_SIZE * 2];
+        second.extend(vec![b'b'; 40 * 1024]);
+        assert_eq!(input.take_ready(), second);
+        assert_eq!(input.take_ready(), vec![b'c'; 40 * 1024]);
+        assert!(!input.closed());
+        assert_eq!(input.take_ready(), vec![b'd'; limit]);
         assert!(input.take_ready().is_empty());
-        assert_eq!(shared.queued.load(Ordering::SeqCst), 0);
+        assert!(input.closed());
     }
 
     #[test]
