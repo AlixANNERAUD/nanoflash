@@ -2931,6 +2931,175 @@ fn run_json_raw_sends_the_bytes_of_a_pipe_unchanged() {
     assert_eq!(text(&output.stderr), "");
 }
 
+/// Runs `nanoflash <arguments>`, waits until a line of its standard output contains `marker`,
+/// then gives it `stdin`. Returns the whole output. The test fails when the marker does not come
+/// within 20 seconds.
+fn run_replaying_after_output(arguments: &[&str], marker: &str, stdin: &[u8]) -> Output {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::sync::mpsc;
+    use std::time::Duration;
+    let directory = scratch();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .env("TMPDIR", directory.path())
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("CARGO_MANIFEST_PATH")
+        .args(arguments)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the nanoflash binary runs");
+    let mut input = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (sender, lines) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut stderr = child.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.read_to_end(&mut bytes);
+        bytes
+    });
+    let mut seen = Vec::new();
+    loop {
+        match lines.recv_timeout(Duration::from_secs(20)) {
+            Ok(line) => {
+                let found = line.contains(marker);
+                seen.push(line);
+                if found {
+                    break;
+                }
+            }
+            Err(_) => {
+                let _ = child.kill();
+                panic!("no line with {marker:?} came: {seen:?}");
+            }
+        }
+    }
+    // The command may end before it reads everything.
+    let _ = input.write_all(stdin);
+    drop(input);
+    while let Ok(line) = lines.recv_timeout(Duration::from_secs(20)) {
+        seen.push(line);
+    }
+    reader.join().unwrap();
+    let status = child.wait().unwrap();
+    let mut stdout = seen.join("\n");
+    stdout.push('\n');
+    Output {
+        status,
+        stdout: stdout.into_bytes(),
+        stderr: errors.join().unwrap(),
+    }
+}
+
+/// The `line` records of the JSON lines in `stdout`, as pairs of the text and `complete`.
+fn line_records(stdout: &str) -> Vec<(String, bool)> {
+    stdout
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|value| value["event"].is_null())
+        .filter_map(|value| {
+            let text = value["line"].as_str()?.to_string();
+            Some((text, value["complete"].as_bool().unwrap_or(true)))
+        })
+        .collect()
+}
+
+/// `monitor --json --raw` with a device that prints a prompt without a line feed: the prompt is a
+/// record with `"complete": false` after 100 ms of silence, before the device gets any input, and
+/// the next bytes start a new record. Without `--raw`, the prompt and the echo are one line.
+#[test]
+fn monitor_json_raw_shows_a_prompt_after_a_silence() {
+    let directory = scratch();
+    let transcript = directory.path().join("prompt.transcript");
+    fs::write(
+        &transcript,
+        "! signals dtr=0 rts=0\n< \"$ \"\n> \"ls\\n\"\n< \"ls\\r\\na b\\r\\n\"\n",
+    )
+    .unwrap();
+    let output = run_replaying_after_output(
+        &[
+            "monitor",
+            "--replay",
+            path_text(&transcript),
+            "--json",
+            "--raw",
+        ],
+        "\"line\":\"$ \"",
+        b"ls\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        line_records(&text(&output.stdout)),
+        [
+            ("$ ".to_string(), false),
+            ("ls".to_string(), true),
+            ("a b".to_string(), true)
+        ]
+    );
+    // Without `--raw`, the monitor gives out whole lines only.
+    let output = run_replaying(
+        &["monitor", "--replay", path_text(&transcript), "--json"],
+        b"ls\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        line_records(&text(&output.stdout)),
+        [("$ ls".to_string(), true), ("a b".to_string(), true)]
+    );
+}
+
+/// `run --json --raw`, as the hardware test server starts it: `--until` sees the whole line that
+/// an idle flush split into two records.
+#[test]
+fn run_json_raw_matches_a_text_across_the_records_of_a_line() {
+    let board = nano_33_ble();
+    let directory = scratch();
+    let transcript = directory.path().join("run-prompt.transcript");
+    let flashing = fs::read_to_string(run_transcript()).unwrap();
+    fs::write(
+        &transcript,
+        format!("{flashing}< \"$ \"\n> \"ls\\n\"\n< \"ls\\r\\n\"\n"),
+    )
+    .unwrap();
+    let application = images("application.elf");
+    let output = run_replaying_after_output(
+        &[
+            "run",
+            path_text(&application),
+            "--board",
+            path_text(&board),
+            "--replay",
+            path_text(&transcript),
+            "--raw",
+            "--json",
+            "--until",
+            "$ ls",
+        ],
+        "\"line\":\"$ \"",
+        b"ls\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert_eq!(
+        line_records(&stdout),
+        [
+            ("hello from the sketch".to_string(), true),
+            ("$ ".to_string(), false),
+            ("ls".to_string(), true),
+        ]
+    );
+    let last: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    assert_eq!(last["result"], "passed");
+    assert_eq!(last["matched"], "$ ls");
+}
+
 #[cfg(unix)]
 mod pseudo_terminal {
     use super::*;

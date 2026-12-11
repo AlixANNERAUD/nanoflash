@@ -9,7 +9,7 @@ pub mod ports;
 
 use defmt::{DefmtDecoder, Piece};
 use end::{EndConditions, Ending, Matcher, Timer};
-use lines::{LineSplitter, MALFORMED_TEXT, Record, defmt_summary, defmt_text, json_line};
+use lines::{Line, LineSplitter, MALFORMED_TEXT, Record, defmt_summary, defmt_text, json_line};
 use nanoflash::Error;
 use nanoflash::transport::{Duration, SerialPort, Signals, TransportError};
 use ports::{MonitorPorts, MonitorTarget};
@@ -23,6 +23,9 @@ pub const RECONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const RECONNECT_INTERVAL: Duration = Duration::from_millis(250);
 /// A replayed session fails after this many empty reads in a row with no input.
 pub const REPLAY_IDLE_READS: u32 = 100;
+/// How long the device must send no byte before the monitor gives out the unfinished line, with
+/// `--json` and `--raw`.
+pub const IDLE_FLUSH: Duration = Duration::from_millis(100);
 /// The size of the read buffer.
 const BUFFER_SIZE: usize = 4096;
 /// The most input that the monitor keeps while no port is open, in bytes.
@@ -59,6 +62,11 @@ pub struct MonitorOptions {
     pub baud_rate: u32,
     /// Print JSON lines instead of the raw output.
     pub json: bool,
+    /// The input goes to the device unchanged (`--raw`). With `json`, the monitor gives out the
+    /// unfinished line when the device sends no byte for [`IDLE_FLUSH`], as a `line` record with
+    /// `"complete": false`, so that a prompt shows before its line ending. Without `json`, it
+    /// changes nothing: the human output already shows every byte at once.
+    pub raw: bool,
     /// The state of DTR and RTS after each open.
     pub signals: Signals,
     /// How long to wait for a device that left.
@@ -108,6 +116,12 @@ struct Stream {
     matcher: Matcher,
     /// Whether the lines are checked, so the splitter runs in human mode too.
     watching: bool,
+    /// The parts of the current line that an idle flush showed. They are not checked when they
+    /// are shown: the end conditions check the whole line, when it ends. At most
+    /// [`lines::MAXIMUM_LINE`] bytes, because the splitter cuts a line at that size.
+    shown: String,
+    /// When the device last sent a byte. Set only when the idle flush is on.
+    last_bytes: Option<Duration>,
 }
 
 impl Stream {
@@ -118,6 +132,8 @@ impl Stream {
             at_line_start: true,
             matcher: Matcher::new(end),
             watching: end.watches_lines(),
+            shown: String::new(),
+            last_bytes: None,
         }
     }
 
@@ -133,6 +149,9 @@ impl Stream {
         console: &mut dyn Console,
         options: &MonitorOptions,
     ) -> Result<(), Error> {
+        if options.json && options.raw {
+            self.last_bytes = Some(options.end.clock.now());
+        }
         match self.defmt.as_mut() {
             Some(decoder) => {
                 let pieces = decoder.push(bytes);
@@ -193,7 +212,7 @@ impl Stream {
     ) -> Result<(), Error> {
         if options.json || self.watching {
             for line in self.splitter.push(bytes) {
-                self.matcher.check_line(&line);
+                self.check_line(&line);
                 if options.json {
                     let text = json_line(SystemTime::now(), &Record::Line(&line));
                     console.output(text.as_bytes()).map_err(output_error)?;
@@ -226,14 +245,62 @@ impl Stream {
         console: &mut dyn Console,
         options: &MonitorOptions,
     ) -> Result<(), Error> {
-        if (options.json || self.watching)
-            && let Some(line) = self.splitter.flush()
-        {
-            self.matcher.check_line(&line);
-            if options.json {
-                let text = json_line(SystemTime::now(), &Record::Line(&line));
-                console.output(text.as_bytes()).map_err(output_error)?;
+        if options.json || self.watching {
+            match self.splitter.flush() {
+                Some(line) => {
+                    self.check_line(&line);
+                    if options.json {
+                        let text = json_line(SystemTime::now(), &Record::Line(&line));
+                        console.output(text.as_bytes()).map_err(output_error)?;
+                    }
+                }
+                // An idle flush showed the whole line already: only the check is left.
+                None if !self.shown.is_empty() => {
+                    let whole = std::mem::take(&mut self.shown);
+                    self.matcher.check(&whole);
+                }
+                None => {}
             }
+        }
+        Ok(())
+    }
+
+    /// Checks a line of the splitter against the end conditions. It checks the whole line: the
+    /// parts that an idle flush showed before, then `line`.
+    fn check_line(&mut self, line: &Line) {
+        if self.shown.is_empty() {
+            self.matcher.check_line(line);
+            return;
+        }
+        let mut whole = std::mem::take(&mut self.shown);
+        whole.push_str(&line.text);
+        // A pause fell between a carriage return and its line feed.
+        if line.complete && line.text.is_empty() && whole.ends_with('\r') {
+            whole.pop();
+        }
+        self.matcher.check(&whole);
+    }
+
+    /// Shows the unfinished line when the device sent no byte for [`IDLE_FLUSH`], as an
+    /// incomplete `line` record. Does nothing without `--json` and `--raw`. The end conditions
+    /// do not check the part: they check the whole line when it ends. The time comes from the
+    /// clock of the end conditions, so that a test can set it.
+    fn idle(&mut self, console: &mut dyn Console, options: &MonitorOptions) -> Result<(), Error> {
+        if !(options.json && options.raw) || !self.splitter.has_pending() {
+            return Ok(());
+        }
+        let Some(last) = self.last_bytes else {
+            return Ok(());
+        };
+        if options.end.clock.now().saturating_sub(last) < IDLE_FLUSH {
+            return Ok(());
+        }
+        if let Some(line) = self.splitter.flush_idle() {
+            if self.watching {
+                self.shown.push_str(&line.text);
+            }
+            let text = json_line(SystemTime::now(), &Record::Line(&line));
+            console.output(text.as_bytes()).map_err(output_error)?;
         }
         Ok(())
     }
@@ -450,6 +517,7 @@ pub async fn monitor<P: MonitorPorts>(
                     );
                 }
                 empty_reads = empty_reads.saturating_add(1);
+                stream.idle(console, options)?;
                 last_input = Instant::now();
                 let input = if pending.is_empty() {
                     console.input()
@@ -585,6 +653,7 @@ mod tests {
         MonitorOptions {
             baud_rate: 115_200,
             json,
+            raw: false,
             signals: Signals { dtr, rts },
             reconnect_timeout: Duration::ZERO,
             end: EndConditions::default(),
@@ -1832,5 +1901,234 @@ mod tests {
             defmt(),
         );
         assert!(matches!(ending, Ending::Passed(Some(_))), "{ending:?}");
+    }
+
+    // The idle flush of `--json` with `--raw`.
+
+    /// Replays `transcript` in JSON mode with `raw`, `end` and the input `inputs`. Returns the
+    /// ending and what the console showed.
+    fn session(
+        transcript: &str,
+        raw: bool,
+        end: EndConditions,
+        inputs: Vec<Input>,
+        decoder: Option<DefmtDecoder>,
+    ) -> (Ending, String) {
+        let transcript = Transcript::parse(&format!(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n{transcript}"
+        ))
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(inputs);
+        let mut settings = options(true, false, false);
+        settings.raw = raw;
+        settings.end = end;
+        let ending = block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+            decoder,
+        ))
+        .unwrap();
+        (ending, console.text())
+    }
+
+    /// The `complete` member of the record `line` of each JSON line, `true` when it has none.
+    fn completeness(output: &str) -> Vec<bool> {
+        output
+            .lines()
+            .map(|line| {
+                let value: serde_json::Value = serde_json::from_str(line).unwrap();
+                value["complete"].as_bool().unwrap_or(true)
+            })
+            .collect()
+    }
+
+    /// A device that prints a prompt without a line feed, hears `ls`, and answers with lines.
+    /// The clock says that 150 ms passed between the prompt and the end of the silence: the
+    /// timer reads it first, the prompt second and the silence third.
+    const PROMPT: &str = "< \"$ \"\n> \"ls\\n\"\n< \"ls\\r\\n\"\n< \"a b\\r\\n\"";
+
+    /// The same, without the last line: a run that an end condition ends has no step left.
+    const SHORT_PROMPT: &str = "< \"$ \"\n> \"ls\\n\"\n< \"ls\\r\\n\"";
+
+    fn typed_ls() -> Vec<Input> {
+        vec![Input::Send(b"ls\n".to_vec())]
+    }
+
+    #[test]
+    fn a_prompt_shows_after_100_milliseconds_of_silence_in_json_raw_mode() {
+        let clock = ScriptedClock::new(&[0, 0, 150]);
+        let (ending, output) = session(
+            PROMPT,
+            true,
+            conditions(None, &[], None, clock),
+            typed_ls(),
+            None,
+        );
+        assert_eq!(ending, Ending::Stopped);
+        assert_eq!(
+            kinds(&output),
+            ["connected", "line $ ", "line ls", "line a b"]
+        );
+        assert_eq!(completeness(&output), [true, false, true, true]);
+    }
+
+    #[test]
+    fn a_pause_shorter_than_100_milliseconds_does_not_flush() {
+        let clock = ScriptedClock::new(&[0, 0, 99]);
+        let (_, output) = session(
+            PROMPT,
+            true,
+            conditions(None, &[], None, clock),
+            typed_ls(),
+            None,
+        );
+        assert_eq!(kinds(&output), ["connected", "line $ ls", "line a b"]);
+    }
+
+    #[test]
+    fn without_raw_nothing_changes() {
+        let clock = ScriptedClock::new(&[0, 0, 150]);
+        let (_, output) = session(
+            PROMPT,
+            false,
+            conditions(None, &[], None, clock),
+            typed_ls(),
+            None,
+        );
+        assert_eq!(kinds(&output), ["connected", "line $ ls", "line a b"]);
+        assert_eq!(completeness(&output), [true, true, true]);
+    }
+
+    #[test]
+    fn raw_without_json_shows_every_byte_at_once() {
+        let transcript = Transcript::parse(&format!(
+            "! identity 2341:805a\n! signals dtr=0 rts=0\n{PROMPT}"
+        ))
+        .unwrap();
+        let (port, mut provider) = replay(transcript);
+        let mut console = ScriptedConsole::new(typed_ls());
+        let mut settings = options(false, false, false);
+        settings.raw = true;
+        settings.end = conditions(None, &[], None, ScriptedClock::new(&[0, 0, 150]));
+        block_on(monitor(
+            &mut provider,
+            Some(port),
+            &arduino(),
+            &settings,
+            &mut console,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(console.text(), "$ ls\r\na b\r\n");
+    }
+
+    #[test]
+    fn a_text_that_an_idle_flush_splits_is_found_in_the_whole_line() {
+        let clock = ScriptedClock::new(&[0, 0, 150]);
+        let (ending, output) = session(
+            SHORT_PROMPT,
+            true,
+            conditions(Some("$ ls"), &[], None, clock),
+            typed_ls(),
+            None,
+        );
+        assert_eq!(ending, Ending::Passed(Some(found("$ ls", "$ ls"))));
+        // The run ends with the line that finishes the text: its records are the two parts, the
+        // result is the last.
+        assert_eq!(
+            kinds(&output),
+            ["connected", "line $ ", "line ls", "result"]
+        );
+        let last: serde_json::Value = serde_json::from_str(output.lines().last().unwrap()).unwrap();
+        assert_eq!(last["line"], "$ ls");
+    }
+
+    #[test]
+    fn a_fail_on_text_that_an_idle_flush_splits_is_found() {
+        let clock = ScriptedClock::new(&[0, 0, 150]);
+        let (ending, _) = session(
+            SHORT_PROMPT,
+            true,
+            conditions(Some("a b"), &["$ ls"], None, clock),
+            typed_ls(),
+            None,
+        );
+        assert_eq!(ending, Ending::Failed(found("$ ls", "$ ls")));
+    }
+
+    #[test]
+    fn a_part_is_not_checked_alone() {
+        // The part `$ ` has no line end and the text is `$ `: as without the idle flush, the line
+        // is checked when it ends, and the whole line `$ ls` contains the text.
+        let clock = ScriptedClock::new(&[0, 0, 150]);
+        let (ending, output) = session(
+            "< \"$ \"\n> \"ls\\n\"\n< \"ls\\r\\n\"",
+            true,
+            conditions(Some("$ "), &[], None, clock),
+            typed_ls(),
+            None,
+        );
+        assert_eq!(ending, Ending::Passed(Some(found("$ ", "$ ls"))));
+        assert_eq!(
+            kinds(&output),
+            ["connected", "line $ ", "line ls", "result"]
+        );
+    }
+
+    #[test]
+    fn a_line_feed_after_a_pause_that_follows_a_carriage_return_ends_the_line() {
+        let clock = ScriptedClock::new(&[0, 0, 150]);
+        let (ending, output) = session(
+            "< \"done\\r\"\n> \"x\"\n< \"\\n\"",
+            true,
+            conditions(Some("done"), &[], None, clock),
+            vec![Input::Send(b"x".to_vec())],
+            None,
+        );
+        // The check does not see the carriage return.
+        assert_eq!(ending, Ending::Passed(Some(found("done", "done"))));
+        assert_eq!(completeness(&output), [true, false, true, true]);
+    }
+
+    #[test]
+    fn a_part_before_a_frame_is_checked_with_its_line() {
+        // The part is shown at the pause, then a defmt frame interrupts the line.
+        let clock = ScriptedClock::new(&[0, 0, 150]);
+        let (ending, output) = session(
+            "< \"all tests passed\"\n> \"x\"\n< ff 00 01 15 7a 00",
+            true,
+            conditions(Some("all tests passed"), &[], None, clock),
+            vec![Input::Send(b"x".to_vec())],
+            defmt(),
+        );
+        assert_eq!(
+            ending,
+            Ending::Passed(Some(found("all tests passed", "all tests passed")))
+        );
+        assert_eq!(kinds(&output)[..2], ["connected", "line all tests passed"]);
+        assert!(!completeness(&output)[1]);
+    }
+
+    #[test]
+    fn the_parts_of_a_long_line_are_bounded() {
+        // The part that the pause gives out has one byte less than the longest line. The next
+        // byte completes the size: the splitter cuts the line there, and the end conditions see
+        // at most the longest line, as without the idle flush. The text `aab` is across the cut.
+        // The clock stays at 0 for the timer and for the 16 reads of 4096 bytes at most.
+        let clock = ScriptedClock::new(&[vec![0; 17], vec![150]].concat());
+        let hexadecimal = vec!["61"; lines::MAXIMUM_LINE - 1].join(" ");
+        let (ending, output) = session(
+            &format!("< {hexadecimal}\n> \"x\"\n< \"ab\\n\""),
+            true,
+            conditions(Some("aab"), &[], None, clock),
+            vec![Input::Send(b"x".to_vec())],
+            None,
+        );
+        assert_eq!(ending, Ending::TimedOutAtReplayEnd);
+        assert_eq!(completeness(&output), [true, false, false, true, true]);
     }
 }

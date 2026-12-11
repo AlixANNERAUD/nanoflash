@@ -14,7 +14,7 @@ pub const MAXIMUM_LINE: usize = 65536;
 pub struct Line {
     /// The text, decoded as UTF-8 with replacement characters, without the line ending.
     pub text: String,
-    /// `false` when the output ended or was cut before a newline.
+    /// `false` when the output ended, was cut or paused before a newline.
     pub complete: bool,
 }
 
@@ -22,6 +22,9 @@ pub struct Line {
 #[derive(Debug, Default)]
 pub struct LineSplitter {
     pending: Vec<u8>,
+    /// The bytes of the current line that [`LineSplitter::flush_idle`] already gave out. They
+    /// count for [`MAXIMUM_LINE`], so that the current line stays bounded.
+    given: usize,
 }
 
 impl LineSplitter {
@@ -41,7 +44,7 @@ impl LineSplitter {
                 lines.push(self.take(true));
             } else {
                 self.pending.push(byte);
-                if self.pending.len() >= MAXIMUM_LINE {
+                if self.given.saturating_add(self.pending.len()) >= MAXIMUM_LINE {
                     lines.push(self.take(false));
                 }
             }
@@ -49,18 +52,41 @@ impl LineSplitter {
         lines
     }
 
-    /// The unfinished line, if there is one.
+    /// The unfinished line, if there is one. It ends the current line.
     pub fn flush(&mut self) -> Option<Line> {
         if self.pending.is_empty() {
+            self.given = 0;
             None
         } else {
             Some(self.take(false))
         }
     }
 
+    /// Whether bytes of the current line wait to be given out.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// The part of the current line that waits, as an incomplete line, if there is one. Unlike
+    /// [`LineSplitter::flush`], it does not end the current line: the next bytes go on with it, so
+    /// the next line that the splitter gives out holds only the bytes after this part.
+    pub fn flush_idle(&mut self) -> Option<Line> {
+        if self.pending.is_empty() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&self.pending).into_owned();
+        self.given = self.given.saturating_add(self.pending.len());
+        self.pending.clear();
+        Some(Line {
+            text,
+            complete: false,
+        })
+    }
+
     fn take(&mut self, complete: bool) -> Line {
         let text = String::from_utf8_lossy(&self.pending).into_owned();
         self.pending.clear();
+        self.given = 0;
         Line { text, complete }
     }
 }
@@ -233,6 +259,37 @@ mod tests {
         assert_eq!(lines[0].text.len(), MAXIMUM_LINE);
         assert!(!lines[0].complete);
         assert_eq!(splitter.flush(), Some(line("x", false)));
+    }
+
+    #[test]
+    fn an_idle_flush_gives_out_the_waiting_part_and_goes_on_with_the_line() {
+        let mut splitter = LineSplitter::new();
+        assert_eq!(splitter.flush_idle(), None);
+        assert!(splitter.push(b"$ ").is_empty());
+        assert!(splitter.has_pending());
+        assert_eq!(splitter.flush_idle(), Some(line("$ ", false)));
+        assert!(!splitter.has_pending());
+        assert_eq!(splitter.flush_idle(), None);
+        // The next line holds only the bytes after the part.
+        assert_eq!(splitter.push(b"ls\r\nx"), vec![line("ls", true)]);
+        assert_eq!(splitter.flush_idle(), Some(line("x", false)));
+        assert_eq!(splitter.flush(), None);
+    }
+
+    #[test]
+    fn the_parts_of_an_idle_flush_count_for_the_longest_line() {
+        let mut splitter = LineSplitter::new();
+        splitter.push(&vec![b'x'; 40000]);
+        assert_eq!(
+            splitter.flush_idle().map(|line| line.text.len()),
+            Some(40000)
+        );
+        let lines = splitter.push(&vec![b'y'; MAXIMUM_LINE]);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text.len(), MAXIMUM_LINE - 40000);
+        assert!(!lines[0].complete);
+        // The cut starts a new line: the bytes after it count from zero.
+        assert_eq!(splitter.flush(), Some(line(&"y".repeat(40000), false)));
     }
 
     #[test]

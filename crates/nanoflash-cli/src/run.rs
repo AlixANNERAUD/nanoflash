@@ -340,6 +340,7 @@ impl MonitorOperation for RunOperation {
         let options = MonitorOptions {
             baud_rate: self.baud_rate,
             json: self.json,
+            raw: self.raw,
             signals,
             reconnect_timeout: monitor::RECONNECT_TIMEOUT,
             end: self.end,
