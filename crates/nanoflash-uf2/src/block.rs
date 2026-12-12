@@ -168,6 +168,10 @@ pub fn is_uf2(bytes: &[u8]) -> bool {
     bytes.get(..BLOCK_SIZE).is_some_and(has_magic)
 }
 
+/// How many different families a file may have: a real file has one, and the list that names them
+/// must not grow with an input that gives every block another family.
+const MAXIMUM_FAMILIES: usize = 64;
+
 /// A block that is kept: where it goes and where its data is in the file.
 struct Kept {
     address: u32,
@@ -231,6 +235,14 @@ pub fn decode(bytes: &[u8], family: Option<u32>) -> Result<Decoded, Uf2Error> {
     let mut families: Vec<u32> = Vec::new();
     for family in kept.iter().filter_map(|(_, family)| *family) {
         if !families.contains(&family) {
+            if families.len() >= MAXIMUM_FAMILIES {
+                return Err(Uf2Error::TooManyFamilies {
+                    limit: MAXIMUM_FAMILIES,
+                });
+            }
+            families.try_reserve(1).map_err(|_| Uf2Error::OutOfMemory {
+                size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+            })?;
             families.push(family);
         }
     }
@@ -316,7 +328,11 @@ fn other_families(bytes: &[u8]) -> Vec<u32> {
         .filter(|block| has_magic(*block))
     {
         let [_, _, flags, _, _, _, _, last] = header(block);
-        if flags & FLAG_FAMILY_IDENTIFIER != 0 && !families.contains(&last) && families.len() < 8 {
+        if flags & FLAG_FAMILY_IDENTIFIER != 0
+            && !families.contains(&last)
+            && families.len() < 8
+            && families.try_reserve(1).is_ok()
+        {
             families.push(last);
         }
     }

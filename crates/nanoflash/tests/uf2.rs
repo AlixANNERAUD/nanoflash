@@ -169,6 +169,19 @@ fn a_drive_that_left_during_the_write_is_a_failure() {
 }
 
 #[test]
+fn a_flush_error_while_the_drive_stays_fails() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION).flush_fails_and_it_stays();
+    let options = Uf2Options {
+        restart_timeout: Duration::from_secs(1),
+        ..Uf2Options::default()
+    };
+    let error = run(&volume, &options, &mut Recorder::default()).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    assert!(error.to_string().contains("input/output error"), "{error}");
+    assert!(!volume.is_gone());
+}
+
+#[test]
 fn an_error_while_the_drive_is_there_fails() {
     let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION)
         .stays()

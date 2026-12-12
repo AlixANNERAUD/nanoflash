@@ -202,7 +202,7 @@ impl fmt::Display for Warning {
             #[cfg(feature = "uf2")]
             Warning::Uf2WriteEndedWithError { message } => write!(
                 formatter,
-                "the flush ended with an error ({message}) after the drive went away: the bootloader restarts when it has the last block, so the file counts as accepted"
+                "the flush ended with an error ({message}) after the drive went away: the bootloader restarts when it has the last block, so the file counts as accepted; a cable that was pulled out during the flush looks the same, so check that the board runs the new firmware"
             ),
             Warning::ErasesToEnd {
                 from,

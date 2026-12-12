@@ -230,6 +230,20 @@ fn the_decoder_reads_the_blocks_of_other_tools() {
 }
 
 #[test]
+fn a_file_with_too_many_families_is_refused() {
+    let mut file = Vec::new();
+    for family in 0..=64u32 {
+        file.extend(block(0x2000, family * 256, 256, family, 0x11));
+    }
+    assert_eq!(
+        decode(&file, None),
+        Err(Uf2Error::TooManyFamilies { limit: 64 })
+    );
+    // With a family chosen, the blocks of the others are skipped before they are counted.
+    assert!(decode(&file, Some(3)).is_ok());
+}
+
+#[test]
 fn the_decoder_skips_other_families_and_asks_for_one_when_unsure() {
     let mut file = block(0x2000, 0, 256, 1, 0x11);
     file.extend(block(0x2000, 0x1000, 256, 2, 0x22));

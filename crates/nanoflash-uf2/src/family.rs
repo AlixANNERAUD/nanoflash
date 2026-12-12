@@ -108,13 +108,15 @@ fn significant(text: &str) -> impl Iterator<Item = u8> + '_ {
 
 impl Family {
     /// Whether `chip` is a chip of this family: its name starts with the name of the chip of the
-    /// family, ignoring case, `-` and `_`. A chip is a member when it is the chip itself
-    /// (`esp32-s3`) or a variant of it with a longer name (`samd21g18a` for `samd21`). `esp32`
-    /// is not a member of `esp32-s3`.
+    /// family, ignoring case, `-` and `_`, and no digit follows that name. A chip is a member when
+    /// it is the chip itself (`esp32-s3`) or a variant of it with a longer name (`samd21g18a` for
+    /// `samd21`). `esp32` is not a member of `esp32-s3`, and `esp32-s31` is not either.
     pub fn includes_chip(&self, chip: &str) -> bool {
         let mut own = significant(self.chip);
         let mut given = significant(chip);
+        // A digit after the name makes another chip: `esp32-s31` is not an `esp32-s3`.
         own.all(|byte| given.next() == Some(byte))
+            && !given.next().is_some_and(|b| b.is_ascii_digit())
     }
 }
 
@@ -212,6 +214,11 @@ mod tests {
         assert!(s3.includes_chip("ESP32-S3"));
         assert!(!s3.includes_chip("esp32"));
         assert!(!s3.includes_chip("esp32-s2"));
+        // The names share a prefix, and the chips are different.
+        assert!(!s3.includes_chip("esp32-s31"));
+        let s31 = family_for_chip("esp32-s31").unwrap();
+        assert!(s31.includes_chip("esp32s31"));
+        assert!(!s31.includes_chip("esp32-s3"));
         assert!(!s3.includes_chip(""));
     }
 

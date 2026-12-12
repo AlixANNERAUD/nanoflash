@@ -18,6 +18,9 @@ use nanoflash_uf2::{INFORMATION_FILE, Uf2Error, Volume, VolumeProvider};
 /// How often the provider looks for a drive that has not appeared yet.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
+/// The time between the two reads that decide that a drive is gone.
+const RECHECK_DELAY: Duration = Duration::from_millis(100);
+
 /// How many bytes one write call hands to the drive: the progress is reported after each one.
 const CHUNK: usize = 64 * 1024;
 
@@ -103,6 +106,12 @@ impl Volume for NativeVolume {
     }
 
     async fn is_present(&mut self) -> bool {
+        // One failed directory read is not enough: a read can fail for a moment while the system
+        // updates the mount. The drive is gone when two reads, a short time apart, both fail.
+        if find_file(&self.directory, INFORMATION_FILE).is_some() {
+            return true;
+        }
+        std::thread::sleep(RECHECK_DELAY);
         find_file(&self.directory, INFORMATION_FILE).is_some()
     }
 

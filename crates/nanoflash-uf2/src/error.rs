@@ -59,6 +59,11 @@ pub enum Uf2Error {
         /// The identifiers of the families, in the order of the first block of each.
         families: Vec<u32>,
     },
+    /// The file has blocks for more families than the reader accepts.
+    TooManyFamilies {
+        /// The most families that a file may have.
+        limit: usize,
+    },
     /// The file has no block for the family.
     NoBlockForFamily {
         /// The identifier of the family.
@@ -149,6 +154,10 @@ impl fmt::Display for Uf2Error {
                 write_families(formatter, families)?;
                 formatter.write_str("): name the family of the chip")
             }
+            Uf2Error::TooManyFamilies { limit } => write!(
+                formatter,
+                "the UF2 file has blocks for more than {limit} different families"
+            ),
             Uf2Error::NoBlockForFamily { family, found } => {
                 write!(
                     formatter,

@@ -26,6 +26,7 @@ struct State {
     error_when_leaving: bool,
     leaves_before_write: bool,
     leaves_during_write: bool,
+    flush_fails: bool,
     slept: Duration,
 }
 
@@ -54,6 +55,7 @@ impl FakeVolume {
                 error_when_leaving: false,
                 leaves_before_write: false,
                 leaves_during_write: false,
+                flush_fails: false,
                 slept: Duration::ZERO,
             })),
         }
@@ -86,6 +88,14 @@ impl FakeVolume {
     #[must_use]
     pub fn leaves_during_the_write(self) -> FakeVolume {
         self.state.borrow_mut().leaves_during_write = true;
+        self
+    }
+
+    /// The flush fails and the drive stays: the file is on the drive, and the bootloader did not
+    /// restart, so nothing shows that it took the file.
+    #[must_use]
+    pub fn flush_fails_and_it_stays(self) -> FakeVolume {
+        self.state.borrow_mut().flush_fails = true;
         self
     }
 
@@ -165,6 +175,11 @@ impl Volume for FakeVolume {
         state
             .files
             .insert(name.to_ascii_uppercase(), bytes.to_vec());
+        if state.flush_fails {
+            return Err(Uf2Error::Flush {
+                message: "input/output error".to_string(),
+            });
+        }
         if state.leaves_after_write {
             state.present = false;
             if state.error_when_leaving {
@@ -290,6 +305,10 @@ mod tests {
         assert!(matches!(error, Uf2Error::Volume { .. }));
         assert!(during.is_gone());
         assert_eq!(during.file("x.uf2"), None);
+        let mut flush = FakeVolume::new("f", INFORMATION).flush_fails_and_it_stays();
+        let error = pollster::block_on(flush.write_file("x.uf2", b"1", &mut |_| {})).unwrap_err();
+        assert!(matches!(error, Uf2Error::Flush { .. }));
+        assert!(!flush.is_gone());
     }
 
     #[test]

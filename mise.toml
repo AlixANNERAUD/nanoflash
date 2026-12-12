@@ -88,6 +88,7 @@ run = [
   "cargo test -p nanoflash-backend --no-default-features",
   "cargo test -p nanoflash-backend --no-default-features --features elf",
   "cargo test -p nanoflash-backend --no-default-features --features touch",
+  "cargo test -p nanoflash-backend --no-default-features --features uf2",
   "cargo test -p nanoflash-espressif",
   "cargo test -p nanoflash-espressif --features stub",
   "cargo test -p nanoflash-samba",
