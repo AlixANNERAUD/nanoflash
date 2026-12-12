@@ -1,5 +1,5 @@
 use super::{Segment, Stub};
-use crate::command::{opcode, request, words};
+use crate::command::{block, opcode, request, words};
 use crate::{BYTE_BUDGET, Chip, EspressifBackend, EspressifOptions, slip};
 use alloc::format;
 use alloc::string::String;
@@ -122,11 +122,79 @@ fn a_silent_chip_after_mem_end_fails() {
     provider.finish().unwrap();
 }
 
+/// The first 0x1000 bytes of a text segment: two blocks of 0x800 bytes, or one of 0x1800.
+static LARGE_TEXT: [u8; 0x1000] = [0x5A; 0x1000];
+
+const LARGE_STUB: Stub<'static> = Stub {
+    entry: 0x4038_0004,
+    text: Segment {
+        address: 0x4038_0000,
+        bytes: &LARGE_TEXT,
+    },
+    data: Segment {
+        address: 0x3FC8_0000,
+        bytes: &[],
+    },
+};
+
+/// The lines that load `LARGE_STUB` in blocks of `block_size` bytes, and start it, after the line
+/// that gives the USB identity of the port (none when empty).
+fn blocked_load(identity: &str, block_size: u32) -> String {
+    let answer = |code: u8| format!("< c0 01 {code:02x} 04 00 00 00 00 00 00 00 00 00 c0\n");
+    let send = |code, data: &[u8], checksum| {
+        format!("> {}\n", hex(&slip::encode(&request(code, data, checksum))))
+    };
+    let blocks = 0x1000_u32.div_ceil(block_size);
+    let mut text = String::new();
+    if !identity.is_empty() {
+        text.push_str(&format!("! identity {identity}\n"));
+    }
+    text.push_str(&send(
+        opcode::MEM_BEGIN,
+        &words(&[0x1000, blocks, block_size, 0x4038_0000]),
+        0,
+    ));
+    text.push_str(&answer(opcode::MEM_BEGIN));
+    for (sequence, data) in (0_u32..).zip(LARGE_TEXT.chunks(block_size as usize)) {
+        let (payload, checksum) = block(data, sequence);
+        text.push_str(&send(opcode::MEM_DATA, &payload, checksum));
+        text.push_str(&answer(opcode::MEM_DATA));
+    }
+    text.push_str(&send(opcode::MEM_END, &words(&[0, 0x4038_0004]), 0));
+    text.push_str(&answer(opcode::MEM_END));
+    text.push_str(GREETING);
+    text
+}
+
+#[test]
+fn usb_otg_takes_small_blocks() {
+    // esptool caps the blocks at 0x800 bytes when the port is the USB-OTG device of an ESP32-S2
+    // or ESP32-S3, and when the port has no USB identity. The other ports take 0x1800 bytes.
+    for (chip, identity, block_size) in [
+        (Chip::Esp32S3, "303a:0009", 0x800),
+        (Chip::Esp32S3, "", 0x800),
+        (Chip::Esp32S2, "303a:0002", 0x800),
+        (Chip::Esp32S2, "", 0x800),
+        // The USB-Serial-JTAG device of the ESP32-S3, and a UART bridge.
+        (Chip::Esp32S3, "303a:1001", 0x1800),
+        (Chip::Esp32S3, "10c4:ea60", 0x1800),
+        (Chip::Esp32S2, "10c4:ea60", 0x1800),
+        // A chip without USB-OTG, with or without an identity.
+        (Chip::Esp32C3, "", 0x1800),
+        (Chip::Esp32C3, "303a:1001", 0x1800),
+    ] {
+        let (result, provider) = load(&blocked_load(identity, block_size), &LARGE_STUB, Some(chip));
+        result.unwrap_or_else(|error| panic!("{chip:?} {identity}: {error}"));
+        provider.finish().unwrap();
+    }
+}
+
 #[test]
 fn refusals_of_the_rom_loader_stop_the_load() {
-    // In secure download mode, the ROM loader refuses MEM_BEGIN: nothing reaches the RAM.
+    // In secure download mode, the ROM loader refuses MEM_BEGIN: nothing reaches the RAM. The
+    // port of the ESP32-S3 has no identity here, so the blocks are of 0x800 bytes.
     let refused_begin = "
-> c0 00 05 10 00 00 00 00 00 08 00 00 00 01 00 00 00 00 18 00 00 00 00 38 40 c0
+> c0 00 05 10 00 00 00 00 00 08 00 00 00 01 00 00 00 00 08 00 00 00 00 38 40 c0
 < c0 01 05 04 00 00 00 00 00 01 05 00 00 c0
 ";
     let (result, provider) = load(refused_begin, &STUB, Some(Chip::Esp32S3));
@@ -345,5 +413,67 @@ mod embedded {
             );
         }
         assert_eq!(for_chip(Chip::Esp32P4), None);
+    }
+}
+
+#[cfg(feature = "stub")]
+mod selection {
+    use super::*;
+    use nanoflash_backend::backend::{Progress, ProgressEvent};
+
+    #[derive(Default)]
+    struct Recorder {
+        messages: Vec<String>,
+    }
+
+    impl Progress for Recorder {
+        fn report(&mut self, _: ProgressEvent) {}
+
+        fn message(&mut self, text: &str) {
+            self.messages.push(text.into());
+        }
+    }
+
+    fn stub_to_use(
+        chip: Chip,
+        secure_boot: bool,
+        no_stub: bool,
+    ) -> (Option<Stub<'static>>, Vec<String>) {
+        let (port, mut provider) = replay(Transcript::parse("").unwrap());
+        let options = EspressifOptions {
+            no_stub,
+            ..EspressifOptions::default()
+        };
+        let mut backend =
+            EspressifBackend::new(port, &mut provider, Some(ResetSequence::None), options).unwrap();
+        backend.secure_boot = secure_boot;
+        let mut recorder = Recorder::default();
+        let stub = backend.stub_to_use(chip, &mut recorder);
+        (stub, recorder.messages)
+    }
+
+    #[test]
+    fn an_esp32_s3_with_secure_boot_reads_through_the_rom_loader() {
+        // A bug in the ROM of the ESP32-S3 stops the stub when secure boot is on.
+        let (stub, messages) = stub_to_use(Chip::Esp32S3, true, false);
+        assert_eq!(stub, None);
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("secure boot"), "{messages:?}");
+        assert!(messages[0].ends_with("reading through the ROM loader"));
+    }
+
+    #[test]
+    fn the_other_cases_use_the_stub_or_not_by_the_option_and_the_chip() {
+        let (stub, messages) = stub_to_use(Chip::Esp32S3, false, false);
+        assert!(stub.is_some() && messages.is_empty());
+        // Secure boot only matters on the ESP32-S3.
+        let (stub, messages) = stub_to_use(Chip::Esp32C3, true, false);
+        assert!(stub.is_some() && messages.is_empty());
+        // The option wins, without a message.
+        let (stub, messages) = stub_to_use(Chip::Esp32C3, false, true);
+        assert!(stub.is_none() && messages.is_empty());
+        // A chip without a stub.
+        let (stub, messages) = stub_to_use(Chip::Esp32P4, false, false);
+        assert!(stub.is_none() && messages.is_empty());
     }
 }

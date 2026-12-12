@@ -380,7 +380,10 @@ impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
         if reset::reset_to_application(&mut self.port, &self.reset).await? {
             // A stub does not survive the reset.
             self.stub_running = false;
-        } else if !self.stub_running {
+        } else if self.stub_running {
+            // The sequence has no lines, and the stub cannot restart the chip.
+            return Err(Error::StubStillRuns);
+        } else {
             self.soft_reset().await?;
         }
         Ok(())

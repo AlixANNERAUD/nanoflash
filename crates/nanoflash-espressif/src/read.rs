@@ -127,7 +127,7 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
             return Ok(());
         }
         #[cfg(feature = "stub")]
-        if let Some(stub) = self.stub_to_use(chip) {
+        if let Some(stub) = self.stub_to_use(chip, progress) {
             // Check the whole range before the stub loads.
             aligned_span(&region)?;
             return self.read_through_stub(&stub, region, sink, progress).await;

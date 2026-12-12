@@ -1,6 +1,7 @@
-// The load sequence (MEM_BEGIN, MEM_DATA blocks of 0x1800 bytes, MEM_END with 0 and the entry
-// point, then the `OHAI` frame) follows espflash 4.7.0 (https://github.com/esp-rs/espflash,
-// src/flasher/mod.rs and src/target/flash_target/ram.rs), Copyright (c) 2022-2025 The Espflash
+// The load sequence (MEM_BEGIN, MEM_DATA blocks of 0x1800 bytes, or 0x800 over USB-OTG, MEM_END
+// with 0 and the entry point, then the `OHAI` frame) follows espflash 4.7.0
+// (https://github.com/esp-rs/espflash, src/flasher/mod.rs and
+// src/target/flash_target/ram.rs), Copyright (c) 2022-2025 The Espflash
 // Project Developers, licensed MIT OR Apache-2.0, and esptool 5.7.0 (loader.py: run_stub,
 // mem_begin, mem_block, mem_finish), used as a behaviour reference only. The stub's own
 // handling of MEM_END and its greeting are in esp-flasher-stub v1.4.1 (src/command_handler.c,
@@ -20,12 +21,13 @@
 use alloc::format;
 
 use super::command::{self, opcode, words};
-use super::reset;
-use super::{BYTE_BUDGET, COMMAND_TIMEOUT, EspressifBackend, ROM_BAUD_RATE, flash_parameters};
+use super::{
+    BYTE_BUDGET, COMMAND_TIMEOUT, Chip, EspressifBackend, ROM_BAUD_RATE, flash_parameters,
+};
 use nanoflash_backend::backend::{Progress, ReadSink, Region};
 use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::Protocol;
-use nanoflash_layout::transport::PortProvider;
+use nanoflash_layout::transport::{PortProvider, SerialPort};
 
 mod read;
 pub(crate) use read::STUB_COMMAND_SIZE;
@@ -36,6 +38,10 @@ pub(crate) mod embedded;
 
 /// The largest block a `MEM_DATA` command carries, as esptool and espflash send it.
 const RAM_BLOCK_SIZE: u32 = 0x1800;
+/// The largest block that the ROM loader takes over USB-OTG (esptool: `USB_OTG_BLOCK_SIZE`).
+const USB_OTG_BLOCK_SIZE: u32 = 0x800;
+/// The USB vendor identifier of Espressif.
+const ESPRESSIF_VENDOR: u16 = 0x303A;
 /// The frame the stub sends once it runs.
 const GREETING: &[u8] = b"OHAI";
 /// The first word of `MEM_END`: 0 runs the code at the entry point.
@@ -64,9 +70,10 @@ struct Checked<'a> {
     segment: Segment<'a>,
     size: u32,
     blocks: u32,
+    block_size: u32,
 }
 
-fn check<'a>(name: &str, segment: Segment<'a>) -> Result<Checked<'a>, Error> {
+fn check<'a>(name: &str, segment: Segment<'a>, block_size: u32) -> Result<Checked<'a>, Error> {
     let length = segment.bytes.len() as u64;
     let end = u64::from(segment.address).saturating_add(length);
     if end > ADDRESS_LIMIT {
@@ -79,11 +86,12 @@ fn check<'a>(name: &str, segment: Segment<'a>) -> Result<Checked<'a>, Error> {
         what: format!("flasher stub {name} size"),
         value: length,
     })?;
-    let blocks = size.div_ceil(RAM_BLOCK_SIZE);
+    let blocks = size.div_ceil(block_size);
     Ok(Checked {
         segment,
         size,
         blocks,
+        block_size,
     })
 }
 
@@ -109,7 +117,11 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
                 protocol: Protocol::Espressif,
             });
         }
-        let segments = [check("text", stub.text)?, check("data", stub.data)?];
+        let block_size = self.ram_block_size();
+        let segments = [
+            check("text", stub.text, block_size)?,
+            check("data", stub.data, block_size)?,
+        ];
         for segment in &segments {
             self.load_segment(segment).await?;
         }
@@ -150,7 +162,9 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
     }
 
     /// Reads the range through `stub`, which the first call loads. When the stub does not start,
-    /// says so, resets the chip once and reads through the ROM loader.
+    /// says so, resets the chip into download mode, connects again (with the attempts of a first
+    /// connection) and reads through the ROM loader. With the reset `none`, the chip does not
+    /// leave the stub, and the connection fails.
     pub(crate) async fn read_through_stub(
         &mut self,
         stub: &Stub<'_>,
@@ -165,35 +179,64 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
             // the chip refused or did not answer.
             if !matches!(
                 error,
-                Error::Rom { .. } | Error::NoResponse { .. } | Error::InvalidResponse { .. }
+                Error::Rom { .. }
+                    | Error::Stub { .. }
+                    | Error::NoResponse { .. }
+                    | Error::InvalidResponse { .. }
             ) {
                 return Err(error);
             }
             progress.message(&format!(
                 "the flasher stub did not start ({error}): reading through the ROM loader"
             ));
-            // Whether the stub runs or not is not known: one reset and one connection tell.
+            // Whether the stub runs or not is not known: a reset and a connection tell.
             self.connect_with(progress, true).await?;
         }
-        self.read_range(region, sink, progress).await?;
-        if self.stub_running && !reset::has_application_reset(&self.reset) {
-            // The stub of esp-flasher-stub v1.4.1 does not restart the chip when asked
-            // (`FLASH_END` and `RUN_USER_CODE` do nothing): only a reset of the board does.
-            progress.message(
-                "the chip still runs the flasher stub, and the board has no reset sequence that restarts it: reset the board to start the application",
-            );
-        }
-        Ok(())
+        // The stub of esp-flasher-stub v1.4.1 does not restart the chip when asked (`FLASH_END`
+        // and `RUN_USER_CODE` do nothing): only a reset of the board does. When the board has
+        // no reset lines, `reset_to_application` tells it, whether the read succeeds or not.
+        self.read_range(region, sink, progress).await
     }
 
     /// The stub to read through, or `None` for the ROM loader: when the option `no_stub` is set,
-    /// or when no stub exists for the chip.
+    /// when no stub exists for the chip, and on an ESP32-S3 with secure boot.
     #[cfg(feature = "stub")]
-    pub(crate) fn stub_to_use(&self, chip: crate::Chip) -> Option<Stub<'static>> {
+    pub(crate) fn stub_to_use(
+        &self,
+        chip: Chip,
+        progress: &mut dyn Progress,
+    ) -> Option<Stub<'static>> {
         if self.options.no_stub {
             return None;
         }
-        embedded::for_chip(chip)
+        let stub = embedded::for_chip(chip)?;
+        if chip == Chip::Esp32S3 && self.secure_boot {
+            // A bug in the ROM of the ESP32-S3 stops the stub when secure boot is on. esptool
+            // works around it with a pointer in the RAM of the ROM. nanoflash does not.
+            progress.message(
+                "secure boot is on, and the ROM of the ESP32-S3 cannot start the flasher stub then: reading through the ROM loader",
+            );
+            return None;
+        }
+        Some(stub)
+    }
+
+    /// The size of the blocks that load the stub. The ROM loader of a chip with USB-OTG cannot
+    /// take the large blocks over it: esptool caps them when the port is the USB-OTG device of
+    /// the chip, and also when the port has no USB identity, because USB-OTG cannot be ruled out
+    /// then. Other ports accept the small blocks too, so the cap only costs a few more commands.
+    fn ram_block_size(&self) -> u32 {
+        let Some(product) = self.chip.and_then(Chip::usb_otg_product) else {
+            return RAM_BLOCK_SIZE;
+        };
+        match self.port.identity() {
+            Some(identity)
+                if identity.vendor != ESPRESSIF_VENDOR || identity.product != product =>
+            {
+                RAM_BLOCK_SIZE
+            }
+            _ => USB_OTG_BLOCK_SIZE,
+        }
     }
 
     /// Writes one segment into RAM with `MEM_BEGIN` and `MEM_DATA`; an empty one sends nothing.
@@ -206,12 +249,12 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
             &words(&[
                 checked.size,
                 checked.blocks,
-                RAM_BLOCK_SIZE,
+                checked.block_size,
                 checked.segment.address,
             ]),
         )
         .await?;
-        let blocks = checked.segment.bytes.chunks(RAM_BLOCK_SIZE as usize);
+        let blocks = checked.segment.bytes.chunks(checked.block_size as usize);
         for (sequence, block) in (0_u32..).zip(blocks) {
             let (payload, checksum) = command::block(block, sequence);
             self.command_with(opcode::MEM_DATA, &payload, checksum, COMMAND_TIMEOUT)

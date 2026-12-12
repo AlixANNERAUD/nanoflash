@@ -90,16 +90,6 @@ pub(crate) async fn enter_download_mode<S: SerialPort>(
     Ok(())
 }
 
-#[cfg(any(test, feature = "stub"))]
-/// Whether `sequence` has lines that restart the application, so that a chip that runs a flasher
-/// stub (which cannot restart itself) leaves it.
-pub(crate) fn has_application_reset(sequence: &ResetSequence) -> bool {
-    matches!(
-        sequence,
-        ResetSequence::EspressifClassic | ResetSequence::EspressifUsbSerialJtag
-    )
-}
-
 /// Resets the chip into its application through the lines. Returns `false` when the sequence
 /// has no line sequence for it (`none`, `custom`): the caller then sends the ROM loader's soft
 /// reset. A port that disconnects meanwhile counts as success, since the USB device left to

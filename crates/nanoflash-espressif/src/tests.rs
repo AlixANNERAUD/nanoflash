@@ -1,6 +1,7 @@
 use super::Chip;
 use super::command::*;
 use super::slip;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write;
@@ -147,10 +148,10 @@ fn parses_stub_responses() {
     let ok = parse_response(&stub, STUB_STATUS_LENGTH).unwrap();
     assert_eq!((ok.opcode, ok.status, ok.error), (0xD2, 0, 0));
     assert!(ok.data.is_empty());
-    let failed = parse_response(&frame("01 d2 02 00 00 00 00 00 01 c4"), STUB_STATUS_LENGTH);
+    let failed = parse_response(&frame("01 d2 02 00 00 00 00 00 c4 00"), STUB_STATUS_LENGTH);
     assert_eq!(
         failed.map(|response| (response.status, response.error)),
-        Some((1, 0xC4))
+        Some((0xC4, 0))
     );
     // With data: the status stays at the end.
     let with_data = parse_response(
@@ -276,4 +277,57 @@ fn reads_the_boot_mode_from_the_boot_log() {
     assert_eq!(wrong_boot_mode(b"boot:0x"), None);
     assert_eq!(wrong_boot_mode(b"boot:0xzz"), None);
     assert_eq!(wrong_boot_mode(b""), None);
+}
+
+#[test]
+fn reads_the_security_flags() {
+    use super::{EspressifBackend, EspressifOptions, SecurityInformation};
+    use nanoflash_layout::manifest::ResetSequence;
+    use nanoflash_testing::{Transcript, replay};
+    use pollster::block_on;
+
+    // Flags, the count of flash encryptions, 7 key purposes, the chip identifier (ESP32-S3) and
+    // the chip revision.
+    let answer = |flags: u32| {
+        let mut data = flags.to_le_bytes().to_vec();
+        data.extend_from_slice(&[0; 8]);
+        data.extend_from_slice(&9_u32.to_le_bytes());
+        data.extend_from_slice(&[0; 4]);
+        let mut frame = alloc::vec![0x01, 0x14, 24, 0, 0, 0, 0, 0];
+        frame.extend_from_slice(&data);
+        frame.extend_from_slice(&[0; 4]);
+        format!(
+            "> {}\n< {}\n",
+            hex(&slip::encode(&request(opcode::GET_SECURITY_INFO, &[], 0))),
+            hex(&slip::encode(&frame))
+        )
+    };
+    for (flags, secure_download_mode, secure_boot) in [
+        (0, false, false),
+        (1, false, true),
+        (1 << 2, true, false),
+        (1 | 1 << 2, true, true),
+    ] {
+        let (port, mut provider) = replay(Transcript::parse(&answer(flags)).unwrap());
+        let information = {
+            let mut backend = EspressifBackend::new(
+                port,
+                &mut provider,
+                Some(ResetSequence::None),
+                EspressifOptions::default(),
+            )
+            .unwrap();
+            block_on(backend.security_info()).unwrap()
+        };
+        assert_eq!(
+            information,
+            SecurityInformation {
+                chip_id: Some(9),
+                secure_download_mode,
+                secure_boot
+            },
+            "{flags:#x}"
+        );
+        provider.finish().unwrap();
+    }
 }

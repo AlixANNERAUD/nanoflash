@@ -663,9 +663,10 @@ fn reads_the_application_from_the_rom_loaders_of_qemu() {
 }
 
 /// The recorded reads of the flasher stub of the ESP32-C3 in QEMU, which is the default: the
-/// application image, then a range that starts and ends inside a word. The stub reads in frames of
-/// 4096 bytes and checks one command with one digest, so the sink gets the range in one chunk. The
-/// board has no reset, so the backend tells that the stub keeps running.
+/// application image, then a range that starts and ends inside a word (0x7ff5 and 8210 end at
+/// 0xa007; the stub reads whole words and the sink gets only the bytes asked for). The stub reads
+/// in frames of 4096 bytes and checks one command with one digest, so the sink gets the range in
+/// one chunk. The board has no reset, so the reset into the application fails with a warning.
 #[cfg(feature = "espressif-stub")]
 #[test]
 fn reads_through_the_flasher_stub_of_qemu() {
@@ -682,9 +683,10 @@ fn reads_through_the_flasher_stub_of_qemu() {
             "read-stub-unaligned-esp32c3-qemu",
             Region {
                 offset: 0x7FF5,
-                size: 0x2013,
+                size: 0x2012,
             },
-            bytes("transcripts/espressif/read-unaligned-qemu.bin"),
+            // The ROM read of 8211 bytes at the same offset has the same bytes, plus the last.
+            bytes("transcripts/espressif/read-unaligned-qemu.bin")[..0x2012].to_vec(),
         ),
     ] {
         let outcome = run(
@@ -693,7 +695,7 @@ fn reads_through_the_flasher_stub_of_qemu() {
             &mut MemorySource::default(),
             &options_with_stub(ReadRange::Region(region), Some(460_800), true),
         );
-        let note = "the chip still runs the flasher stub, and the board has no reset sequence that restarts it: reset the board to start the application";
+        let note = "the board did not leave its bootloader (the chip runs the flasher stub, which cannot restart the application): press its reset button";
         assert_eq!(outcome.recorder.messages, [note], "{name}");
         let mut outcome = outcome;
         outcome.recorder.messages.clear();
@@ -703,6 +705,36 @@ fn reads_through_the_flasher_stub_of_qemu() {
             "{name}"
         );
     }
+}
+
+/// A range of 260 KiB takes two commands of the stub: 256 KiB, then the rest. The sink gets one
+/// chunk for each command, after its digest matched.
+#[cfg(feature = "espressif-stub")]
+#[test]
+fn reads_260_kib_in_two_commands_of_the_flasher_stub_of_qemu() {
+    let text = transcript("espressif", "read-stub-large-esp32c3-qemu");
+    assert_eq!(text.matches("> c0 00 d2 ").count(), 2);
+    let region = Region {
+        offset: 0,
+        size: 0x4_1000,
+    };
+    let outcome = run(
+        &emulated_board("espressif", "esp32-c3", None),
+        &text,
+        &mut MemorySource::default(),
+        &options_with_stub(ReadRange::Region(region), Some(460_800), true),
+    );
+    let report = outcome.result.as_ref().unwrap();
+    assert_eq!((report.offset, report.size), (0, 0x4_1000));
+    let data = outcome.chunks.contiguous_from(0);
+    assert_eq!(data.len(), 0x4_1000);
+    // The flash command of the same session wrote the application image at 0x10000.
+    assert_eq!(
+        data[0x1_0000..0x1_2000],
+        bytes("images/application.bin")[..]
+    );
+    assert_eq!(outcome.chunks.sizes(), [0x4_0000, 0x1000]);
+    outcome.provider.finish().unwrap();
 }
 
 /// With `no_stub`, the transcript of the ROM loader still works, and the backend loads no stub:

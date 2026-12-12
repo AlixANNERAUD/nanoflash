@@ -52,6 +52,8 @@ const DEFAULT_FLASH_SIZE: u32 = 4 * 1024 * 1024;
 /// The USB identity of the USB-Serial-JTAG peripheral.
 const USB_SERIAL_JTAG_VENDOR: u16 = 0x303A;
 const USB_SERIAL_JTAG_PRODUCT: u16 = 0x1001;
+/// Bit 0 of the `GET_SECURITY_INFO` flags: secure boot.
+const SECURE_BOOT_FLAG: u32 = 1;
 /// Bit 2 of the `GET_SECURITY_INFO` flags: secure download mode.
 const SECURE_DOWNLOAD_FLAG: u32 = 1 << 2;
 /// SPI user register bits: a command phase and a MISO phase.
@@ -104,6 +106,8 @@ pub struct EspressifBackend<'p, P: PortProvider> {
     /// The flash size and the secure download mode flag that the last connection found.
     flash_size: Option<u64>,
     secure_download_mode: bool,
+    /// Whether the last connection found secure boot on (the flags of `GET_SECURITY_INFO`).
+    secure_boot: bool,
     /// The baud rate of the port, which the chip has too.
     baud_rate: u32,
     /// The baud rate that `connect` planned: the one to use again once a flasher stub runs.
@@ -111,6 +115,14 @@ pub struct EspressifBackend<'p, P: PortProvider> {
     /// Whether the chip runs a flasher stub, not the ROM loader. The stub ends its responses
     /// with 2 bytes of status, not 4.
     stub_running: bool,
+}
+
+/// What `GET_SECURITY_INFO` tells.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SecurityInformation {
+    chip_id: Option<u32>,
+    secure_download_mode: bool,
+    secure_boot: bool,
 }
 
 fn is_usb_serial_jtag(identity: &UsbIdentity) -> bool {
@@ -211,6 +223,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             chip: None,
             flash_size: None,
             secure_download_mode: false,
+            secure_boot: false,
             baud_rate: ROM_BAUD_RATE,
             target_baud_rate: ROM_BAUD_RATE,
             stub_running: false,
@@ -246,6 +259,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         self.chip = None;
         self.flash_size = None;
         self.secure_download_mode = false;
+        self.secure_boot = false;
         self.stub_running = false;
         #[cfg(any(test, feature = "stub"))]
         if self.baud_rate != ROM_BAUD_RATE {
@@ -440,6 +454,13 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             .await?
         {
             None => Err(Error::NoResponse { command }),
+            // The stub ends a response with its 16-bit response code, big-endian: 0 is success,
+            // and a failure is a code from 0xC000 up, so the first byte tells what failed. The
+            // ROM loader puts a status byte first and an error byte second.
+            Some(response) if response.status != 0 && self.stub_running => Err(Error::Stub {
+                command,
+                code: response.status,
+            }),
             Some(response) if response.status != 0 => Err(Error::Rom {
                 command,
                 code: response.error,
@@ -466,7 +487,11 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
     ) -> Result<ChipInformation, Error> {
         let identity = self.port.identity();
         let usb_serial_jtag = identity.as_ref().is_some_and(is_usb_serial_jtag);
-        let (chip_id, secure_download_mode) = self.security_info().await?;
+        let SecurityInformation {
+            chip_id,
+            secure_download_mode,
+            secure_boot,
+        } = self.security_info().await?;
         let chip = match chip_id.and_then(Chip::from_chip_id) {
             Some(chip) => chip,
             None => self.chip_from_magic(chip_id).await?,
@@ -507,6 +532,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         self.chip = Some(chip);
         self.flash_size = flash_size;
         self.secure_download_mode = secure_download_mode;
+        self.secure_boot = secure_boot;
         Ok(ChipInformation {
             protocol: Protocol::Espressif,
             chip: chip.name().into(),
@@ -530,10 +556,10 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         Ok(())
     }
 
-    /// The chip identifier and the secure download mode flag from `GET_SECURITY_INFO`. ROMs
-    /// that predate it (ESP32, ESP8266) refuse it or stay silent: no chip identifier, not
-    /// secure. A spent byte budget and transport errors stand.
-    async fn security_info(&mut self) -> Result<(Option<u32>, bool), Error> {
+    /// The chip identifier and the security flags from `GET_SECURITY_INFO`. ROMs that predate it
+    /// (ESP32, ESP8266) refuse it or stay silent: no chip identifier, no flag. A spent byte
+    /// budget and transport errors stand.
+    async fn security_info(&mut self) -> Result<SecurityInformation, Error> {
         let response = match self
             .exchange(
                 opcode::GET_SECURITY_INFO,
@@ -545,22 +571,26 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             .await?
         {
             Some(response) if response.status == 0 => response,
-            _ => return Ok((None, false)),
+            _ => return Ok(SecurityInformation::default()),
         };
         let word = |start: usize| {
             let bytes = response.data.get(start..start.checked_add(4)?)?;
             Some(u32::from_le_bytes(bytes.try_into().ok()?))
         };
         if response.data.len() < 12 {
-            return Ok((None, false));
+            return Ok(SecurityInformation::default());
         }
-        let secure = word(0).is_some_and(|flags| flags & SECURE_DOWNLOAD_FLAG != 0);
+        let flag = |mask: u32| word(0).is_some_and(|flags| flags & mask != 0);
         let chip_id = if response.data.len() >= 20 {
             word(12)
         } else {
             None
         };
-        Ok((chip_id, secure))
+        Ok(SecurityInformation {
+            chip_id,
+            secure_download_mode: flag(SECURE_DOWNLOAD_FLAG),
+            secure_boot: flag(SECURE_BOOT_FLAG),
+        })
     }
 
     /// Identifies the chip by the magic value of its ROM.

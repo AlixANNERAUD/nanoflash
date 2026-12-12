@@ -475,12 +475,12 @@ fn a_refused_command_is_an_error_of_the_stub() {
             opcode::READ_FLASH,
             &words(&[0x1000, 0x1000, PACKET_SIZE, 1])
         ),
-        stub_answer(opcode::READ_FLASH, 1, 0xC4)
+        stub_answer(opcode::READ_FLASH, 0xC4, 0)
     );
     let outcome = run(&text, Setup::default(), region(0x1000, 0x1000));
     assert_eq!(
         outcome.result,
-        Err(Error::Rom {
+        Err(Error::Stub {
             command: "READ_FLASH",
             code: 0xC4
         })
@@ -522,10 +522,23 @@ fn a_chip_that_keeps_115200_baud_changes_nothing() {
     outcome.provider.finish().unwrap();
 }
 
-/// The lines after a stub that did not start: one reset, a new connection, and a read of the
-/// ROM loader.
+/// A board with the classic reset lines. The fallback needs them: with the reset `none`, the
+/// chip does not leave the stub, which ignores `SYNC`.
+fn classic() -> Setup {
+    Setup {
+        reset: ResetSequence::EspressifClassic,
+        ..Setup::default()
+    }
+}
+
+/// The lines after a stub that did not start: the reset of the classic sequence into download
+/// mode (first attempt), a new connection, and a read of the ROM loader.
 fn fallback() -> String {
-    format!("{}{}", connection(), rom_block(0x1000))
+    format!(
+        "! signals dtr=0 rts=0\n! signals dtr=1 rts=1\n! signals dtr=0 rts=1\n! sleep 100\n! signals dtr=1 rts=0\n! sleep 50\n! signals dtr=0 rts=0\n{}{}",
+        connection(),
+        rom_block(0x1000)
+    )
 }
 
 fn assert_fell_back(outcome: &Outcome, reason: &str) {
@@ -546,7 +559,7 @@ fn assert_fell_back(outcome: &Outcome, reason: &str) {
 fn a_stub_that_does_not_start_falls_back_to_the_rom_loader() {
     // MEM_END is answered, and the greeting never comes.
     let text = format!("{LOAD}{MEM_END_ANSWER}! timeout\n{}", fallback());
-    let outcome = run(&text, Setup::default(), region(0x1000, 64));
+    let outcome = run(&text, classic(), region(0x1000, 64));
     assert_fell_back(&outcome, "OHAI");
     outcome.provider.finish().unwrap();
 }
@@ -558,7 +571,7 @@ fn a_stub_that_the_rom_loader_refuses_falls_back_to_the_rom_loader() {
 < c0 01 05 04 00 00 00 00 00 01 05 00 00 c0
 ";
     let text = format!("{refused}{}", fallback());
-    let outcome = run(&text, Setup::default(), region(0x1000, 64));
+    let outcome = run(&text, classic(), region(0x1000, 64));
     assert_fell_back(&outcome, "MEM_BEGIN");
     outcome.provider.finish().unwrap();
 }
@@ -571,7 +584,7 @@ fn a_stub_that_does_not_answer_the_attachment_falls_back_to_the_rom_loader() {
         host(opcode::SPI_ATTACH, &words(&[0])),
         fallback()
     );
-    let outcome = run(&text, Setup::default(), region(0x1000, 64));
+    let outcome = run(&text, classic(), region(0x1000, 64));
     assert_fell_back(&outcome, "SPI_ATTACH");
     outcome.provider.finish().unwrap();
 }
@@ -590,17 +603,49 @@ fn a_port_that_fails_does_not_fall_back() {
 }
 
 #[test]
-fn a_board_without_a_reset_says_that_the_stub_stays() {
-    let text = format!("{}{}", start(), good_command(0x1000, 0x1000));
-    let outcome = run(&text, Setup::default(), region(0x1000, 0x1000));
-    outcome.result.as_ref().unwrap();
-    assert!(outcome.stub_running);
-    assert_eq!(
-        outcome.recorder.messages,
-        [
-            "the chip still runs the flasher stub, and the board has no reset sequence that restarts it: reset the board to start the application"
-        ]
+fn a_board_without_reset_lines_cannot_leave_the_stub() {
+    // The stub cannot restart the chip, and the board has no lines to do it: the reset into the
+    // application fails, after a read that succeeded and after one that failed. The ROM loader's
+    // soft reset would not reach the stub, so nothing is sent.
+    let refused = format!(
+        "{}{}",
+        host(
+            opcode::READ_FLASH,
+            &words(&[0x1000, 0x1000, PACKET_SIZE, 1])
+        ),
+        stub_answer(opcode::READ_FLASH, 0xC4, 0)
     );
+    for (read, succeeds) in [(good_command(0x1000, 0x1000), true), (refused, false)] {
+        let text = format!("{}{read}", start());
+        let (port, mut provider) = replay(Transcript::parse(&text).unwrap());
+        {
+            let mut backend = EspressifBackend::new(
+                port,
+                &mut provider,
+                Some(ResetSequence::None),
+                EspressifOptions::default(),
+            )
+            .unwrap();
+            backend.chip = Some(Chip::Esp32C3);
+            backend.flash_size = Some(u64::from(FLASH_SIZE));
+            let mut recorder = Recorder::default();
+            let mut sink = |_: u64, _: &[u8]| -> Result<(), String> { Ok(()) };
+            let read = block_on(backend.read_through_stub(
+                &STUB,
+                region(0x1000, 0x1000),
+                &mut sink,
+                &mut recorder,
+            ));
+            assert_eq!(read.is_ok(), succeeds, "{read:?}");
+            assert!(recorder.messages.is_empty(), "{:?}", recorder.messages);
+            assert_eq!(
+                block_on(backend.reset_to_application()),
+                Err(Error::StubStillRuns)
+            );
+            assert!(backend.stub_running);
+        }
+        provider.finish().unwrap();
+    }
 }
 
 #[test]

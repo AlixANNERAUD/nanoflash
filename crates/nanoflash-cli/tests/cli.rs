@@ -3941,10 +3941,12 @@ fn read_an_espressif_flash_through_the_flasher_stub() {
         fs::read(&output_path).unwrap(),
         fs::read(images("application.bin")).unwrap()
     );
-    // The board has no reset: the stub keeps running, and the command says so.
+    // The board has no reset: the stub keeps running, and the command warns about it.
     let stderr = text(&output.stderr);
     assert!(
-        stderr.contains("note: the chip still runs the flasher stub"),
+        stderr.contains(
+            "warning: the board did not leave its bootloader (the chip runs the flasher stub"
+        ),
         "{stderr}"
     );
     assert_eq!(names(directory.path()), ["application.bin"]);

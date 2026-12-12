@@ -120,7 +120,11 @@ pub(crate) struct Response {
     pub opcode: u8,
     pub value: u32,
     pub data: Vec<u8>,
+    /// The first byte of the status. The stub sends a 16-bit code, big-endian, and this is its
+    /// high byte: 0 for success, from `0xC0` for a failure.
     pub status: u8,
+    /// The second byte of the status. The ROM loader tells the error here. For the stub, it is
+    /// the low byte of the code, which is 0.
     pub error: u8,
 }
 

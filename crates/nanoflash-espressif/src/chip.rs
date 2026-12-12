@@ -88,6 +88,18 @@ impl Chip {
         }
     }
 
+    /// The USB product identifier of the USB-OTG device of the chip (with the vendor 0x303a),
+    /// which is its chip identifier; `None` for a chip without USB-OTG.
+    #[cfg(any(test, feature = "stub"))]
+    pub(crate) const fn usb_otg_product(self) -> Option<u16> {
+        match self {
+            Chip::Esp32S2 => Some(2),
+            Chip::Esp32S3 => Some(9),
+            Chip::Esp32P4 => Some(18),
+            _ => None,
+        }
+    }
+
     /// Whether `FLASH_BEGIN` and `FLASH_DEFL_BEGIN` carry a fifth (encryption) word.
     pub(crate) const fn has_encryption_word(self) -> bool {
         !matches!(self, Chip::Esp32)
