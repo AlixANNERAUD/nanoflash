@@ -3890,6 +3890,7 @@ fn read_an_espressif_flash_through_the_rom_loader() {
         path_text(&board),
         "--replay",
         path_text(&transcript),
+        "--no-stub",
         "--baud-rate",
         "460800",
         "--address",

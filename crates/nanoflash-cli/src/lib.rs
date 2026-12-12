@@ -103,6 +103,9 @@ enum Command {
         /// The baud rate to read at, as --baud-rate of flash.
         #[arg(long)]
         baud_rate: Option<u32>,
+        /// Read an Espressif chip through its ROM loader, without loading the flasher stub into its RAM: slower. The other chips ignore it.
+        #[arg(long)]
+        no_stub: bool,
         /// How to report progress on standard error; quiet with --json.
         #[arg(long, value_enum)]
         progress: Option<ProgressFormat>,
@@ -532,6 +535,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             output,
             force,
             baud_rate,
+            no_stub,
             progress,
             json,
             record,
@@ -550,6 +554,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                         output: &output,
                         force,
                         baud_rate,
+                        no_stub,
                         progress,
                         json,
                         record: record.as_deref(),

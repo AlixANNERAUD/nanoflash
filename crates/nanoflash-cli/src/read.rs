@@ -45,6 +45,7 @@ pub struct ReadArguments<'a> {
     pub output: &'a Path,
     pub force: bool,
     pub baud_rate: Option<u32>,
+    pub no_stub: bool,
     pub progress: Option<ProgressFormat>,
     pub json: bool,
     pub record: Option<&'a Path>,
@@ -219,6 +220,7 @@ fn read_with_flag(
                 range,
                 backend: BackendOptions {
                     baud_rate: arguments.baud_rate,
+                    no_stub: arguments.no_stub,
                     ..BackendOptions::default()
                 },
             },
@@ -348,6 +350,7 @@ mod tests {
             output,
             force,
             baud_rate: None,
+            no_stub: false,
             progress: Some(ProgressFormat::Quiet),
             json: false,
             record: None,
