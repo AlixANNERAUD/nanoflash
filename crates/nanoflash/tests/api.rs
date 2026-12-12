@@ -91,6 +91,9 @@ mod feature_espressif_stub {
 
 #[cfg(feature = "uf2")]
 mod feature_uf2 {
+    use nanoflash::flash::{
+        UF2_FILE_NAME as _, Uf2Options as _, flash_uf2 as _, image_build_uf2 as _,
+    };
     use nanoflash::uf2 as _;
     use nanoflash::uf2::{
         Addressing as _, BLOCK_SIZE as _, BootloaderInformation as _, Decoded as _,

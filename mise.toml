@@ -49,6 +49,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features samba",
   "cargo test -p nanoflash --no-default-features --features avr",
   "cargo test -p nanoflash --no-default-features --features uf2",
+  "cargo test -p nanoflash --no-default-features --features uf2,testing --test uf2",
   "cargo test -p nanoflash --no-default-features --features elf",
   # The flash tests without the samba feature, so that `disabled_protocol` runs.
   "cargo test -p nanoflash --no-default-features --features espressif,json,testing --test flash",

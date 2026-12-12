@@ -1,0 +1,198 @@
+//! Tests of the flash of a UF2 board over a drive in memory.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use nanoflash::Error;
+use nanoflash::backend::{Progress, ProgressEvent, Stage};
+use nanoflash::error::ErrorClass;
+use nanoflash::flash::{Hooks, UF2_FILE_NAME, Uf2Options, Warning, flash_uf2};
+use nanoflash::manifest::Manifest;
+use nanoflash::testing::{FakeVolume, FakeVolumeProvider, MemorySource};
+use nanoflash::uf2::decode;
+use pollster::block_on;
+
+const PICO_INFORMATION: &str = "UF2 Bootloader v3.0\nModel: Raspberry Pi RP2\nBoard-ID: RPI-RP2\n";
+const FEATHER_INFORMATION: &str = "UF2 Bootloader 0.9.0 lib/nrfx\nModel: Adafruit Feather nRF52840 Express\nBoard-ID: nRF52840-Feather-revD\n";
+
+const MANIFEST: &str = r#"
+[[board]]
+identifier = "pico"
+protocol = "uf2"
+chip = "rp2040"
+[[board.image]]
+offset = 0x1000
+path = "application.bin"
+[[board.erase]]
+offset = 0x8000
+size = 0x1000
+
+[[board]]
+identifier = "feather"
+protocol = "uf2"
+chip = "nrf52840"
+[[board.image]]
+offset = 0x26000
+path = "application.bin"
+"#;
+
+fn source() -> MemorySource {
+    let mut files = BTreeMap::new();
+    files.insert("application.bin".to_string(), vec![0x42; 300]);
+    MemorySource { files }
+}
+
+#[derive(Default)]
+struct Recorder {
+    events: Vec<ProgressEvent>,
+}
+
+impl Progress for Recorder {
+    fn report(&mut self, event: ProgressEvent) {
+        self.events.push(event);
+    }
+}
+
+fn run(
+    volume: &FakeVolume,
+    options: &Uf2Options,
+    recorder: &mut Recorder,
+) -> Result<nanoflash::flash::FlashReport, Error> {
+    let manifest = Manifest::from_toml(MANIFEST).unwrap();
+    let mut provider = FakeVolumeProvider::new(vec![volume.clone()]);
+    let mut source = source();
+    block_on(flash_uf2(
+        &manifest,
+        &mut provider,
+        Hooks {
+            source: &mut source,
+            verifier: &mut (),
+            progress: recorder,
+        },
+        options,
+    ))
+}
+
+#[test]
+fn flashes_the_board_the_drive_names() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION);
+    let mut recorder = Recorder::default();
+    let report = run(&volume, &Uf2Options::default(), &mut recorder).unwrap();
+    assert_eq!(report.board, "pico");
+    assert!(!report.verified);
+    assert_eq!(report.warnings, [Warning::NotVerifiedUf2]);
+    assert_eq!(report.images.len(), 1);
+    assert!(volume.is_gone());
+
+    let file = volume.file(UF2_FILE_NAME).unwrap();
+    let decoded = decode(&file, Some(0xe48b_ff56)).unwrap();
+    assert_eq!(decoded.segments.len(), 2);
+    assert_eq!(decoded.segments[0].address, 0x1000_1000);
+    assert_eq!(decoded.segments[0].data[..300], [0x42; 300]);
+    // The erase entry is blocks of 0xFF.
+    assert_eq!(decoded.segments[1].address, 0x1000_8000);
+    assert!(decoded.segments[1].data.iter().all(|byte| *byte == 0xFF));
+
+    let stages: Vec<Stage> = recorder.events.iter().map(|event| event.stage).collect();
+    assert_eq!(stages.first(), Some(&Stage::Connecting));
+    assert!(stages.contains(&Stage::Writing));
+    assert_eq!(stages.last(), Some(&Stage::Resetting));
+    let last = recorder
+        .events
+        .iter()
+        .rfind(|event| event.stage == Stage::Writing)
+        .unwrap();
+    assert_eq!(last.done, last.total);
+}
+
+#[test]
+fn the_board_follows_the_chip_of_the_drive() {
+    let volume = FakeVolume::new("FTHR840BOOT", FEATHER_INFORMATION);
+    let report = run(&volume, &Uf2Options::default(), &mut Recorder::default()).unwrap();
+    assert_eq!(report.board, "feather");
+    let decoded = decode(&volume.file(UF2_FILE_NAME).unwrap(), Some(0xada5_2840)).unwrap();
+    assert_eq!(decoded.segments[0].address, 0x26000);
+}
+
+#[test]
+fn a_board_of_another_chip_is_refused_before_anything_is_written() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION);
+    let options = Uf2Options {
+        board_identifier: Some("feather".into()),
+        ..Uf2Options::default()
+    };
+    let error = run(&volume, &options, &mut Recorder::default()).unwrap_err();
+    assert!(matches!(error, Error::WrongChip { .. }), "{error}");
+    assert!(volume.file(UF2_FILE_NAME).is_none());
+}
+
+#[test]
+fn erase_all_is_refused() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION);
+    let options = Uf2Options {
+        erase_all: true,
+        ..Uf2Options::default()
+    };
+    let error = run(&volume, &options, &mut Recorder::default()).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Input);
+    assert!(error.to_string().contains("no erase command"), "{error}");
+    assert!(volume.file(UF2_FILE_NAME).is_none());
+}
+
+#[test]
+fn an_error_after_the_drive_left_counts_as_accepted_with_a_warning() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION).fails_when_it_leaves();
+    let report = run(&volume, &Uf2Options::default(), &mut Recorder::default()).unwrap();
+    assert!(matches!(
+        report.warnings.as_slice(),
+        [
+            Warning::Uf2WriteEndedWithError { .. },
+            Warning::NotVerifiedUf2
+        ]
+    ));
+}
+
+#[test]
+fn an_error_while_the_drive_is_there_fails() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION)
+        .stays()
+        .fails_with("no space left on the drive");
+    let error = run(&volume, &Uf2Options::default(), &mut Recorder::default()).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    assert!(error.to_string().contains("no space left"), "{error}");
+}
+
+#[test]
+fn a_drive_that_stays_is_a_failure_after_the_wait() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION).stays();
+    let options = Uf2Options {
+        restart_timeout: Duration::from_secs(1),
+        ..Uf2Options::default()
+    };
+    let error = run(&volume, &options, &mut Recorder::default()).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    assert!(error.to_string().contains("still there"), "{error}");
+    assert_eq!(volume.slept(), Duration::from_secs(1));
+}
+
+#[test]
+fn a_misplaced_image_writes_nothing() {
+    let manifest = Manifest::from_toml(&MANIFEST.replace("0x1000", "0x1001")).unwrap();
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION);
+    let mut provider = FakeVolumeProvider::new(vec![volume.clone()]);
+    let mut source = source();
+    let error = block_on(flash_uf2(
+        &manifest,
+        &mut provider,
+        Hooks {
+            source: &mut source,
+            verifier: &mut (),
+            progress: &mut (),
+        },
+        &Uf2Options::default(),
+    ))
+    .unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Input, "{error}");
+    assert!(volume.file(UF2_FILE_NAME).is_none());
+    assert!(!volume.is_gone());
+}
