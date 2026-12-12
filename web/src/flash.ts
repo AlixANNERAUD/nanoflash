@@ -140,6 +140,11 @@ function read(value: unknown): Reading {
     if (!isRecord(board)) throw manifestError('every "board" of the manifest must be a table');
     const identifier = board["identifier"];
     if (typeof identifier !== "string") throw manifestError('every board needs an "identifier"');
+    if (board["protocol"] === "uf2") {
+      throw manifestError(
+        `the board "${identifier}" has a UF2 bootloader, which a browser cannot flash over Web Serial: build the file with buildUf2 and copy it to the drive of the board`,
+      );
+    }
     const protocol = protocolNamed(board["protocol"]);
     if (protocol === undefined) {
       throw manifestError(
@@ -262,8 +267,8 @@ function progressHandler(options: {
   };
 }
 
-/** Reads the manifest at `manifestUrl`, which is JSON, ours or esp-web-tools. */
-export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
+/** The manifest at `manifestUrl`: its absolute URL and its text. */
+export async function fetchManifest(manifestUrl: string | URL): Promise<{ url: URL; text: string }> {
   const base = typeof document !== "undefined" ? document.baseURI : undefined;
   let url: URL;
   try {
@@ -281,6 +286,29 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
   } catch (error) {
     throw new NanoflashError("image-source", "input", `could not read the manifest ${url.href}: ${describe(error)}`, {}, { raw: error });
   }
+  return { url, text };
+}
+
+/** Reads the files that a manifest at `manifestUrl` names, as the module asks for them. */
+export function fileReader(manifestUrl: URL): (path: string) => Promise<Uint8Array> {
+  return async (path: string): Promise<Uint8Array> => {
+    const file = new URL(path, manifestUrl);
+    let response: Response;
+    try {
+      response = await fetch(file);
+    } catch (error) {
+      throw new Error(`could not fetch ${file.href}: ${describe(error)}`);
+    }
+    if (!response.ok) {
+      throw new Error(`could not fetch ${file.href}: the server answered ${response.status} ${response.statusText}`.trim());
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  };
+}
+
+/** Reads the manifest at `manifestUrl`, which is JSON, ours or esp-web-tools. */
+export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
+  const { url, text } = await fetchManifest(manifestUrl);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -317,19 +345,7 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
       const protocol = known ?? protocolOf(reading, port);
       assertUsable(moduleKey(protocol));
       const backend = await loadBackend(protocol);
-      const readFile = async (path: string): Promise<Uint8Array> => {
-        const file = new URL(path, url);
-        let response: Response;
-        try {
-          response = await fetch(file);
-        } catch (error) {
-          throw new Error(`could not fetch ${file.href}: ${describe(error)}`);
-        }
-        if (!response.ok) {
-          throw new Error(`could not fetch ${file.href}: the server answered ${response.status} ${response.statusText}`.trim());
-        }
-        return new Uint8Array(await response.arrayBuffer());
-      };
+      const readFile = fileReader(url);
       const report = await guard(moduleKey(protocol), [port], () =>
         backend.flash(
           text,

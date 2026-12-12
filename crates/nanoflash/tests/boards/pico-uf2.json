@@ -1,0 +1,13 @@
+{
+  "board": [
+    {
+      "identifier": "pico",
+      "name": "Raspberry Pi Pico",
+      "protocol": "uf2",
+      "chip": "rp2040",
+      "reset": "none",
+      "image": [{ "offset": 4096, "path": "../images/application.bin" }],
+      "erase": [{ "offset": 65536, "size": 4096 }]
+    }
+  ]
+}

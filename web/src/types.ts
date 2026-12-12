@@ -47,6 +47,22 @@ export interface FlashOptions {
   onMessage?: (text: string) => void;
 }
 
+/** What `buildUf2` builds and where it reports. */
+export interface Uf2Options {
+  /** The board of the manifest to build the file for, when it has several. */
+  boardIdentifier?: string;
+  /** Build a layout with `size = "detect"` for this flash size, such as "16 MiB". */
+  flashSize?: string | number;
+}
+
+/** A UF2 file built for a board: copy it to the drive of the UF2 bootloader of the board. */
+export interface Uf2File {
+  /** The content of the file. */
+  readonly bytes: Uint8Array;
+  /** A name for the file: the identifier of the board, then `.uf2`. */
+  readonly fileName: string;
+}
+
 /** What the device on a port is. */
 export interface ChipInformation {
   protocol: Protocol;

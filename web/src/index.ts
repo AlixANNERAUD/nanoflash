@@ -6,6 +6,7 @@ export type { ErrorClass } from "./errors.js";
 export { detect, prepare } from "./flash.js";
 export type { Prepared } from "./flash.js";
 export { checkLayout, writeLayout } from "./layout.js";
+export { buildUf2, downloadUf2 } from "./uf2.js";
 export type {
   ChipInformation,
   FlashOptions,
@@ -20,5 +21,7 @@ export type {
   Protocol,
   SerialPortFilter,
   SerialPortLike,
+  Uf2File,
+  Uf2Options,
 } from "./types.js";
 export type { NanoflashButton } from "./button.js";

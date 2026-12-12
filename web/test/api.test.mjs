@@ -6,8 +6,10 @@ import { afterEach, beforeEach, test } from "node:test";
 import * as nanoflash from "../dist/index.js";
 import {
   NanoflashError,
+  buildUf2,
   camelize,
   checkLayout,
+  downloadUf2,
   detect,
   fromWasm,
   isSupported,
@@ -378,13 +380,13 @@ test("prepares an AVR manifest, the arduino and wiring aliases too", async () =>
 });
 
 test("an unknown protocol names the five", async () => {
-  const manifest = { board: [{ identifier: "b", protocol: "uf2", chip: "rp2040", image: [] }] };
+  const manifest = { board: [{ identifier: "b", protocol: "swd", chip: "rp2040", image: [] }] };
   const served = globalThis.fetch;
   globalThis.fetch = async (input) =>
-    String(input) === `${BASE}/uf2.json` ? new Response(JSON.stringify(manifest)) : served(input);
-  const error = await rejection(prepare(`${BASE}/uf2.json`));
+    String(input) === `${BASE}/unknown-protocol.json` ? new Response(JSON.stringify(manifest)) : served(input);
+  const error = await rejection(prepare(`${BASE}/unknown-protocol.json`));
   assert.equal(error.kind, "manifest");
-  assert.match(error.message, /"espressif", "samba", "stk500v1", "stk500v2" or "avr109", found "uf2"/);
+  assert.match(error.message, /"espressif", "samba", "stk500v1", "stk500v2" or "avr109", found "swd"/);
 });
 
 test("flashes an Uno and reports where its bootloader starts", async () => {
@@ -580,4 +582,68 @@ test("a trap under one AVR protocol breaks the module for the other two", async 
   } finally {
     backend.detect = original;
   }
+});
+
+test("builds a UF2 file for a board", async () => {
+  const file = await buildUf2(`${BASE}/pico-uf2.json`);
+  assert.equal(file.fileName, "pico.uf2");
+  // 8192 bytes of image and an erase entry of 4096 bytes make 32 and 16 blocks of 256 bytes.
+  assert.equal(file.bytes.length, 48 * 512);
+  const view = new DataView(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength);
+  assert.equal(view.getUint32(0, true), 0x0a324655);
+  assert.equal(view.getUint32(12, true), 0x10001000);
+  assert.equal(view.getUint32(28, true), 0xe48bff56);
+  assert.equal(view.getUint32(32 * 16 + 12 + 512 * 31, true), 0x10010000);
+});
+
+test("a UF2 board is not flashed over Web Serial", async () => {
+  const error = await rejection(prepare(`${BASE}/pico-uf2.json`));
+  assert.ok(error instanceof NanoflashError);
+  assert.match(error.message, /buildUf2/);
+});
+
+test("an unknown board is an input error of the UF2 module", async () => {
+  const error = await rejection(buildUf2(`${BASE}/pico-uf2.json`, { boardIdentifier: "other" }));
+  assert.ok(error instanceof NanoflashError);
+  assert.equal(error.errorClass, "input");
+  assert.match(error.message, /other/);
+});
+
+test("offers a UF2 file as a download", () => {
+  const events = [];
+  const link = {
+    click: () => events.push(["click", link.href, link.download]),
+    remove: () => events.push(["remove"]),
+  };
+  const previous = {
+    document: Object.getOwnPropertyDescriptor(globalThis, "document"),
+    create: URL.createObjectURL,
+    revoke: URL.revokeObjectURL,
+  };
+  Object.defineProperty(globalThis, "document", {
+    value: {
+      createElement: (name) => (name === "a" ? link : assert.fail(name)),
+      body: { append: (element) => events.push(["append", element === link]) },
+    },
+    configurable: true,
+  });
+  URL.createObjectURL = (blob) => {
+    events.push(["blob", blob.size]);
+    return "blob:test";
+  };
+  URL.revokeObjectURL = () => {};
+  try {
+    downloadUf2({ bytes: new Uint8Array(1024), fileName: "pico.uf2" });
+  } finally {
+    URL.createObjectURL = previous.create;
+    URL.revokeObjectURL = previous.revoke;
+    if (previous.document === undefined) delete globalThis.document;
+    else Object.defineProperty(globalThis, "document", previous.document);
+  }
+  assert.deepEqual(events, [
+    ["blob", 1024],
+    ["append", true],
+    ["click", "blob:test", "pico.uf2"],
+    ["remove"],
+  ]);
 });
