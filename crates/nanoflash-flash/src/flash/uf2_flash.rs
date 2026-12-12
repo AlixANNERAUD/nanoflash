@@ -63,9 +63,10 @@ fn failure(class: ErrorClass, message: impl Into<String>) -> Error {
 
 fn from_uf2(error: Uf2Error) -> Error {
     let class = match error {
-        Uf2Error::NoVolume { .. } | Uf2Error::SeveralVolumes { .. } | Uf2Error::Volume { .. } => {
-            ErrorClass::Device
-        }
+        Uf2Error::NoVolume { .. }
+        | Uf2Error::SeveralVolumes { .. }
+        | Uf2Error::Volume { .. }
+        | Uf2Error::Flush { .. } => ErrorClass::Device,
         _ => ErrorClass::Input,
     };
     failure(class, error.to_string())
@@ -230,7 +231,10 @@ pub async fn flash_uf2<V: VolumeProvider, S: ImageSource>(
     written(0);
     match volume.write_file(UF2_FILE_NAME, &file, &mut written).await {
         Ok(()) => {}
-        Err(error) if !volume.is_present().await => {
+        // Only a failed flush can mean that the bootloader took every block and restarted. Any
+        // other error means that the file did not reach the drive, whether or not the drive is
+        // still there.
+        Err(error @ Uf2Error::Flush { .. }) if !volume.is_present().await => {
             warnings.push(Warning::Uf2WriteEndedWithError {
                 message: error.to_string(),
             });

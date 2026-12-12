@@ -76,6 +76,13 @@ pub enum Uf2Error {
         /// What failed.
         message: String,
     },
+    /// The volume took every byte of a file and the flush failed. The bootloader that restarts
+    /// when it has the last block makes the drive leave during the flush, so this error can mean
+    /// that the file was complete.
+    Flush {
+        /// What failed.
+        message: String,
+    },
     /// No UF2 volume appeared in time.
     NoVolume {
         /// How long the search waited, in milliseconds.
@@ -158,7 +165,9 @@ impl fmt::Display for Uf2Error {
                 formatter,
                 "the file INFO_UF2.TXT is not the information file of a UF2 bootloader: {reason}"
             ),
-            Uf2Error::Volume { message } => formatter.write_str(message),
+            Uf2Error::Volume { message } | Uf2Error::Flush { message } => {
+                formatter.write_str(message)
+            }
             Uf2Error::NoVolume {
                 waited_milliseconds,
             } => write!(

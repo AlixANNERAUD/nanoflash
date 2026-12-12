@@ -153,6 +153,22 @@ fn an_error_after_the_drive_left_counts_as_accepted_with_a_warning() {
 }
 
 #[test]
+fn a_drive_that_left_before_the_write_is_a_failure() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION).leaves_before_the_write();
+    let error = run(&volume, &Uf2Options::default(), &mut Recorder::default()).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    assert_eq!(volume.file("NANOFLASH.UF2"), None);
+}
+
+#[test]
+fn a_drive_that_left_during_the_write_is_a_failure() {
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION).leaves_during_the_write();
+    let error = run(&volume, &Uf2Options::default(), &mut Recorder::default()).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    assert_eq!(volume.file("NANOFLASH.UF2"), None);
+}
+
+#[test]
 fn an_error_while_the_drive_is_there_fails() {
     let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION)
         .stays()

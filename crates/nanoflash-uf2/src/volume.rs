@@ -28,8 +28,11 @@ pub trait Volume {
     /// bytes that are written so far, from time to time.
     ///
     /// The bootloader restarts when it has the last block, so the drive can go away before the
-    /// call returns, and the call can then report an error. The caller checks
-    /// [`Volume::is_present`].
+    /// call returns. Only an error of the flush, after every byte was handed over, can mean that
+    /// the bootloader took the whole file: the call reports it as [`Uf2Error::Flush`]. Every
+    /// other error (the file cannot be created, a write fails) means that the bootloader did not
+    /// get the whole file, even when the drive is gone. The caller checks [`Volume::is_present`]
+    /// after a flush error.
     async fn write_file(
         &mut self,
         name: &str,

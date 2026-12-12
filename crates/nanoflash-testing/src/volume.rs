@@ -24,6 +24,8 @@ struct State {
     leaves_after_write: bool,
     failure: Option<String>,
     error_when_leaving: bool,
+    leaves_before_write: bool,
+    leaves_during_write: bool,
     slept: Duration,
 }
 
@@ -50,6 +52,8 @@ impl FakeVolume {
                 leaves_after_write: true,
                 failure: None,
                 error_when_leaving: false,
+                leaves_before_write: false,
+                leaves_during_write: false,
                 slept: Duration::ZERO,
             })),
         }
@@ -69,8 +73,24 @@ impl FakeVolume {
         self
     }
 
-    /// The write reports an error when the drive goes away: Linux does this when the device leaves
-    /// during the flush of the file. The file is complete.
+    /// The drive goes away when the write starts, before it has any byte (a reset or an unplug
+    /// between the search and the copy): the file cannot be created.
+    #[must_use]
+    pub fn leaves_before_the_write(self) -> FakeVolume {
+        self.state.borrow_mut().leaves_before_write = true;
+        self
+    }
+
+    /// The drive goes away after it has taken the first chunk of the file, so that the file is
+    /// not complete, and the write fails.
+    #[must_use]
+    pub fn leaves_during_the_write(self) -> FakeVolume {
+        self.state.borrow_mut().leaves_during_write = true;
+        self
+    }
+
+    /// The write reports a flush error when the drive goes away: Linux does this when the device
+    /// leaves during the flush of the file. The file is complete.
     #[must_use]
     pub fn fails_when_it_leaves(self) -> FakeVolume {
         self.state.borrow_mut().error_when_leaving = true;
@@ -125,6 +145,19 @@ impl Volume for FakeVolume {
                 message: message.clone(),
             });
         }
+        if state.leaves_before_write {
+            state.present = false;
+            return Err(Uf2Error::Volume {
+                message: "cannot create the file: input/output error".to_string(),
+            });
+        }
+        if state.leaves_during_write {
+            state.present = false;
+            progress(bytes.len().min(CHUNK));
+            return Err(Uf2Error::Volume {
+                message: "cannot write the file: input/output error".to_string(),
+            });
+        }
         for done in (CHUNK..bytes.len()).step_by(CHUNK) {
             progress(done);
         }
@@ -135,7 +168,7 @@ impl Volume for FakeVolume {
         if state.leaves_after_write {
             state.present = false;
             if state.error_when_leaving {
-                return Err(Uf2Error::Volume {
+                return Err(Uf2Error::Flush {
                     message: "input/output error".to_string(),
                 });
             }
@@ -247,6 +280,16 @@ mod tests {
         assert!(pollster::block_on(leaves.write_file("x.uf2", b"1", &mut |_| {})).is_err());
         assert!(leaves.is_gone());
         assert_eq!(leaves.file("x.uf2"), Some(b"1".to_vec()));
+        let mut before = FakeVolume::new("d", INFORMATION).leaves_before_the_write();
+        let error = pollster::block_on(before.write_file("x.uf2", b"1", &mut |_| {})).unwrap_err();
+        assert!(matches!(error, Uf2Error::Volume { .. }));
+        assert!(before.is_gone());
+        assert_eq!(before.file("x.uf2"), None);
+        let mut during = FakeVolume::new("e", INFORMATION).leaves_during_the_write();
+        let error = pollster::block_on(during.write_file("x.uf2", b"1", &mut |_| {})).unwrap_err();
+        assert!(matches!(error, Uf2Error::Volume { .. }));
+        assert!(during.is_gone());
+        assert_eq!(during.file("x.uf2"), None);
     }
 
     #[test]

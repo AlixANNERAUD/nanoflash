@@ -97,8 +97,9 @@ impl Volume for NativeVolume {
         }
         // The bootloader restarts when it has the last block, and the device can leave during the
         // flush: the caller looks at `is_present` when this fails.
-        file.sync_all()
-            .map_err(|error| failure("cannot flush", &path, &error))
+        file.sync_all().map_err(|error| Uf2Error::Flush {
+            message: failure("cannot flush", &path, &error).to_string(),
+        })
     }
 
     async fn is_present(&mut self) -> bool {
