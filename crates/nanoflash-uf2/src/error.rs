@@ -3,6 +3,7 @@
 //! The messages are long, and every WebAssembly module of the browser package has a size limit:
 //! the text is here, and the library error `nanoflash::Error::Uf2` only carries it.
 
+use alloc::vec::Vec;
 use core::fmt;
 
 /// What can go wrong when a UF2 file is written or read.
@@ -35,6 +36,46 @@ pub enum Uf2Error {
         /// The number of bytes that the allocation needed.
         size: u64,
     },
+    /// The size of the file is not a multiple of the size of a block, or the file is empty.
+    InvalidLength {
+        /// The size of the file in bytes.
+        length: u64,
+    },
+    /// A block is not valid.
+    InvalidBlock {
+        /// The number of the block in the file, from 0.
+        block: u64,
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// Two blocks cover the same addresses with different data.
+    ConflictingBlocks {
+        /// The address of the second block.
+        address: u64,
+    },
+    /// The file has blocks for several families and the caller did not choose one.
+    SeveralFamilies {
+        /// The identifiers of the families, in the order of the first block of each.
+        families: Vec<u32>,
+    },
+    /// The file has no block for the family.
+    NoBlockForFamily {
+        /// The identifier of the family.
+        family: u32,
+        /// The identifiers of the families that the file has blocks for.
+        found: Vec<u32>,
+    },
+}
+
+/// The identifiers of families as `0x...`, separated by commas.
+fn write_families(formatter: &mut fmt::Formatter<'_>, families: &[u32]) -> fmt::Result {
+    for (index, family) in families.iter().enumerate() {
+        if index > 0 {
+            formatter.write_str(", ")?;
+        }
+        write!(formatter, "0x{family:08x}")?;
+    }
+    Ok(())
 }
 
 impl fmt::Display for Uf2Error {
@@ -61,6 +102,37 @@ impl fmt::Display for Uf2Error {
                 formatter,
                 "there is not enough memory for the {size} bytes of the UF2 file"
             ),
+            Uf2Error::InvalidLength { length } => write!(
+                formatter,
+                "the UF2 file has {length} bytes: it must hold at least one block, and its size must be a multiple of 512"
+            ),
+            Uf2Error::InvalidBlock { block, reason } => {
+                write!(
+                    formatter,
+                    "block {block} of the UF2 file is invalid: {reason}"
+                )
+            }
+            Uf2Error::ConflictingBlocks { address } => write!(
+                formatter,
+                "two blocks of the UF2 file cover the address 0x{address:x} with different data"
+            ),
+            Uf2Error::SeveralFamilies { families } => {
+                formatter.write_str("the UF2 file has blocks for several families (")?;
+                write_families(formatter, families)?;
+                formatter.write_str("): name the family of the chip")
+            }
+            Uf2Error::NoBlockForFamily { family, found } => {
+                write!(
+                    formatter,
+                    "the UF2 file has no block for the family 0x{family:08x}"
+                )?;
+                if found.is_empty() {
+                    formatter.write_str(", and no block that names a family")
+                } else {
+                    formatter.write_str(", only for the families ")?;
+                    write_families(formatter, found)
+                }
+            }
         }
     }
 }

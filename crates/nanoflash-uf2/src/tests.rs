@@ -1,9 +1,12 @@
-//! Tests of the encoder, with a second implementation (`uf2-decode`).
+//! Tests of the encoder and the decoder, with a second implementation (`uf2-decode`) and
+//! generated inputs.
 
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
-use crate::{BLOCK_SIZE, Segment, Uf2Error, encode};
+use proptest::prelude::*;
+
+use crate::{BLOCK_SIZE, DecodedSegment, PAYLOAD_SIZE, Segment, Uf2Error, decode, encode, is_uf2};
 
 const FAMILY: u32 = 0xe48b_ff56;
 
@@ -52,6 +55,9 @@ fn the_header_of_a_block_follows_the_specification() {
             .iter()
             .all(|byte| *byte == 0)
     );
+    assert!(is_uf2(&file));
+    assert!(!is_uf2(&file[..BLOCK_SIZE - 1]));
+    assert!(!is_uf2(&data));
 }
 
 #[test]
@@ -80,6 +86,68 @@ fn the_second_implementation_reads_what_is_written() {
     expected.resize(0x2000, 0);
     expected.extend_from_slice(&second);
     assert_eq!(flat, expected);
+}
+
+#[test]
+fn a_decoded_file_gives_the_segments_back() {
+    let first = bytes(1000, 3);
+    let second = bytes(256, 9);
+    let file = encode(
+        &[
+            Segment {
+                address: 0x2000,
+                data: &first,
+            },
+            Segment {
+                address: 0x4000,
+                data: &second,
+            },
+        ],
+        FAMILY,
+    )
+    .unwrap();
+    let decoded = decode(&file, None).unwrap();
+    assert_eq!(decoded.family, Some(FAMILY));
+    let mut padded = first.clone();
+    padded.resize(1024, 0xFF);
+    assert_eq!(
+        decoded.segments,
+        [
+            DecodedSegment {
+                address: 0x2000,
+                data: padded
+            },
+            DecodedSegment {
+                address: 0x4000,
+                data: second
+            },
+        ]
+    );
+    assert_eq!(decode(&file, Some(FAMILY)).unwrap(), decoded);
+}
+
+#[test]
+fn blocks_that_follow_each_other_make_one_segment() {
+    let first = bytes(256, 1);
+    let second = bytes(256, 2);
+    let file = encode(
+        &[
+            Segment {
+                address: 0x100,
+                data: &first,
+            },
+            Segment {
+                address: 0x200,
+                data: &second,
+            },
+        ],
+        FAMILY,
+    )
+    .unwrap();
+    let decoded = decode(&file, None).unwrap();
+    assert_eq!(decoded.segments.len(), 1);
+    assert_eq!(decoded.segments[0].address, 0x100);
+    assert_eq!(decoded.segments[0].data.len(), 512);
 }
 
 #[test]
@@ -124,4 +192,164 @@ fn the_encoder_refuses_what_a_block_cannot_carry() {
             previous_end: 0x200
         })
     );
+}
+
+/// A block with the given fields.
+fn block(flags: u32, address: u32, length: u32, family: u32, fill: u8) -> Vec<u8> {
+    let mut block = Vec::new();
+    for word in [
+        0x0A32_4655,
+        0x9E5D_5157,
+        flags,
+        address,
+        length,
+        0,
+        1,
+        family,
+    ] {
+        block.extend_from_slice(&u32::to_le_bytes(word));
+    }
+    block.resize(BLOCK_SIZE - 4, fill);
+    block.extend_from_slice(&0x0AB1_6F30u32.to_le_bytes());
+    block
+}
+
+#[test]
+fn the_decoder_reads_the_blocks_of_other_tools() {
+    // A payload of 128 bytes, a block without a family and a comment block.
+    let mut file = block(0x2000, 0x1000, 128, FAMILY, 0xAA);
+    file.extend(block(0, 0x1080, 64, 0, 0xBB));
+    file.extend(block(0x2001, 0x9000, 256, FAMILY, 0xCC));
+    let decoded = decode(&file, Some(FAMILY)).unwrap();
+    assert_eq!(decoded.family, Some(FAMILY));
+    assert_eq!(decoded.segments.len(), 1);
+    assert_eq!(decoded.segments[0].address, 0x1000);
+    assert_eq!(decoded.segments[0].data.len(), 192);
+    assert_eq!(decoded.segments[0].data[127], 0xAA);
+    assert_eq!(decoded.segments[0].data[128], 0xBB);
+}
+
+#[test]
+fn the_decoder_skips_other_families_and_asks_for_one_when_unsure() {
+    let mut file = block(0x2000, 0, 256, 1, 0x11);
+    file.extend(block(0x2000, 0x1000, 256, 2, 0x22));
+    assert_eq!(
+        decode(&file, None),
+        Err(Uf2Error::SeveralFamilies {
+            families: alloc::vec![1, 2]
+        })
+    );
+    let second = decode(&file, Some(2)).unwrap();
+    assert_eq!(second.segments[0].address, 0x1000);
+    assert_eq!(
+        decode(&file, Some(3)),
+        Err(Uf2Error::NoBlockForFamily {
+            family: 3,
+            found: alloc::vec![1, 2]
+        })
+    );
+}
+
+#[test]
+fn the_decoder_refuses_a_file_that_is_not_a_uf2_image() {
+    assert_eq!(
+        decode(&[], None),
+        Err(Uf2Error::InvalidLength { length: 0 })
+    );
+    assert_eq!(
+        decode(&[0; 100], None),
+        Err(Uf2Error::InvalidLength { length: 100 })
+    );
+    assert!(matches!(
+        decode(&[0; BLOCK_SIZE], None),
+        Err(Uf2Error::InvalidBlock { block: 0, .. })
+    ));
+    for (flags, length) in [(0x1000, 256), (0, 0), (0, 477)] {
+        let file = block(flags, 0, length, 0, 0);
+        assert!(
+            matches!(
+                decode(&file, None),
+                Err(Uf2Error::InvalidBlock { block: 0, .. })
+            ),
+            "{flags:x} {length}"
+        );
+    }
+    // Only comments: nothing to write.
+    assert_eq!(decode(&block(1, 0, 256, 0, 0), None), Err(Uf2Error::Empty));
+}
+
+#[test]
+fn overlapping_blocks_must_repeat_the_same_data() {
+    let mut file = block(0x2000, 0x100, 256, FAMILY, 1);
+    file.extend(block(0x2000, 0x100, 256, FAMILY, 1));
+    let decoded = decode(&file, None).unwrap();
+    assert_eq!(decoded.segments[0].data.len(), 256);
+    let mut different = block(0x2000, 0x100, 256, FAMILY, 1);
+    different.extend(block(0x2000, 0x100, 256, FAMILY, 2));
+    assert_eq!(
+        decode(&different, None),
+        Err(Uf2Error::ConflictingBlocks { address: 0x100 })
+    );
+    let mut shifted = block(0x2000, 0x100, 256, FAMILY, 1);
+    shifted.extend(block(0x2000, 0x180, 256, FAMILY, 1));
+    assert_eq!(
+        decode(&shifted, None),
+        Err(Uf2Error::ConflictingBlocks { address: 0x180 })
+    );
+}
+
+proptest! {
+    #[test]
+    fn a_decoded_file_is_what_was_encoded(
+        lengths in proptest::collection::vec(1usize..1200, 1..5),
+        gaps in proptest::collection::vec(0u64..8, 5),
+        family in any::<u32>(),
+    ) {
+        let datas: Vec<Vec<u8>> = lengths
+            .iter()
+            .enumerate()
+            .map(|(index, length)| bytes(*length, u8::try_from(index).unwrap_or(0)))
+            .collect();
+        let mut address = 0x1000u64;
+        let mut segments = Vec::new();
+        for (data, gap) in datas.iter().zip(&gaps) {
+            segments.push(Segment { address, data });
+            let end = (address + data.len() as u64).div_ceil(PAYLOAD_SIZE as u64) * PAYLOAD_SIZE as u64;
+            address = end + gap * PAYLOAD_SIZE as u64;
+        }
+        let file = encode(&segments, family).unwrap();
+        let decoded = decode(&file, Some(family)).unwrap();
+        // Every byte comes back where it was; the padding is 0xFF.
+        let mut flat: HashMap<u64, u8> = HashMap::new();
+        for segment in &decoded.segments {
+            for (index, byte) in segment.data.iter().enumerate() {
+                flat.insert(segment.address + index as u64, *byte);
+            }
+        }
+        for segment in &segments {
+            for (index, byte) in segment.data.iter().enumerate() {
+                prop_assert_eq!(flat.get(&(segment.address + index as u64)), Some(byte));
+            }
+        }
+        prop_assert_eq!(decoded.family, Some(family));
+    }
+
+    #[test]
+    fn the_decoder_never_panics(input in proptest::collection::vec(any::<u8>(), 0..2048)) {
+        let _ = decode(&input, None);
+        let _ = decode(&input, Some(FAMILY));
+        let _ = is_uf2(&input);
+    }
+
+    #[test]
+    fn the_decoder_never_panics_on_blocks_with_valid_magic(
+        fields in proptest::collection::vec((any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>()), 1..6)
+    ) {
+        let mut file = Vec::new();
+        for (flags, address, length, family) in fields {
+            file.extend(block(flags, address, length, family, 0x5A));
+        }
+        let _ = decode(&file, None);
+        let _ = decode(&file, Some(FAMILY));
+    }
 }

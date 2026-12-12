@@ -1,4 +1,4 @@
-//! The UF2 file format: an encoder for the blocks of a file.
+//! The UF2 file format: an encoder and a decoder for the blocks of a file.
 //!
 //! A UF2 bootloader shows a USB drive. A file of 512-byte blocks that a user copies to it is
 //! written to flash, and the board restarts. This crate does not depend on a backend: a UF2
@@ -16,7 +16,9 @@ extern crate alloc;
 mod block;
 mod error;
 
-pub use block::{BLOCK_SIZE, PAYLOAD_SIZE, Segment, encode};
+pub use block::{
+    BLOCK_SIZE, Decoded, DecodedSegment, PAYLOAD_SIZE, Segment, decode, encode, is_uf2,
+};
 pub use error::Uf2Error;
 
 #[cfg(test)]

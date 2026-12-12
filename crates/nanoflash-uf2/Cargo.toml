@@ -6,7 +6,7 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The UF2 file format for nanoflash: an encoder for UF2 files."
+description = "The UF2 file format for nanoflash: an encoder and a decoder for UF2 files."
 homepage = "https://alixanneraud.github.io/nanoflash/"
 readme = "README.md"
 keywords = ["uf2", "bootloader", "firmware", "flash", "embedded"]
@@ -19,5 +19,6 @@ all-features = true
 workspace = true
 
 [dev-dependencies]
+proptest = "1.12"
 # Reads the files that this crate writes, to check them with a second implementation.
 uf2-decode = "0.2"
