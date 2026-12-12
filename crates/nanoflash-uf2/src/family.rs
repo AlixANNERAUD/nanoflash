@@ -40,6 +40,16 @@ pub struct Family {
     /// of a file is a multiple of it, or the bootloader erases data that the file does not hold.
     /// The row of the SAMD51 is 8 KiB, the page of the other families is 4 KiB.
     pub erase_unit: u64,
+    /// Whether every segment of a file must end on the erase unit, padded with `0xFF`.
+    ///
+    /// This is true when the bootloader loses the bytes around a block: the SAMD51 erases a whole
+    /// block of 8 KiB at the first row that differs, and the RP2040 boot ROM chooses the sector
+    /// to erase from the number of the block, so a segment that ends inside a sector makes the
+    /// next blocks skip the erase of their own sector. It is false when the bootloader keeps the
+    /// bytes that the file does not hold (the Adafruit bootloader of the nRF52 and TinyUF2 read a
+    /// page, patch the block in and write the page back, and the SAMD21 erases one row of 256
+    /// bytes for each block). A family that the table does not have is false.
+    pub pads_to_unit: bool,
 }
 
 /// The erase unit of the families that have no bigger one: 4 KiB.
@@ -56,13 +66,15 @@ const fn memory(name: &'static str, chip: &'static str, identifier: u32, base: u
         addressing: Addressing::Memory,
         base_address: base,
         erase_unit: DEFAULT_ERASE_UNIT,
+        pads_to_unit: false,
     }
 }
 
-/// The same family, with another erase unit.
-const fn with_erase_unit(family: Family, erase_unit: u64) -> Family {
+/// The same family, whose files are padded to `erase_unit`.
+const fn padded(family: Family, erase_unit: u64) -> Family {
     Family {
         erase_unit,
+        pads_to_unit: true,
         ..family
     }
 }
@@ -75,6 +87,7 @@ const fn application(name: &'static str, chip: &'static str, identifier: u32) ->
         addressing: Addressing::Application,
         base_address: 0,
         erase_unit: DEFAULT_ERASE_UNIT,
+        pads_to_unit: false,
     }
 }
 
@@ -84,13 +97,20 @@ const fn application(name: &'static str, chip: &'static str, identifier: u32) ->
 /// non-secure, RISC-V) and an erratum that affects UF2 downloads, which nobody checked here.
 /// A manifest can still name its family as a number.
 const FAMILIES: &[Family] = &[
-    memory("RP2040", "rp2040", 0xe48b_ff56, 0x1000_0000),
+    // The boot ROM erases the 4 KiB sector of a block the first time that it sees a block number
+    // of a new group of 16 (`_write_uf2_page` in `bootrom/virtual_disk.c` of `pico-bootrom-rp2040`).
+    padded(memory("RP2040", "rp2040", 0xe48b_ff56, 0x1000_0000), 0x1000),
+    // The Adafruit bootloader keeps the bytes around a block: it reads the 4 KiB page into a
+    // cache, patches the block in and writes the page back (`flash_nrf5x_write` in
+    // `src/flash_nrf5x.c` of `Adafruit_nRF52_Bootloader`).
     memory("NRF52840", "nrf52840", 0xada5_2840, 0),
     memory("NRF52833", "nrf52833", 0x621e_937a, 0),
+    // The bootloader erases and writes one row of 256 bytes for each block (`flash_write_row` in
+    // `src/flash_samd21.c` of `uf2-samdx1`).
     memory("SAMD21", "samd21", 0x68ed_2b88, 0),
     // The bootloader of the SAMD51 erases a whole 8 KiB block of the NVM at the first row of the
-    // block that differs (`flash_samd51.c` of `uf2-samdx1`).
-    with_erase_unit(memory("SAMD51", "samd51", 0x5511_4460, 0), 0x2000),
+    // block that differs (`flash_write_row` in `src/flash_samd51.c` of `uf2-samdx1`).
+    padded(memory("SAMD51", "samd51", 0x5511_4460, 0), 0x2000),
     application("ESP32S2", "esp32-s2", 0xbfdd_4eee),
     application("ESP32S3", "esp32-s3", 0xc47e_5767),
     application("ESP32P4", "esp32-p4", 0x3d30_8e94),
@@ -154,6 +174,7 @@ pub fn family_for_identifier(identifier: u32) -> Option<Family> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec::Vec;
 
     #[test]
     fn the_table_has_unique_chips_and_identifiers() {
@@ -201,6 +222,17 @@ mod tests {
         assert_eq!(family_for_chip("samd51").unwrap().erase_unit, 0x2000);
         assert_eq!(family_for_chip("samd21").unwrap().erase_unit, 0x1000);
         assert_eq!(family_for_chip("uf2:0x1").unwrap().erase_unit, 0x1000);
+    }
+
+    #[test]
+    fn only_the_families_that_lose_the_bytes_around_a_block_are_padded() {
+        let padded: Vec<&str> = FAMILIES
+            .iter()
+            .filter(|family| family.pads_to_unit)
+            .map(|family| family.chip)
+            .collect();
+        assert_eq!(padded, ["rp2040", "samd51"]);
+        assert!(!family_for_chip("uf2:0x1").unwrap().pads_to_unit);
     }
 
     #[test]

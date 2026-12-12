@@ -226,7 +226,7 @@ pub async fn flash_uf2<V: VolumeProvider, S: ImageSource>(
     let board = choose_board(manifest, options, &information, &volume.name())?;
     let prepared: Prepared = prepare(board, source, verifier).await?;
     let plan = uf2_plan(board, &prepared)?;
-    let file = uf2_file(board, &prepared)?;
+    let file = uf2_file(board, &plan)?;
     check_file(&file, &plan)?;
 
     let total = u64::try_from(file.len()).unwrap_or(u64::MAX);

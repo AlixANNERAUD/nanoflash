@@ -390,8 +390,9 @@ fn the_gaps_of_a_uf2_image_are_not_written() {
         .iter()
         .map(|segment| (segment.address, segment.data.len()))
         .collect();
-    // Each part is padded with 0xFF to the erase unit, which the bootloader erases anyway.
-    assert_eq!(parts, [(0x2000, 0x1000), (0x8000, 0x1000)]);
+    // The SAMD21 bootloader erases one row of 256 bytes for each block and keeps the rest: the
+    // parts are not padded.
+    assert_eq!(parts, [(0x2000, 0x100), (0x8000, 0x100)]);
 }
 
 #[test]
@@ -458,10 +459,11 @@ fn no_matching_board_names_the_drive_and_its_board_identifier() {
 
 const PICO_TWO_IMAGES: &str = "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\n[[board.image]]\noffset = 0x0\npath = \"a.bin\"\n[[board.image]]\noffset = 0x1000\npath = \"b.bin\"\n[[board.erase]]\noffset = 0x8000\nsize = 0x1000\n";
 
-/// The RP2040 boot ROM erases the sector of a block from the number of the block (`number *
-/// 256 / 4096`), not from its address. A segment must therefore end on the erase unit, or the
-/// blocks of the next segment would share the sector number of the previous one and their
-/// sector would not be erased.
+/// The RP2040 boot ROM decides whether to erase from the number of the block: a bitmap has one
+/// bit for each group of 16 block numbers (`number * 256 / 4096`). On the first block of a group
+/// it erases the sector of the address of that block. A file is right when each group of 16
+/// consecutive block numbers targets exactly one sector, and no sector is in two groups. This
+/// holds only when every segment ends on the erase unit.
 #[test]
 fn every_segment_ends_on_the_erase_unit_and_block_numbers_follow_the_sectors() {
     let files = [("a.bin", vec![1u8; 0x100]), ("b.bin", vec![2u8; 0x1100])];
@@ -472,18 +474,58 @@ fn every_segment_ends_on_the_erase_unit_and_block_numbers_follow_the_sectors() {
         assert_eq!(segment.data.len() % 0x1000, 0, "{:#x}", segment.address);
         assert_eq!(segment.address % 0x1000, 0);
     }
-    // The first image (0x0 to 0x100) and the second (0x1000 on) touch at the end of the unit:
-    // block 16 is the first block of the second image, in sector 1.
-    for (number, block) in file.chunks(512).enumerate() {
-        let address = u32::from_le_bytes([block[12], block[13], block[14], block[15]]);
-        if address < 0x1000_8000 {
-            assert_eq!(
-                (number * 256 / 4096) as u32,
-                (address - 0x1000_0000) / 4096,
-                "block {number} at {address:#x}"
-            );
+    let word = |block: &[u8], at: usize| {
+        u32::from_le_bytes([block[at], block[at + 1], block[at + 2], block[at + 3]])
+    };
+    // The sectors of every group of 16 block numbers, in the order of the file.
+    let mut groups: Vec<(u32, Vec<u32>)> = Vec::new();
+    for (index, block) in file.chunks(512).enumerate() {
+        let number = word(block, 20);
+        assert_eq!(number as usize, index);
+        let sector = word(block, 12) & !0xFFF;
+        let group = number / 16;
+        match groups.last_mut() {
+            Some((last, sectors)) if *last == group => sectors.push(sector),
+            _ => groups.push((group, vec![sector])),
         }
     }
+    // The last block of the file is in the segment of the erase entry at 0x1000_8000.
+    assert_eq!(
+        groups.last().map(|(_, sectors)| sectors[0]),
+        Some(0x1000_8000)
+    );
+    let mut seen: Vec<u32> = Vec::new();
+    for (group, sectors) in &groups {
+        assert_eq!(sectors.len(), 16, "group {group}");
+        assert!(
+            sectors.iter().all(|sector| *sector == sectors[0]),
+            "group {group} has the sectors {sectors:x?}"
+        );
+        assert!(
+            !seen.contains(&sectors[0]),
+            "sector {:#x} twice",
+            sectors[0]
+        );
+        seen.push(sectors[0]);
+    }
+}
+
+/// The Adafruit bootloader of the nRF52 reads a 4 KiB page, patches the block in and writes the
+/// page back (`flash_nrf5x_write`), so the bytes that the file does not hold stay. The file must
+/// not hold `0xFF` padding that would erase them.
+#[test]
+fn a_family_that_keeps_the_bytes_around_a_block_is_not_padded() {
+    let manifest = "[[board]]\nidentifier = \"nrf\"\nprotocol = \"uf2\"\nchip = \"nrf52840\"\n[[board.image]]\noffset = 0x26000\npath = \"a.bin\"\n";
+    let file = build(manifest, &[("a.bin", vec![5u8; 0x100])]).unwrap();
+    let decoded = decode(&file, Some(0xada5_2840)).unwrap();
+    assert_eq!(decoded.segments.len(), 1);
+    assert_eq!(decoded.segments[0].address, 0x26000);
+    assert_eq!(decoded.segments[0].data.len(), 0x100);
+    // The same image on the RP2040 is padded to its sector.
+    let pico = manifest.replace("nrf52840", "rp2040");
+    let file = build(&pico, &[("a.bin", vec![5u8; 0x100])]).unwrap();
+    let decoded = decode(&file, Some(0xe48b_ff56)).unwrap();
+    assert_eq!(decoded.segments[0].data.len(), 0x1000);
 }
 
 #[test]
@@ -531,4 +573,48 @@ fn a_segment_whose_last_unit_reaches_another_partition_is_refused() {
     );
     // An image that ends on the unit is fine.
     assert!(build_size(0x1000).is_ok());
+}
+
+const SMALL_PARTITIONS: &str = "[flash]\nsize = \"2 MiB\"\nalignment = 256\nbase-address = 0x10000000\n[[partition]]\nname = \"application\"\nrole = \"firmware\"\noffset = 0x1000\nsize = 0x100\n[[partition]]\nname = \"settings\"\nrole = \"storage\"\nfilesystem = \"fat\"\nsize = 0x100\n[[partition]]\nname = \"data\"\nrole = \"storage\"\nfilesystem = \"fat\"\nsize = \"remaining\"\n";
+
+const SMALL_PARTITIONS_MANIFEST: &str = "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\nlayout = \"layout.toml\"\n[[board.image]]\npartition = \"application\"\npath = \"a.bin\"\n[[board.image]]\npartition = \"data\"\npath = \"b.bin\"\n";
+
+/// Two images cannot share an erase unit: the protocol refuses an image that does not start on
+/// 4 KiB, so a partition of 0x100 bytes between two images cannot end up in the padding.
+#[test]
+fn images_that_would_share_an_erase_unit_are_refused_before_the_padding() {
+    let files = |manifest: &str, layout: &str| {
+        build(
+            manifest,
+            &[
+                ("layout.toml", layout.as_bytes().to_vec()),
+                ("a.bin", vec![1u8; 0x100]),
+                ("b.bin", vec![2u8; 0x100]),
+            ],
+        )
+    };
+    let error = files(SMALL_PARTITIONS_MANIFEST, SMALL_PARTITIONS).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::MisalignedImage {
+                offset: 0x1200,
+                required: 0x1000,
+                ..
+            }
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_erase_entry_inside_the_padding_of_a_segment_is_refused() {
+    // An image of 0x80 bytes at 0x1000 is padded to 0x2000. An erase entry at 0x1100 starts
+    // inside that padding, and its units are not aligned.
+    let manifest = "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\n[[board.image]]\noffset = 0x1000\npath = \"a.bin\"\n[[board.erase]]\noffset = 0x1100\nsize = 0x1000\n";
+    let error = build(manifest, &[("a.bin", vec![1u8; 0x80])]).unwrap_err();
+    assert!(
+        matches!(error, Error::MisalignedErase { offset: 0x1100, .. }),
+        "{error}"
+    );
 }

@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use nanoflash_backend::error::{Error, ErrorClass};
 use nanoflash_layout::layout::{ResolvedLayout, Role};
 use nanoflash_layout::manifest::Board;
-use nanoflash_uf2::{Addressing, Family, Segment, encode, family_for_chip};
+use nanoflash_uf2::{Addressing, Family, PAYLOAD_SIZE, Segment, encode, family_for_chip};
 
 use super::prepare::{Prepared, PreparedImage, place_for_flash, prepare, select_board};
 use super::{ImageSource, ImageVerifier};
@@ -50,17 +50,19 @@ fn copy(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(copy)
 }
 
-/// Refuses a piece whose last erase unit reaches into another partition: the bootloader erases the
-/// whole unit, so the part of that partition in it would become `0xFF`.
-fn check_last_unit(
+/// Refuses a gap that the padding fills with `0xFF` when it reaches another partition: the
+/// bootloader erases the whole unit, so the part of that partition in the gap would be lost.
+///
+/// The gap is `[from, to)`, as offsets in the flash. `label` is the piece before it.
+fn check_gap(
     board: &Board,
     layout: &ResolvedLayout,
     label: &str,
-    end: u64,
+    from: u64,
+    to: u64,
     unit: u64,
 ) -> Result<(), Error> {
-    let unit_end = round_up(end, unit);
-    if unit_end == end {
+    if from >= to {
         return Ok(());
     }
     let holds = |partition: &nanoflash_layout::layout::ResolvedPartition, address: u64| {
@@ -69,10 +71,10 @@ fn check_last_unit(
     let own = layout
         .partitions
         .iter()
-        .find(|partition| holds(partition, end.saturating_sub(1)));
+        .find(|partition| holds(partition, from.saturating_sub(1)));
     let other = layout.partitions.iter().find(|partition| {
-        partition.offset < unit_end
-            && partition.end() > end
+        partition.offset < to
+            && partition.end() > from
             && own.is_none_or(|own| own.definition.name != partition.definition.name)
     });
     let Some(other) = other else {
@@ -90,7 +92,7 @@ fn check_last_unit(
         },
     );
     Err(failure(format!(
-        "the UF2 bootloader of the chip \"{}\" erases whole units of 0x{unit:x} bytes: \"{}\" of the board \"{}\" ends at 0x{end:x} in {inside}, and the unit up to 0x{unit_end:x} reaches the partition \"{}\" (0x{:x} to 0x{:x}), which would be erased: end it on a multiple of 0x{unit:x}",
+        "the UF2 bootloader of the chip \"{}\" erases whole units of 0x{unit:x} bytes, and the file fills the gap from 0x{from:x} to 0x{to:x} with 0xFF: \"{}\" of the board \"{}\" ends at 0x{from:x} in {inside}, and the gap reaches the partition \"{}\" (0x{:x} to 0x{:x}), which would be erased: end the data on a multiple of 0x{unit:x}, or write the whole partition",
         board.chip,
         label,
         board.identifier,
@@ -169,6 +171,10 @@ fn check_application_partition(
 /// the one image, from address 0, and nothing is erased; the image must be in the partition that
 /// the bootloader writes. Every segment must start on the erase unit of the family, and the check
 /// runs before anything is written.
+///
+/// A family with [`Family::pads_to_unit`] (the RP2040 and the SAMD51) gets segments that end on
+/// the erase unit, padded with `0xFF`, and a layout must not have a partition in the padding. For
+/// the other families a segment ends on the block, and the bootloader keeps the bytes around it.
 pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
     let family = family_for_chip(&board.chip).ok_or_else(|| {
         failure(format!(
@@ -223,62 +229,85 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
         });
     }
     pieces.sort_unstable_by_key(|piece| piece.start);
-    // The bootloader erases whole units, and the RP2040 chooses the sector to erase from the
-    // number of the block, not from its address. So every segment ends on the erase unit, padded
-    // with `0xFF`: the bootloader erases that unit anyway, and the block numbers stay in step with
-    // the sectors. Pieces that start in the unit where a segment ends are part of that segment.
     // The start of a segment is the start of an erase, so it must be on the erase unit.
+    //
+    // A family that loses the bytes around a block gets segments that end on the erase unit,
+    // padded with `0xFF`: the bootloader erases that unit anyway, and on the RP2040 the block
+    // numbers stay in step with the sectors (the boot ROM erases the sector of a block the first
+    // time that it sees a group of 16 block numbers). Pieces that start in the unit where a
+    // segment ends are part of that segment. Another family keeps the bytes that the file does
+    // not hold, so a segment ends on the block, and pieces that share a block are one segment.
     let unit = family.erase_unit;
-    let padded = |address: u64| base.saturating_add(round_up(address.saturating_sub(base), unit));
+    let grain = if family.pads_to_unit {
+        unit
+    } else {
+        PAYLOAD_SIZE as u64
+    };
+    let padded = |address: u64| base.saturating_add(round_up(address.saturating_sub(base), grain));
     // Each group: the first address, the end of the data and the end after the padding.
     let mut groups: Vec<(u64, u64, u64)> = Vec::new();
     for piece in &pieces {
         let end = piece.start.saturating_add(piece.size);
+        let offset = piece.start - base;
+        // An erase entry is whole units, even when its start is in the padding of the segment
+        // before: the bootloader erases the units of its own addresses.
+        if piece.erase && (offset % unit != 0 || piece.size % unit != 0) {
+            return Err(Error::MisalignedErase {
+                entry: piece.label.to_string(),
+                offset,
+                size: piece.size,
+                required: unit,
+            });
+        }
         match groups.last_mut() {
             Some((_, data_end, padded_end)) if piece.start < *padded_end => {
                 *data_end = (*data_end).max(end);
                 *padded_end = padded(*data_end);
             }
             _ => {
-                let offset = piece.start - base;
                 if offset % unit != 0 {
-                    return Err(if piece.erase {
-                        Error::MisalignedErase {
-                            entry: piece.label.to_string(),
-                            offset,
-                            size: piece.size,
-                            required: unit,
-                        }
-                    } else {
-                        Error::MisalignedImage {
-                            label: piece.label.to_string(),
-                            offset,
-                            required: unit,
-                        }
+                    return Err(Error::MisalignedImage {
+                        label: piece.label.to_string(),
+                        offset,
+                        required: unit,
                     });
                 }
                 groups.push((piece.start, end, padded(end)));
             }
         }
-        if piece.erase && piece.size % unit != 0 {
-            return Err(Error::MisalignedErase {
-                entry: piece.label.to_string(),
-                offset: piece.start - base,
-                size: piece.size,
-                required: unit,
-            });
-        }
     }
-    if let Some(layout) = &prepared.layout {
-        // The last unit of a segment: what it holds beyond the data is erased.
-        for (start, data_end, padded_end) in &groups {
-            let last = pieces
+    if let (true, Some(layout)) = (family.pads_to_unit, &prepared.layout) {
+        // Every gap that the padding fills, between two pieces of a segment and after the last
+        // one, is erased: no partition may lose its data there.
+        for (start, _, padded_end) in &groups {
+            let mut cursor = *start;
+            let mut label = "";
+            for piece in pieces
                 .iter()
                 .filter(|piece| piece.start >= *start && piece.start < *padded_end)
-                .max_by_key(|piece| piece.start.saturating_add(piece.size));
-            if let Some(last) = last {
-                check_last_unit(board, layout, last.label, *data_end - base, unit)?;
+            {
+                check_gap(
+                    board,
+                    layout,
+                    label,
+                    cursor - base,
+                    piece.start - base,
+                    unit,
+                )?;
+                let end = piece.start.saturating_add(piece.size);
+                if end > cursor {
+                    cursor = end;
+                    label = piece.label;
+                }
             }
+            check_gap(
+                board,
+                layout,
+                label,
+                cursor - base,
+                *padded_end - base,
+                unit,
+            )?;
         }
     }
     let mut segments = Vec::with_capacity(groups.len());
@@ -310,9 +339,8 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
     Ok(Plan { family, segments })
 }
 
-/// The UF2 file that holds the prepared images of `board`, or what is wrong with them.
-pub(crate) fn file(board: &Board, prepared: &Prepared) -> Result<Vec<u8>, Error> {
-    let plan = plan(board, prepared)?;
+/// The UF2 file of a plan.
+pub(crate) fn file(board: &Board, plan: &Plan) -> Result<Vec<u8>, Error> {
     let segments: Vec<Segment<'_>> = plan
         .segments
         .iter()
@@ -349,7 +377,7 @@ pub async fn image_build_uf2<S: ImageSource>(
         }
         prepared = place_for_flash(prepared, board, flash_size)?.0;
     }
-    file(board, &prepared)
+    file(board, &plan(board, &prepared)?)
 }
 
 #[cfg(test)]
@@ -420,5 +448,65 @@ mod tests {
         let custom = PICO.replace("rp2040", "uf2:0x12345678");
         let file = build(&custom, &[("a.bin", alloc::vec![7; 256])]).unwrap();
         assert_eq!(decode(&file, None).unwrap().family, Some(0x1234_5678));
+    }
+
+    /// The only way for two pieces of one segment to have a gap between them is a UF2 image
+    /// whose regions do not touch. A check of the image against its partition keeps such an image
+    /// in one partition, so this builds the plan without that check.
+    #[test]
+    fn a_partition_in_the_gap_inside_a_segment_is_refused() {
+        use super::super::prepare::{ImagePlacement, PreparedErase, SourceFormat};
+        use nanoflash_backend::backend::Region;
+        use nanoflash_layout::layout::Layout;
+
+        let layout = "[flash]\nsize = \"2 MiB\"\nalignment = 256\nbase-address = 0x10000000\n[[partition]]\nname = \"application\"\nrole = \"firmware\"\noffset = 0x1000\nsize = 0x100\n[[partition]]\nname = \"settings\"\nrole = \"storage\"\nfilesystem = \"fat\"\nsize = 0x100\n[[partition]]\nname = \"data\"\nrole = \"storage\"\nfilesystem = \"fat\"\nsize = \"remaining\"\n";
+        let definition = Layout::from_toml(layout).unwrap();
+        let resolved = definition.resolve().unwrap();
+        let image = |chip: &str, second: u64| {
+            let manifest = Manifest::from_toml(&PICO.replace("rp2040", chip)).unwrap();
+            let board = select_board(&manifest, None).unwrap().clone();
+            // Two regions of 0x100 bytes in one image, the second `second` bytes after the first.
+            let prepared = Prepared {
+                layout: Some(resolved.clone()),
+                definition: Some(definition.clone()),
+                images: alloc::vec![PreparedImage {
+                    label: "image at 0x1000".to_string(),
+                    partition: None,
+                    offset: 0x1000,
+                    bytes: alloc::vec![0x11; usize::try_from(second + 0x100).unwrap()],
+                    placement: ImagePlacement::Offset,
+                    format: SourceFormat::Binary,
+                    data_regions: Some(alloc::vec![
+                        Region {
+                            offset: 0,
+                            size: 0x100
+                        },
+                        Region {
+                            offset: second,
+                            size: 0x100
+                        },
+                    ]),
+                }],
+                erase: Vec::<PreparedErase>::new(),
+                warnings: Vec::new(),
+            };
+            (board, prepared)
+        };
+        let (board, prepared) = image("rp2040", 0x200);
+        let error = plan(&board, &prepared).err().unwrap();
+        let text = error.to_string();
+        assert!(
+            text.contains("\"settings\"") && text.contains("0x1100") && text.contains("0x1200"),
+            "{text}"
+        );
+        // The nRF52840 keeps the bytes of the gap: two segments, nothing padded.
+        let (board, prepared) = image("nrf52840", 0x1000);
+        let plan = plan(&board, &prepared).unwrap();
+        let sizes: Vec<(u64, usize)> = plan
+            .segments
+            .iter()
+            .map(|(address, data)| (*address, data.len()))
+            .collect();
+        assert_eq!(sizes, [(0x1000_1000, 0x100), (0x1000_2000, 0x100)]);
     }
 }
