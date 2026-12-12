@@ -33,6 +33,8 @@ pub enum Protocol {
     Stk500v2,
     /// AVR109 (Caterina).
     Avr109,
+    /// A UF2 bootloader: it shows a USB drive, and a UF2 file copied to it is written to flash.
+    Uf2,
 }
 
 impl fmt::Display for Protocol {
@@ -43,6 +45,7 @@ impl fmt::Display for Protocol {
             Protocol::Stk500v1 => "stk500v1",
             Protocol::Stk500v2 => "stk500v2",
             Protocol::Avr109 => "avr109",
+            Protocol::Uf2 => "uf2",
         })
     }
 }
@@ -50,7 +53,9 @@ impl fmt::Display for Protocol {
 /// The erase unit of a protocol: images start at a multiple of it, and the sectors an image ends
 /// in are erased whole. The Espressif ROM loader erases sectors of 4 KiB; the nRF52840 programs
 /// and erases whole 4 KiB pages, which the 256-byte rows of the SAMD21 divide. The AVR
-/// bootloaders write whole pages: the largest page of the chips of each protocol.
+/// bootloaders write whole pages: the largest page of the chips of each protocol. The UF2
+/// bootloaders write the blocks of a file: the RP2040 boot ROM erases sectors of 4 KiB, so a
+/// segment that starts inside a sector would lose the bytes before it.
 ///
 /// The match is exhaustive: a new protocol must say its erase unit, because a wrong unit lets an
 /// erase wipe the neighbour of a partition. The flash checks use this function. It is not a
@@ -58,21 +63,22 @@ impl fmt::Display for Protocol {
 #[doc(hidden)]
 pub fn erase_unit(protocol: Protocol) -> u64 {
     match protocol {
-        Protocol::Espressif | Protocol::Samba => 0x1000,
+        Protocol::Espressif | Protocol::Samba | Protocol::Uf2 => 0x1000,
         Protocol::Stk500v1 | Protocol::Avr109 => 0x80,
         Protocol::Stk500v2 => 0x100,
     }
 }
 
 /// The end of what a protocol can address: its offsets and sizes are 32-bit words, except for
-/// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB.
+/// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB. The target address of a UF2
+/// block is a 32-bit word.
 ///
 /// The match is exhaustive, as the match of [`erase_unit`]. The flash checks and the AVR backend
 /// share this function. It is not a part of the interface of the library.
 #[doc(hidden)]
 pub fn address_limit(protocol: Protocol) -> u64 {
     match protocol {
-        Protocol::Espressif | Protocol::Samba | Protocol::Stk500v2 => 1 << 32,
+        Protocol::Espressif | Protocol::Samba | Protocol::Stk500v2 | Protocol::Uf2 => 1 << 32,
         Protocol::Stk500v1 | Protocol::Avr109 => 1 << 17,
     }
 }
@@ -944,6 +950,22 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
     fn protocol_names() {
         assert_eq!(Protocol::Espressif.to_string(), "espressif");
         assert_eq!(Protocol::Samba.to_string(), "samba");
+    }
+
+    #[test]
+    fn uf2_protocol() {
+        assert_eq!(Protocol::Uf2.to_string(), "uf2");
+        let parsed: Protocol = serde_json::from_value("uf2".into()).unwrap();
+        assert_eq!(parsed, Protocol::Uf2);
+        // The RP2040 boot ROM erases sectors of 4 KiB; the address of a block is 32 bits wide.
+        assert_eq!(erase_unit(Protocol::Uf2), 0x1000);
+        assert_eq!(address_limit(Protocol::Uf2), 1 << 32);
+        let manifest = Manifest::parse(
+            "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\nreset = \"uf2-touch-1200\"\n",
+        )
+        .unwrap();
+        assert_eq!(manifest.boards[0].protocol, Protocol::Uf2);
+        assert_eq!(manifest.boards[0].reset, Some(ResetSequence::Uf2Touch1200));
     }
 
     #[test]
