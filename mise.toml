@@ -9,7 +9,7 @@ mr-boxington = "latest"
 
 [vars]
 # The WebAssembly modules of the web package: core, then one per backend feature of nanoflash-web.
-web_modules = "core espressif samba avr"
+web_modules = "core espressif samba avr uf2"
 
 [tasks.fmt]
 description = "Check formatting of the workspace and of the example firmware"
@@ -162,7 +162,7 @@ run = [
 ]
 
 [tasks.web-wasm]
-description = "Build the WebAssembly modules of the web package (core, espressif with the Espressif backend, samba with the SAM-BA backend and avr with the STK500v1, STK500v2 and AVR109 backend) into web/src/wasm"
+description = "Build the WebAssembly modules of the web package (core, espressif with the Espressif backend, samba with the SAM-BA backend, avr with the STK500v1, STK500v2 and AVR109 backend, and uf2 with the builder of UF2 files) into web/src/wasm"
 tools = { "cargo:wasm-bindgen-cli" = "0.2.130", "github:WebAssembly/binaryen" = { version = "133", version_prefix = "version_" } }
 env.RUSTFLAGS = "-D warnings"
 run = [

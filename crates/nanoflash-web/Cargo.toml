@@ -20,6 +20,8 @@ espressif = ["nanoflash/espressif"]
 samba = ["nanoflash/samba"]
 # Flashing and detecting Arduino AVR boards over STK500v1, STK500v2 and AVR109, through Web Serial.
 avr = ["nanoflash/avr"]
+# Building UF2 files, for the user to copy to the drive of a UF2 bootloader. No serial port.
+uf2 = ["nanoflash/uf2"]
 
 [dependencies]
 nanoflash = { path = "../nanoflash", version = "0.2.0", default-features = false, features = ["flash", "json", "table-espressif", "table-mbr", "table-linker", "web"] }

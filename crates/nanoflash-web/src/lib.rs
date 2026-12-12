@@ -2,8 +2,9 @@
 //!
 //! Every module exports `checkLayout` and `writeLayout`; with the feature of a backend
 //! (`espressif`, `samba`, or `avr` for STK500v1, STK500v2 and AVR109), it also exports `flash`
-//! and `detect`, which run that backend over Web Serial. Values cross as plain JavaScript
-//! objects in the serde form of the library (snake_case fields, kebab-case `kind`). A failure is
+//! and `detect`, which run that backend over Web Serial. The module with the feature `uf2` has no
+//! backend: it exports `buildUf2`, which builds a UF2 file for the user to copy to the drive of a
+//! UF2 bootloader. Values cross as plain JavaScript objects in the serde form of the library (snake_case fields, kebab-case `kind`). A failure is
 //! thrown as the serde form of a [`nanoflash::Error`] with its `message` (the text to show) and
 //! its `class` (`input`, `device` or `verification`); a malformed argument of these functions is
 //! `{ kind: "invalid-argument", message, class: "input" }`.
@@ -139,22 +140,19 @@ pub fn write_layout(
     .map_err(|error| failure(&Error::Table { error }))
 }
 
-#[cfg(any(feature = "espressif", feature = "samba", feature = "avr"))]
-mod device {
-    //! Flashing and detecting over Web Serial.
+#[cfg(any(
+    feature = "espressif",
+    feature = "samba",
+    feature = "avr",
+    feature = "uf2"
+))]
+mod source {
+    //! Reading the files of a manifest through a JavaScript function.
 
-    use js_sys::{ArrayBuffer, Function, Object, Promise, Reflect, Uint8Array};
-    use nanoflash::Error;
-    use nanoflash::backend::{Progress, ProgressEvent};
-    use nanoflash::flash::{BackendOptions, FlashOptions, FlashReport, Hooks, ImageSource};
-    use nanoflash::manifest::{Manifest, Protocol};
-    use nanoflash::web::{WebPortProvider, WebSerialPort, close_port};
-    use serde::Deserialize;
-    use serde_json::Value;
+    use js_sys::{ArrayBuffer, Function, Promise, Reflect, Uint8Array};
+    use nanoflash::flash::ImageSource;
     use wasm_bindgen::prelude::*;
     use wasm_bindgen_futures::JsFuture;
-
-    use super::{failure, invalid_argument, serialized, to_js};
 
     #[wasm_bindgen]
     extern "C" {
@@ -164,7 +162,7 @@ mod device {
     }
 
     /// What a JavaScript error says: its `message`, else its string form.
-    fn describe(error: &JsValue) -> String {
+    pub(crate) fn describe(error: &JsValue) -> String {
         let message = if error.is_object() {
             Reflect::get(error, &"message".into()).ok()
         } else {
@@ -178,6 +176,57 @@ mod device {
         }
         string(error).unwrap_or_else(|_| "an unknown error".to_string())
     }
+
+    /// Reads the files of a manifest through a JavaScript function `path => Promise<Uint8Array>`.
+    pub(crate) struct JsImageSource {
+        pub(crate) read_file: Function,
+    }
+
+    impl ImageSource for JsImageSource {
+        async fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+            let returned = self
+                .read_file
+                .call1(&JsValue::NULL, &JsValue::from_str(path))
+                .map_err(|error| describe(&error))?;
+            let value = JsFuture::from(Promise::resolve(&returned))
+                .await
+                .map_err(|error| describe(&error))?;
+            let bytes = if value.is_instance_of::<ArrayBuffer>() {
+                Uint8Array::new(&value)
+            } else {
+                value
+                    .dyn_into::<Uint8Array>()
+                    .map_err(|_| "the file was not read as a Uint8Array".to_string())?
+            };
+            let length = bytes.length() as usize;
+            let mut buffer = Vec::new();
+            buffer
+                .try_reserve_exact(length)
+                .map_err(|_| format!("there is not enough memory for its {length} bytes"))?;
+            // Within the capacity just reserved: no allocation.
+            buffer.resize(length, 0);
+            bytes.copy_to(&mut buffer);
+            Ok(buffer)
+        }
+    }
+}
+
+#[cfg(any(feature = "espressif", feature = "samba", feature = "avr"))]
+mod device {
+    //! Flashing and detecting over Web Serial.
+
+    use js_sys::{Function, Object, Reflect};
+    use nanoflash::Error;
+    use nanoflash::backend::{Progress, ProgressEvent};
+    use nanoflash::flash::{BackendOptions, FlashOptions, FlashReport, Hooks};
+    use nanoflash::manifest::{Manifest, Protocol};
+    use nanoflash::web::{WebPortProvider, WebSerialPort, close_port};
+    use serde::Deserialize;
+    use serde_json::Value;
+    use wasm_bindgen::prelude::*;
+
+    use super::source::JsImageSource;
+    use super::{failure, invalid_argument, serialized, to_js};
 
     /// The baud rate the port is opened at: the one Espressif's ROM loaders start at, which
     /// Arduino's SAM-BA bootloaders also use.
@@ -216,39 +265,6 @@ mod device {
         serde_json::from_str(text).map_err(|error| {
             invalid_argument(format!("the options of {function} are invalid: {error}"))
         })
-    }
-
-    /// Reads the files of a manifest through a JavaScript function `path => Promise<Uint8Array>`.
-    struct JsImageSource {
-        read_file: Function,
-    }
-
-    impl ImageSource for JsImageSource {
-        async fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
-            let returned = self
-                .read_file
-                .call1(&JsValue::NULL, &JsValue::from_str(path))
-                .map_err(|error| describe(&error))?;
-            let value = JsFuture::from(Promise::resolve(&returned))
-                .await
-                .map_err(|error| describe(&error))?;
-            let bytes = if value.is_instance_of::<ArrayBuffer>() {
-                Uint8Array::new(&value)
-            } else {
-                value
-                    .dyn_into::<Uint8Array>()
-                    .map_err(|_| "the file was not read as a Uint8Array".to_string())?
-            };
-            let length = bytes.length() as usize;
-            let mut buffer = Vec::new();
-            buffer
-                .try_reserve_exact(length)
-                .map_err(|_| format!("there is not enough memory for its {length} bytes"))?;
-            // Within the capacity just reserved: no allocation.
-            buffer.resize(length, 0);
-            bytes.copy_to(&mut buffer);
-            Ok(buffer)
-        }
     }
 
     /// Calls a JavaScript function with `{ stage, offset, done, total }` for every progress event
@@ -366,5 +382,58 @@ mod device {
         outcome
             .map(|chip| serialized(&chip))
             .map_err(|error| failure(&error))
+    }
+}
+
+#[cfg(feature = "uf2")]
+mod uf2 {
+    //! Building a UF2 file, to copy to the drive of a UF2 bootloader.
+
+    use js_sys::Function;
+    use nanoflash::Error;
+    use nanoflash::manifest::Manifest;
+    use serde::Deserialize;
+    use wasm_bindgen::prelude::*;
+
+    use super::source::JsImageSource;
+    use super::{failure, flash_size, invalid_argument};
+
+    /// The options of `buildUf2`, as JSON.
+    #[derive(Default, Deserialize)]
+    #[serde(default, deny_unknown_fields)]
+    struct BuildOptions {
+        board_identifier: Option<String>,
+        flash_size: Option<String>,
+    }
+
+    /// Builds the UF2 file of the board of `manifest` (JSON text) that `options` name.
+    ///
+    /// `options` is `{"board_identifier": null, "flash_size": null}`; `read_file(path)` gives the
+    /// bytes of a file the manifest names, as written there. Returns the bytes of the file: the
+    /// images of the board as blocks at the addresses of the family of its chip, and an erase
+    /// entry as blocks of `0xFF`. The page offers it as a download, because a browser cannot
+    /// write to the drive of a UF2 bootloader by itself.
+    #[wasm_bindgen(js_name = buildUf2)]
+    pub async fn build_uf2(
+        manifest: String,
+        options: String,
+        read_file: Function,
+    ) -> Result<Vec<u8>, JsValue> {
+        let manifest =
+            Manifest::parse(&manifest).map_err(|error| failure(&Error::Manifest { error }))?;
+        let options: BuildOptions = serde_json::from_str(&options).map_err(|error| {
+            invalid_argument(format!("the options of buildUf2 are invalid: {error}"))
+        })?;
+        let flash_size = flash_size(options.flash_size)?;
+        let mut source = JsImageSource { read_file };
+        nanoflash::flash::image_build_uf2(
+            &manifest,
+            options.board_identifier.as_deref(),
+            &mut source,
+            &mut (),
+            flash_size,
+        )
+        .await
+        .map_err(|error| failure(&error))
     }
 }
