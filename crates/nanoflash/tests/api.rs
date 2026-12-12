@@ -103,6 +103,11 @@ mod feature_uf2 {
     };
 }
 
+#[cfg(all(feature = "uf2", feature = "native"))]
+mod feature_uf2_native {
+    use nanoflash::native::{NativeVolume as _, NativeVolumeProvider as _};
+}
+
 #[cfg(all(feature = "uf2", feature = "testing"))]
 mod feature_uf2_testing {
     use nanoflash::testing::{FakeVolume as _, FakeVolumeProvider as _};

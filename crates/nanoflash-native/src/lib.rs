@@ -6,6 +6,11 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "uf2")]
+mod volume;
+#[cfg(feature = "uf2")]
+pub use volume::{NativeVolume, NativeVolumeProvider};
+
 use std::boxed::Box;
 use std::io::{ErrorKind, Read, Write};
 use std::string::{String, ToString};

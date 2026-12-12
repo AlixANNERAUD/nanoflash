@@ -1649,9 +1649,11 @@ name = "nanoflash-native"
 version = "0.2.0"
 dependencies = [
  "nanoflash-layout",
+ "nanoflash-uf2",
  "pollster",
  "serde",
  "serialport",
+ "tempfile",
 ]
 
 [[package]]

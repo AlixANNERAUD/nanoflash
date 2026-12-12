@@ -12,12 +12,18 @@ readme = "README.md"
 keywords = ["serial", "esp32", "arduino", "flash"]
 categories = ["embedded", "hardware-support"]
 
+[features]
+default = []
+# The drives of UF2 bootloaders, as directories.
+uf2 = ["dep:nanoflash-uf2"]
+
 [package.metadata.docs.rs]
 all-features = true
 
 [dependencies]
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.2.0", optional = true }
 serialport = { version = "4.10", default-features = false }
 
 [lints]
@@ -25,3 +31,4 @@ workspace = true
 
 [dev-dependencies]
 pollster = "1"
+tempfile = "3"
