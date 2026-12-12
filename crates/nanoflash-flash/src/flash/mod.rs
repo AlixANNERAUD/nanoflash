@@ -8,6 +8,8 @@ mod intel_hex;
 pub(crate) mod prepare;
 mod read;
 mod select;
+#[cfg(feature = "uf2")]
+mod uf2_image;
 
 use alloc::format;
 use alloc::string::{String, ToString};

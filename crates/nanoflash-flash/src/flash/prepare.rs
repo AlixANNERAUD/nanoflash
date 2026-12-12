@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 use super::elf::{ElfError, ElfSegment, ElfWindow, decode_elf, is_avr_elf, validate_elf};
 use super::intel_hex::{IntelHexError, decode_intel_hex, is_eeprom_image, is_intel_hex};
 use super::is_elf;
+#[cfg(feature = "uf2")]
+use super::uf2_image::uf2_image;
 use super::{ImageSource, ImageVerifier};
 use crate::backend::Region;
 use nanoflash_backend::error::Error;
@@ -50,6 +52,9 @@ pub enum SourceFormat {
     IntelHex,
     /// An ELF file, decoded into the flat image of its loadable segments.
     Elf,
+    /// A UF2 file whose addresses are addresses of the memory map, decoded into the flat image
+    /// it describes. A UF2 file of an application (the Espressif chips) is a binary image.
+    Uf2,
     /// An ELF file, made into an application image of the Espressif bootloader.
     ElfApplication,
 }
@@ -517,6 +522,53 @@ async fn elf_content<S: ImageSource>(
     })
 }
 
+/// Whether the file `path` with the content `bytes` is a UF2 image: the first magic number of
+/// UF2 decides, and the name `.uf2` makes a file that is not valid an error, not a binary image.
+fn looks_like_uf2(path: &str, bytes: &[u8]) -> bool {
+    let end = path.find(['?', '#']).unwrap_or(path.len());
+    bytes.starts_with(b"UF2\n") || path[..end].to_ascii_lowercase().ends_with(".uf2")
+}
+
+/// The flat image of the UF2 file `path`, as placed by `placement`.
+///
+/// The file of an application (the Espressif chips) holds one image from address 0: it is a
+/// binary image. The addresses of any other file are those of the memory map, as in Intel HEX.
+#[cfg(feature = "uf2")]
+fn uf2_content(
+    board: &Board,
+    layout: &Option<ResolvedLayout>,
+    path: &str,
+    bytes: &[u8],
+    placement: &Placement<'_>,
+) -> Result<(Vec<u8>, SourceFormat), Error> {
+    let maximum = layout
+        .as_ref()
+        .map_or(MAXIMUM_IMAGE_SPAN, |layout| layout.flash.size);
+    let base = layout.as_ref().map(|layout| layout.flash.base_address);
+    let image = uf2_image(path, bytes, &board.chip, base, placement.offset, maximum)?;
+    let format = if image.memory_addresses {
+        SourceFormat::Uf2
+    } else {
+        SourceFormat::Binary
+    };
+    Ok((image.bytes, format))
+}
+
+/// Refuses the UF2 image `path`: this build of nanoflash does not read UF2 files.
+#[cfg(not(feature = "uf2"))]
+fn uf2_content(
+    _board: &Board,
+    _layout: &Option<ResolvedLayout>,
+    path: &str,
+    _bytes: &[u8],
+    _placement: &Placement<'_>,
+) -> Result<(Vec<u8>, SourceFormat), Error> {
+    Err(Error::ImageRejected {
+        path: path.to_string(),
+        reason: "this build of nanoflash does not read UF2 files (the `uf2` feature)".to_string(),
+    })
+}
+
 /// Whether the file `path` with the content `bytes` is an ELF image: the content decides, and a
 /// name that ends in `.elf` makes a file that is not an ELF file an error, not a binary image.
 ///
@@ -693,11 +745,17 @@ fn manifest_image<'b>(
 fn fixed_spans(board: &Board, images: &[PreparedImage], erase: &[PreparedErase]) -> Vec<FixedSpan> {
     let mut spans = Vec::new();
     for image in images {
-        let tied = matches!(image.format, SourceFormat::IntelHex | SourceFormat::Elf);
+        let tied = matches!(
+            image.format,
+            SourceFormat::IntelHex | SourceFormat::Elf | SourceFormat::Uf2
+        );
         let manifest = manifest_image(board, image);
         let what = match (manifest, tied, image.placement) {
             (Some(manifest), true, _) if image.format == SourceFormat::Elf => {
                 format!("ELF image \"{}\"", manifest.path)
+            }
+            (Some(manifest), true, _) if image.format == SourceFormat::Uf2 => {
+                format!("UF2 image \"{}\"", manifest.path)
             }
             (Some(manifest), true, _) => format!("Intel HEX image \"{}\"", manifest.path),
             (_, _, ImagePlacement::Offset) => format!("image \"{}\"", image.label),
@@ -959,6 +1017,8 @@ pub async fn prepare<S: ImageSource>(
                         &mut warnings,
                     )
                     .await?
+                } else if looks_like_uf2(path, &bytes) {
+                    uf2_content(board, &layout, path, &bytes, &placement)?
                 } else if is_intel_hex(path) {
                     // Addresses of an Intel HEX file are the addresses of the memory map: the
                     // offset of the placement plus the base address of the flash of the layout.
@@ -1564,6 +1624,53 @@ mod tests {
         avr.protocol = protocol;
         avr.layout = None;
         (avr, source)
+    }
+
+    /// A SAMD21 board without a layout, with the file `circuitpython.uf2` at `offset`.
+    fn uf2_board(offset: &str, file: Vec<u8>) -> (Board, MemorySource) {
+        let (mut samd, mut source) = bare(Protocol::Samba, offset, 4);
+        samd.chip = "samd21".into();
+        samd.images[0].path = "circuitpython.uf2".into();
+        source.files.insert("circuitpython.uf2".into(), file);
+        (samd, source)
+    }
+
+    #[cfg(feature = "uf2")]
+    #[test]
+    fn uf2_images_are_decoded_and_placed() {
+        let data = [9u8; 300];
+        let file = nanoflash_uf2::encode(
+            &[nanoflash_uf2::Segment {
+                address: 0x2000,
+                data: &data,
+            }],
+            0x68ed_2b88,
+        )
+        .unwrap();
+        let (board, mut source) = uf2_board("0x2000", file.clone());
+        let prepared = prepare_with(&board, &mut source).unwrap();
+        assert_eq!(prepared.images[0].format, SourceFormat::Uf2);
+        assert_eq!(prepared.images[0].offset, 0x2000);
+        assert_eq!(prepared.images[0].bytes.len(), 512);
+        assert_eq!(prepared.images[0].bytes[..300], data);
+
+        let (board, mut source) = uf2_board("0x4000", file);
+        let text = prepare_with(&board, &mut source).unwrap_err().to_string();
+        assert!(
+            text.contains("circuitpython.uf2") && text.contains("starts at 0x2000"),
+            "{text}"
+        );
+    }
+
+    #[cfg(not(feature = "uf2"))]
+    #[test]
+    fn uf2_images_are_refused_without_the_feature() {
+        let (board, mut source) = uf2_board("0x2000", b"UF2\n".to_vec());
+        let text = prepare_with(&board, &mut source).unwrap_err().to_string();
+        assert!(
+            text.contains("circuitpython.uf2") && text.contains("`uf2` feature"),
+            "{text}"
+        );
     }
 
     #[test]

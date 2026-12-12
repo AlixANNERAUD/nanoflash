@@ -23,6 +23,8 @@ samba = ["dep:nanoflash-samba"]
 avr = ["dep:nanoflash-avr"]
 # Reading the loadable segments of ELF images, over the `object` crate.
 elf = ["nanoflash-backend/elf", "dep:object"]
+# Reading UF2 files as images.
+uf2 = ["dep:nanoflash-uf2"]
 
 # docs.rs builds the default features only, which are none: document every feature.
 [package.metadata.docs.rs]
@@ -34,6 +36,7 @@ nanoflash-backend = { path = "../nanoflash-backend", version = "0.2.0" }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.2.0", optional = true }
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0", features = ["toml", "table-espressif"] }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.2.0", optional = true }
+nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.2.0", optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 sha2 = { version = "0.11", default-features = false }
 object = { version = "0.40", optional = true, default-features = false, features = ["read_core", "elf", "unaligned"] }

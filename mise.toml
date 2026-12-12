@@ -97,6 +97,7 @@ run = [
   "cargo test -p nanoflash-flash --no-default-features --features samba",
   "cargo test -p nanoflash-flash --no-default-features --features avr",
   "cargo test -p nanoflash-flash --no-default-features --features elf",
+  "cargo test -p nanoflash-flash --no-default-features --features uf2",
   "cargo test -p nanoflash-testing",
   "cargo test -p nanoflash-testing --features uf2",
   "cargo test -p nanoflash-native",

@@ -28,7 +28,7 @@ No feature is enabled by default. Every feature only adds code.
 | `samba` | The SAM-BA backend of the Arduino Nano 33 BLE and SAMD21 boards. Implies `flash`. | no |
 | `avr` | The STK500v1, STK500v2 and AVR109 backends of Arduino's AVR boards. Implies `flash`. | no |
 | `elf` | Reading the loadable segments of ELF images, over the `object` crate. Implies `flash`. | no |
-| `uf2` | The UF2 file format: an encoder and a decoder for UF2 files, the table of chip families, the information file of a UF2 bootloader and the traits of its drive. | no |
+| `uf2` | The UF2 file format: an encoder and a decoder for UF2 files, the table of chip families, the information file of a UF2 bootloader and the traits of its drive. Image preparation reads UF2 images. Implies `flash`. | no |
 | `testing` | Transcript replay and recording transports, and `MemorySource`. | no |
 | `native` | The host serial port over the `serialport` crate, and port listing. | yes |
 | `web` | The serial port of the browser over Web Serial, through hand-written `wasm-bindgen` bindings, without `web-sys`. No `web_sys_unstable_apis` flag is needed downstream. | no |
