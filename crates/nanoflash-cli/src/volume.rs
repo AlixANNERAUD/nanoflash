@@ -6,7 +6,8 @@ use crate::output::Failure;
 use crate::source::FileSource;
 use nanoflash::backend::Progress;
 use nanoflash::flash::{
-    FlashReport, Hooks, Uf2Options, VOLUME_TIMEOUT_AFTER_TOUCH, flash_uf2, touch_for_volume,
+    FlashReport, Hooks, Uf2Options, VOLUME_TIMEOUT_AFTER_TOUCH, flash_uf2, image_build_uf2,
+    touch_for_volume,
 };
 use nanoflash::manifest::{Board, Manifest, Protocol, ResetSequence};
 use nanoflash::native::{NativeSerialPort, NativeVolumeProvider};
@@ -51,6 +52,25 @@ pub fn is_volume_flash(
         || (!boards.is_empty() && boards.iter().all(|board| board.protocol == Protocol::Uf2))
 }
 
+/// Refuses `command` for a board with the protocol `uf2`: it has a drive and no serial protocol,
+/// so nanoflash cannot read it back or run its application. Every other board passes.
+pub fn refuse_for_uf2(
+    manifest: &Manifest,
+    board_identifier: Option<&str>,
+    command: &str,
+) -> Result<(), Failure> {
+    let boards = candidates(manifest, board_identifier);
+    match boards.as_slice() {
+        [board, ..] if boards.iter().all(|board| board.protocol == Protocol::Uf2) => {
+            Err(Failure::Input(format!(
+                "`{command}` does not work with the board \"{}\": its protocol is uf2, a UF2 bootloader shows a drive and has no serial protocol, so nanoflash cannot read the flash back, detect the chip or run the application; use `nanoflash flash`",
+                board.identifier
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Asks the sketch on the serial port of a board with `uf2-touch-1200` to restart into its
 /// bootloader, unless a drive is there already. Returns whether it touched.
 ///
@@ -90,6 +110,29 @@ fn touch(
     Ok(true)
 }
 
+/// Checks the images before the touch, when the board is known and the touch restarts the board:
+/// a board that restarted into its bootloader for an image that is wrong stays there until the
+/// user presses a button. `flash_uf2` reads and checks the images again once it has the drive.
+fn check_before_touch(arguments: &mut VolumeArguments<'_>) -> Result<(), Failure> {
+    let boards = candidates(&arguments.manifest, arguments.board_identifier);
+    let [board] = boards.as_slice() else {
+        return Ok(());
+    };
+    if board.reset != Some(ResetSequence::Uf2Touch1200) {
+        return Ok(());
+    }
+    let identifier = board.identifier.clone();
+    pollster::block_on(image_build_uf2(
+        &arguments.manifest,
+        Some(&identifier),
+        &mut arguments.source,
+        &mut (),
+        None,
+    ))
+    .map(drop)
+    .map_err(Failure::Error)
+}
+
 /// Flashes a UF2 board and returns the sentences to print.
 pub fn flash_command(mut arguments: VolumeArguments<'_>) -> Result<String, Failure> {
     let mut provider = match arguments.volume {
@@ -102,6 +145,7 @@ pub fn flash_command(mut arguments: VolumeArguments<'_>) -> Result<String, Failu
         erase_all: arguments.erase_all,
         ..Uf2Options::default()
     };
+    check_before_touch(&mut arguments)?;
     if touch(&arguments, &mut provider, &mut reporter)? {
         options.find_timeout = VOLUME_TIMEOUT_AFTER_TOUCH;
     }

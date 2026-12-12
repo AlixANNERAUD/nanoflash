@@ -116,6 +116,17 @@ impl Volume for NativeVolume {
 /// By default the provider looks at the places where the system mounts drives: the FAT mounts of
 /// `/proc/self/mounts` on Linux, `/Volumes` on macOS, and the drive letters on Windows. A
 /// directory given with [`NativeVolumeProvider::at`] is the only place that it looks at.
+///
+/// Limits:
+///
+/// - The provider trusts the mount table of the system. A mount that stays after the device left
+///   (a stale mount) has no `INFO_UF2.TXT` to read, so it is not a drive. A read of a stale
+///   mount can still block for as long as the system takes to fail it.
+/// - On Windows the provider tries every drive letter, and the standard library does not tell the
+///   type of a drive. A drive letter of a network share or of a disconnected drive can block
+///   the search for as long as Windows takes to answer.
+/// - The provider mounts nothing: on a system that does not mount the drive by itself, mount it
+///   and give its directory with [`NativeVolumeProvider::at`].
 #[derive(Debug, Clone, Default)]
 pub struct NativeVolumeProvider {
     directory: Option<PathBuf>,

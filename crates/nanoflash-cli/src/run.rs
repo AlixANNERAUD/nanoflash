@@ -365,6 +365,7 @@ pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
         &source.directory,
         arguments.image,
     )?;
+    crate::volume::refuse_for_uf2(&manifest, arguments.board_identifier, "run")?;
     if !arguments.no_monitor {
         device::refuse_touch_rate(&manifest.boards, arguments.baud_rate)?;
     }

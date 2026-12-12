@@ -893,6 +893,68 @@ fn flash_copies_a_uf2_file_to_the_drive() {
 }
 
 #[test]
+fn flash_checks_the_images_before_it_touches_the_port() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let board = directory.path().join("pico.toml");
+    fs::write(
+        &board,
+        "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\nreset = \"uf2-touch-1200\"\n[[board.image]]\noffset = 0x1000\npath = \"missing.bin\"\n",
+    )
+    .unwrap();
+    let empty = directory.path().join("no-drive");
+    fs::create_dir(&empty).unwrap();
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&board),
+        "--volume",
+        path_text(&empty),
+        "--port",
+        "this-port-does-not-exist",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("missing.bin"), "{stderr}");
+    assert!(!stderr.contains("this-port-does-not-exist"), "{stderr}");
+}
+
+#[test]
+fn read_and_run_refuse_a_uf2_board_with_a_clear_message() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let board = uf2_board(directory.path());
+    let output_file = directory.path().join("flash.bin");
+    let read = run(&[
+        "read",
+        "--board",
+        path_text(&board),
+        "--output",
+        path_text(&output_file),
+    ]);
+    assert_eq!(read.status.code(), Some(1), "{}", text(&read.stderr));
+    let stderr = text(&read.stderr);
+    assert!(
+        stderr.contains("`read`") && stderr.contains("use `nanoflash flash`"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("not enabled"), "{stderr}");
+    let image = directory.path().join("application.bin");
+    let launched = run(&[
+        "run",
+        "--board",
+        path_text(&board),
+        "--no-monitor",
+        path_text(&image),
+    ]);
+    assert_eq!(
+        launched.status.code(),
+        Some(1),
+        "{}",
+        text(&launched.stderr)
+    );
+    assert!(text(&launched.stderr).contains("`run`"));
+}
+
+#[test]
 fn flash_reports_a_uf2_board_in_json() {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let board = uf2_board(directory.path());

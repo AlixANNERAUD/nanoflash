@@ -198,6 +198,7 @@ fn read_with_flag(
     // A file that exists is not replaced, and nothing is sent to the device first.
     check_output(arguments.output, arguments.force)?;
     let (manifest, source) = source::load_manifest(arguments.board)?;
+    crate::volume::refuse_for_uf2(&manifest, arguments.board_identifier, "read")?;
     let file = temporary_file(&directory_of(arguments.output)).map_err(|error| {
         Failure::Input(format!(
             "cannot write next to {}: {error}",
