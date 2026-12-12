@@ -201,4 +201,8 @@ pub struct BackendOptions {
     /// The USB identities the board shows in its bootloader, for resets that re-enumerate;
     /// `flash` fills it from the manifest when empty.
     pub bootloader_devices: Vec<DeviceFilter>,
+    /// Do not load a flasher stub to read the flash: read through the ROM loader, which is
+    /// slower. Only the Espressif backend has a stub, and only with the feature `espressif-stub`
+    /// (the command enables it). The other backends ignore this.
+    pub no_stub: bool,
 }

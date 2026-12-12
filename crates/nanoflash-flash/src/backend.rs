@@ -48,6 +48,7 @@ impl<'p, P: PortProvider> Backends<'p, P> {
             Protocol::Espressif => {
                 let options = EspressifOptions {
                     baud_rate: options.baud_rate,
+                    no_stub: options.no_stub,
                     ..EspressifOptions::default()
                 };
                 EspressifBackend::new(port, provider, reset, options).map(Backends::Espressif)

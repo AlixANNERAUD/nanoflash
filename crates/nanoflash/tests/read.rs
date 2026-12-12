@@ -127,11 +127,18 @@ fn run_with(
 }
 
 fn options(range: ReadRange, baud_rate: Option<u32>) -> ReadOptions {
+    // The reads of the Espressif transcripts go through the ROM loader, also with the feature
+    // `espressif-stub`.
+    options_with_stub(range, baud_rate, false)
+}
+
+fn options_with_stub(range: ReadRange, baud_rate: Option<u32>, stub: bool) -> ReadOptions {
     ReadOptions {
         board_identifier: None,
         range,
         backend: BackendOptions {
             baud_rate,
+            no_stub: !stub,
             ..BackendOptions::default()
         },
     }
