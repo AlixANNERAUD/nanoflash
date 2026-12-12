@@ -1705,6 +1705,7 @@ dependencies = [
 name = "nanoflash-uf2"
 version = "0.2.0"
 dependencies = [
+ "nanoflash-layout",
  "proptest",
  "uf2-decode",
 ]

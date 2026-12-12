@@ -3,6 +3,7 @@
 //! The messages are long, and every WebAssembly module of the browser package has a size limit:
 //! the text is here, and the library error `nanoflash::Error::Uf2` only carries it.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -64,6 +65,26 @@ pub enum Uf2Error {
         family: u32,
         /// The identifiers of the families that the file has blocks for.
         found: Vec<u32>,
+    },
+    /// The text is not the information file of a UF2 bootloader.
+    InvalidInformation {
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// The volume failed.
+    Volume {
+        /// What failed.
+        message: String,
+    },
+    /// No UF2 volume appeared in time.
+    NoVolume {
+        /// How long the search waited, in milliseconds.
+        waited_milliseconds: u64,
+    },
+    /// Several UF2 volumes are present: the caller must say which one to use.
+    SeveralVolumes {
+        /// The names of the volumes, such as their paths.
+        names: Vec<String>,
     },
 }
 
@@ -132,6 +153,25 @@ impl fmt::Display for Uf2Error {
                     formatter.write_str(", only for the families ")?;
                     write_families(formatter, found)
                 }
+            }
+            Uf2Error::InvalidInformation { reason } => write!(
+                formatter,
+                "the file INFO_UF2.TXT is not the information file of a UF2 bootloader: {reason}"
+            ),
+            Uf2Error::Volume { message } => formatter.write_str(message),
+            Uf2Error::NoVolume {
+                waited_milliseconds,
+            } => write!(
+                formatter,
+                "no UF2 volume appeared within {waited_milliseconds} ms: put the board in its UF2 bootloader (press the reset button twice, or hold BOOTSEL while you plug the board in), mount its drive if the system does not, or give the volume"
+            ),
+            Uf2Error::SeveralVolumes { names } => {
+                formatter.write_str("several UF2 volumes are present, so give the one to use:")?;
+                for (index, name) in names.iter().enumerate() {
+                    formatter.write_str(if index == 0 { " " } else { ", " })?;
+                    formatter.write_str(name)?;
+                }
+                Ok(())
             }
         }
     }
