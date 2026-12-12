@@ -1,7 +1,8 @@
 #!/bin/sh
 # Flashes a chip emulated by Espressif's QEMU in download mode through nanoflash, reads parts of
-# the flash back through the ROM loader and compares them with the image, checks that the flash
-# holds the expected image, then replays the recorded traffic.
+# the flash back through the ROM loader and, on the ESP32-C3, through the flasher stub, compares
+# them with the image, checks that the flash holds the expected image, then replays the recorded
+# traffic.
 # Usage: hardware/qemu/run.sh <esp32|esp32c3>
 # Needs curl, tar, sha256sum and an x86-64 or AArch64 Linux host with libslirp (Debian:
 # libslirp0), which QEMU links against.
@@ -70,7 +71,9 @@ nanoflash=target/debug/nanoflash
 # A blank 4 MiB flash.
 head -c 4194304 /dev/zero | tr '\000' '\377' >"$qemu_directory/flash.bin"
 rm -f "$qemu_directory/$chip.transcript" "$qemu_directory/$chip-read.transcript" \
-    "$qemu_directory/$chip-read-unaligned.transcript"
+    "$qemu_directory/$chip-read-unaligned.transcript" "$qemu_directory/$chip-read-stub.transcript" \
+    "$qemu_directory/$chip-read-stub-unaligned.transcript" \
+    "$qemu_directory/$chip-read-stub-large.transcript"
 
 qemu_process=
 stop() {
@@ -146,37 +149,56 @@ start_qemu
 stop
 cmp "$qemu_directory/flash.bin" "$qemu_directory/expected.bin"
 
-# Read the flash back through the ROM loader (READ_FLASH_SLOW, checked with SPI_FLASH_MD5): the
-# application image, then a range that starts and ends inside a word and crosses the partition
-# table. 0x7ff5 and 8211 are not multiples of four. Each read starts QEMU again on the flash
-# that it holds: a command that ends leaves the ROM loader to run the application, which is not a
-# valid one, and the loader does not answer after that.
+# Read the flash back: the application image, then a range that starts and ends inside a word
+# and crosses the partition table (0x7ff5 and 8211 are not multiples of four). Each read starts
+# QEMU again on the flash that it holds: a command that ends leaves the ROM loader to run the
+# application, which is not a valid one, and the loader does not answer after that. The options
+# after the size go to `nanoflash read`.
 read_back() {
     name=$1
     address=$2
     size=$3
+    shift 3
     start_qemu
     rm -f "$qemu_directory/$name.bin"
     "$nanoflash" read --board "$board" --port "$port" --baud-rate "$baud_rate" \
         --address "$address" --size "$size" --output "$qemu_directory/$name.bin" \
-        --record "$qemu_directory/$chip-$name.transcript"
+        --record "$qemu_directory/$chip-$name.transcript" "$@"
     stop
     tail -c +$((address + 1)) "$qemu_directory/expected.bin" | head -c "$size" |
         cmp - "$qemu_directory/$name.bin"
 }
-read_back read 0x10000 8192
-read_back read-unaligned 0x7ff5 8211
+# Through the ROM loader (READ_FLASH_SLOW, checked with SPI_FLASH_MD5).
+read_back read 0x10000 8192 --no-stub
+read_back read-unaligned 0x7ff5 8211 --no-stub
+# Through the flasher stub (READ_FLASH, checked with the MD5 digest of the stub), which is the
+# default. The stub of the ESP32 starts in this QEMU but sends no greeting, so only the ESP32-C3
+# reads through it. The last range is 260 KiB: it takes two commands of the stub, and it holds the
+# whole image and the partition table.
+if [ "$chip" = esp32c3 ]; then
+    read_back read-stub 0x10000 8192
+    read_back read-stub-unaligned 0x7ff5 8211
+    read_back read-stub-large 0 266240
+fi
 
 # Recording and replaying must agree on the traffic of the real ROM.
 "$nanoflash" flash --board "$board" --replay "$qemu_directory/$chip.transcript" \
     --baud-rate "$baud_rate"
 replay_back() {
     name=$1
+    address=$2
+    size=$3
+    shift 3
     "$nanoflash" read --board "$board" --replay "$qemu_directory/$chip-$name.transcript" \
-        --baud-rate "$baud_rate" --address "$2" --size "$3" --force \
-        --output "$qemu_directory/$name-replayed.bin"
+        --baud-rate "$baud_rate" --address "$address" --size "$size" --force \
+        --output "$qemu_directory/$name-replayed.bin" "$@"
     cmp "$qemu_directory/$name.bin" "$qemu_directory/$name-replayed.bin"
 }
-replay_back read 0x10000 8192
-replay_back read-unaligned 0x7ff5 8211
-echo "$chip: flashed, flash content identical, read back through the ROM loader, transcripts replayed"
+replay_back read 0x10000 8192 --no-stub
+replay_back read-unaligned 0x7ff5 8211 --no-stub
+if [ "$chip" = esp32c3 ]; then
+    replay_back read-stub 0x10000 8192
+    replay_back read-stub-unaligned 0x7ff5 8211
+    replay_back read-stub-large 0 266240
+fi
+echo "$chip: flashed, flash content identical, read back through the ROM loader and, on the esp32c3, the flasher stub, transcripts replayed"

@@ -3915,6 +3915,70 @@ fn read_an_espressif_flash_through_the_rom_loader() {
 }
 
 #[test]
+fn read_an_espressif_flash_through_the_flasher_stub() {
+    // The stub is the default: the recording of the stub in QEMU replays without `--no-stub`.
+    let directory = scratch();
+    let output_path = directory.path().join("application.bin");
+    let board = boards("esp32c3-emulated.toml");
+    let transcript = transcript_path("read-stub-esp32c3-qemu.transcript");
+    let output = run(&[
+        "read",
+        "--board",
+        path_text(&board),
+        "--replay",
+        path_text(&transcript),
+        "--baud-rate",
+        "460800",
+        "--address",
+        "0x10000",
+        "--size",
+        "8192",
+        "--output",
+        path_text(&output_path),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        fs::read(&output_path).unwrap(),
+        fs::read(images("application.bin")).unwrap()
+    );
+    // The board has no reset: the stub keeps running, and the command says so.
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("note: the chip still runs the flasher stub"),
+        "{stderr}"
+    );
+    assert_eq!(names(directory.path()), ["application.bin"]);
+}
+
+#[test]
+fn read_with_no_stub_refuses_the_recording_of_the_stub() {
+    // `--no-stub` sends the commands of the ROM loader, which the recording of the stub does not
+    // have: the replay fails and no file is left.
+    let directory = scratch();
+    let output_path = directory.path().join("application.bin");
+    let board = boards("esp32c3-emulated.toml");
+    let transcript = transcript_path("read-stub-esp32c3-qemu.transcript");
+    let output = run(&[
+        "read",
+        "--board",
+        path_text(&board),
+        "--replay",
+        path_text(&transcript),
+        "--no-stub",
+        "--baud-rate",
+        "460800",
+        "--address",
+        "0x10000",
+        "--size",
+        "8192",
+        "--output",
+        path_text(&output_path),
+    ]);
+    assert_ne!(output.status.code(), Some(0));
+    assert!(names(directory.path()).is_empty());
+}
+
+#[test]
 fn read_json_is_one_document() {
     let directory = scratch();
     let output_path = directory.path().join("range.bin");

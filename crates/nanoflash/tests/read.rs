@@ -662,6 +662,68 @@ fn reads_the_application_from_the_rom_loaders_of_qemu() {
     }
 }
 
+/// The recorded reads of the flasher stub of the ESP32-C3 in QEMU, which is the default: the
+/// application image, then a range that starts and ends inside a word. The stub reads in frames of
+/// 4096 bytes and checks one command with one digest, so the sink gets the range in one chunk. The
+/// board has no reset, so the backend tells that the stub keeps running.
+#[cfg(feature = "espressif-stub")]
+#[test]
+fn reads_through_the_flasher_stub_of_qemu() {
+    for (name, region, expected_bytes) in [
+        (
+            "read-stub-esp32c3-qemu",
+            Region {
+                offset: 0x1_0000,
+                size: 0x2000,
+            },
+            bytes("images/application.bin"),
+        ),
+        (
+            "read-stub-unaligned-esp32c3-qemu",
+            Region {
+                offset: 0x7FF5,
+                size: 0x2013,
+            },
+            bytes("transcripts/espressif/read-unaligned-qemu.bin"),
+        ),
+    ] {
+        let outcome = run(
+            &emulated_board("espressif", "esp32-c3", None),
+            &transcript("espressif", name),
+            &mut MemorySource::default(),
+            &options_with_stub(ReadRange::Region(region), Some(460_800), true),
+        );
+        let note = "the chip still runs the flasher stub, and the board has no reset sequence that restarts it: reset the board to start the application";
+        assert_eq!(outcome.recorder.messages, [note], "{name}");
+        let mut outcome = outcome;
+        outcome.recorder.messages.clear();
+        assert_eq!(
+            assert_read(outcome, region, &expected_bytes),
+            [region.size as usize],
+            "{name}"
+        );
+    }
+}
+
+/// With `no_stub`, the transcript of the ROM loader still works, and the backend loads no stub:
+/// the transcript has no `MEM_BEGIN`.
+#[test]
+fn a_read_with_no_stub_does_not_load_the_stub() {
+    let text = transcript("espressif", "read-esp32c3-qemu");
+    assert!(!text.contains("> c0 00 05 "), "the transcript loads a stub");
+    let region = Region {
+        offset: 0x1_0000,
+        size: 0x2000,
+    };
+    let outcome = run(
+        &emulated_board("espressif", "esp32-c3", None),
+        &text,
+        &mut MemorySource::default(),
+        &options_with_stub(ReadRange::Region(region), Some(460_800), false),
+    );
+    assert_read(outcome, region, &bytes("images/application.bin"));
+}
+
 /// A range that starts and ends inside a word, and crosses the partition table: the ROM loader
 /// reads whole words, and the sink gets only the bytes asked for.
 #[test]
