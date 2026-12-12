@@ -124,17 +124,28 @@ The speed depends on the number of commands, because each command waits for its 
     of the chip, and nanoflash does not read the revision.
   - In secure download mode, the ROM loader refuses to load a stub, and it has no read command at
     all: nanoflash refuses the read (see above).
-  - When the stub does not start, nanoflash prints a note with the reason, resets the board once,
-    connects again and reads through the ROM loader.
+  - On an ESP32-S3 with secure boot, a bug of the ROM stops the stub. nanoflash reads the flag
+    of secure boot when it connects, prints a note and reads through the ROM loader. esptool
+    works around the bug with a pointer in the RAM of the ROM. nanoflash does not.
+  - When the stub does not start, nanoflash prints a note with the reason, resets the board into
+    download mode, connects again (with the same attempts as for a first connection) and reads
+    through the ROM loader. This needs a reset sequence with lines: with the reset `none`, the
+    chip stays in the stub, which does not answer `SYNC`, and the read fails with the error
+    `no-sync`.
   - With `--no-stub`, nanoflash does not load the stub.
+
+  The load of the stub uses blocks of 6144 bytes. On an ESP32-S2 or ESP32-S3 that is connected
+  through its USB-OTG device, and on a port without a USB identity, nanoflash uses blocks of 2048
+  bytes, as esptool does: the ROM loader cannot take the large blocks over USB-OTG.
 
   The stub of this version cannot restart the chip when it is asked to. A board with the reset
   `espressif-classic` or `espressif-usb-serial-jtag` leaves the stub when nanoflash resets it into
   its application. A board with the reset `none` or `custom` has no line for that: the chip keeps
-  running the stub, nanoflash prints a note, and you must reset the board by hand. For such a
-  board, `--no-stub` leaves the chip in the ROM loader, which starts the application at the end.
-  The reset after a read through the stub was tested in replays, and with USB-Serial-JTAG on no
-  board.
+  running the stub, and the reset into the application fails. After a complete read, the file is
+  kept and nanoflash prints the warning `reset-failed`: press the reset button of the board. For
+  such a board, `--no-stub` leaves the chip in the ROM loader, which starts the application at the
+  end. The reset after a read through the stub was tested in replays, and with USB-Serial-JTAG on
+  no board.
 
 - **Espressif, through the ROM loader (`--no-stub`).** One `READ_FLASH_SLOW` command reads 64
   bytes, so the 4 MiB of a common flash need 65536 commands. Each command and its answer have 96

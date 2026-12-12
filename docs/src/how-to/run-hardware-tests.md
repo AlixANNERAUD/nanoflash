@@ -24,13 +24,13 @@ x86-64 or AArch64 Linux machine with libslirp (Debian: `libslirp0`). For each ch
    the emulated flash (`cmp`),
 5. starts QEMU again on that flash, reads the application image with `nanoflash read --no-stub`
    (the ROM command `READ_FLASH_SLOW`) and compares the bytes with the expected image, then does
-   the same for a range that starts and ends inside a word. On the ESP32-C3 it also reads these
-   two ranges through the flasher stub (the default), and a range of 260 KiB that takes two stub
-   commands. The stub of the ESP32 starts in this QEMU but sends no greeting, so the ESP32 reads
-   through the ROM only. The stub reads use no reset sequence, because the pseudo-terminal of QEMU
-   has no modem control lines. Each read has its own QEMU session: a command
-   that ends leaves the ROM loader to run the application, which is not valid, and the loader does
-   not answer after that,
+   the same for a range that starts inside a word. On the ESP32-C3 it also reads the first range
+   through the flasher stub (the default), a range that starts and ends inside a word, and a range
+   of 260 KiB that takes two stub commands. The stub of the ESP32 starts in this QEMU but sends no
+   greeting, so the ESP32 reads through the ROM only. The stub reads use no reset sequence,
+   because the pseudo-terminal of QEMU has no modem control lines. Each read has its own QEMU
+   session: a command that ends leaves the ROM loader to run the application, which is not valid,
+   and the loader does not answer after that,
 6. replays the recordings with `--replay`, which must succeed: the recorder and the replayer agree
    on the traffic of the real ROM.
 

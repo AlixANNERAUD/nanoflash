@@ -149,8 +149,9 @@ start_qemu
 stop
 cmp "$qemu_directory/flash.bin" "$qemu_directory/expected.bin"
 
-# Read the flash back: the application image, then a range that starts and ends inside a word
-# and crosses the partition table (0x7ff5 and 8211 are not multiples of four). Each read starts
+# Read the flash back: the application image, then a range that starts inside a word and crosses
+# the partition table (0x7ff5 is not a multiple of four; the range of the stub also ends inside a
+# word: 0x7ff5 and 8210 end at 0xa007). Each read starts
 # QEMU again on the flash that it holds: a command that ends leaves the ROM loader to run the
 # application, which is not a valid one, and the loader does not answer after that. The options
 # after the size go to `nanoflash read`.
@@ -177,7 +178,7 @@ read_back read-unaligned 0x7ff5 8211 --no-stub
 # whole image and the partition table.
 if [ "$chip" = esp32c3 ]; then
     read_back read-stub 0x10000 8192
-    read_back read-stub-unaligned 0x7ff5 8211
+    read_back read-stub-unaligned 0x7ff5 8210
     read_back read-stub-large 0 266240
 fi
 
@@ -198,7 +199,7 @@ replay_back read 0x10000 8192 --no-stub
 replay_back read-unaligned 0x7ff5 8211 --no-stub
 if [ "$chip" = esp32c3 ]; then
     replay_back read-stub 0x10000 8192
-    replay_back read-stub-unaligned 0x7ff5 8211
+    replay_back read-stub-unaligned 0x7ff5 8210
     replay_back read-stub-large 0 266240
 fi
 echo "$chip: flashed, flash content identical, read back through the ROM loader and, on the esp32c3, the flasher stub, transcripts replayed"
