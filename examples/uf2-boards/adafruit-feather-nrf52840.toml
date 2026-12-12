@@ -1,0 +1,18 @@
+# An Adafruit Feather nRF52840 Express with the Adafruit nRF52 bootloader. Press the reset button
+# twice to show the drive FTHR840BOOT, or use the 1200-baud touch of the Arduino core.
+#
+# The USB identities (239a:8029 for the application, 239a:0029 for the bootloader) and the start
+# of the application (0x26000, after the SoftDevice S140 6.1.1; it is 0x27000 after S140 7.x) are
+# those of Adafruit's documentation. They were not checked on a board.
+[[board]]
+identifier = "adafruit-feather-nrf52840"
+name = "Adafruit Feather nRF52840 Express"
+protocol = "uf2"
+chip = "nrf52840"
+reset = "uf2-touch-1200"
+application-devices = [{ vendor = 0x239a, product = 0x8029 }]
+bootloader-devices = [{ vendor = 0x239a, product = 0x0029 }]
+
+[[board.image]]
+offset = 0x26000
+path = "firmware.bin"

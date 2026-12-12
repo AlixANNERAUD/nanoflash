@@ -1,0 +1,51 @@
+# An ESP32-S3-DevKitC-1 with 8 MiB of flash that runs TinyUF2 (https://github.com/adafruit/tinyuf2,
+# release 0.36.0, the archive tinyuf2-espressif_esp32s3_devkitc_1-0.36.0.zip). TinyUF2 is a
+# behaviour reference: this file lists facts about its flash layout and contains no code from it.
+#
+# Unpack the archive into the directory "tinyuf2" next to this file. The steps are in the guide:
+# docs/src/how-to/flash-a-uf2-board.md.
+
+# Step 1: install TinyUF2 on the board, through the ROM loader of the chip. Use the USB port of the
+# chip (labelled USB), not the port of the serial bridge. The partition table is not an image:
+# nanoflash writes it from the layout, and it is the partition-table.bin of the archive.
+[[board]]
+identifier = "esp32-s3-tinyuf2-install"
+name = "ESP32-S3-DevKitC-1, install TinyUF2"
+protocol = "espressif"
+chip = "esp32-s3"
+layout = "esp32-s3-tinyuf2.layout.toml"
+reset = "espressif-usb-serial-jtag"
+application-devices = [{ vendor = 0x303a, product = 0x1001 }]
+bootloader-devices = [{ vendor = 0x303a, product = 0x1001 }]
+
+[[board.image]]
+partition = "bootloader"
+path = "tinyuf2/bootloader.bin"
+sha256 = "9c2c8493659f1f7902aec1d36825e445b5f7756e6f0225099cb7dc69634735ea"
+
+[[board.image]]
+partition = "otadata"
+path = "tinyuf2/ota_data_initial.bin"
+sha256 = "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+
+[[board.image]]
+partition = "uf2"
+path = "tinyuf2/tinyuf2.bin"
+sha256 = "a0a282a7d022a84c2d0c4d666e70718709d7935cad08d8026106a16bd9b68f7a"
+
+# Step 2: write an application through the drive of TinyUF2. TinyUF2 writes it to the partition
+# ota_0, whatever the address in the file, so the file holds one image from address 0. The image
+# is blinky.uf2 of the archive; replace the path with your own .bin or .uf2 file.
+[[board]]
+identifier = "esp32-s3-tinyuf2"
+name = "ESP32-S3-DevKitC-1, TinyUF2 drive"
+protocol = "uf2"
+chip = "esp32-s3"
+layout = "esp32-s3-tinyuf2.layout.toml"
+reset = "none"
+bootloader-devices = [{ vendor = 0x303a, product = 0x7002 }]
+
+[[board.image]]
+partition = "ota_0"
+path = "tinyuf2/blinky.uf2"
+sha256 = "04d06420095c8def049317fa4fdefee7158bd4ca3b09f49e54bcaa179b2ee7a7"

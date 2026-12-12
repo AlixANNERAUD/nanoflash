@@ -196,3 +196,58 @@ fn a_misplaced_image_writes_nothing() {
     assert!(volume.file(UF2_FILE_NAME).is_none());
     assert!(!volume.is_gone());
 }
+
+fn example(name: &str) -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/uf2-boards")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[test]
+fn the_example_boards_are_valid() {
+    for (name, boards) in [
+        ("esp32-s3-tinyuf2.toml", 2),
+        ("raspberry-pi-pico.toml", 1),
+        ("adafruit-feather-nrf52840.toml", 1),
+    ] {
+        let manifest = Manifest::from_toml(&example(name)).unwrap();
+        assert_eq!(manifest.boards.len(), boards, "{name}");
+    }
+    let manifest = Manifest::from_toml(&example("esp32-s3-tinyuf2.toml")).unwrap();
+    assert_eq!(
+        manifest.boards[1].protocol,
+        nanoflash::manifest::Protocol::Uf2
+    );
+    assert_eq!(manifest.boards[1].chip, "esp32-s3");
+}
+
+/// The table that nanoflash writes for the layout of the example is the partition table of the
+/// TinyUF2 release `0.36.0` for the ESP32-S3-DevKitC-1 with 8 MiB of flash
+/// (`ports/espressif/partitions-8MB.csv`): the same names, offsets and sizes.
+#[test]
+fn the_tinyuf2_layout_has_the_partitions_of_the_release() {
+    let layout = nanoflash::layout::Layout::from_toml(&example("esp32-s3-tinyuf2.layout.toml"))
+        .unwrap()
+        .resolve()
+        .unwrap();
+    let table = nanoflash::table::espressif::write(&layout).unwrap();
+    let parsed = esp_idf_part::PartitionTable::try_from_bytes(table).unwrap();
+    let found: Vec<(String, u32, u32)> = parsed
+        .partitions()
+        .iter()
+        .map(|partition| (partition.name(), partition.offset(), partition.size()))
+        .collect();
+    let expected: Vec<(String, u32, u32)> = [
+        ("nvs", 0x9000, 20 * 1024),
+        ("otadata", 0xe000, 8 * 1024),
+        ("ota_0", 0x10000, 2048 * 1024),
+        ("ota_1", 0x210000, 2048 * 1024),
+        ("uf2", 0x410000, 256 * 1024),
+        ("ffat", 0x450000, 3776 * 1024),
+    ]
+    .iter()
+    .map(|(name, offset, size)| (name.to_string(), *offset, *size))
+    .collect();
+    assert_eq!(found, expected);
+}

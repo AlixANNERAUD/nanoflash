@@ -1,0 +1,21 @@
+# A Raspberry Pi Pico (RP2040). The boot ROM of the chip is the UF2 bootloader: hold the BOOTSEL
+# button while you plug the board in, and the board shows the drive RPI-RP2.
+#
+# The USB identities are those in the documentation of Raspberry Pi (2e8a:0003 for the boot ROM,
+# 2e8a:000a for the default USB serial port of the Pico SDK). They were not checked on a board.
+[[board]]
+identifier = "raspberry-pi-pico"
+name = "Raspberry Pi Pico"
+protocol = "uf2"
+chip = "rp2040"
+# The application has no way to ask for the boot ROM unless it implements the reset by 1200 baud
+# (the Pico SDK option PICO_STDIO_USB_ENABLE_RESET_VIA_BAUD_RATE): then use "uf2-touch-1200".
+reset = "none"
+application-devices = [{ vendor = 0x2e8a, product = 0x000a }]
+bootloader-devices = [{ vendor = 0x2e8a, product = 0x0003 }]
+
+# The flash of the RP2040 is at 0x10000000. The offset is from there: the image starts with the
+# second stage bootloader of the Pico SDK.
+[[board.image]]
+offset = 0x0
+path = "firmware.bin"

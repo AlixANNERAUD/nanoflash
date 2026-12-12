@@ -1,0 +1,64 @@
+# The flash of an ESP32-S3 board that runs TinyUF2, with 8 MiB of flash.
+#
+# The partitions are those of ports/espressif/partitions-8MB.csv in TinyUF2
+# (https://github.com/adafruit/tinyuf2). TinyUF2 is a behaviour reference: this file lists facts
+# about its partition table and contains no code from it.
+[flash]
+size = "8 MiB"
+alignment = "4 KiB"
+base-address = 0x0
+
+# The second stage bootloader of the ESP32-S3 starts at the first byte of the flash.
+[[partition]]
+name = "bootloader"
+role = "bootloader"
+offset = 0x0
+size = "32 KiB"
+
+[[partition]]
+name = "partition-table"
+role = "partition-table"
+offset = 0x8000
+size = "4 KiB"
+
+[[partition]]
+name = "nvs"
+role = "custom"
+size = "20 KiB"
+espressif = { type = "data", subtype = "nvs" }
+
+[[partition]]
+name = "otadata"
+role = "custom"
+size = "8 KiB"
+espressif = { type = "data", subtype = "ota" }
+
+# TinyUF2 writes every UF2 file to the partition ota_0, and the application starts from it.
+# The names are those of TinyUF2: the table that nanoflash writes for this layout is then
+# byte for byte the partition-table.bin of the TinyUF2 release.
+[[partition]]
+name = "ota_0"
+role = "update"
+slot = 0
+size = "2048 KiB"
+alignment = "64 KiB"
+
+[[partition]]
+name = "ota_1"
+role = "update"
+slot = 1
+size = "2048 KiB"
+alignment = "64 KiB"
+
+# TinyUF2 itself is the factory application.
+[[partition]]
+name = "uf2"
+role = "firmware"
+size = "256 KiB"
+alignment = "64 KiB"
+
+[[partition]]
+name = "ffat"
+role = "storage"
+filesystem = "fat"
+size = "remaining"
