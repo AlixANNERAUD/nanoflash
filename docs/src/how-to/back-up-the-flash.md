@@ -130,8 +130,9 @@ The speed depends on the number of commands, because each command waits for its 
   - When the stub does not start, nanoflash prints a note with the reason, resets the board into
     download mode, connects again (with the same attempts as for a first connection) and reads
     through the ROM loader. This needs a reset sequence with lines: with the reset `none`, the
-    chip stays in the stub, which does not answer `SYNC`, and the read fails with the error
-    `no-sync`.
+    chip stays in the stub. The stub answers `SYNC` with a status of 2 bytes, and nanoflash,
+    which expects the status of 4 bytes of the ROM loader, refuses the answer: the read fails
+    with the error `no-sync`.
   - With `--no-stub`, nanoflash does not load the stub.
 
   The load of the stub uses blocks of 6144 bytes. On an ESP32-S2 or ESP32-S3 that is connected

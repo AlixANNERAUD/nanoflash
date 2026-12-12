@@ -663,10 +663,11 @@ fn reads_the_application_from_the_rom_loaders_of_qemu() {
 }
 
 /// The recorded reads of the flasher stub of the ESP32-C3 in QEMU, which is the default: the
-/// application image, then a range that starts and ends inside a word (0x7ff5 and 8210 end at
-/// 0xa007; the stub reads whole words and the sink gets only the bytes asked for). The stub reads
-/// in frames of 4096 bytes and checks one command with one digest, so the sink gets the range in
-/// one chunk. The board has no reset, so the reset into the application fails with a warning.
+/// application image, then a range that starts and ends inside a word (8210 bytes from 0x7ff5
+/// end at 0xa007; nanoflash asks the stub for whole words and gives the sink only the bytes
+/// asked for). The stub reads in frames of 4096 bytes and checks one command with one digest, so
+/// the sink gets the range in one chunk. The board has no reset, so the reset into the
+/// application fails with a warning.
 #[cfg(feature = "espressif-stub")]
 #[test]
 fn reads_through_the_flasher_stub_of_qemu() {

@@ -4,7 +4,7 @@
 # is the default. CHANGE_BAUDRATE to 460800 and back to 115200 for the load, the load of the stub
 # (MEM_BEGIN, MEM_DATA and MEM_END for the text and the data, then the OHAI greeting), SPI_ATTACH,
 # SPI_SET_PARAMS, CHANGE_BAUDRATE to 460800 through the stub, and one READ_FLASH of offset 0x7ff4
-# and length 0x2014 (the stub aligns the range to whole words): a frame of 4096 bytes and an
+# and length 0x2014 (nanoflash aligns the range to whole words): a frame of 4096 bytes and an
 # acknowledgement each, then the MD5 digest of the stub. The board has no reset, so the stub keeps
 # running at the end.
 > c0 00 08 24 00 00 00 00 00 07 07 12 20 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 c0

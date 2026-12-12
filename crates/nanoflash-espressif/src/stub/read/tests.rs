@@ -523,7 +523,8 @@ fn a_chip_that_keeps_115200_baud_changes_nothing() {
 }
 
 /// A board with the classic reset lines. The fallback needs them: with the reset `none`, the
-/// chip does not leave the stub, which ignores `SYNC`.
+/// chip does not leave the stub, and nanoflash refuses the stub's answer to `SYNC`: its status
+/// has 2 bytes, not the 4 bytes of the ROM loader.
 fn classic() -> Setup {
     Setup {
         reset: ResetSequence::EspressifClassic,
