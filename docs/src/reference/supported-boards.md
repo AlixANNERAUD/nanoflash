@@ -13,9 +13,10 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v1` (alias `arduino`) | `atmega328p` | Arduino Uno, Nano, Pro Mini (Optiboot, ATmegaBOOT) | Read-back | Binary, Intel HEX, ELF |
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
+| `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, ESP32 with TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images only: its WebAssembly modules do not have
-the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the command only) and Nordic serial DFU are planned.
+the `elf` feature. The ESP8266 is not supported. USB DFU, CMSIS-DAP (in the command only) and Nordic serial DFU are planned.
 
 ## Espressif
 
@@ -50,6 +51,56 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
   secure download mode: the ROM refuses `MEM_BEGIN` and `SPI_FLASH_MD5`. The stub keeps running
   after a read, so the board needs a reset sequence to start the application again (see [Back up
   the flash](../how-to/back-up-the-flash.md)).
+
+## UF2 (Raspberry Pi Pico, Feather nRF52840, TinyUF2)
+
+A UF2 bootloader shows a FAT drive. nanoflash writes one UF2 file to it and the board restarts. The
+guide [Flash a UF2 board](../how-to/flash-a-uf2-board.md) has the steps.
+
+- UF2 is not a backend of the `Backend` trait: the bootloader restarts after the last block of one
+  file, so there is no sequence of erase, write and verify. The command is `flash_uf2` in the
+  library, and `nanoflash flash` calls it for a board with the protocol `uf2`.
+- **Not verified.** The bootloader has no read-back. The drive that goes away after the copy is
+  the only sign that every block arrived. The report says that the bootloader accepted the file,
+  `verified` is `false`, and the warning `not-verified-uf2` tells why.
+- **Erase.** There is no erase command. An erase entry of the manifest becomes blocks of `0xFF`.
+  `--erase-all` is refused.
+- **Blocks.** The file has blocks of 256 bytes at addresses that are multiples of 256, with the
+  family number of the chip. A file of the memory map has the base address of the flash plus the
+  offset of each image.
+- **Families.** The chip of the board selects the family:
+
+  | `chip =` | Family | Addresses |
+  | --- | --- | --- |
+  | `rp2040` | `0xe48bff56` | Memory map, flash from `0x10000000` |
+  | `nrf52840` | `0xada52840` | Memory map |
+  | `nrf52833` | `0x621e937a` | Memory map |
+  | `samd21` | `0x68ed2b88` | Memory map |
+  | `samd51` | `0x55114460` | Memory map |
+  | `esp32-s2` | `0xbfdd4eee` | Application: one image from address 0 |
+  | `esp32-s3` | `0xc47e5767` | Application: one image from address 0 |
+  | `esp32-p4` | `0x3d308e94` | Application: one image from address 0 |
+
+  The RP2350 is not in the table: nobody checked its families and its erratum for UF2 downloads
+  here. `chip = "uf2:0x<family>"` names a family that the table lacks, with addresses of the
+  memory map from 0.
+- **Application families.** TinyUF2 on an Espressif chip writes every file to the partition
+  `ota_0` and ignores the addresses of the blocks: the file holds one image from address 0.
+  nanoflash refuses a board of such a family with more than one image or with an erase entry.
+- **The drive.** `INFO_UF2.TXT` names the board. The start of its `Board-ID` gives the chip
+  (`RPI-RP2` is the RP2040, `ESP32S3-` the ESP32-S3), and nanoflash refuses a board of another
+  chip with `wrong-chip`. On Linux, macOS and Windows the command looks at the FAT drives that the
+  system mounted, or at the directory of `--volume`.
+- **Entering the bootloader.** The Pico needs BOOTSEL held while it is plugged in. The Feather
+  needs two presses of reset. The reset `uf2-touch-1200` touches the serial port at 1200 baud and
+  waits up to 10 seconds for the drive: use it only for firmware that restarts into the bootloader
+  at that rate.
+- **Browser.** A browser cannot write to the drive. The browser package builds the file
+  (`buildUf2`, in the module `uf2`) and offers it as a download.
+- **Boards tested.** None on hardware. The manifests of the
+  [examples](https://github.com/AlixANNERAUD/nanoflash/tree/main/examples/uf2-boards) are checked
+  against a directory that acts as a drive, and the ESP32-S3 with TinyUF2 against the files of its
+  release. Hardware steps are in the guide.
 
 ## SAM-BA (Arduino Nano 33 BLE, SAMD21)
 

@@ -41,6 +41,7 @@ The exit codes 4 and 5 are not error classes. A run of `monitor` or `run` with e
 | `application-image` | The image source could not build the Espressif application image of an ELF file. |
 | `elf-not-an-application` | An ELF image is written where the Espressif bootloader does not boot an application from: a partition that is not a `firmware` or `update` partition, or an offset that starts no partition of the layout. |
 | `misaligned-application-image` | The Espressif application image of an ELF file is written at an offset that is not a multiple of `0x10000`, or below `0x10000`. |
+| `uf2` | A UF2 file cannot be built or written. The `message` has the cause, with the addresses. Its class is `input` for a plan that nanoflash refuses (a chip without a family, `--erase-all`, an image outside the blocks) and `device` for the drive (none found, several, a write that fails while the drive is there, a drive that stays after the copy). |
 | `image-needs-layout` | An image goes to a partition and the board has no layout. |
 | `unknown-partition` | An image or an erase entry names a partition that the layout does not define. |
 | `misaligned-image` | An image starts at an offset that the flash cannot erase from. |
@@ -145,6 +146,8 @@ the warnings of a `detect` layout, then `erases-to-end`, then
 | `partitions-moved` | The chip has more flash than the minimum of a `detect` layout, and the partitions that move with the flash start elsewhere than on the minimum. |
 | `flash-size-not-detected` | The chip did not report its flash size: a `detect` layout stays resolved for its minimum. |
 | `reset-failed` | A read is complete and its bytes are kept, and the board did not leave its bootloader: press its reset button. Only `read` gives it. It also tells that an Espressif chip still runs the flasher stub, on a board without reset lines. |
+| `not-verified-uf2` | A UF2 bootloader restarts after it takes the file, so nothing was read back: the drive that went away is the only sign that every block arrived. |
+| `uf2-write-ended-with-error` | The write to a UF2 drive reported an error after the drive went away. The bootloader restarts when it has the last block, so the file counts as accepted. |
 | `elf-segments-not-written` | An ELF image has loadable segments that are not part of the program memory of the chip (on AVR, the data, EEPROM, fuse and lock spaces from `0x800000`). They are not written. |
 
 `layout check` also warns when a manifest image of the partition table differs from the generated

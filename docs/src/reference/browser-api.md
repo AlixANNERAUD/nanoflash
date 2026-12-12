@@ -13,6 +13,8 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 | `detect({ protocol, port?, onProgress? }): Promise<ChipInformation>` | Tells what chip the device on a port is. Without `port`, asks the user to choose one. |
 | `checkLayout(text, images, name?, options?): Promise<LayoutReport>` | Checks a layout. `images` is a list of `{ partition, size }`. |
 | `writeLayout(text, format, name?, options?): Promise<Uint8Array>` | Writes a table: `"espressif"`, `"mbr"`, `"linker"` or `"constants"`. |
+| `buildUf2(manifestUrl, options?): Promise<Uf2File>` | Builds the UF2 file of a board with the protocol `uf2`: `options.boardIdentifier` names the board and `options.flashSize` the flash size of a `detect` layout. Gives `{ bytes, fileName }`. Uses the module `uf2`, which has no serial transport. |
+| `downloadUf2(file): void` | Offers a `Uf2File` as a download. Call it from a click handler. The user copies the file to the drive of the board, because a browser cannot write to it. |
 | `loadBackend(protocol): Promise<BackendModule>` | Imports the WebAssembly module of a protocol. |
 | `NanoflashError` | The class of every failure. |
 | `camelize`, `fromWasm` | Helpers that turn the values of the library into the types of the package. |

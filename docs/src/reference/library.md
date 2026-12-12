@@ -37,7 +37,8 @@ No feature is enabled by default. Every feature only adds code.
 
 A function that needs a missing feature refuses with an error instead of failing to compile in
 two places: `Backends::new` returns `protocol-not-enabled` for a protocol whose feature is off, and
-image preparation returns `elf-not-enabled` for an ELF image without the `elf` feature.
+image preparation returns `elf-not-enabled` for an ELF image without the `elf` feature, and
+`image-rejected` for a UF2 image without the `uf2` feature.
 
 ## Modules
 
@@ -49,7 +50,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `manifest` | | `nanoflash-layout` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
 | `transport` | | `nanoflash-layout` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
 | `backend`, `error` | `flash` | `nanoflash-backend`, `nanoflash-flash` | The `Backend` trait, progress events, the errors and their class. `Backends` is in `nanoflash-flash`. |
-| `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash, read and detect orchestration, `image_build`. |
+| `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash, read and detect orchestration, `image_build`, and with `uf2`: UF2 images, `image_build_uf2` and `flash_uf2` (a UF2 drive, outside the `Backend` trait), `touch_for_volume`. |
 | `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, reads, the loading of a flasher stub into RAM and the read through it (the stubs with `espressif-stub`). |
 | `samba` | `samba` | `nanoflash-samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |

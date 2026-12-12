@@ -42,7 +42,7 @@ partition = "nvs"
 | --- | --- | --- |
 | `identifier` | yes | The board, as `--board-identifier`, `boardIdentifier` and `board-identifier` of the Cargo metadata name it. |
 | `name` | no | A name for people. |
-| `protocol` | yes | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`) or `avr109`. The aliases are the names of Arduino's `boards.txt`. |
+| `protocol` | yes | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109` or `uf2`. The aliases are the names of Arduino's `boards.txt`. |
 | `chip` | yes | The chip. See [Supported boards](supported-boards.md). |
 | `layout` | no | The layout file, relative to the manifest, or a URL in the browser. Without a layout, images are placed by offset only. |
 | `reset` | no | The reset sequence. See [Reset sequences](#reset-sequences). |
@@ -140,7 +140,7 @@ size = "24 KiB"
 | `espressif-classic` | DTR and RTS through a UART bridge, as on most ESP32 boards. |
 | `espressif-usb-serial-jtag` | The USB-Serial-JTAG peripheral of the ESP32-S3, ESP32-C3 and later chips. |
 | `touch-1200` | Open the port at 1200 baud and clear DTR: the sketch restarts into its bootloader, which appears as another USB device. SAM-BA and AVR109 boards. |
-| `uf2-touch-1200` | The same touch, for UF2 bootloaders, which no backend supports yet. |
+| `uf2-touch-1200` | The same touch, for UF2 bootloaders. `flash` then waits up to 10 seconds for the drive of the bootloader, and opens no serial port after the touch. Only the protocol `uf2` accepts it. |
 | `none` | No reset: the board is already in its bootloader. |
 | `{ custom = [...] }` | A list of steps, each `{ dtr = true, rts = false, wait = "100 ms" }`. `wait` is a number of milliseconds or text such as `"100 ms"` or `"2 s"`, at most 10 s. |
 
@@ -152,6 +152,14 @@ Mega 2560) are reset by a pulse on DTR. A sequence that does not apply to the pr
 (`unsupported-reset`).
 
 ## Several boards in one manifest
+
+A board with the protocol `uf2` takes the chip of its family (`rp2040`, `nrf52840`, `esp32-s3`)
+or `uf2:0x<family>`. Its images go to the drive of the bootloader as one file: see [Flash a UF2
+board](../how-to/flash-a-uf2-board.md). A UF2 file is also an image for every protocol: a file
+that starts with the UF2 magic number or is named `.uf2` is decoded into the flat image that it
+describes, after the SHA-256 check. Its first address must be the base address of the flash plus
+the offset of the image. A UF2 file of an Espressif family holds one image from address 0 and goes
+where the image is placed.
 
 A manifest may list several boards, of one protocol or of several. `flash` picks the one whose
 chip matches what the backend detects (as esp-web-tools does with `chipFamily`), or the one that

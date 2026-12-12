@@ -156,10 +156,14 @@ browser).
   [uftwo](https://crates.io/crates/uftwo) 0.3.0 (MPL-2.0, not used).
 - [picotool](https://github.com/raspberrypi/picotool) 2.3.1: BSD-3-Clause.
 
-**Decision:** encode blocks ourselves (a 32-byte header and a 476-byte payload; about 50 lines);
-native
-writes copy the file onto the mounted drive, the browser writes through the File System Access
-API (a directory picker on the board's drive).
+- [TinyUF2](https://github.com/adafruit/tinyuf2) 0.36.0 (MIT): a behaviour reference for the
+  Espressif chips: the partition table of its 8 MiB release, the family numbers, `INFO_UF2.TXT`
+  and the entry by GPIO0. No code is taken from it.
+
+**Decision:** encode and decode blocks ourselves (`nanoflash-uf2`, `no_std`, no panics, fallible
+allocation). `uf2-decode` reads our files back in the tests only. Native writes copy the file
+onto the mounted drive. The browser builds the file for a download: a directory picker on the
+drive (File System Access API) needs tests on hardware first.
 
 ### CMSIS-DAP and Nordic serial DFU (later)
 

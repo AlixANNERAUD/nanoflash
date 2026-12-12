@@ -13,8 +13,8 @@ choices.
 - One asynchronous code path for every backend, running natively and in WebAssembly over a
   transport trait.
 - Backends, in order: Espressif ROM loader, SAM-BA (with the Arduino dialect of bossac), the
-  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU, UF2, then CMSIS-DAP
-  (in the command only) and Nordic serial DFU.
+  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU, then CMSIS-DAP
+  (in the command only) and Nordic serial DFU. UF2 bootloaders are a copy step, not a backend.
 - Binary, Intel HEX and ELF images for every backend.
 - A `build` feature, so that the `build.rs` of a firmware reads the same layout file: one source of
   truth.
@@ -84,7 +84,7 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 | Espressif partition table | `md-5` | About 100 lines: 32-byte entries and the MD5 row. `esp-idf-part` (needs `std`, `regex`, `deku`) is a test-only dependency that reads the output back. |
 | MBR | none | About 50 lines: four 16-byte entries and the signature. `mbrman` is a test-only dependency. |
 | USB DFU (later) | `dfu-core` (`no_std`, sans-I/O) | Glue to the USB transport, DfuSe. |
-| UF2 (later) | none (the format is a 32-byte header) | Encoder, family identifiers, drive handling. |
+| UF2 | none: `uftwo` is MPL-2.0, its writer needs `std` and its functions can panic; `uf2_block` has one release, from 2020. `uf2-decode` is a test-only dependency that reads our files back. | Encoder, decoder, family table, `INFO_UF2.TXT` reader and drive traits in `nanoflash-uf2`. TinyUF2, the Adafruit nRF52 bootloader and the Pico SDK are behaviour references only. |
 | CMSIS-DAP (later) | `probe-rs` natively; none in the browser | Glue in the command. |
 
 `espflash` as a dependency was considered: it builds for WebAssembly without its serial feature.
@@ -161,6 +161,20 @@ The work came in stacked deliverables, one pull request each:
    of the command on its GitHub release. Tested by dry runs of `binaries.yml`. The first real
    release has not happened yet.
 
-Next, in this order unless the order changes: the GPT writer and file system images, USB DFU, UF2,
-CMSIS-DAP, Nordic serial DFU. UF2 in the browser will write through the File System Access API: the
-user picks the drive of the board once.
+Next, in this order unless the order changes: the GPT writer and file system images, USB DFU,
+CMSIS-DAP, Nordic serial DFU. UF2 is done in the library and the command. In the browser it builds
+a file for a download. Writing it through the File System Access API (the user picks the drive
+once) needs tests on hardware first.
+
+### UF2 is an image format and a copy step
+
+UF2 is outside the `Backend` trait. A UF2 bootloader restarts after the last block of one file,
+so a second `write` finds no drive, `verify` has nothing to read and there is no erase. A backend
+would have to hold the segments in `write` and copy them in `reset_to_application`, after a
+`verify` that does nothing. That hides the real sequence from the report. nanoflash has instead the
+image format (`nanoflash-uf2`: encoder, decoder, family table, `INFO_UF2.TXT` reader) and one
+function, `flash_uf2`, that checks everything, builds the file, decodes it again and compares it
+with the plan, and only then writes it. The drive that goes away means that the bootloader took
+every block: the report says `accepted`, `verified` is `false`, and a warning tells why. An error
+of the write after the drive went away counts as accepted, because Linux reports an input/output
+error when a device leaves during the flush.

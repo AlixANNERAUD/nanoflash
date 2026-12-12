@@ -6,7 +6,7 @@ the serial output of a board. It has these subcommands:
 ```text
 nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <manifest>] [--board-identifier <identifier>] [--flash-size <size>] [--json]
 nanoflash layout write <layout> --format espressif|mbr|linker|constants --output <file> [--flash-size <size>] [--json]
-nanoflash flash [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
+nanoflash flash [--board <manifest>] [--port <port>] [--volume <directory>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
 nanoflash read [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--progress <format>] [--json]
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--format binary|uf2] [--fill] [--flash-size <size>] [--json]
@@ -120,7 +120,8 @@ Writes the images of a board to the device on a serial port.
 | Option | Meaning |
 | --- | --- |
 | `--board <manifest>` | The board manifest (TOML or JSON). By default the board of the Cargo package. |
-| `--port <port>` | The serial port. By default the only one that suits the board. |
+| `--port <port>` | The serial port. By default the only one that suits the board. For a UF2 board with the reset `uf2-touch-1200`, the port to touch at 1200 baud. |
+| `--volume <directory>` | The directory where the system mounted the drive of a UF2 bootloader. It makes `flash` write the images as one UF2 file to that drive. By default, for a manifest whose boards all have the protocol `uf2`, the FAT drive that has `INFO_UF2.TXT`. |
 | `--board-identifier <identifier>` | The board of the manifest to flash, when the device cannot tell. By default the one that the Cargo package names. |
 | `--erase-all` | Erase the whole flash first, from the lowest offset that the bootloader writes to the end. A protected bootloader stays. On AVR, pages are programmed with `0xFF` up to where the bootloader starts. |
 | `--no-verify` | Do not check what was written (MD5, CRC-16 or read-back). |
@@ -151,6 +152,11 @@ $ nanoflash flash --board boards/esp32-s3-detect.toml
 warning: the chip has 0x800000 bytes of flash, more than the minimum of 0x400000 of the layout, so partitions grew: "storage" from 0xe0000 to 0x4e0000 bytes; the bootloader image must be built for this flash size or with flash size detection
 flashed esp32-s3-devkitc-detect (esp32-s3, 8 MiB)
 ```
+
+On a UF2 board, `flash` copies the file `NANOFLASH.UF2` to the drive and waits up to 10 seconds
+for the drive to go away. It prints `accepted by the bootloader` in place of `verified`, because a
+UF2 bootloader cannot be read back. `--erase-all` and `--no-verify` do not apply, and `--erase-all`
+is refused. See [Flash a UF2 board](../how-to/flash-a-uf2-board.md).
 
 ## `nanoflash read`
 
