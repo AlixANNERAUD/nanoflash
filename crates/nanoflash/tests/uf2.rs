@@ -377,7 +377,8 @@ fn the_gaps_of_a_uf2_image_are_not_written() {
         .iter()
         .map(|segment| (segment.address, segment.data.len()))
         .collect();
-    assert_eq!(parts, [(0x2000, 256), (0x8000, 256)]);
+    // Each part is padded with 0xFF to the erase unit, which the bootloader erases anyway.
+    assert_eq!(parts, [(0x2000, 0x1000), (0x8000, 0x1000)]);
 }
 
 #[test]
@@ -440,4 +441,81 @@ fn no_matching_board_names_the_drive_and_its_board_identifier() {
     assert!(text.contains("RPI-RP2"), "{text}");
     assert!(text.contains("Board-ID RPI-RP2"), "{text}");
     assert!(volume.file(UF2_FILE_NAME).is_none());
+}
+
+const PICO_TWO_IMAGES: &str = "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\n[[board.image]]\noffset = 0x0\npath = \"a.bin\"\n[[board.image]]\noffset = 0x1000\npath = \"b.bin\"\n[[board.erase]]\noffset = 0x8000\nsize = 0x1000\n";
+
+/// The RP2040 boot ROM erases the sector of a block from the number of the block (`number *
+/// 256 / 4096`), not from its address. A segment must therefore end on the erase unit, or the
+/// blocks of the next segment would share the sector number of the previous one and their
+/// sector would not be erased.
+#[test]
+fn every_segment_ends_on_the_erase_unit_and_block_numbers_follow_the_sectors() {
+    let files = [("a.bin", vec![1u8; 0x100]), ("b.bin", vec![2u8; 0x1100])];
+    let file = build(PICO_TWO_IMAGES, &files).unwrap();
+    let decoded = decode(&file, Some(0xe48b_ff56)).unwrap();
+    assert!(!decoded.segments.is_empty());
+    for segment in &decoded.segments {
+        assert_eq!(segment.data.len() % 0x1000, 0, "{:#x}", segment.address);
+        assert_eq!(segment.address % 0x1000, 0);
+    }
+    // The first image (0x0 to 0x100) and the second (0x1000 on) touch at the end of the unit:
+    // block 16 is the first block of the second image, in sector 1.
+    for (number, block) in file.chunks(512).enumerate() {
+        let address = u32::from_le_bytes([block[12], block[13], block[14], block[15]]);
+        if address < 0x1000_8000 {
+            assert_eq!(
+                (number * 256 / 4096) as u32,
+                (address - 0x1000_0000) / 4096,
+                "block {number} at {address:#x}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_image_that_ends_inside_a_unit_is_padded_to_the_end_of_the_unit() {
+    let manifest = "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\n[[board.image]]\noffset = 0x0\npath = \"a.bin\"\n[[board.image]]\noffset = 0x2000\npath = \"b.bin\"\n";
+    let file = build(
+        manifest,
+        &[("a.bin", vec![1u8; 0x1100]), ("b.bin", vec![2u8; 0x100])],
+    )
+    .unwrap();
+    let decoded = decode(&file, None).unwrap();
+    // 0x1100 bytes are padded to 0x2000, where the second image starts: the blocks follow each
+    // other, so the decoder reports one segment, and it ends on the 4 KiB unit.
+    let parts: Vec<(u64, usize)> = decoded
+        .segments
+        .iter()
+        .map(|segment| (segment.address - 0x1000_0000, segment.data.len()))
+        .collect();
+    assert_eq!(parts, [(0, 0x3000)]);
+}
+
+#[test]
+fn a_segment_whose_last_unit_reaches_another_partition_is_refused() {
+    // Partitions that do not end on the 4 KiB erase unit.
+    let layout = "[flash]\nsize = \"2 MiB\"\nalignment = 256\nbase-address = 0x10000000\n[[partition]]\nname = \"application\"\nrole = \"firmware\"\noffset = 0x1000\nsize = 0x1100\n[[partition]]\nname = \"settings\"\nrole = \"storage\"\nfilesystem = \"fat\"\nsize = \"remaining\"\n";
+    let manifest = "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\nlayout = \"layout.toml\"\n[[board.image]]\npartition = \"application\"\npath = \"a.bin\"\n";
+    let build_size = |size: usize| {
+        build(
+            manifest,
+            &[
+                ("layout.toml", layout.as_bytes().to_vec()),
+                ("a.bin", vec![1u8; size]),
+            ],
+        )
+    };
+    let error = build_size(0x1100).unwrap_err();
+    let text = error.to_string();
+    assert_eq!(error.class(), ErrorClass::Input, "{text}");
+    assert!(
+        text.contains("\"application\"")
+            && text.contains("\"settings\"")
+            && text.contains("0x2100")
+            && text.contains("0x3000"),
+        "{text}"
+    );
+    // An image that ends on the unit is fine.
+    assert!(build_size(0x1000).is_ok());
 }

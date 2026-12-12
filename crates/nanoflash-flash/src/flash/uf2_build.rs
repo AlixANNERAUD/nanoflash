@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use nanoflash_backend::error::{Error, ErrorClass};
 use nanoflash_layout::layout::{ResolvedLayout, Role};
 use nanoflash_layout::manifest::Board;
-use nanoflash_uf2::{Addressing, Family, PAYLOAD_SIZE, Segment, encode, family_for_chip};
+use nanoflash_uf2::{Addressing, Family, Segment, encode, family_for_chip};
 
 use super::prepare::{Prepared, PreparedImage, place_for_flash, prepare, select_board};
 use super::{ImageSource, ImageVerifier};
@@ -34,9 +34,70 @@ fn failure(message: impl Into<alloc::string::String>) -> Error {
     }
 }
 
-fn round_up(value: u64) -> u64 {
-    let unit = PAYLOAD_SIZE as u64;
+fn round_up(value: u64, unit: u64) -> u64 {
     value.div_ceil(unit).saturating_mul(unit)
+}
+
+/// A copy of `bytes` whose allocation can fail.
+fn copy(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut copy: Vec<u8> = Vec::new();
+    copy.try_reserve_exact(bytes.len())
+        .map_err(|_| Error::OutOfMemory {
+            what: "UF2 image".to_string(),
+            size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        })?;
+    copy.extend_from_slice(bytes);
+    Ok(copy)
+}
+
+/// Refuses a piece whose last erase unit reaches into another partition: the bootloader erases the
+/// whole unit, so the part of that partition in it would become `0xFF`.
+fn check_last_unit(
+    board: &Board,
+    layout: &ResolvedLayout,
+    label: &str,
+    end: u64,
+    unit: u64,
+) -> Result<(), Error> {
+    let unit_end = round_up(end, unit);
+    if unit_end == end {
+        return Ok(());
+    }
+    let holds = |partition: &nanoflash_layout::layout::ResolvedPartition, address: u64| {
+        partition.offset <= address && address < partition.end()
+    };
+    let own = layout
+        .partitions
+        .iter()
+        .find(|partition| holds(partition, end.saturating_sub(1)));
+    let other = layout.partitions.iter().find(|partition| {
+        partition.offset < unit_end
+            && partition.end() > end
+            && own.is_none_or(|own| own.definition.name != partition.definition.name)
+    });
+    let Some(other) = other else {
+        return Ok(());
+    };
+    let inside = own.map_or_else(
+        || "no partition".to_string(),
+        |own| {
+            format!(
+                "the partition \"{}\" (0x{:x} to 0x{:x})",
+                own.definition.name,
+                own.offset,
+                own.end()
+            )
+        },
+    );
+    Err(failure(format!(
+        "the UF2 bootloader of the chip \"{}\" erases whole units of 0x{unit:x} bytes: \"{}\" of the board \"{}\" ends at 0x{end:x} in {inside}, and the unit up to 0x{unit_end:x} reaches the partition \"{}\" (0x{:x} to 0x{:x}), which would be erased: end it on a multiple of 0x{unit:x}",
+        board.chip,
+        label,
+        board.identifier,
+        other.definition.name,
+        other.offset,
+        other.end()
+    )))
 }
 
 /// One part of the file: the data of an image, or an erase entry, which is blocks of `0xFF`.
@@ -123,7 +184,7 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
                 }
                 Ok(Plan {
                     family,
-                    segments: alloc::vec![(0, image.bytes.clone())],
+                    segments: alloc::vec![(0, copy(&image.bytes)?)],
                 })
             }
             _ => Err(failure(format!(
@@ -162,15 +223,21 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
         });
     }
     pieces.sort_unstable_by_key(|piece| piece.start);
-    // Pieces that share a block are one segment: the block is written whole. The start of a
-    // segment is the start of an erase, so it must be on the erase unit.
+    // The bootloader erases whole units, and the RP2040 chooses the sector to erase from the
+    // number of the block, not from its address. So every segment ends on the erase unit, padded
+    // with `0xFF`: the bootloader erases that unit anyway, and the block numbers stay in step with
+    // the sectors. Pieces that start in the unit where a segment ends are part of that segment.
+    // The start of a segment is the start of an erase, so it must be on the erase unit.
     let unit = family.erase_unit;
-    let mut groups: Vec<(u64, u64)> = Vec::new();
+    let padded = |address: u64| base.saturating_add(round_up(address.saturating_sub(base), unit));
+    // Each group: the first address, the end of the data and the end after the padding.
+    let mut groups: Vec<(u64, u64, u64)> = Vec::new();
     for piece in &pieces {
         let end = piece.start.saturating_add(piece.size);
         match groups.last_mut() {
-            Some((_, group_end)) if piece.start < round_up(*group_end) => {
-                *group_end = (*group_end).max(end);
+            Some((_, data_end, padded_end)) if piece.start < *padded_end => {
+                *data_end = (*data_end).max(end);
+                *padded_end = padded(*data_end);
             }
             _ => {
                 let offset = piece.start - base;
@@ -190,7 +257,7 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
                         }
                     });
                 }
-                groups.push((piece.start, end));
+                groups.push((piece.start, end, padded(end)));
             }
         }
         if piece.erase && piece.size % unit != 0 {
@@ -202,8 +269,20 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
             });
         }
     }
+    if let Some(layout) = &prepared.layout {
+        // The last unit of a segment: what it holds beyond the data is erased.
+        for (start, data_end, padded_end) in &groups {
+            let last = pieces
+                .iter()
+                .filter(|piece| piece.start >= *start && piece.start < *padded_end)
+                .max_by_key(|piece| piece.start.saturating_add(piece.size));
+            if let Some(last) = last {
+                check_last_unit(board, layout, last.label, *data_end - base, unit)?;
+            }
+        }
+    }
     let mut segments = Vec::with_capacity(groups.len());
-    for (start, end) in groups {
+    for (start, _, end) in groups {
         let size = end - start;
         let out_of_memory = || Error::OutOfMemory {
             what: "UF2 image".to_string(),
@@ -301,7 +380,13 @@ mod tests {
         assert_eq!(decoded.segments.len(), 1);
         assert_eq!(decoded.segments[0].address, 0x1000_1000);
         assert_eq!(decoded.segments[0].data[..300], [7u8; 300]);
-        assert_eq!(decoded.segments[0].data.len(), 512);
+        // The segment is padded with 0xFF to the erase unit of the family.
+        assert_eq!(decoded.segments[0].data.len(), 0x1000);
+        assert!(
+            decoded.segments[0].data[300..]
+                .iter()
+                .all(|byte| *byte == 0xFF)
+        );
     }
 
     #[test]

@@ -809,7 +809,8 @@ fn image_build_writes_a_uf2_file() {
     ]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let bytes = fs::read(&file).unwrap();
-    assert_eq!(bytes.len(), 2 * 512);
+    // The segment is padded with 0xFF to the erase unit of 4 KiB: 16 blocks.
+    assert_eq!(bytes.len(), 16 * 512);
     assert_eq!(bytes[..4], *b"UF2\n");
     // The target address of the first block, and the family identifier.
     assert_eq!(bytes[12..16], 0x1000_1000u32.to_le_bytes());
@@ -888,7 +889,7 @@ fn flash_copies_a_uf2_file_to_the_drive() {
     assert!(stdout.contains("accepted by the bootloader"), "{stdout}");
     assert!(text(&output.stderr).contains("nothing was read back"));
     let file = fs::read(drive.join("NANOFLASH.UF2")).unwrap();
-    assert_eq!(file.len(), 2 * 512);
+    assert_eq!(file.len(), 16 * 512);
     assert_eq!(file[12..16], 0x1000_1000u32.to_le_bytes());
 }
 
