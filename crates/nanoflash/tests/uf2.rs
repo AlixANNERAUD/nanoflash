@@ -405,3 +405,39 @@ fn a_layout_without_the_base_address_of_the_family_is_refused() {
         0x1000_1000
     );
 }
+
+fn run_manifest(text: &str, volume: &FakeVolume) -> Result<nanoflash::flash::FlashReport, Error> {
+    let manifest = Manifest::from_toml(text).unwrap();
+    let mut provider = FakeVolumeProvider::new(vec![volume.clone()]);
+    let mut source = source();
+    block_on(flash_uf2(
+        &manifest,
+        &mut provider,
+        Hooks {
+            source: &mut source,
+            verifier: &mut (),
+            progress: &mut Recorder::default(),
+        },
+        &Uf2Options::default(),
+    ))
+}
+
+#[test]
+fn a_board_with_a_family_number_stays_a_candidate_for_a_known_chip() {
+    let text = "[[board]]\nidentifier = \"pico2\"\nprotocol = \"uf2\"\nchip = \"uf2:0xe48bff56\"\n[[board.image]]\noffset = 0x1000\npath = \"application.bin\"\n";
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION);
+    let report = run_manifest(text, &volume).unwrap();
+    assert_eq!(report.board, "pico2");
+    assert_eq!(report.chip.flash_size, None);
+}
+
+#[test]
+fn no_matching_board_names_the_drive_and_its_board_identifier() {
+    let text = "[[board]]\nidentifier = \"feather\"\nprotocol = \"uf2\"\nchip = \"nrf52840\"\n[[board.image]]\noffset = 0x26000\npath = \"application.bin\"\n";
+    let volume = FakeVolume::new("RPI-RP2", PICO_INFORMATION);
+    let error = run_manifest(text, &volume).unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("RPI-RP2"), "{text}");
+    assert!(text.contains("Board-ID RPI-RP2"), "{text}");
+    assert!(volume.file(UF2_FILE_NAME).is_none());
+}

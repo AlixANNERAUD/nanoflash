@@ -4,7 +4,8 @@
 //! The identifiers come from `uf2families.json` of the UF2 specification
 //! (<https://github.com/microsoft/uf2/blob/master/utils/uf2families.json>). The addressing of the
 //! Espressif families comes from the `README.md` and the source of TinyUF2 (Adafruit's UF2
-//! bootloader, `ports/espressif`), which this crate uses as a behaviour reference only.
+//! bootloader, `ports/espressif`, release 0.36.0: the chips ESP32-S2, ESP32-S3, ESP32-S31 and
+//! ESP32-P4), which this crate uses as a behaviour reference only.
 
 /// What the address of a block means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +94,8 @@ const FAMILIES: &[Family] = &[
     application("ESP32S2", "esp32-s2", 0xbfdd_4eee),
     application("ESP32S3", "esp32-s3", 0xc47e_5767),
     application("ESP32P4", "esp32-p4", 0x3d30_8e94),
+    // The README of TinyUF2 (`ports/espressif`) names this family for the ESP32-S31.
+    application("ESP32S31", "esp32-s31", 0x3101_f7c1),
 ];
 
 /// The characters of `text` that count when two chip names are compared: ASCII letters in
@@ -171,6 +174,10 @@ mod tests {
             Some(0xc47e_5767)
         );
         assert_eq!(family_for_chip("esp32s3"), family_for_chip("esp32-s3"));
+        assert_eq!(
+            family_for_chip("ESP32-S31").map(|family| family.identifier),
+            Some(0x3101_f7c1)
+        );
         assert_eq!(family_for_chip("esp32"), None);
         assert_eq!(family_for_chip("rp2350"), None);
         assert_eq!(family_for_chip(""), None);

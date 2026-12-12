@@ -77,6 +77,7 @@ fn choose_board<'a>(
     manifest: &'a Manifest,
     options: &Uf2Options,
     information: &BootloaderInformation,
+    drive: &str,
 ) -> Result<&'a Board, Error> {
     let uf2_boards: Vec<&Board> = manifest
         .boards
@@ -108,17 +109,27 @@ fn choose_board<'a>(
         }
         return Ok(board);
     }
+    // A board whose chip is `uf2:0x...` names a family, not a chip: it stays a candidate.
     let candidates: Vec<&Board> = match detected {
         Some(chip) => uf2_boards
             .iter()
-            .filter(|board| board.matches_chip(chip))
+            .filter(|board| board.chip.starts_with("uf2:") || board.matches_chip(chip))
             .copied()
             .collect(),
         None => uf2_boards,
     };
     match candidates.as_slice() {
         [board] => Ok(board),
-        [] => Err(Error::NoMatchingBoard { identity: None }),
+        [] => Err(failure(
+            ErrorClass::Input,
+            format!(
+                "no board of the manifest with the protocol uf2 suits the drive {drive} (Board-ID {}): name the board, or add one for this chip",
+                information
+                    .board_identifier
+                    .as_deref()
+                    .unwrap_or("not given")
+            ),
+        )),
         several if detected.is_some() => Err(Error::SeveralBoards {
             chip: detected.unwrap_or_default().to_string(),
             boards: several
@@ -212,7 +223,7 @@ pub async fn flash_uf2<V: VolumeProvider, S: ImageSource>(
             )
         })?;
     let information = BootloaderInformation::parse(&text).map_err(from_uf2)?;
-    let board = choose_board(manifest, options, &information)?;
+    let board = choose_board(manifest, options, &information, &volume.name())?;
     let prepared: Prepared = prepare(board, source, verifier).await?;
     let plan = uf2_plan(board, &prepared)?;
     let file = uf2_file(board, &prepared)?;
@@ -268,7 +279,9 @@ pub async fn flash_uf2<V: VolumeProvider, S: ImageSource>(
         chip: ChipInformation {
             protocol: Protocol::Uf2,
             chip: information.chip().unwrap_or(&board.chip).to_string(),
-            flash_size: prepared.layout.as_ref().map(|layout| layout.flash.size),
+            // The bootloader does not tell the size of the flash: the size of the layout is not
+            // the size of the chip.
+            flash_size: None,
             secure_download_mode: false,
             usb: None,
             writable_from: None,

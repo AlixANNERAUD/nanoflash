@@ -215,6 +215,10 @@ pub fn decode(bytes: &[u8], family: Option<u32>) -> Result<Decoded, Uf2Error> {
         {
             continue;
         }
+        // The list grows with the input: its allocation can fail.
+        kept.try_reserve(1).map_err(|_| Uf2Error::OutOfMemory {
+            size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        })?;
         kept.push((
             Kept {
                 address,
