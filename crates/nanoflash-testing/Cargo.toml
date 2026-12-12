@@ -12,11 +12,17 @@ readme = "README.md"
 keywords = ["serial", "transcript", "testing", "flash"]
 categories = ["embedded", "no-std", "development-tools::testing"]
 
+[features]
+default = []
+# A UF2 drive in memory (`FakeVolume`).
+uf2 = ["dep:nanoflash-uf2"]
+
 [package.metadata.docs.rs]
 all-features = true
 
 [dependencies]
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0" }
+nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.2.0", optional = true }
 
 [lints]
 workspace = true

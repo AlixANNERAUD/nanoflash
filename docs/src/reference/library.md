@@ -56,7 +56,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `uf2` | `uf2` | `nanoflash-uf2` | The UF2 file format: `encode` and `decode` for the blocks of a file, the table of chip families, `BootloaderInformation` (`INFO_UF2.TXT`), and the traits `Volume` and `VolumeProvider`. |
 | `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
 | `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |
-| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording, `MemorySource` (with `flash`). |
+| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`). |
 | `build` | `build` | `nanoflash-build` | Constants and linker regions for a `build.rs`, from a layout file or from the board of the package, and a whole `memory.x`. See [Build and cargo features](build-and-cargo.md). |
 | `cargo` | `cargo` | `nanoflash-build` | Finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest. |
 

@@ -38,7 +38,7 @@ avr = ["flash", "dep:nanoflash-avr", "nanoflash-flash/avr"]
 elf = ["flash", "nanoflash-flash/elf"]
 # The UF2 file format: encode and decode UF2 files, the families of chips, and the traits of the
 # USB drive of a UF2 bootloader.
-uf2 = ["dep:nanoflash-uf2"]
+uf2 = ["dep:nanoflash-uf2", "nanoflash-testing?/uf2"]
 # Replay and record serial sessions from transcripts.
 testing = ["dep:nanoflash-testing"]
 # The serial transport of the host, over the `serialport` crate (needs the standard library).

@@ -100,6 +100,11 @@ mod feature_uf2 {
     };
 }
 
+#[cfg(all(feature = "uf2", feature = "testing"))]
+mod feature_uf2_testing {
+    use nanoflash::testing::{FakeVolume as _, FakeVolumeProvider as _};
+}
+
 #[cfg(feature = "samba")]
 mod feature_samba {
     use nanoflash::samba as _;
