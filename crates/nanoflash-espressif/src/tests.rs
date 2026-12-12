@@ -101,17 +101,70 @@ fn block_checksum_is_seeded_xor() {
 
 #[test]
 fn parses_rom_responses() {
-    let ok = parse_response(&frame("01 0a 04 00 83 1d f0 00 00 00 00 00")).unwrap();
+    let ok = parse_response(
+        &frame("01 0a 04 00 83 1d f0 00 00 00 00 00"),
+        ROM_STATUS_LENGTH,
+    )
+    .unwrap();
     assert_eq!(
         (ok.opcode, ok.value, ok.status, ok.error),
         (0x0A, 0x00F0_1D83, 0, 0)
     );
     assert!(ok.data.is_empty());
-    let failed = parse_response(&frame("01 14 04 00 00 00 00 00 01 05 00 00")).unwrap();
+    let failed = parse_response(
+        &frame("01 14 04 00 00 00 00 00 01 05 00 00"),
+        ROM_STATUS_LENGTH,
+    )
+    .unwrap();
     assert_eq!((failed.status, failed.error), (1, 5));
-    assert!(parse_response(&frame("00 0a 04 00 83 1d f0 00 00 00 00 00")).is_none());
-    assert!(parse_response(&frame("01 0a 05 00 83 1d f0 00 00 00 00 00")).is_none());
-    assert!(parse_response(&frame("01 0a 03 00 83 1d f0 00 00 00 00")).is_none());
+    assert!(
+        parse_response(
+            &frame("00 0a 04 00 83 1d f0 00 00 00 00 00"),
+            ROM_STATUS_LENGTH
+        )
+        .is_none()
+    );
+    assert!(
+        parse_response(
+            &frame("01 0a 05 00 83 1d f0 00 00 00 00 00"),
+            ROM_STATUS_LENGTH
+        )
+        .is_none()
+    );
+    assert!(
+        parse_response(
+            &frame("01 0a 03 00 83 1d f0 00 00 00 00"),
+            ROM_STATUS_LENGTH
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn parses_stub_responses() {
+    // The flasher stub ends a response with 2 bytes of status, and the ROM loader with 4.
+    let stub = frame("01 d2 02 00 00 00 00 00 00 00");
+    let ok = parse_response(&stub, STUB_STATUS_LENGTH).unwrap();
+    assert_eq!((ok.opcode, ok.status, ok.error), (0xD2, 0, 0));
+    assert!(ok.data.is_empty());
+    let failed = parse_response(&frame("01 d2 02 00 00 00 00 00 01 c4"), STUB_STATUS_LENGTH);
+    assert_eq!(
+        failed.map(|response| (response.status, response.error)),
+        Some((1, 0xC4))
+    );
+    // With data: the status stays at the end.
+    let with_data = parse_response(
+        &frame("01 0b 04 00 00 00 00 00 aa bb 00 00"),
+        STUB_STATUS_LENGTH,
+    );
+    assert_eq!(
+        with_data.map(|response| response.data),
+        Some(alloc::vec![0xAA, 0xBB])
+    );
+    // A frame without the whole status is not a response.
+    assert!(parse_response(&frame("01 d2 01 00 00 00 00 00 00"), STUB_STATUS_LENGTH).is_none());
+    assert!(parse_response(&stub, ROM_STATUS_LENGTH).is_none());
+    assert_eq!(name(opcode::READ_FLASH), "READ_FLASH");
 }
 
 #[test]
@@ -124,7 +177,10 @@ fn decoder_unescapes_and_keeps_noise() {
         frames.extend(decoder.push(byte));
     }
     assert_eq!(frames.len(), 1);
-    assert_eq!(parse_response(&frames[0]).unwrap().value, 0x00DB_C0C8);
+    assert_eq!(
+        parse_response(&frames[0], ROM_STATUS_LENGTH).unwrap().value,
+        0x00DB_C0C8
+    );
     assert_eq!(decoder.take_noise(), b"rst:0x1 boot:0x8\r\n");
 }
 

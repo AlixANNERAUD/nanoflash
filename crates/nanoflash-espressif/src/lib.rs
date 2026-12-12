@@ -11,6 +11,7 @@ pub(crate) mod command;
 mod read;
 pub(crate) mod reset;
 pub(crate) mod slip;
+#[cfg(any(test, feature = "stub"))]
 mod stub;
 mod write;
 
@@ -21,7 +22,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use command::{Response, opcode, words};
+use command::{ROM_STATUS_LENGTH, Response, STUB_STATUS_LENGTH, opcode, words};
 use nanoflash_backend::backend::{ChipInformation, Progress};
 use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::{Protocol, ResetSequence};
@@ -74,6 +75,10 @@ pub struct EspressifOptions {
     pub baud_rate: Option<u32>,
     /// How many resets to try before giving up.
     pub connect_attempts: u8,
+    /// Read through the ROM loader even when a flasher stub is available. Without the feature
+    /// `stub`, the backend has no stub and always reads through the ROM loader, whatever this
+    /// says.
+    pub no_stub: bool,
 }
 
 impl Default for EspressifOptions {
@@ -81,6 +86,7 @@ impl Default for EspressifOptions {
         EspressifOptions {
             baud_rate: None,
             connect_attempts: 4,
+            no_stub: false,
         }
     }
 }
@@ -98,10 +104,25 @@ pub struct EspressifBackend<'p, P: PortProvider> {
     /// The flash size and the secure download mode flag that the last connection found.
     flash_size: Option<u64>,
     secure_download_mode: bool,
+    /// The baud rate of the port, which the chip has too.
+    baud_rate: u32,
+    /// The baud rate that `connect` planned: the one to use again once a flasher stub runs.
+    target_baud_rate: u32,
+    /// Whether the chip runs a flasher stub, not the ROM loader. The stub ends its responses
+    /// with 2 bytes of status, not 4.
+    stub_running: bool,
 }
 
 fn is_usb_serial_jtag(identity: &UsbIdentity) -> bool {
     identity.vendor == USB_SERIAL_JTAG_VENDOR && identity.product == USB_SERIAL_JTAG_PRODUCT
+}
+
+/// The payload of `SPI_SET_PARAMS`: the flash size that the chip reported, or 4 MiB.
+fn flash_parameters(flash_size: Option<u64>) -> Vec<u8> {
+    let size = flash_size
+        .and_then(|size| u32::try_from(size).ok())
+        .unwrap_or(DEFAULT_FLASH_SIZE);
+    words(&[0, size, 0x1_0000, 0x1000, 0x100, 0xFFFF])
 }
 
 fn disconnected() -> Error {
@@ -190,6 +211,9 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             chip: None,
             flash_size: None,
             secure_download_mode: false,
+            baud_rate: ROM_BAUD_RATE,
+            target_baud_rate: ROM_BAUD_RATE,
+            stub_running: false,
         })
     }
 
@@ -222,6 +246,14 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         self.chip = None;
         self.flash_size = None;
         self.secure_download_mode = false;
+        self.stub_running = false;
+        #[cfg(any(test, feature = "stub"))]
+        if self.baud_rate != ROM_BAUD_RATE {
+            // A reset after a stub session: it puts the chip back at the rate of the ROM loader.
+            self.port.set_baud_rate(ROM_BAUD_RATE).await?;
+            self.baud_rate = ROM_BAUD_RATE;
+        }
+        self.target_baud_rate = ROM_BAUD_RATE;
         let mut reopened = false;
         let mut synced = false;
         for attempt in 0..self.options.connect_attempts {
@@ -346,6 +378,15 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         Ok(())
     }
 
+    /// The bytes of status that end a response, which depend on the program that runs on the chip.
+    fn status_length(&self) -> usize {
+        if self.stub_running {
+            STUB_STATUS_LENGTH
+        } else {
+            ROM_STATUS_LENGTH
+        }
+    }
+
     /// Sends a command and waits for the response with its opcode, skipping other frames.
     /// `None` means a read timed out first; `budget` bytes read without the answer is
     /// `NoResponse`.
@@ -361,7 +402,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         let mut received: usize = 0;
         loop {
             while let Some(frame) = self.frames.pop_front() {
-                match command::parse_response(&frame) {
+                match command::parse_response(&frame, self.status_length()) {
                     Some(response) if response.opcode == code => return Ok(Some(response)),
                     _ => {}
                 }
@@ -446,14 +487,8 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         } else {
             self.flash_size(chip, progress).await?
         };
-        let parameter_size = flash_size
-            .and_then(|size| u32::try_from(size).ok())
-            .unwrap_or(DEFAULT_FLASH_SIZE);
-        self.command(
-            opcode::SPI_SET_PARAMS,
-            &words(&[0, parameter_size, 0x1_0000, 0x1000, 0x100, 0xFFFF]),
-        )
-        .await?;
+        self.command(opcode::SPI_SET_PARAMS, &flash_parameters(flash_size))
+            .await?;
         let plan = if change_baud_rate {
             plan_baud_rate(self.options.baud_rate, chip, usb_serial_jtag)
         } else {
@@ -465,10 +500,8 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
                 progress.message(&format!("keeping 115200 baud instead of {rate}: {reason}"))
             }
             BaudRatePlan::Change(rate) => {
-                self.command(opcode::CHANGE_BAUDRATE, &words(&[rate, 0]))
-                    .await?;
-                self.port.set_baud_rate(rate).await?;
-                self.port.sleep(Duration::from_millis(50)).await;
+                self.change_baud_rate(rate, 0).await?;
+                self.target_baud_rate = rate;
             }
         }
         self.chip = Some(chip);
@@ -484,6 +517,17 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             writable_to: None,
             erases_to_end: false,
         })
+    }
+
+    /// Asks the chip to switch from `old_rate` (0 for the ROM loader, which does not need it)
+    /// to `rate`, then switches the port.
+    async fn change_baud_rate(&mut self, rate: u32, old_rate: u32) -> Result<(), Error> {
+        self.command(opcode::CHANGE_BAUDRATE, &words(&[rate, old_rate]))
+            .await?;
+        self.port.set_baud_rate(rate).await?;
+        self.baud_rate = rate;
+        self.port.sleep(Duration::from_millis(50)).await;
+        Ok(())
     }
 
     /// The chip identifier and the secure download mode flag from `GET_SECURITY_INFO`. ROMs

@@ -10,24 +10,25 @@
 //! starting it.
 //!
 //! The stub is a small program that replaces the ROM loader for the rest of the session: it
-//! reads the flash faster than the ROM. The read through the stub is not written yet, so
-//! nothing outside the tests calls the loader.
-
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the read through the stub is the only caller, and comes next"
-    )
-)]
+//! reads the flash faster than the ROM. The read of the flash starts it (see `read.rs`) and
+//! reads through it. Writes and erases stay on the ROM loader: they put the chip back in the ROM
+//! loader first, with a reset.
+//!
+//! Without the feature `stub`, this module does not exist, so that the WebAssembly modules do
+//! not carry it.
 
 use alloc::format;
 
 use super::command::{self, opcode, words};
-use super::{BYTE_BUDGET, COMMAND_TIMEOUT, EspressifBackend};
+use super::reset;
+use super::{BYTE_BUDGET, COMMAND_TIMEOUT, EspressifBackend, ROM_BAUD_RATE, flash_parameters};
+use nanoflash_backend::backend::{Progress, ReadSink, Region};
 use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::PortProvider;
+
+mod read;
+pub(crate) use read::STUB_COMMAND_SIZE;
 
 /// The stubs of esp-flasher-stub, written by `hardware/stub/update.sh`.
 #[cfg(feature = "stub")]
@@ -112,7 +113,87 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         for segment in &segments {
             self.load_segment(segment).await?;
         }
-        self.start_stub(stub.entry).await
+        self.start_stub(stub.entry).await?;
+        self.stub_running = true;
+        Ok(())
+    }
+
+    /// Makes the stub ready to read: loads it at the baud rate of the ROM loader, attaches the
+    /// flash, and switches to the baud rate that `connect` planned, through the stub. esptool
+    /// and espflash do the same: the ROM loader only gets the baud rate of its start.
+    ///
+    /// A failure leaves the chip in an unknown state: the caller resets it.
+    pub(crate) async fn start_stub_session(&mut self, stub: &Stub<'_>) -> Result<(), Error> {
+        if self.baud_rate != ROM_BAUD_RATE {
+            self.change_baud_rate(ROM_BAUD_RATE, 0).await?;
+        }
+        self.load_stub(stub).await?;
+        // The stub takes one word, not two, for the attachment.
+        self.command(opcode::SPI_ATTACH, &words(&[0])).await?;
+        self.command(opcode::SPI_SET_PARAMS, &flash_parameters(self.flash_size))
+            .await?;
+        if self.target_baud_rate != ROM_BAUD_RATE {
+            // The stub wants the rate that the port has now as the second word.
+            self.change_baud_rate(self.target_baud_rate, ROM_BAUD_RATE)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Puts the chip back in the ROM loader when a stub runs: resets it into download mode and
+    /// connects again. The ROM loader does the writes and the erases.
+    pub(crate) async fn return_to_rom(&mut self, progress: &mut dyn Progress) -> Result<(), Error> {
+        if self.stub_running {
+            self.connect_with(progress, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Reads the range through `stub`, which the first call loads. When the stub does not start,
+    /// says so, resets the chip once and reads through the ROM loader.
+    pub(crate) async fn read_through_stub(
+        &mut self,
+        stub: &Stub<'_>,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        if !self.stub_running
+            && let Err(error) = self.start_stub_session(stub).await
+        {
+            // A transport error ends the session: the port is gone. The other errors mean that
+            // the chip refused or did not answer.
+            if !matches!(
+                error,
+                Error::Rom { .. } | Error::NoResponse { .. } | Error::InvalidResponse { .. }
+            ) {
+                return Err(error);
+            }
+            progress.message(&format!(
+                "the flasher stub did not start ({error}): reading through the ROM loader"
+            ));
+            // Whether the stub runs or not is not known: one reset and one connection tell.
+            self.connect_with(progress, true).await?;
+        }
+        self.read_range(region, sink, progress).await?;
+        if self.stub_running && !reset::has_application_reset(&self.reset) {
+            // The stub of esp-flasher-stub v1.4.1 does not restart the chip when asked
+            // (`FLASH_END` and `RUN_USER_CODE` do nothing): only a reset of the board does.
+            progress.message(
+                "the chip still runs the flasher stub, and the board has no reset sequence that restarts it: reset the board to start the application",
+            );
+        }
+        Ok(())
+    }
+
+    /// The stub to read through, or `None` for the ROM loader: when the option `no_stub` is set,
+    /// or when no stub exists for the chip.
+    #[cfg(feature = "stub")]
+    pub(crate) fn stub_to_use(&self, chip: crate::Chip) -> Option<Stub<'static>> {
+        if self.options.no_stub {
+            return None;
+        }
+        embedded::for_chip(chip)
     }
 
     /// Writes one segment into RAM with `MEM_BEGIN` and `MEM_DATA`; an empty one sends nothing.
@@ -155,7 +236,7 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
                 if frame == GREETING {
                     return Ok(());
                 }
-                match command::parse_response(&frame) {
+                match command::parse_response(&frame, command::ROM_STATUS_LENGTH) {
                     Some(response) if response.opcode == code && response.status != 0 => {
                         return Err(Error::Rom {
                             command: command::name(code),

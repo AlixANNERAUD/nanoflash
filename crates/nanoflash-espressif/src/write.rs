@@ -325,6 +325,9 @@ impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
             .ok()
             .and_then(|size| size.checked_next_multiple_of(SECTOR_SIZE))
             .ok_or_else(|| out_of_range("erase", "size", region.size))?;
+        // The ROM loader erases: a flasher stub from an earlier read makes way for it.
+        #[cfg(any(test, feature = "stub"))]
+        self.return_to_rom(progress).await?;
         let begin = command::begin_data(size, 0, BLOCK_SIZE, offset, self.encryption_word());
         self.command_with(
             opcode::FLASH_BEGIN,
@@ -341,7 +344,10 @@ impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
         segments: &[Segment<'_>],
         progress: &mut dyn Progress,
     ) -> Result<(), Error> {
-        for segment in check_all(segments)? {
+        let segments = check_all(segments)?;
+        #[cfg(any(test, feature = "stub"))]
+        self.return_to_rom(progress).await?;
+        for segment in segments {
             self.write_segment(&segment, progress).await?;
         }
         Ok(())
@@ -352,7 +358,10 @@ impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
         segments: &[Segment<'_>],
         progress: &mut dyn Progress,
     ) -> Result<(), Error> {
-        for segment in check_all(segments)? {
+        let segments = check_all(segments)?;
+        #[cfg(any(test, feature = "stub"))]
+        self.return_to_rom(progress).await?;
+        for segment in segments {
             self.verify_segment(&segment, progress).await?;
         }
         Ok(())
@@ -368,7 +377,10 @@ impl<P: PortProvider> Backend for EspressifBackend<'_, P> {
     }
 
     async fn reset_to_application(&mut self) -> Result<(), Error> {
-        if !reset::reset_to_application(&mut self.port, &self.reset).await? {
+        if reset::reset_to_application(&mut self.port, &self.reset).await? {
+            // A stub does not survive the reset.
+            self.stub_running = false;
+        } else if !self.stub_running {
             self.soft_reset().await?;
         }
         Ok(())

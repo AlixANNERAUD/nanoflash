@@ -80,6 +80,7 @@ fn attempts(connect_attempts: u8, baud_rate: Option<u32>) -> EspressifOptions {
     EspressifOptions {
         baud_rate,
         connect_attempts,
+        ..EspressifOptions::default()
     }
 }
 
@@ -344,8 +345,13 @@ fn session<T>(
 ) -> (T, ReplayProvider) {
     let (port, mut provider) = replay(Transcript::parse(text).unwrap());
     let result = {
-        let mut backend =
-            EspressifBackend::new(port, &mut provider, reset, EspressifOptions::default()).unwrap();
+        // The reads of these tests go through the ROM loader, also with the feature
+        // `espressif-stub`.
+        let options = EspressifOptions {
+            no_stub: true,
+            ..EspressifOptions::default()
+        };
+        let mut backend = EspressifBackend::new(port, &mut provider, reset, options).unwrap();
         assert_eq!(
             block_on(Backend::connect(&mut backend)).unwrap().chip,
             "esp32-s3"

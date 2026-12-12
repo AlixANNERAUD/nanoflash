@@ -9,13 +9,13 @@ use nanoflash_layout::manifest::{Protocol, ResetSequence};
 use nanoflash_testing::{ReplayProvider, Transcript, replay};
 use pollster::block_on;
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     let parts: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     parts.join(" ")
 }
 
 /// Eight bytes of text and four bytes of data, two of which SLIP escapes.
-const STUB: Stub<'static> = Stub {
+pub(super) const STUB: Stub<'static> = Stub {
     entry: 0x4038_0004,
     text: Segment {
         address: 0x4038_0000,
@@ -28,7 +28,7 @@ const STUB: Stub<'static> = Stub {
 };
 
 /// The requests and answers that load `STUB`, up to `MEM_END`.
-const LOAD: &str = "
+pub(super) const LOAD: &str = "
 > c0 00 05 10 00 00 00 00 00 08 00 00 00 01 00 00 00 00 18 00 00 00 00 38 40 c0
 < c0 01 05 04 00 00 00 00 00 00 00 00 00 c0
 > c0 00 07 18 00 e7 00 00 00 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 02 03 04 05 06 07 08 c0
@@ -40,8 +40,8 @@ const LOAD: &str = "
 > c0 00 06 08 00 00 00 00 00 00 00 00 00 04 00 38 40 c0
 ";
 
-const MEM_END_ANSWER: &str = "< c0 01 06 04 00 00 00 00 00 00 00 00 00 c0\n";
-const GREETING: &str = "< c0 4f 48 41 49 c0\n";
+pub(super) const MEM_END_ANSWER: &str = "< c0 01 06 04 00 00 00 00 00 00 00 00 00 c0\n";
+pub(super) const GREETING: &str = "< c0 4f 48 41 49 c0\n";
 
 /// Loads `stub` on a chip that `connect` found, over a replay of `text`.
 fn load(text: &str, stub: &Stub<'_>, chip: Option<Chip>) -> (Result<(), Error>, ReplayProvider) {
@@ -290,6 +290,7 @@ mod embedded {
             let options = EspressifOptions {
                 baud_rate: Some(115_200),
                 connect_attempts: 1,
+                ..EspressifOptions::default()
             };
             let mut backend =
                 EspressifBackend::new(port, &mut provider, Some(ResetSequence::None), options)

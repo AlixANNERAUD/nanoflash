@@ -21,6 +21,9 @@ pub(crate) mod opcode {
     pub const FLASH_DEFL_DATA: u8 = 0x11;
     pub const SPI_FLASH_MD5: u8 = 0x13;
     pub const GET_SECURITY_INFO: u8 = 0x14;
+    /// A command of the flasher stub, not of the ROM loader.
+    #[cfg(any(test, feature = "stub"))]
+    pub const READ_FLASH: u8 = 0xD2;
 }
 
 /// The name of an opcode, for messages.
@@ -43,6 +46,8 @@ pub(crate) fn name(opcode: u8) -> &'static str {
         opcode::FLASH_DEFL_DATA => "FLASH_DEFL_DATA",
         opcode::SPI_FLASH_MD5 => "SPI_FLASH_MD5",
         opcode::GET_SECURITY_INFO => "GET_SECURITY_INFO",
+        #[cfg(any(test, feature = "stub"))]
+        opcode::READ_FLASH => "READ_FLASH",
         _ => "unknown command",
     }
 }
@@ -103,7 +108,13 @@ pub(crate) fn block(data: &[u8], sequence: u32) -> (Vec<u8>, u32) {
     (payload, u32::from(checksum))
 }
 
-/// A parsed ROM loader response.
+/// The bytes that end a response of the ROM loader: status, error and two bytes that the backend
+/// ignores.
+pub(crate) const ROM_STATUS_LENGTH: usize = 4;
+/// The bytes that end a response of the flasher stub: status and error.
+pub(crate) const STUB_STATUS_LENGTH: usize = 2;
+
+/// A parsed response of the ROM loader or of the flasher stub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Response {
     pub opcode: u8,
@@ -113,9 +124,10 @@ pub(crate) struct Response {
     pub error: u8,
 }
 
-/// Parses a decoded frame; `None` when it is not a well-formed response.
-pub(crate) fn parse_response(frame: &[u8]) -> Option<Response> {
-    if frame.len() < 12 || *frame.first()? != 0x01 {
+/// Parses a decoded frame; `None` when it is not a well-formed response. A response ends with
+/// `status_length` bytes of status, as [`ROM_STATUS_LENGTH`] and `STUB_STATUS_LENGTH` tell.
+pub(crate) fn parse_response(frame: &[u8], status_length: usize) -> Option<Response> {
+    if frame.len() < 8usize.checked_add(status_length)? || *frame.first()? != 0x01 {
         return None;
     }
     let size = usize::from(u16::from_le_bytes([*frame.get(2)?, *frame.get(3)?]));
@@ -129,7 +141,7 @@ pub(crate) fn parse_response(frame: &[u8]) -> Option<Response> {
         *frame.get(7)?,
     ]);
     let body = frame.get(8..)?;
-    let split = body.len().checked_sub(4)?;
+    let split = body.len().checked_sub(status_length)?;
     Some(Response {
         opcode: *frame.get(1)?,
         value,

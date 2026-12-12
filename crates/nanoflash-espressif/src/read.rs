@@ -14,6 +14,11 @@
 //! SLIP has no checksum, and the answer of `READ_FLASH_SLOW` has none. So the board computes the
 //! MD5 digest of each chunk of 64 KiB from its flash, the host computes the digest of the bytes
 //! that it received, and a chunk that differs is read again.
+//!
+//! With the feature `stub`, the read goes through Espressif's flasher stub instead (see
+//! `stub/read.rs`), which is faster: the stub is the default, and the option
+//! [`no_stub`](crate::EspressifOptions::no_stub) turns it off. Both paths share the loop of this
+//! module: they differ in the size of a chunk and in how a chunk is read and checked.
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -21,6 +26,8 @@ use alloc::vec::Vec;
 use md5::{Digest, Md5};
 
 use super::command::{self, opcode, words};
+#[cfg(any(test, feature = "stub"))]
+use super::stub::STUB_COMMAND_SIZE;
 use super::write::{hexadecimal, out_of_range};
 use super::{COMMAND_TIMEOUT, EspressifBackend};
 use nanoflash_backend::backend::{Progress, ProgressEvent, ReadSink, Region, Stage, deliver_chunk};
@@ -38,7 +45,7 @@ const RETRIES: u8 = 3;
 const PROGRESS_STEP: u32 = 4096;
 
 /// Sends progress events that never go back, also when a chunk is read again.
-struct Reporter<'a> {
+pub(crate) struct Reporter<'a> {
     region: Region,
     progress: &'a mut dyn Progress,
     reported: u64,
@@ -47,7 +54,7 @@ struct Reporter<'a> {
 impl Reporter<'_> {
     /// Reports that the flash is read up to `position`. Bytes that are not checked yet never
     /// make the read look complete.
-    fn reached(&mut self, position: u64, checked: bool) {
+    pub(crate) fn reached(&mut self, position: u64, checked: bool) {
         let total = self.region.size;
         let mut done = position.saturating_sub(self.region.offset).min(total);
         if !checked {
@@ -63,6 +70,22 @@ impl Reporter<'_> {
             });
         }
     }
+}
+
+/// The first and the end of the reads that cover `region`: multiples of four, as the ROM loader
+/// reads whole words. A range that does not fit in 32 bits is refused.
+fn aligned_span(region: &Region) -> Result<(u32, u32), Error> {
+    let end = region
+        .offset
+        .checked_add(region.size)
+        .ok_or_else(|| out_of_range("read", "size", region.size))?;
+    let first = u32::try_from(region.offset & !3)
+        .map_err(|_| out_of_range("read", "offset", region.offset))?;
+    let last = end
+        .checked_add(3)
+        .and_then(|aligned| u32::try_from(aligned & !3).ok())
+        .ok_or_else(|| out_of_range("read", "end", end))?;
+    Ok((first, last))
 }
 
 impl<P: PortProvider> EspressifBackend<'_, P> {
@@ -103,12 +126,26 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         if region.size == 0 {
             return Ok(());
         }
-        let first = u32::try_from(region.offset & !3)
-            .map_err(|_| out_of_range("read", "offset", region.offset))?;
-        let last = end
-            .checked_add(3)
-            .and_then(|aligned| u32::try_from(aligned & !3).ok())
-            .ok_or_else(|| out_of_range("read", "end", end))?;
+        #[cfg(feature = "stub")]
+        if let Some(stub) = self.stub_to_use(chip) {
+            // Check the whole range before the stub loads.
+            aligned_span(&region)?;
+            return self.read_through_stub(&stub, region, sink, progress).await;
+        }
+        self.read_range(region, sink, progress).await
+    }
+
+    /// Reads the range in chunks, through the ROM loader or the flasher stub that runs, and
+    /// gives each checked chunk to the sink.
+    pub(super) async fn read_range(
+        &mut self,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        let (first, last) = aligned_span(&region)?;
+        // `aligned_span` checked it.
+        let end = region.offset.saturating_add(region.size);
         let mut reporter = Reporter {
             region,
             progress,
@@ -116,10 +153,8 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         };
         let mut start = first;
         while start < last {
-            let length = last.saturating_sub(start).min(CHUNK_SIZE);
-            let data = self
-                .read_checked_chunk(start, length, &mut reporter)
-                .await?;
+            let length = last.saturating_sub(start).min(self.chunk_size());
+            let data = self.read_checked(start, length, &mut reporter).await?;
             // The part of the chunk that lies in the region.
             let chunk_end = u64::from(start).saturating_add(u64::from(length));
             let from = region.offset.max(u64::from(start));
@@ -137,9 +172,32 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         Ok(())
     }
 
+    /// The bytes that one chunk holds: a chunk is what the board checks with one digest.
+    fn chunk_size(&self) -> u32 {
+        #[cfg(any(test, feature = "stub"))]
+        if self.stub_running {
+            return STUB_COMMAND_SIZE;
+        }
+        CHUNK_SIZE
+    }
+
+    /// Reads a chunk and checks it, through the program that runs on the chip.
+    async fn read_checked(
+        &mut self,
+        offset: u32,
+        length: u32,
+        reporter: &mut Reporter<'_>,
+    ) -> Result<Vec<u8>, Error> {
+        #[cfg(any(test, feature = "stub"))]
+        if self.stub_running {
+            return self.read_stub_checked(offset, length, reporter).await;
+        }
+        self.read_rom_checked(offset, length, reporter).await
+    }
+
     /// Reads `length` bytes at `offset`, and reads them again while the digest of the board
     /// differs, at most `RETRIES` times.
-    async fn read_checked_chunk(
+    async fn read_rom_checked(
         &mut self,
         offset: u32,
         length: u32,
