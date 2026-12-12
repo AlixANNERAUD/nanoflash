@@ -89,6 +89,16 @@ mod feature_espressif_stub {
     use nanoflash::espressif::{EspressifBackend as _, EspressifOptions as _};
 }
 
+#[cfg(feature = "uf2")]
+mod feature_uf2 {
+    use nanoflash::uf2 as _;
+    use nanoflash::uf2::{
+        Addressing as _, BLOCK_SIZE as _, Decoded as _, DecodedSegment as _, Family as _,
+        PAYLOAD_SIZE as _, Segment as _, Uf2Error as _, decode as _, encode as _,
+        family_for_chip as _, family_for_identifier as _, is_uf2 as _,
+    };
+}
+
 #[cfg(feature = "samba")]
 mod feature_samba {
     use nanoflash::samba as _;

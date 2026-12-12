@@ -36,6 +36,9 @@ samba = ["flash", "dep:nanoflash-samba", "nanoflash-flash/samba"]
 avr = ["flash", "dep:nanoflash-avr", "nanoflash-flash/avr"]
 # Reading the loadable segments of ELF images, over the `object` crate.
 elf = ["flash", "nanoflash-flash/elf"]
+# The UF2 file format: encode and decode UF2 files, the families of chips, and the traits of the
+# USB drive of a UF2 bootloader.
+uf2 = ["dep:nanoflash-uf2"]
 # Replay and record serial sessions from transcripts.
 testing = ["dep:nanoflash-testing"]
 # The serial transport of the host, over the `serialport` crate (needs the standard library).
@@ -61,6 +64,7 @@ nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0" }
 nanoflash-native = { path = "../nanoflash-native", version = "0.2.0", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.2.0", optional = true }
 nanoflash-testing = { path = "../nanoflash-testing", version = "0.2.0", optional = true }
+nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.2.0", optional = true }
 nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.2.0", optional = true }
 
 [lints]

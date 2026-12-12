@@ -28,6 +28,7 @@ No feature is enabled by default. Every feature only adds code.
 | `samba` | The SAM-BA backend of the Arduino Nano 33 BLE and SAMD21 boards. Implies `flash`. | no |
 | `avr` | The STK500v1, STK500v2 and AVR109 backends of Arduino's AVR boards. Implies `flash`. | no |
 | `elf` | Reading the loadable segments of ELF images, over the `object` crate. Implies `flash`. | no |
+| `uf2` | The UF2 file format: an encoder and a decoder for UF2 files and the table of chip families. | no |
 | `testing` | Transcript replay and recording transports, and `MemorySource`. | no |
 | `native` | The host serial port over the `serialport` crate, and port listing. | yes |
 | `web` | The serial port of the browser over Web Serial, through hand-written `wasm-bindgen` bindings, without `web-sys`. No `web_sys_unstable_apis` flag is needed downstream. | no |
@@ -52,6 +53,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, reads, the loading of a flasher stub into RAM and the read through it (the stubs with `espressif-stub`). |
 | `samba` | `samba` | `nanoflash-samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
+| `uf2` | `uf2` | `nanoflash-uf2` | The UF2 file format: `encode` and `decode` for the blocks of a file, the table of chip families. |
 | `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
 | `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |
 | `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording, `MemorySource` (with `flash`). |

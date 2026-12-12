@@ -1543,6 +1543,7 @@ dependencies = [
  "nanoflash-native",
  "nanoflash-samba",
  "nanoflash-testing",
+ "nanoflash-uf2",
  "nanoflash-web-serial",
  "pollster",
  "proptest",

@@ -49,6 +49,9 @@ pub use nanoflash_native as native;
 #[cfg(feature = "samba")]
 #[doc(inline)]
 pub use nanoflash_samba as samba;
+#[cfg(feature = "uf2")]
+#[doc(inline)]
+pub use nanoflash_uf2 as uf2;
 #[cfg(feature = "web")]
 #[doc(inline)]
 pub use nanoflash_web_serial as web;
