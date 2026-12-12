@@ -1212,6 +1212,33 @@ pub(crate) fn place_for_flash(
     Ok((prepared, changes))
 }
 
+/// The board named `board_identifier`, or the only board of `manifest`.
+pub(crate) fn select_board<'a>(
+    manifest: &'a Manifest,
+    board_identifier: Option<&str>,
+) -> Result<&'a Board, Error> {
+    let identifiers = || {
+        manifest
+            .boards
+            .iter()
+            .map(|board| board.identifier.clone())
+            .collect::<Vec<_>>()
+    };
+    match (board_identifier, manifest.boards.as_slice()) {
+        (Some(identifier), boards) => boards
+            .iter()
+            .find(|board| board.identifier == identifier)
+            .ok_or_else(|| Error::UnknownBoard {
+                identifier: identifier.to_string(),
+                known: identifiers(),
+            }),
+        (None, [board]) => Ok(board),
+        (None, _) => Err(Error::BoardRequired {
+            boards: identifiers(),
+        }),
+    }
+}
+
 /// Merges the images of a board into one flash image, `0xFF` between them.
 ///
 /// The board is the one named `board_identifier`, or the only one of the manifest. The image ends
@@ -1242,28 +1269,7 @@ pub async fn image_build_for_flash<S: ImageSource>(
     fill: bool,
     flash_size: Option<u64>,
 ) -> Result<Vec<u8>, Error> {
-    let identifiers = || {
-        manifest
-            .boards
-            .iter()
-            .map(|board| board.identifier.clone())
-            .collect::<Vec<_>>()
-    };
-    let board = match (board_identifier, manifest.boards.as_slice()) {
-        (Some(identifier), boards) => boards
-            .iter()
-            .find(|board| board.identifier == identifier)
-            .ok_or_else(|| Error::UnknownBoard {
-                identifier: identifier.to_string(),
-                known: identifiers(),
-            })?,
-        (None, [board]) => board,
-        (None, _) => {
-            return Err(Error::BoardRequired {
-                boards: identifiers(),
-            });
-        }
-    };
+    let board = select_board(manifest, board_identifier)?;
     let mut prepared = prepare(board, source, verifier).await?;
     if let Some(flash_size) = flash_size {
         if prepared.layout.is_none() {

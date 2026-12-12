@@ -9,7 +9,7 @@ nanoflash layout write <layout> --format espressif|mbr|linker|constants --output
 nanoflash flash [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
 nanoflash read [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--progress <format>] [--json]
-nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--fill] [--flash-size <size>] [--json]
+nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--format binary|uf2] [--fill] [--flash-size <size>] [--json]
 nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <identifier>] [--baud-rate <rate>] [--raw] [--reset] [--elf <file>] [--progress <format>] [--json]
 nanoflash run <image> [--board <manifest>] [--board-identifier <identifier>] [--port <port>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--no-monitor] [--raw] [--progress <format>] [--json]
 nanoflash run --remote <address> --target <name> <image> [--until <text>] [--fail-on <text>]... [--timeout <duration>] [--queue-wait <duration>] [--json]
@@ -226,6 +226,7 @@ Merges the images of a board into one flash image, `0xFF` between them.
 | `--board <manifest>` | The board manifest. By default the board of the Cargo package. |
 | `--board-identifier <identifier>` | The board of the manifest, when it has several. |
 | `--output <file>` | The file to write. |
+| `--format <format>` | `binary` (the default) writes the flash image. `uf2` writes a UF2 file: blocks of 256 bytes at the addresses of the memory map (the base address of the flash plus the offset of each image), with the UF2 family of the chip of the board. An erase entry becomes blocks of `0xFF`. Copy the file to the drive of a UF2 bootloader. `--fill` does not apply to it. |
 | `--fill` | Pad the image to the flash size of the layout: the minimum of a `detect` layout, or `--flash-size`. |
 | `--flash-size <size>` | Build a `detect` layout for this flash size: the partition table is generated for it and the images go where their partitions then are. By default the minimum, because a merged image cannot follow the chip. |
 | `--json` | Print one JSON document instead of a sentence. |

@@ -9,6 +9,8 @@ pub(crate) mod prepare;
 mod read;
 mod select;
 #[cfg(feature = "uf2")]
+mod uf2_build;
+#[cfg(feature = "uf2")]
 mod uf2_image;
 
 use alloc::format;
@@ -34,6 +36,8 @@ pub use prepare::{
 };
 pub use read::{ReadHooks, ReadOptions, ReadRange, ReadReport, read};
 pub use select::{Selection, protocol_for_identity, select};
+#[cfg(feature = "uf2")]
+pub use uf2_build::image_build_uf2;
 
 /// Whether `bytes` start with the magic of an ELF file (`7f 45 4c 46`).
 ///

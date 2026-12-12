@@ -578,6 +578,14 @@ pub enum Error {
         /// The checksum, such as `CRC-16`.
         checksum: &'static str,
     },
+    /// A UF2 file cannot be built or written. The text is made by the crate `nanoflash-uf2` or
+    /// by the code that copies the file, so that this enum stays small.
+    Uf2 {
+        /// What went wrong, with the addresses involved.
+        message: String,
+        /// Who can fix it.
+        class: ErrorClass,
+    },
 }
 
 /// Who can fix an error: the input (exit code 1), the device or its connection (2), or the
@@ -668,6 +676,7 @@ impl Error {
             Error::VerificationFailed { .. }
             | Error::ReadBackDiffers { .. }
             | Error::ReadChecksumMismatch { .. } => ErrorClass::Verification,
+            Error::Uf2 { class, .. } => *class,
         }
     }
 }
@@ -926,6 +935,7 @@ impl fmt::Display for Error {
             Error::ImageRejected { path, reason } => {
                 write!(formatter, "the image \"{path}\" was rejected: {reason}")
             }
+            Error::Uf2 { message, .. } => formatter.write_str(message),
             Error::ImageNeedsLayout { board, partition } => write!(
                 formatter,
                 "the board \"{board}\" has a manifest image or erase entry for the partition \"{partition}\" and no layout: add a \"layout\" to the board, or use an \"offset\""

@@ -274,6 +274,9 @@ enum ImageCommand {
         /// The file to write.
         #[arg(long)]
         output: PathBuf,
+        /// The format of the file: the flash image, or a UF2 file that a UF2 bootloader takes by file copy.
+        #[arg(long, value_enum, default_value_t = ImageFormat::Binary)]
+        format: ImageFormat,
         /// Pad the image to the flash size of the layout (the minimum of a "detect" layout, or --flash-size).
         #[arg(long)]
         fill: bool,
@@ -284,6 +287,15 @@ enum ImageCommand {
         #[arg(long)]
         json: bool,
     },
+}
+
+/// The formats of the file of `image build`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum ImageFormat {
+    /// The flash image, from offset 0, `0xFF` between the images.
+    Binary,
+    /// A UF2 file: blocks at the addresses of the memory map, for the family of the chip.
+    Uf2,
 }
 
 /// How progress is reported on standard error.
@@ -679,6 +691,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                 board,
                 board_identifier,
                 output,
+                format,
                 fill,
                 flash_size,
                 json,
@@ -690,6 +703,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                             &choice.manifest,
                             choice.board_identifier.as_deref(),
                             &output,
+                            format == ImageFormat::Uf2,
                             fill,
                             flash_size.as_deref(),
                             json,

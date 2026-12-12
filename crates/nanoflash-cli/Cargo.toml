@@ -33,7 +33,7 @@ remote = ["dep:ureq", "dep:rustls"]
 [dependencies]
 getargs = "0.5"
 getargs-derive = { version = "0.1.1", features = ["std"] }
-nanoflash = { path = "../nanoflash", version = "0.2.0", features = ["toml", "json", "table-espressif", "table-mbr", "table-linker", "espressif", "espressif-stub", "samba", "avr", "elf", "native", "cargo", "testing"] }
+nanoflash = { path = "../nanoflash", version = "0.2.0", features = ["toml", "json", "table-espressif", "table-mbr", "table-linker", "espressif", "espressif-stub", "samba", "avr", "elf", "uf2", "native", "cargo", "testing"] }
 crossterm = "0.29"
 defmt-decoder = "1.2"
 ctrlc = { version = "3", features = ["termination"] }

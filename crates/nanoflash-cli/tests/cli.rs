@@ -786,6 +786,51 @@ fn image_build_writes_the_merged_image() {
 }
 
 #[test]
+fn image_build_writes_a_uf2_file() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    fs::write(directory.path().join("application.bin"), [0x5A; 300]).unwrap();
+    let board = directory.path().join("pico.toml");
+    fs::write(
+        &board,
+        "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\n[[board.image]]\noffset = 0x1000\npath = \"application.bin\"\n",
+    )
+    .unwrap();
+    let file = directory.path().join("out.uf2");
+    let output = run(&[
+        "image",
+        "build",
+        "--board",
+        path_text(&board),
+        "--format",
+        "uf2",
+        "--output",
+        path_text(&file),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let bytes = fs::read(&file).unwrap();
+    assert_eq!(bytes.len(), 2 * 512);
+    assert_eq!(bytes[..4], *b"UF2\n");
+    // The target address of the first block, and the family identifier.
+    assert_eq!(bytes[12..16], 0x1000_1000u32.to_le_bytes());
+    assert_eq!(bytes[28..32], 0xe48b_ff56u32.to_le_bytes());
+    assert_eq!(bytes[32..36], [0x5A; 4]);
+
+    let output = run(&[
+        "image",
+        "build",
+        "--board",
+        path_text(&board),
+        "--format",
+        "uf2",
+        "--fill",
+        "--output",
+        path_text(&file),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("--fill"));
+}
+
+#[test]
 fn layout_check_with_a_manifest() {
     let layout = fixture(ESP32);
     let board = boards(USB_BOARD);
