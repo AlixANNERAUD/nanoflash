@@ -111,7 +111,7 @@ impl Volume for NativeVolume {
         if find_file(&self.directory, INFORMATION_FILE).is_some() {
             return true;
         }
-        std::thread::sleep(RECHECK_DELAY);
+        self.sleep(RECHECK_DELAY).await;
         find_file(&self.directory, INFORMATION_FILE).is_some()
     }
 
