@@ -45,6 +45,15 @@ pub enum Error {
         /// The error code of the ROM loader.
         code: u8,
     },
+    /// The flasher stub that runs on the chip refused a command.
+    Stub {
+        /// The command.
+        command: &'static str,
+        /// The status code of the flasher stub: the high byte of its 16-bit response code.
+        code: u8,
+    },
+    /// The chip runs a flasher stub, and the board cannot restart the application.
+    StubStillRuns,
     /// The board answered a command with something that cannot be its answer.
     InvalidResponse {
         /// The command.
@@ -648,6 +657,8 @@ impl Error {
             | Error::NoSync { .. }
             | Error::NotInDownloadMode { .. }
             | Error::Rom { .. }
+            | Error::Stub { .. }
+            | Error::StubStillRuns
             | Error::InvalidResponse { .. }
             | Error::UnknownChip { .. }
             | Error::UnsupportedChip { .. }
@@ -716,6 +727,14 @@ impl fmt::Display for Error {
                 formatter,
                 "the ROM loader refused {command}: {} (0x{code:02x})",
                 rom_error(*code)
+            ),
+            Error::Stub { command, code } => write!(
+                formatter,
+                "the flasher stub refused {command}: {} (0x{code:02x})",
+                stub_error(*code)
+            ),
+            Error::StubStillRuns => formatter.write_str(
+                "the chip runs the flasher stub, which cannot restart the application",
             ),
             Error::InvalidResponse { command, message } => write!(
                 formatter,
@@ -1348,10 +1367,48 @@ pub(crate) fn rom_error(code: u8) -> &'static str {
     }
 }
 
+/// The name of a status code of the flasher stub (`commands.h` of esp-flasher-stub): the high
+/// byte of its 16-bit response code.
+pub(crate) fn stub_error(code: u8) -> &'static str {
+    match code {
+        0xC0 => "bad data length",
+        0xC1 => "bad checksum",
+        0xC2 => "bad block size",
+        0xC3 => "invalid command",
+        0xC4 => "failed SPI operation",
+        0xC5 => "failed SPI unlock",
+        0xC6 => "not in flash mode",
+        0xC7 => "inflate error",
+        0xC8 => "not enough data",
+        0xC9 => "too much data",
+        0xCA => "NAND program failed",
+        0xCB => "NAND erase failed",
+        0xFF => "command not implemented",
+        _ => "unknown error",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::string::ToString;
+
+    #[test]
+    fn stub_errors_have_names() {
+        assert_eq!(stub_error(0xC4), "failed SPI operation");
+        assert_eq!(stub_error(0xFF), "command not implemented");
+        assert_eq!(stub_error(0x00), "unknown error");
+        let error = Error::Stub {
+            command: "READ_FLASH",
+            code: 0xC4,
+        };
+        assert_eq!(error.class(), ErrorClass::Device);
+        assert_eq!(
+            error.to_string(),
+            "the flasher stub refused READ_FLASH: failed SPI operation (0xc4)"
+        );
+        assert_eq!(Error::StubStillRuns.class(), ErrorClass::Device);
+    }
 
     #[test]
     fn rom_errors_have_names() {

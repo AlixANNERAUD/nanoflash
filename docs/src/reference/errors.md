@@ -87,6 +87,8 @@ The exit codes 4 and 5 are not error classes. A run of `monitor` or `run` with e
 | `no-sync` | The board answered no SYNC after any reset. |
 | `not-in-download-mode` | The boot log shows that the chip started in another mode than download mode. |
 | `rom` | The ROM loader refused a command. |
+| `stub` | The flasher stub that runs on an Espressif chip refused a command. `code` is its status code (the high byte of the 16-bit response code of esp-flasher-stub, such as `0xc4` for a failed SPI operation). |
+| `stub-still-runs` | An Espressif chip runs the flasher stub, which cannot restart the application, and the board has no reset lines to do it (the reset `none` or `custom`). After a complete read, this is the warning `reset-failed`. |
 | `invalid-response` | The board answered a command with something that cannot be its answer. |
 | `unknown-chip` | The chip could not be identified. |
 | `unsupported-chip` | The chip was identified, and nanoflash does not support it. |
@@ -142,7 +144,7 @@ the warnings of a `detect` layout, then `erases-to-end`, then
 | `partitions-grew` | The chip has more flash than the minimum of a `detect` layout, and the partitions that grow with the flash are larger than on the minimum. On Espressif, the bootloader image must be built for this flash size or with flash size detection. |
 | `partitions-moved` | The chip has more flash than the minimum of a `detect` layout, and the partitions that move with the flash start elsewhere than on the minimum. |
 | `flash-size-not-detected` | The chip did not report its flash size: a `detect` layout stays resolved for its minimum. |
-| `reset-failed` | A read is complete and its bytes are kept, and the board did not leave its bootloader: press its reset button. Only `read` gives it. |
+| `reset-failed` | A read is complete and its bytes are kept, and the board did not leave its bootloader: press its reset button. Only `read` gives it. It also tells that an Espressif chip still runs the flasher stub, on a board without reset lines. |
 | `elf-segments-not-written` | An ELF image has loadable segments that are not part of the program memory of the chip (on AVR, the data, EEPROM, fuse and lock spaces from `0x800000`). They are not written. |
 
 `layout check` also warns when a manifest image of the partition table differs from the generated
