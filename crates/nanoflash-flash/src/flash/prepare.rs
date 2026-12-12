@@ -60,6 +60,7 @@ pub enum SourceFormat {
     Elf,
     /// A UF2 file whose addresses are addresses of the memory map, decoded into the flat image
     /// it describes. A UF2 file of an application (the Espressif chips) is a binary image.
+    #[cfg(feature = "uf2")]
     Uf2,
     /// An ELF file, made into an application image of the Espressif bootloader.
     ElfApplication,
@@ -101,9 +102,11 @@ pub enum Warning {
     NotVerifiedInSecureDownloadMode,
     /// A UF2 bootloader restarts after it takes the file, so nothing was read back: the drive
     /// that went away is the only sign that every block arrived.
+    #[cfg(feature = "uf2")]
     NotVerifiedUf2,
-    /// The write to a UF2 drive reported an error after the drive went away: the bootloader
-    /// restarted when it had the last block, so the file counts as accepted.
+    /// The flush of the file to a UF2 drive failed after every byte was written and the drive went
+    /// away: the bootloader restarted when it had the last block, so the file counts as accepted.
+    #[cfg(feature = "uf2")]
     Uf2WriteEndedWithError {
         /// The error of the write.
         message: String,
@@ -191,12 +194,14 @@ impl fmt::Display for Warning {
             Warning::NotVerifiedInSecureDownloadMode => formatter.write_str(
                 "the chip is in secure download mode, whose ROM loader refuses to compute MD5 digests of the flash: what was written was not verified",
             ),
+            #[cfg(feature = "uf2")]
             Warning::NotVerifiedUf2 => formatter.write_str(
                 "a UF2 bootloader restarts after it takes the file, so nothing was read back: the drive went away, which means that the bootloader took every block",
             ),
+            #[cfg(feature = "uf2")]
             Warning::Uf2WriteEndedWithError { message } => write!(
                 formatter,
-                "the write ended with an error ({message}) after the drive went away: the bootloader restarts when it has the last block, so the file counts as accepted"
+                "the flush ended with an error ({message}) after the drive went away: the bootloader restarts when it has the last block, so the file counts as accepted"
             ),
             Warning::ErasesToEnd {
                 from,
@@ -595,7 +600,7 @@ fn uf2_content(
 ) -> Result<(Vec<u8>, SourceFormat), Error> {
     Err(Error::ImageRejected {
         path: path.to_string(),
-        reason: "this build of nanoflash does not read UF2 files (the `uf2` feature)".to_string(),
+        reason: "UF2 files need the `uf2` feature".to_string(),
     })
 }
 
@@ -775,15 +780,18 @@ fn manifest_image<'b>(
 fn fixed_spans(board: &Board, images: &[PreparedImage], erase: &[PreparedErase]) -> Vec<FixedSpan> {
     let mut spans = Vec::new();
     for image in images {
-        let tied = matches!(
-            image.format,
-            SourceFormat::IntelHex | SourceFormat::Elf | SourceFormat::Uf2
-        );
+        let tied = match image.format {
+            SourceFormat::IntelHex | SourceFormat::Elf => true,
+            #[cfg(feature = "uf2")]
+            SourceFormat::Uf2 => true,
+            _ => false,
+        };
         let manifest = manifest_image(board, image);
         let what = match (manifest, tied, image.placement) {
             (Some(manifest), true, _) if image.format == SourceFormat::Elf => {
                 format!("ELF image \"{}\"", manifest.path)
             }
+            #[cfg(feature = "uf2")]
             (Some(manifest), true, _) if image.format == SourceFormat::Uf2 => {
                 format!("UF2 image \"{}\"", manifest.path)
             }

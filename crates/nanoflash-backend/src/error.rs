@@ -580,6 +580,7 @@ pub enum Error {
     },
     /// A UF2 file cannot be built or written. The text is made by the crate `nanoflash-uf2` or
     /// by the code that copies the file, so that this enum stays small.
+    #[cfg(feature = "uf2")]
     Uf2 {
         /// What went wrong, with the addresses involved.
         message: String,
@@ -676,6 +677,7 @@ impl Error {
             Error::VerificationFailed { .. }
             | Error::ReadBackDiffers { .. }
             | Error::ReadChecksumMismatch { .. } => ErrorClass::Verification,
+            #[cfg(feature = "uf2")]
             Error::Uf2 { class, .. } => *class,
         }
     }
@@ -935,6 +937,7 @@ impl fmt::Display for Error {
             Error::ImageRejected { path, reason } => {
                 write!(formatter, "the image \"{path}\" was rejected: {reason}")
             }
+            #[cfg(feature = "uf2")]
             Error::Uf2 { message, .. } => formatter.write_str(message),
             Error::ImageNeedsLayout { board, partition } => write!(
                 formatter,
