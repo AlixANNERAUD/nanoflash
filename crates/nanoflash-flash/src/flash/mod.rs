@@ -29,6 +29,8 @@ use crate::backend::{
 pub use elf::{ElfError, ElfImage, ElfSegment, ElfWindow, decode_elf, is_avr_elf, validate_elf};
 pub use intel_hex::{IntelHexError, IntelHexImage, decode_intel_hex, is_intel_hex};
 use nanoflash_backend::error::Error;
+#[cfg(feature = "uf2")]
+pub use nanoflash_backend::touch::{VOLUME_TIMEOUT_AFTER_TOUCH, touch_for_volume};
 use nanoflash_layout::layout::{ResolvedLayout, Role};
 use nanoflash_layout::manifest::{Board, Manifest, Protocol};
 use nanoflash_layout::transport::{DeviceFilter, PortProvider, SerialPort};

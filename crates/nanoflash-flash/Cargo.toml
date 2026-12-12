@@ -23,8 +23,8 @@ samba = ["dep:nanoflash-samba"]
 avr = ["dep:nanoflash-avr"]
 # Reading the loadable segments of ELF images, over the `object` crate.
 elf = ["nanoflash-backend/elf", "dep:object"]
-# Reading UF2 files as images.
-uf2 = ["dep:nanoflash-uf2"]
+# Reading UF2 files as images, building them, and flashing through a UF2 drive.
+uf2 = ["dep:nanoflash-uf2", "nanoflash-backend/touch"]
 
 # docs.rs builds the default features only, which are none: document every feature.
 [package.metadata.docs.rs]

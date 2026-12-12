@@ -164,6 +164,26 @@ pub async fn enter_bootloader<P: PortProvider>(
     }
 }
 
+/// How long a UF2 drive may take to appear after the touch. The bootloader of a UF2 board stays
+/// until the user flashes it or resets the board, so the wait only has to cover its start.
+pub const VOLUME_TIMEOUT_AFTER_TOUCH: Duration = Duration::from_secs(10);
+
+/// Asks the sketch on `port` to restart into its UF2 bootloader (`uf2-touch-1200`): the same
+/// touch as for SAM-BA, 1200 baud with DTR cleared.
+///
+/// The sketch may leave at once, and the host then reports the device that left with an error:
+/// that is no failure. The caller closes the port and waits for the drive of the bootloader; no
+/// serial port of the bootloader is opened, because a UF2 bootloader is a drive.
+pub async fn touch_for_volume<S: SerialPort>(port: &mut S) -> Result<(), Error> {
+    match touch(port, &ResetSequence::Touch1200, Protocol::Uf2).await {
+        Err(Error::Transport {
+            error: TransportError::Disconnected,
+            ..
+        }) => Ok(()),
+        other => other,
+    }
+}
+
 /// Asks the sketch to start the bootloader: 1200 baud with DTR cleared, or the custom steps.
 async fn touch<S: SerialPort>(
     port: &mut S,
@@ -341,6 +361,13 @@ mod tests {
     }
 
     #[test]
+    fn a_touch_for_a_drive_clears_dtr_at_the_touch_rate() {
+        let mut port = LeavesAtTouchRate { baud_rate: 115_200 };
+        assert_eq!(pollster::block_on(touch_for_volume(&mut port)), Ok(()));
+        assert_eq!(port.baud_rate, TOUCH_BAUD_RATE);
+    }
+
+    #[test]
     fn bootloader_identities_need_no_touch() {
         let touch = ResetSequence::Touch1200;
         for identity in [
@@ -442,6 +469,18 @@ mod tests {
                 port.and_then(|port| port.identity()),
                 Some(usb(0x2341, 0x0036))
             );
+            assert_eq!(provider.finish(), Ok(()));
+        }
+
+        #[test]
+        fn a_touch_for_a_drive_opens_no_port() {
+            let (port, provider) = replay(
+                Transcript::parse("! identity 239a:8029\n! baud 1200\n! signals dtr=0 rts=0")
+                    .unwrap(),
+            );
+            let mut port = port;
+            assert_eq!(block_on(touch_for_volume(&mut port)), Ok(()));
+            drop(port);
             assert_eq!(provider.finish(), Ok(()));
         }
 
