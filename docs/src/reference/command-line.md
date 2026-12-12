@@ -156,7 +156,9 @@ flashed esp32-s3-devkitc-detect (esp32-s3, 8 MiB)
 On a UF2 board, `flash` copies the file `NANOFLASH.UF2` to the drive and waits up to 10 seconds
 for the drive to go away. It prints `accepted by the bootloader` in place of `verified`, because a
 UF2 bootloader cannot be read back. `--erase-all` and `--no-verify` do not apply, and `--erase-all`
-is refused. See [Flash a UF2 board](../how-to/flash-a-uf2-board.md).
+is refused. When the reset is `uf2-touch-1200` and the board is known, `flash` checks the images
+before it touches the port. `read` and `run` refuse a board with the protocol `uf2`, because it
+has no serial protocol. See [Flash a UF2 board](../how-to/flash-a-uf2-board.md).
 
 ## `nanoflash read`
 
@@ -232,7 +234,7 @@ Merges the images of a board into one flash image, `0xFF` between them.
 | `--board <manifest>` | The board manifest. By default the board of the Cargo package. |
 | `--board-identifier <identifier>` | The board of the manifest, when it has several. |
 | `--output <file>` | The file to write. |
-| `--format <format>` | `binary` (the default) writes the flash image. `uf2` writes a UF2 file: blocks of 256 bytes at the addresses of the memory map (the base address of the flash plus the offset of each image), with the UF2 family of the chip of the board. An erase entry becomes blocks of `0xFF`. Copy the file to the drive of a UF2 bootloader. `--fill` does not apply to it. |
+| `--format <format>` | `binary` (the default) writes the flash image. `uf2` writes a UF2 file: blocks of 256 bytes at the addresses of the memory map (the base address of the flash plus the offset of each image), with the UF2 family of the chip of the board. For the Espressif families (TinyUF2) the file starts at address 0 and holds one image. An erase entry becomes blocks of `0xFF`. Copy the file to the drive of a UF2 bootloader. `--fill` does not apply to it. |
 | `--fill` | Pad the image to the flash size of the layout: the minimum of a `detect` layout, or `--flash-size`. |
 | `--flash-size <size>` | Build a `detect` layout for this flash size: the partition table is generated for it and the images go where their partitions then are. By default the minimum, because a merged image cannot follow the chip. |
 | `--json` | Print one JSON document instead of a sentence. |

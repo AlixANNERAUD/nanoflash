@@ -3,7 +3,8 @@
 A UF2 bootloader shows the board as a USB drive. You copy one file to the drive, and the board
 restarts with the new firmware. nanoflash builds that file from the images of a board manifest and
 copies it to the drive. It works for the Raspberry Pi Pico (RP2040), the Adafruit Feather nRF52840,
-SAMD boards with a UF2 bootloader, and ESP32 boards that run TinyUF2.
+SAMD boards with a UF2 bootloader, and boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that
+run TinyUF2.
 
 A UF2 board differs from the other boards in three ways:
 
@@ -39,6 +40,15 @@ path = "firmware.bin"
 - A chip that the table does not know needs the number of its family:
   `chip = "uf2:0x12345678"`. The numbers are in
   [uf2families.json](https://github.com/microsoft/uf2/blob/master/utils/uf2families.json).
+- Every segment of the file starts on the erase unit of the family: 8 KiB for the SAMD51, 4 KiB
+  for the others. The bootloader erases whole units, so nanoflash refuses an image or an erase
+  entry that starts elsewhere, before it writes anything. An erase entry also has a size that is a
+  multiple of the unit.
+- A family with a non-zero base address (the RP2040) needs a layout with the same `base-address`,
+  or no layout. nanoflash refuses another base address.
+- On the ESP32 chips the file holds one image, and TinyUF2 writes it to the partition `ota_0`.
+  When the board has a layout, the image must be in the partition with the role `update` and the
+  slot 0, and nanoflash refuses any other partition.
 - The reset `none` means that you enter the bootloader yourself. The reset `uf2-touch-1200` makes
   nanoflash touch the serial port of the running firmware at 1200 baud. Use it only when the
   firmware restarts into the bootloader at that rate.
@@ -92,11 +102,17 @@ as any other image. nanoflash reads the file when it starts with the UF2 magic n
 name extension `.uf2`, skips the blocks of other families, and refuses overlapping blocks that
 hold different data. The file works for every protocol: nanoflash turns it into the image that it
 describes. A file of the memory map must start at the base address of the flash plus the offset of
-the image. The image works through a UF2 drive too.
+the image. The file must be for the chip of the board: nanoflash refuses a file for another
+family. The image works through a UF2 drive too.
+
+A UF2 file can have gaps between its blocks. Through a UF2 drive, nanoflash copies only the blocks
+of the file, so a gap stays as it is on the board. For every other protocol the image is flat, and
+nanoflash writes the gaps as `0xFF`.
 
 ## Check TinyUF2 on an ESP32-S3-DevKitC-1
 
-TinyUF2 is an open source bootloader of Adafruit for the ESP32-S2, ESP32-S3 and ESP32-P4. It keeps
+TinyUF2 is an open source bootloader of Adafruit for the ESP32-S2, ESP32-S3, ESP32-S31 and
+ESP32-P4. It keeps
 itself in the partition `uf2` (a factory application) and writes every UF2 file to the partition
 `ota_0`. The manifest `examples/uf2-boards/esp32-s3-tinyuf2.toml` has two boards: one installs
 TinyUF2 through the ROM loader of the chip, the other writes an application through the drive.
@@ -106,9 +122,15 @@ which results you must check.
 
 ### What you need
 
-- An ESP32-S3-DevKitC-1 with 8 MiB of flash. A board with another flash size needs the archive and
-  the layout of that size. TinyUF2 keeps one release archive for each board.
+- An ESP32-S3-DevKitC-1. TinyUF2 publishes one archive for this board, built for 8 MiB of flash
+  (`partitions-8MB.csv`). A board with 16 MiB or 32 MiB of flash runs it too, and the flash beyond
+  8 MiB stays unused. nanoflash refuses only a chip that has less flash than the layout.
 - The USB cable on the port labelled `USB`, the one of the chip. The other port is a serial bridge.
+- A way into the ROM loader by hand. nanoflash resets the board into the ROM loader by itself
+  only when the current firmware shows the USB-Serial-JTAG port `303a:1001`. A board with other
+  firmware, TinyUF2 itself (`303a:7002`) included, does not. Hold BOOT, press RESET, then release
+  BOOT: the chip is in the ROM loader and shows `303a:1001`. Do this when a command of steps 2, 3
+  or 7 cannot find the port.
 - The archive `tinyuf2-espressif_esp32s3_devkitc_1-0.36.0.zip` of the
   [TinyUF2 release 0.36.0](https://github.com/adafruit/tinyuf2/releases/tag/0.36.0), unpacked into
   `examples/uf2-boards/tinyuf2/`. The manifest holds the SHA-256 digest of each file that it uses,
@@ -137,8 +159,13 @@ $ nanoflash read --board examples/uf2-boards/esp32-s3-tinyuf2.toml \
     --board-identifier esp32-s3-tinyuf2-install --output backup.bin
 ```
 
-The read takes about 7 minutes (computed from the speed of the ROM command `READ_FLASH_SLOW`).
-The backup is the way back to the state that the board had before. Keep it.
+The command reads the whole flash that the chip reports, with the ROM command `READ_FLASH_SLOW`,
+which returns 64 bytes for each command: 131072 commands for 8 MiB. The time is that number
+times the round trip of one command over the USB, which nobody has measured on this board. The
+estimate of about 7 minutes is computed from the speed of a serial bridge at 460800 baud. This
+board uses the USB-Serial-JTAG port, to which the baud rate does not apply, so the real time can
+differ much. The time doubles on a board with 16 MiB of flash, and quadruples with 32 MiB. The
+backup is the way back to the state that the board had before. Keep it.
 
 ### 3. Install TinyUF2
 
@@ -181,7 +208,10 @@ Expected:
 - The command prints `accepted by the bootloader` and exits with 0.
 - The drive goes away within 10 seconds.
 - The board restarts and runs `blinky.uf2`, the test application of TinyUF2: the RGB LED blinks
-  twice, then pauses.
+  twice in orange (the value `cc6600`), then pauses.
+- TinyUF2 drives the RGB LED on GPIO38, as the board v1.1 has it. The board v1.0 has it on GPIO48,
+  so on a board v1.0 the LED stays dark, and you cannot see the colours of this text. Check the
+  drive and the USB identity instead.
 
 If the drive stays, the command fails after 10 seconds. Write down the output and the state of the
 LED.
@@ -192,7 +222,8 @@ TinyUF2 starts the application when it finds one. To get the drive back on this 
 
 1. Press the RESET button.
 2. Wait until the RGB LED is purple.
-3. Press the BOOT button (GPIO0).
+3. Press the BOOT button (GPIO0) within about 0.5 seconds after the reset. TinyUF2 looks at the
+   button for 500 ms (`UF2_DETECTION_DELAY_MS`) and shows the purple colour during that time.
 
 Do not hold BOOT while you press RESET: that starts the ROM loader of the chip, not TinyUF2. After
 step 3, the drive appears again and you can repeat step 5 with your own `.bin` or `.uf2` file: put
@@ -211,6 +242,8 @@ Choose one of these ways.
   protocol = "espressif"
   chip = "esp32-s3"
   reset = "espressif-usb-serial-jtag"
+  application-devices = [{ vendor = 0x303a, product = 0x1001 }]
+  bootloader-devices = [{ vendor = 0x303a, product = 0x1001 }]
 
   [[board.image]]
   offset = 0x0
@@ -220,6 +253,9 @@ Choose one of these ways.
   ```console
   $ nanoflash flash --board restore.toml
   ```
+
+  The two device lines let nanoflash find the port. Without them, pass `--port` with the serial
+  port of the chip.
 
 - **Keep TinyUF2.** Write your own firmware through the drive (step 6). TinyUF2 stays in `uf2`,
   and `idf.py flash` or a write of the whole flash removes it, as the README of TinyUF2 says.
@@ -242,4 +278,7 @@ https://github.com/adafruit/tinyuf2, and its release archive. nanoflash contains
 | USB identity `303a:7002`, `Board-ID` `ESP32S3-DevKitC-v1.1`, volume `S3DKC1BOOT` | `ports/espressif/boards/espressif_esp32s3_devkitc_1/board.h` |
 | Entry with GPIO0, UF2 file at address 0, writes to `ota_0` | `ports/espressif/README.md` |
 | Family of the ESP32-S3 `0xc47e5767` | `uf2families.json` of the [UF2 specification](https://github.com/microsoft/uf2) |
-| The test application | `apps/blinky/src/blinky.c` |
+| The test application and its colour | `apps/blinky/src/blinky.c` |
+| LED on GPIO38 (v1.1) or GPIO48 (v1.0), button on GPIO0 | `ports/espressif/boards/espressif_esp32s3_devkitc_1/board.h` |
+| Detection time of 500 ms and the purple colour | `ports/espressif/bootloader_components/main/bootloader_start.c` |
+| Supported chips (ESP32-S2, ESP32-S3, ESP32-S31, ESP32-P4), family numbers | `ports/espressif/README.md` |

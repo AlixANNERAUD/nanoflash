@@ -147,7 +147,7 @@ the warnings of a `detect` layout, then `erases-to-end`, then
 | `flash-size-not-detected` | The chip did not report its flash size: a `detect` layout stays resolved for its minimum. |
 | `reset-failed` | A read is complete and its bytes are kept, and the board did not leave its bootloader: press its reset button. Only `read` gives it. It also tells that an Espressif chip still runs the flasher stub, on a board without reset lines. |
 | `not-verified-uf2` | A UF2 bootloader restarts after it takes the file, so nothing was read back: the drive that went away is the only sign that every block arrived. |
-| `uf2-write-ended-with-error` | The write to a UF2 drive reported an error after the drive went away. The bootloader restarts when it has the last block, so the file counts as accepted. |
+| `uf2-write-ended-with-error` | The flush of the file to a UF2 drive reported an error after every byte was written and the drive went away. The bootloader restarts when it has the last block, so the file counts as accepted. Any other error of the write, such as a drive that left before or during the write, fails the flash. |
 | `elf-segments-not-written` | An ELF image has loadable segments that are not part of the program memory of the chip (on AVR, the data, EEPROM, fuse and lock spaces from `0x800000`). They are not written. |
 
 `layout check` also warns when a manifest image of the partition table differs from the generated

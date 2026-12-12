@@ -13,7 +13,7 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v1` (alias `arduino`) | `atmega328p` | Arduino Uno, Nano, Pro Mini (Optiboot, ATmegaBOOT) | Read-back | Binary, Intel HEX, ELF |
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
-| `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, ESP32 with TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
+| `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images only: its WebAssembly modules do not have
 the `elf` feature. The ESP8266 is not supported. USB DFU, CMSIS-DAP (in the command only) and Nordic serial DFU are planned.
@@ -80,13 +80,21 @@ guide [Flash a UF2 board](../how-to/flash-a-uf2-board.md) has the steps.
   | `esp32-s2` | `0xbfdd4eee` | Application: one image from address 0 |
   | `esp32-s3` | `0xc47e5767` | Application: one image from address 0 |
   | `esp32-p4` | `0x3d308e94` | Application: one image from address 0 |
+  | `esp32-s31` | `0x3101f7c1` | Application: one image from address 0 |
 
   The RP2350 is not in the table: nobody checked its families and its erratum for UF2 downloads
   here. `chip = "uf2:0x<family>"` names a family that the table lacks, with addresses of the
   memory map from 0.
 - **Application families.** TinyUF2 on an Espressif chip writes every file to the partition
   `ota_0` and ignores the addresses of the blocks: the file holds one image from address 0.
-  nanoflash refuses a board of such a family with more than one image or with an erase entry.
+  nanoflash refuses a board of such a family with more than one image or with an erase entry. With
+  a layout, the image must be in the partition with the role `update` and the slot 0 (`ota_0`).
+- **Erase unit.** The bootloader erases whole units when it writes: 8 KiB on the SAMD51, 4 KiB on
+  the other families. nanoflash refuses an image, a part of a UF2 image or an erase entry whose
+  segment starts elsewhere, and an erase entry whose size is not a multiple of the unit.
+- **Gaps.** A UF2 file that you use as an image can have gaps. Through a UF2 drive nanoflash copies
+  only the blocks of the file. For every other protocol the image is flat and the gaps are
+  written as `0xFF`.
 - **The drive.** `INFO_UF2.TXT` names the board. The start of its `Board-ID` gives the chip
   (`RPI-RP2` is the RP2040, `ESP32S3-` the ESP32-S3), and nanoflash refuses a board of another
   chip with `wrong-chip`. On Linux, macOS and Windows the command looks at the FAT drives that the
