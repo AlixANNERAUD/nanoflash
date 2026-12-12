@@ -21,6 +21,10 @@ pub(crate) struct FlatImage {
     /// Whether the addresses of the file are addresses of the memory map. When they are not, the
     /// file holds one image that starts at address 0 and goes where it is placed.
     pub(crate) memory_addresses: bool,
+    /// The parts of `bytes` that the file holds, as (offset from the first byte, size). The rest
+    /// is a gap. The UF2 path writes these parts only, and the other protocols write the gaps
+    /// as `0xFF`.
+    pub(crate) data: Vec<(u64, u64)>,
 }
 
 fn rejected(path: &str, reason: String) -> Error {
@@ -49,6 +53,21 @@ pub(crate) fn uf2_image(
     let decoded = decode(bytes, family.map(|family| family.identifier))
         .map_err(|error| rejected(path, format!("the UF2 file is invalid: {error}")))?;
     let family: Option<Family> = family.or_else(|| decoded.family.and_then(family_for_identifier));
+    // The file names a family of the table, and the chip of the board has none: the board must
+    // be a chip of that family, or the image of another chip would be written. A chip written as
+    // `uf2:0x...` names a family by number and is not compared.
+    if let Some(named) = family
+        && !chip.starts_with("uf2:")
+        && !named.includes_chip(chip)
+    {
+        return Err(rejected(
+            path,
+            format!(
+                "the UF2 file is for the family {} (0x{:08x}), not for the chip \"{chip}\" of the board",
+                named.name, named.identifier
+            ),
+        ));
+    }
     let memory_addresses = family.is_none_or(|family| family.addressing == Addressing::Memory);
     let (Some(first), Some(last)) = (decoded.segments.first(), decoded.segments.last()) else {
         return Err(rejected(path, "the UF2 file has no data".to_string()));
@@ -94,16 +113,27 @@ pub(crate) fn uf2_image(
             size: span,
         })?;
     image.resize(size, 0xFF);
+    let mut data: Vec<(u64, u64)> = Vec::new();
+    data.try_reserve_exact(decoded.segments.len())
+        .map_err(|_| Error::OutOfMemory {
+            what: format!("UF2 image \"{path}\""),
+            size: span,
+        })?;
     for segment in &decoded.segments {
         let from = usize::try_from(segment.address - start).unwrap_or(usize::MAX);
         let to = from.saturating_add(segment.data.len());
         if let Some(target) = image.get_mut(from..to) {
             target.copy_from_slice(&segment.data);
+            data.push((
+                segment.address - start,
+                u64::try_from(segment.data.len()).unwrap_or(u64::MAX),
+            ));
         }
     }
     Ok(FlatImage {
         bytes: image,
         memory_addresses,
+        data,
     })
 }
 
@@ -172,6 +202,38 @@ mod tests {
         let bytes = file(0x1000_0000, &[1; 256]);
         let error = uf2_image("a.uf2", &bytes, "rp2040", Some(0x1000_0000), 0, 0x80).unwrap_err();
         assert!(error.to_string().contains("more than the 0x80"), "{error}");
+    }
+
+    #[test]
+    fn a_file_of_another_chip_is_refused() {
+        let s3 = encode(
+            &[Segment {
+                address: 0,
+                data: &[5; 256],
+            }],
+            0xc47e_5767,
+        )
+        .unwrap();
+        // The board chip has no family of its own: the family of the file decides.
+        let error = uf2_image("a.uf2", &s3, "esp32", Some(0), 0, 0x80_0000).unwrap_err();
+        let text = error.to_string();
+        assert!(
+            text.contains("ESP32S3") && text.contains("\"esp32\""),
+            "{text}"
+        );
+        assert!(uf2_image("a.uf2", &s3, "esp32-s3", Some(0), 0, 0x80_0000).is_ok());
+        assert!(uf2_image("a.uf2", &s3, "uf2:0xc47e5767", Some(0), 0, 0x80_0000).is_ok());
+        // A variant of a chip belongs to the family of the chip.
+        let samd21 = encode(
+            &[Segment {
+                address: 0,
+                data: &[1; 256],
+            }],
+            0x68ed_2b88,
+        )
+        .unwrap();
+        assert!(uf2_image("a.uf2", &samd21, "samd21g18a", Some(0), 0, 0x1000).is_ok());
+        assert!(uf2_image("a.uf2", &samd21, "samd51j19a", Some(0), 0, 0x1000).is_err());
     }
 
     #[test]

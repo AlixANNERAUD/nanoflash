@@ -267,3 +267,141 @@ fn the_tinyuf2_layout_has_the_partitions_of_the_release() {
     .collect();
     assert_eq!(found, expected);
 }
+
+fn build(manifest: &str, files: &[(&str, Vec<u8>)]) -> Result<Vec<u8>, Error> {
+    let manifest = Manifest::from_toml(manifest).unwrap();
+    let mut source = MemorySource {
+        files: files
+            .iter()
+            .map(|(name, bytes)| (name.to_string(), bytes.clone()))
+            .collect(),
+    };
+    block_on(nanoflash::flash::image_build_uf2(
+        &manifest,
+        None,
+        &mut source,
+        &mut (),
+        None,
+    ))
+}
+
+fn samd51(offset: &str, extra: &str) -> String {
+    format!(
+        "[[board]]\nidentifier = \"samd51\"\nprotocol = \"uf2\"\nchip = \"samd51\"\n[[board.image]]\noffset = {offset}\npath = \"a.bin\"\n{extra}"
+    )
+}
+
+#[test]
+fn the_samd51_erases_blocks_of_8_kib_so_a_segment_starts_on_one() {
+    let files = [("a.bin", vec![1u8; 256])];
+    // 0x5000 is a multiple of 4 KiB, but the bootloader erases 0x4000 to 0x6000.
+    let error = build(&samd51("0x5000", ""), &files).unwrap_err();
+    let text = error.to_string();
+    assert!(
+        matches!(
+            error,
+            Error::MisalignedImage {
+                required: 0x2000,
+                ..
+            }
+        ),
+        "{text}"
+    );
+    assert!(text.contains("0x5000"), "{text}");
+    assert!(build(&samd51("0x4000", ""), &files).is_ok());
+    let erase = "[[board.erase]]\noffset = 0x8000\nsize = 0x1000\n";
+    let error = build(&samd51("0x4000", erase), &files).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::MisalignedErase {
+                required: 0x2000,
+                ..
+            }
+        ),
+        "{error}"
+    );
+}
+
+const TINYUF2_LAYOUT: &str =
+    include_str!("../../../examples/uf2-boards/esp32-s3-tinyuf2.layout.toml");
+
+fn tinyuf2_board(partition: &str) -> String {
+    format!(
+        "[[board]]\nidentifier = \"s3\"\nprotocol = \"uf2\"\nchip = \"esp32-s3\"\nlayout = \"layout.toml\"\n[[board.image]]\npartition = \"{partition}\"\npath = \"a.bin\"\n"
+    )
+}
+
+#[test]
+fn an_espressif_image_must_go_to_the_partition_ota_0() {
+    let files = [
+        ("layout.toml", TINYUF2_LAYOUT.as_bytes().to_vec()),
+        ("a.bin", vec![1u8; 256]),
+    ];
+    let file = build(&tinyuf2_board("ota_0"), &files).unwrap();
+    assert_eq!(decode(&file, None).unwrap().segments[0].address, 0);
+    for partition in ["uf2", "bootloader"] {
+        let error = build(&tinyuf2_board(partition), &files).unwrap_err();
+        let text = error.to_string();
+        assert_eq!(error.class(), ErrorClass::Input, "{text}");
+        assert!(
+            text.contains("\"ota_0\"") && text.contains("0x10000") && text.contains("0x210000"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn the_gaps_of_a_uf2_image_are_not_written() {
+    use nanoflash::uf2::{Segment, encode};
+    // A file with two parts and a gap between them, for the SAMD21 (family 0x68ed2b88).
+    let input = encode(
+        &[
+            Segment {
+                address: 0x2000,
+                data: &[0x11; 256],
+            },
+            Segment {
+                address: 0x8000,
+                data: &[0x22; 256],
+            },
+        ],
+        0x68ed_2b88,
+    )
+    .unwrap();
+    let manifest = "[[board]]\nidentifier = \"samd21\"\nprotocol = \"uf2\"\nchip = \"samd21\"\n[[board.image]]\noffset = 0x2000\npath = \"a.uf2\"\n";
+    let output = build(manifest, &[("a.uf2", input)]).unwrap();
+    let decoded = decode(&output, Some(0x68ed_2b88)).unwrap();
+    let parts: Vec<(u64, usize)> = decoded
+        .segments
+        .iter()
+        .map(|segment| (segment.address, segment.data.len()))
+        .collect();
+    assert_eq!(parts, [(0x2000, 256), (0x8000, 256)]);
+}
+
+#[test]
+fn a_layout_without_the_base_address_of_the_family_is_refused() {
+    let layout = "[flash]\nsize = \"2 MiB\"\nalignment = \"4 KiB\"\n[[partition]]\nname = \"application\"\nrole = \"firmware\"\noffset = 0x1000\nsize = \"remaining\"\n";
+    let manifest = "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\nlayout = \"layout.toml\"\n[[board.image]]\npartition = \"application\"\npath = \"a.bin\"\n";
+    let files = [
+        ("layout.toml", layout.as_bytes().to_vec()),
+        ("a.bin", vec![1u8; 256]),
+    ];
+    let error = build(manifest, &files).unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("0x10000000") && text.contains("base-address"),
+        "{text}"
+    );
+    let with_base = layout.replace("alignment", "base-address = 0x10000000\nalignment");
+    let files = [
+        ("layout.toml", with_base.as_bytes().to_vec()),
+        ("a.bin", vec![1u8; 256]),
+    ];
+    let file = build(manifest, &files).unwrap();
+    assert_eq!(
+        decode(&file, None).unwrap().segments[0].address,
+        0x1000_1000
+    );
+}

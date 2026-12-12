@@ -712,6 +712,8 @@ mod tests {
                     bytes: alloc::vec![0xA5; size],
                     placement: ImagePlacement::Offset,
                     format: SourceFormat::Binary,
+                    #[cfg(feature = "uf2")]
+                    data_regions: None,
                 })
                 .collect(),
             erase: erase

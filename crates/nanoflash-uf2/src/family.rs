@@ -35,7 +35,14 @@ pub struct Family {
     /// The address of the first byte of flash in the memory map of the chip, for the families
     /// with [`Addressing::Memory`]. A layout with `base-address` overrides it.
     pub base_address: u64,
+    /// The unit that the bootloader erases when it writes, in bytes: the start of every segment
+    /// of a file is a multiple of it, or the bootloader erases data that the file does not hold.
+    /// The row of the SAMD51 is 8 KiB, the page of the other families is 4 KiB.
+    pub erase_unit: u64,
 }
+
+/// The erase unit of the families that have no bigger one: 4 KiB.
+const DEFAULT_ERASE_UNIT: u64 = 0x1000;
 
 /// The name of a family that the user gave as a number.
 const CUSTOM_NAME: &str = "custom";
@@ -47,6 +54,15 @@ const fn memory(name: &'static str, chip: &'static str, identifier: u32, base: u
         identifier,
         addressing: Addressing::Memory,
         base_address: base,
+        erase_unit: DEFAULT_ERASE_UNIT,
+    }
+}
+
+/// The same family, with another erase unit.
+const fn with_erase_unit(family: Family, erase_unit: u64) -> Family {
+    Family {
+        erase_unit,
+        ..family
     }
 }
 
@@ -57,6 +73,7 @@ const fn application(name: &'static str, chip: &'static str, identifier: u32) ->
         identifier,
         addressing: Addressing::Application,
         base_address: 0,
+        erase_unit: DEFAULT_ERASE_UNIT,
     }
 }
 
@@ -70,7 +87,9 @@ const FAMILIES: &[Family] = &[
     memory("NRF52840", "nrf52840", 0xada5_2840, 0),
     memory("NRF52833", "nrf52833", 0x621e_937a, 0),
     memory("SAMD21", "samd21", 0x68ed_2b88, 0),
-    memory("SAMD51", "samd51", 0x5511_4460, 0),
+    // The bootloader of the SAMD51 erases a whole 8 KiB block of the NVM at the first row of the
+    // block that differs (`flash_samd51.c` of `uf2-samdx1`).
+    with_erase_unit(memory("SAMD51", "samd51", 0x5511_4460, 0), 0x2000),
     application("ESP32S2", "esp32-s2", 0xbfdd_4eee),
     application("ESP32S3", "esp32-s3", 0xc47e_5767),
     application("ESP32P4", "esp32-p4", 0x3d30_8e94),
@@ -82,6 +101,18 @@ fn significant(text: &str) -> impl Iterator<Item = u8> + '_ {
     text.bytes()
         .filter(|byte| !matches!(byte, b'-' | b'_'))
         .map(|byte| byte.to_ascii_lowercase())
+}
+
+impl Family {
+    /// Whether `chip` is a chip of this family: its name starts with the name of the chip of the
+    /// family, ignoring case, `-` and `_`. A chip is a member when it is the chip itself
+    /// (`esp32-s3`) or a variant of it with a longer name (`samd21g18a` for `samd21`). `esp32`
+    /// is not a member of `esp32-s3`.
+    pub fn includes_chip(&self, chip: &str) -> bool {
+        let mut own = significant(self.chip);
+        let mut given = significant(chip);
+        own.all(|byte| given.next() == Some(byte))
+    }
 }
 
 /// The number that `text` writes: hexadecimal with `0x`, or decimal.
@@ -154,6 +185,27 @@ mod tests {
         assert_eq!((nrf.addressing, nrf.base_address), (Addressing::Memory, 0));
         let esp = family_for_chip("esp32-s3").unwrap();
         assert_eq!(esp.addressing, Addressing::Application);
+    }
+
+    #[test]
+    fn the_samd51_erases_blocks_of_8_kib() {
+        assert_eq!(family_for_chip("samd51").unwrap().erase_unit, 0x2000);
+        assert_eq!(family_for_chip("samd21").unwrap().erase_unit, 0x1000);
+        assert_eq!(family_for_chip("uf2:0x1").unwrap().erase_unit, 0x1000);
+    }
+
+    #[test]
+    fn a_family_includes_its_chip_and_the_variants() {
+        let samd21 = family_for_chip("samd21").unwrap();
+        assert!(samd21.includes_chip("SAMD21G18A"));
+        assert!(samd21.includes_chip("samd21"));
+        assert!(!samd21.includes_chip("samd51j19a"));
+        let s3 = family_for_chip("esp32-s3").unwrap();
+        assert!(s3.includes_chip("esp32s3"));
+        assert!(s3.includes_chip("ESP32-S3"));
+        assert!(!s3.includes_chip("esp32"));
+        assert!(!s3.includes_chip("esp32-s2"));
+        assert!(!s3.includes_chip(""));
     }
 
     #[test]

@@ -11,10 +11,11 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use nanoflash_backend::error::{Error, ErrorClass};
+use nanoflash_layout::layout::{ResolvedLayout, Role};
 use nanoflash_layout::manifest::Board;
 use nanoflash_uf2::{Addressing, Family, PAYLOAD_SIZE, Segment, encode, family_for_chip};
 
-use super::prepare::{Prepared, place_for_flash, prepare, select_board};
+use super::prepare::{Prepared, PreparedImage, place_for_flash, prepare, select_board};
 use super::{ImageSource, ImageVerifier};
 use nanoflash_layout::manifest::Manifest;
 
@@ -38,11 +39,75 @@ fn round_up(value: u64) -> u64 {
     value.div_ceil(unit).saturating_mul(unit)
 }
 
+/// One part of the file: the data of an image, or an erase entry, which is blocks of `0xFF`.
+struct Piece<'a> {
+    label: &'a str,
+    /// The address of the first byte.
+    start: u64,
+    /// The data. `None` for an erase entry.
+    bytes: Option<&'a [u8]>,
+    /// The size in bytes.
+    size: u64,
+    /// The size of an erase entry must be a multiple of the erase unit too.
+    erase: bool,
+}
+
+/// The parts of an image that the file holds: the regions of a UF2 image, else the whole image.
+fn image_pieces<'a>(image: &'a PreparedImage, base: u64) -> Vec<Piece<'a>> {
+    let whole = |offset: u64, bytes: &'a [u8]| Piece {
+        label: &image.label,
+        start: base.saturating_add(image.offset).saturating_add(offset),
+        bytes: Some(bytes),
+        size: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
+        erase: false,
+    };
+    match &image.data_regions {
+        Some(regions) => regions
+            .iter()
+            .filter_map(|region| {
+                let from = usize::try_from(region.offset).ok()?;
+                let to = from.checked_add(usize::try_from(region.size).ok()?)?;
+                Some(whole(region.offset, image.bytes.get(from..to)?))
+            })
+            .collect(),
+        None => alloc::vec![whole(0, &image.bytes)],
+    }
+}
+
+/// The partition `ota_0` of a layout, where TinyUF2 writes: the update partition of slot 0.
+fn check_application_partition(
+    board: &Board,
+    layout: &ResolvedLayout,
+    image: &PreparedImage,
+) -> Result<(), Error> {
+    let slot_zero = layout
+        .partitions
+        .iter()
+        .find(|partition| partition.definition.role == Role::Update { slot: 0 });
+    let Some(slot_zero) = slot_zero else {
+        return Err(failure(format!(
+            "the UF2 bootloader of the chip \"{}\" writes the image to the partition of the role update and slot 0, and the layout of the board \"{}\" has none",
+            board.chip, board.identifier
+        )));
+    };
+    if image.partition.as_deref() == Some(slot_zero.definition.name.as_str()) {
+        return Ok(());
+    }
+    let (start, end) = (slot_zero.offset, slot_zero.end());
+    Err(failure(format!(
+        "the UF2 bootloader of the chip \"{}\" writes the image to the partition \"{}\" (0x{start:x} to 0x{end:x}), but the image \"{}\" of the board \"{}\" is at offset 0x{:x}: place it in that partition",
+        board.chip, slot_zero.definition.name, image.label, board.identifier, image.offset
+    )))
+}
+
 /// The segments of the UF2 file for the prepared images and erase entries of `board`.
 ///
 /// For a family of the memory map, the address of a segment is the base address of the flash
-/// plus the offset. For a family of an application (the Espressif chips), the file holds the one
-/// image, from address 0, and nothing is erased.
+/// plus the offset. Only the data of the images is in the file: the gaps of a UF2 image stay as
+/// they are on the board. For a family of an application (the Espressif chips), the file holds
+/// the one image, from address 0, and nothing is erased; the image must be in the partition that
+/// the bootloader writes. Every segment must start on the erase unit of the family, and the check
+/// runs before anything is written.
 pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
     let family = family_for_chip(&board.chip).ok_or_else(|| {
         failure(format!(
@@ -52,40 +117,89 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
     })?;
     if family.addressing == Addressing::Application {
         return match (prepared.images.as_slice(), prepared.erase.is_empty()) {
-            ([image], true) => Ok(Plan {
-                family,
-                segments: alloc::vec![(0, image.bytes.clone())],
-            }),
+            ([image], true) => {
+                if let Some(layout) = &prepared.layout {
+                    check_application_partition(board, layout, image)?;
+                }
+                Ok(Plan {
+                    family,
+                    segments: alloc::vec![(0, image.bytes.clone())],
+                })
+            }
             _ => Err(failure(format!(
                 "the UF2 bootloader of the chip \"{}\" writes one application image to the partition ota_0: the board \"{}\" needs exactly one image and no erase entry",
                 board.chip, board.identifier
             ))),
         };
     }
-    let base = prepared
+    let base = match prepared
         .layout
         .as_ref()
-        .map_or(family.base_address, |layout| layout.flash.base_address);
-    // Every range of the file: the images, then the erase entries, which hold only `0xFF`.
-    let mut ranges: Vec<(u64, u64)> = Vec::new();
+        .map(|layout| layout.flash.base_address)
+    {
+        Some(layout_base) if family.base_address != 0 && layout_base != family.base_address => {
+            return Err(failure(format!(
+                "the layout of the board \"{}\" has the flash base address 0x{layout_base:x}, and the UF2 family of the chip \"{}\" has 0x{:x}: write base-address = 0x{:x} in the [flash] table of the layout",
+                board.identifier, board.chip, family.base_address, family.base_address
+            )));
+        }
+        Some(layout_base) => layout_base,
+        None => family.base_address,
+    };
+    // Every part of the file: the data of the images, and the erase entries, which hold only
+    // `0xFF`.
+    let mut pieces: Vec<Piece<'_>> = Vec::new();
     for image in &prepared.images {
-        let start = base.saturating_add(image.offset);
-        let size = u64::try_from(image.bytes.len()).unwrap_or(u64::MAX);
-        ranges.push((start, start.saturating_add(size)));
+        pieces.extend(image_pieces(image, base));
     }
     for entry in &prepared.erase {
-        let start = base.saturating_add(entry.region.offset);
-        ranges.push((start, start.saturating_add(entry.region.size)));
+        pieces.push(Piece {
+            label: &entry.label,
+            start: base.saturating_add(entry.region.offset),
+            bytes: None,
+            size: entry.region.size,
+            erase: true,
+        });
     }
-    ranges.sort_unstable();
-    // Ranges that share a block are one segment: the block is written whole.
+    pieces.sort_unstable_by_key(|piece| piece.start);
+    // Pieces that share a block are one segment: the block is written whole. The start of a
+    // segment is the start of an erase, so it must be on the erase unit.
+    let unit = family.erase_unit;
     let mut groups: Vec<(u64, u64)> = Vec::new();
-    for (start, end) in ranges {
+    for piece in &pieces {
+        let end = piece.start.saturating_add(piece.size);
         match groups.last_mut() {
-            Some((_, group_end)) if start < round_up(*group_end) => {
+            Some((_, group_end)) if piece.start < round_up(*group_end) => {
                 *group_end = (*group_end).max(end);
             }
-            _ => groups.push((start, end)),
+            _ => {
+                let offset = piece.start - base;
+                if offset % unit != 0 {
+                    return Err(if piece.erase {
+                        Error::MisalignedErase {
+                            entry: piece.label.to_string(),
+                            offset,
+                            size: piece.size,
+                            required: unit,
+                        }
+                    } else {
+                        Error::MisalignedImage {
+                            label: piece.label.to_string(),
+                            offset,
+                            required: unit,
+                        }
+                    });
+                }
+                groups.push((piece.start, end));
+            }
+        }
+        if piece.erase && piece.size % unit != 0 {
+            return Err(Error::MisalignedErase {
+                entry: piece.label.to_string(),
+                offset: piece.start - base,
+                size: piece.size,
+                required: unit,
+            });
         }
     }
     let mut segments = Vec::with_capacity(groups.len());
@@ -101,15 +215,15 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
             .try_reserve_exact(length)
             .map_err(|_| out_of_memory())?;
         bytes.resize(length, 0xFF);
-        for image in &prepared.images {
-            let from = base.saturating_add(image.offset);
-            if from < start || from >= end {
+        for piece in &pieces {
+            let Some(data) = piece.bytes else { continue };
+            if piece.start < start || piece.start >= end {
                 continue;
             }
-            let from = usize::try_from(from - start).unwrap_or(usize::MAX);
-            let to = from.saturating_add(image.bytes.len());
+            let from = usize::try_from(piece.start - start).unwrap_or(usize::MAX);
+            let to = from.saturating_add(data.len());
             if let Some(target) = bytes.get_mut(from..to) {
-                target.copy_from_slice(&image.bytes);
+                target.copy_from_slice(data);
             }
         }
         segments.push((start, bytes));
