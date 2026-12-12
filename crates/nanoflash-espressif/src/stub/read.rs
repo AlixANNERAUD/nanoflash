@@ -160,3 +160,6 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
