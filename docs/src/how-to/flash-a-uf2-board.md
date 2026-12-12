@@ -13,8 +13,10 @@ A UF2 board differs from the other boards in three ways:
 - nanoflash cannot read back what it wrote. The report says `accepted by the bootloader`, not
   `verified`, and `verified` is `false` in the JSON document. The drive that goes away is the only
   sign that every block arrived.
-- `--erase-all` is refused. A UF2 file writes only the blocks that it holds. An erase entry of the
-  manifest becomes blocks of `0xFF`.
+- `--erase-all` is refused. A UF2 file writes only the blocks that it holds, and the bootloader
+  erases whole units of flash (4 KiB, or 8 KiB on the SAMD51) before it writes them. nanoflash ends
+  every segment on the end of such a unit with blocks of `0xFF`, so that the file holds all that the
+  bootloader erases. An erase entry of the manifest becomes blocks of `0xFF`.
 
 ## Write the manifest
 
@@ -44,6 +46,11 @@ path = "firmware.bin"
   for the others. The bootloader erases whole units, so nanoflash refuses an image or an erase
   entry that starts elsewhere, before it writes anything. An erase entry also has a size that is a
   multiple of the unit.
+- An image that ends inside a unit loses what the rest of that unit holds: the bootloader erases
+  the whole unit, and nanoflash pads the segment with `0xFF` to the end of it. The RP2040 boot ROM
+  needs the padding, because it chooses the sector to erase from the number of the block. With a
+  layout, nanoflash refuses an image whose last unit reaches another partition, and names both
+  partitions. End the image on the unit, or move the partition.
 - A family with a non-zero base address (the RP2040) needs a layout with the same `base-address`,
   or no layout. nanoflash refuses another base address.
 - On the ESP32 chips the file holds one image, and TinyUF2 writes it to the partition `ota_0`.
@@ -106,8 +113,9 @@ the image. The file must be for the chip of the board: nanoflash refuses a file 
 family. The image works through a UF2 drive too.
 
 A UF2 file can have gaps between its blocks. Through a UF2 drive, nanoflash copies only the blocks
-of the file, so a gap stays as it is on the board. For every other protocol the image is flat, and
-nanoflash writes the gaps as `0xFF`.
+of the file, so a gap stays as it is on the board, except the part of a gap that lies inside the
+last erase unit of a block group: the bootloader erases that unit, and nanoflash pads it with
+`0xFF`. For every other protocol the image is flat, and nanoflash writes all the gaps as `0xFF`.
 
 ## Check TinyUF2 on an ESP32-S3-DevKitC-1
 

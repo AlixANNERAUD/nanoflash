@@ -93,8 +93,11 @@ guide [Flash a UF2 board](../how-to/flash-a-uf2-board.md) has the steps.
   the other families. nanoflash refuses an image, a part of a UF2 image or an erase entry whose
   segment starts elsewhere, and an erase entry whose size is not a multiple of the unit.
 - **Gaps.** A UF2 file that you use as an image can have gaps. Through a UF2 drive nanoflash copies
-  only the blocks of the file. For every other protocol the image is flat and the gaps are
-  written as `0xFF`.
+  only the blocks of the file, and pads each segment with `0xFF` to the end of its last erase unit,
+  which the bootloader erases anyway (the RP2040 boot ROM also needs it, because it chooses the
+  sector to erase from the number of the block). With a layout, nanoflash refuses a segment whose
+  last unit reaches another partition. For every other protocol the image is flat and the gaps
+  are written as `0xFF`.
 - **The drive.** `INFO_UF2.TXT` names the board. The start of its `Board-ID` gives the chip
   (`RPI-RP2` is the RP2040, `ESP32S3-` the ESP32-S3), and nanoflash refuses a board of another
   chip with `wrong-chip`. On Linux, macOS and Windows the command looks at the FAT drives that the
