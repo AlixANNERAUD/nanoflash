@@ -93,6 +93,15 @@ pub enum Warning {
     /// The chip is in secure download mode, whose ROM loader refuses `SPI_FLASH_MD5`: what was
     /// written was not read back.
     NotVerifiedInSecureDownloadMode,
+    /// A UF2 bootloader restarts after it takes the file, so nothing was read back: the drive
+    /// that went away is the only sign that every block arrived.
+    NotVerifiedUf2,
+    /// The write to a UF2 drive reported an error after the drive went away: the bootloader
+    /// restarted when it had the last block, so the file counts as accepted.
+    Uf2WriteEndedWithError {
+        /// The error of the write.
+        message: String,
+    },
     /// The bootloader erased from the lowest image to the end of flash before writing it (the
     /// SAMD21's `X`), unasked: what was stored there besides the images is gone.
     ErasesToEnd {
@@ -175,6 +184,13 @@ impl fmt::Display for Warning {
             ),
             Warning::NotVerifiedInSecureDownloadMode => formatter.write_str(
                 "the chip is in secure download mode, whose ROM loader refuses to compute MD5 digests of the flash: what was written was not verified",
+            ),
+            Warning::NotVerifiedUf2 => formatter.write_str(
+                "a UF2 bootloader restarts after it takes the file, so nothing was read back: the drive went away, which means that the bootloader took every block",
+            ),
+            Warning::Uf2WriteEndedWithError { message } => write!(
+                formatter,
+                "the write ended with an error ({message}) after the drive went away: the bootloader restarts when it has the last block, so the file counts as accepted"
             ),
             Warning::ErasesToEnd {
                 from,
