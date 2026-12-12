@@ -62,8 +62,9 @@ commands, reset sequences, orchestration, written from Espressif's protocol docu
 `espflash` and esptool-js as references. Copy the few chip constants we need (detection values,
 about 40 lines) from `espflash` with attribution (MIT OR Apache-2.0) rather than depending on it:
 its dependency tree would dominate the WebAssembly bundle for those few lines. Use the ROM loader
-without a flasher stub at first (the ROM supports compressed writes and MD5); the stub is a later
-speed-up. Offer the transport design upstream on #1091 once it has proven itself.
+for writes (the ROM supports compressed writes and MD5); reads use the flasher stub, which is
+much faster than the ROM read. Offer the transport design upstream on #1091 once it has proven
+itself.
 
 The `nanoflash` command uses one more part of `espflash` 4.7: `image_format`, to turn an ELF file
 into an ESP-IDF application image. That code is large and changes with each chip, and it needs no
@@ -216,7 +217,7 @@ in [`src/const.ts`](https://github.com/esphome/esp-web-tools/blob/main/src/const
 | espflash | MIT OR Apache-2.0 | reference for the loader; chip constants copied with attribution |
 | esptool-js | Apache-2.0 | reference for reset sequences in the browser |
 | esptool (Python) | GPL-2.0-or-later | **not used** |
-| esp-flasher-stub | Apache-2.0 OR MIT | stubs, later |
+| esp-flasher-stub | Apache-2.0 OR MIT | stubs, for reads |
 | BOSSA, arduino/BOSSA | BSD-3-Clause | behaviour reference, no code ported |
 | ArduinoCore-samd bootloader | LGPL-2.1 | protocol reference only, not vendored |
 | avrdude | GPL-2.0-or-later | behaviour reference only, no code ported |

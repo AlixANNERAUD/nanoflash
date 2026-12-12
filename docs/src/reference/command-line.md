@@ -7,7 +7,7 @@ the serial output of a board. It has these subcommands:
 nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <manifest>] [--board-identifier <identifier>] [--flash-size <size>] [--json]
 nanoflash layout write <layout> --format espressif|mbr|linker|constants --output <file> [--flash-size <size>] [--json]
 nanoflash flash [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
-nanoflash read [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--progress <format>] [--json]
+nanoflash read [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
 nanoflash detect --port <port> [--protocol <protocol>] [--progress <format>] [--json]
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--fill] [--flash-size <size>] [--json]
 nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <identifier>] [--baud-rate <rate>] [--raw] [--reset] [--elf <file>] [--progress <format>] [--json]
@@ -167,7 +167,8 @@ flash](../how-to/back-up-the-flash.md) tells which protocols can read.
 | `--size <size>` | The number of bytes to read, such as `4096` or `"32 KiB"`. Needs `--address`. |
 | `--output <file>` | The file to write. Required. |
 | `--force` | Replace the output file when it exists. |
-| `--baud-rate <rate>` | The baud rate, as for `flash`. |
+| `--baud-rate <rate>` | The baud rate, as for `flash`. On Espressif, the rate that the flasher stub uses. |
+| `--no-stub` | On Espressif, read through the ROM loader and do not load the flasher stub. The ROM read is slower. See [Back up the flash](../how-to/back-up-the-flash.md#speed). Other protocols ignore it. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
 

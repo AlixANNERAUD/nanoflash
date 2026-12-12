@@ -2,8 +2,9 @@
 
 These files are the flasher stubs of Espressif's esp-flasher-stub. A flasher stub is a small
 program that the Espressif backend loads into the RAM of the chip through the ROM loader. It then
-replaces the ROM loader for the rest of the session. The feature `stub` of `nanoflash-espressif`
-(`espressif-stub` of `nanoflash`) embeds them.
+replaces the ROM loader for the rest of the session. The read of the backend uses it (writes and
+erases stay on the ROM loader), unless the option `no_stub` is set. The feature `stub` of
+`nanoflash-espressif` (`espressif-stub` of `nanoflash`) embeds them.
 
 nanoflash does not build the stubs. They need the Xtensa and RISC-V GCC toolchains. The files
 come from the release JSON files, unchanged.

@@ -27,19 +27,27 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, UF2, CMSIS-DAP (in the
   baud and nanoflash reports a note with the reason. The USB-Serial-JTAG peripheral has no baud
   rate. The ESP32-C2 ROM loader computes its rates for a 40 MHz crystal, which many boards replace
   with a 26 MHz one. A request for 115200 baud gives no note.
-- Writes are compressed, except on the ESP32. No flasher stub is used: the ROM supports compressed
-  writes and MD5. The library can load a stub (feature `espressif-stub`), but nothing calls it yet.
+- Writes are compressed, except on the ESP32. Writes and erases use the ROM loader: it supports
+  compressed writes and MD5. Only reads use a flasher stub (see the last item of this list).
 - In secure download mode, the ROM refuses `SPI_FLASH_MD5`, so what was written is not read back
   (`not-verified-in-secure-download-mode`).
 - An ELF image goes to a `firmware` or `update` partition at a multiple of `0x10000`. The command
   turns it into an application image with `espflash` 4.7. The library and the browser package
   refuse ELF images on Espressif.
 - With a `detect` layout, build the bootloader for the flash size or with flash size detection.
-- `nanoflash read` reads the whole flash with the ROM command `READ_FLASH_SLOW`, 64 bytes at a
-  time, and checks every chunk of 64 KiB with `SPI_FLASH_MD5`. A read of 4 MiB takes about 3.4
-  minutes at 460800 baud and 10 minutes at 115200 baud (computed, see [Back up the
-  flash](../how-to/back-up-the-flash.md#speed)). It is refused in secure download mode. A faster
-  read through a flasher stub is the next step: nothing calls the stub yet.
+- `nanoflash read` loads a flasher stub into the RAM of the chip and reads with the stub command
+  `READ_FLASH`: packets of 4096 bytes, each one acknowledged, then a check of the whole command
+  (at most 256 KiB) with the MD5 digest that the stub sends. A wrong digest makes nanoflash read
+  the command again, up to 3 times. The stub changes the baud rate itself, after it started at
+  115200 baud. The ESP32-P4 has no stub in nanoflash and reads through the ROM loader. If the stub
+  does not start, nanoflash says so and reads through the ROM loader. The option `--no-stub`
+  always reads through the ROM loader: the command `READ_FLASH_SLOW`, 64 bytes at a time, with a
+  check of every chunk of 64 KiB with `SPI_FLASH_MD5`. A read of 4 MiB takes about 3.4 minutes
+  through the ROM loader at 460800 baud, and about 46 seconds through the stub at 921600 baud
+  (computed, see [Back up the flash](../how-to/back-up-the-flash.md#speed)). A read is refused in
+  secure download mode: the ROM refuses `MEM_BEGIN` and `SPI_FLASH_MD5`. The stub keeps running
+  after a read, so the board needs a reset sequence to start the application again (see [Back up
+  the flash](../how-to/back-up-the-flash.md)).
 
 ## SAM-BA (Arduino Nano 33 BLE, SAMD21)
 
