@@ -27,6 +27,7 @@ use nanoflash_layout::table::espressif::{TABLE_SIZE, write};
 
 /// An image ready to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PreparedImage {
     /// The name for messages: the partition, or `image at 0x<offset>`.
     pub label: String,
@@ -43,8 +44,8 @@ pub struct PreparedImage {
     /// For an image that a UF2 file of the memory map gave: the parts of `bytes` that the file
     /// holds, as regions from the start of the image. The rest is a gap, which the UF2 path does
     /// not write (a file that is copied to a UF2 drive touches only its own blocks) and the other
-    /// protocols write as `0xFF`. `None` means that the whole image is data.
-    #[cfg(feature = "uf2")]
+    /// protocols write as `0xFF`. `None` means that the whole image is data, and it is `None`
+    /// for every image when the feature `uf2` is off.
     pub data_regions: Option<Vec<Region>>,
 }
 
@@ -597,6 +598,7 @@ fn uf2_content(
     path: &str,
     _bytes: &[u8],
     _placement: &Placement<'_>,
+    _data_regions: &mut Option<Vec<Region>>,
 ) -> Result<(Vec<u8>, SourceFormat), Error> {
     Err(Error::ImageRejected {
         path: path.to_string(),
@@ -1004,7 +1006,6 @@ pub async fn prepare<S: ImageSource>(
     let mut images = Vec::with_capacity(placements.len());
     let mut sizes = Vec::with_capacity(placements.len());
     for (index, placement) in placements.into_iter().enumerate() {
-        #[cfg(feature = "uf2")]
         let mut data_regions: Option<Vec<Region>> = None;
         let (bytes, format) = match placement.origin {
             Origin::Generated(bytes) => (bytes, SourceFormat::Binary),
@@ -1058,15 +1059,7 @@ pub async fn prepare<S: ImageSource>(
                     )
                     .await?
                 } else if looks_like_uf2(path, &bytes) {
-                    uf2_content(
-                        board,
-                        &layout,
-                        path,
-                        &bytes,
-                        &placement,
-                        #[cfg(feature = "uf2")]
-                        &mut data_regions,
-                    )?
+                    uf2_content(board, &layout, path, &bytes, &placement, &mut data_regions)?
                 } else if is_intel_hex(path) {
                     // Addresses of an Intel HEX file are the addresses of the memory map: the
                     // offset of the placement plus the base address of the flash of the layout.
@@ -1111,7 +1104,6 @@ pub async fn prepare<S: ImageSource>(
             bytes,
             placement: placement.placement,
             format,
-            #[cfg(feature = "uf2")]
             data_regions,
         });
     }
