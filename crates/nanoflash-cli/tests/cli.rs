@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::Duration;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -828,6 +829,111 @@ fn image_build_writes_a_uf2_file() {
     ]);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
     assert!(text(&output.stderr).contains("--fill"));
+}
+
+/// A directory that acts as a UF2 drive: it has `INFO_UF2.TXT`, and the bootloader (a thread)
+/// takes `NANOFLASH.UF2` and leaves, as a drive does when the board restarts.
+fn uf2_drive(parent: &Path, leaves: bool) -> (PathBuf, std::thread::JoinHandle<()>) {
+    let drive = parent.join("RPI-RP2");
+    fs::create_dir(&drive).unwrap();
+    fs::write(
+        drive.join("INFO_UF2.TXT"),
+        "UF2 Bootloader v3.0\r\nModel: Raspberry Pi RP2\r\nBoard-ID: RPI-RP2\r\n",
+    )
+    .unwrap();
+    let watched = drive.clone();
+    let thread = std::thread::spawn(move || {
+        if !leaves {
+            return;
+        }
+        for _ in 0..200 {
+            if watched.join("NANOFLASH.UF2").exists() {
+                std::thread::sleep(Duration::from_millis(400));
+                fs::remove_file(watched.join("INFO_UF2.TXT")).unwrap();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    (drive, thread)
+}
+
+fn uf2_board(directory: &Path) -> PathBuf {
+    fs::write(directory.join("application.bin"), [0x5A; 300]).unwrap();
+    let board = directory.join("pico.toml");
+    fs::write(
+        &board,
+        "[[board]]\nidentifier = \"pico\"\nprotocol = \"uf2\"\nchip = \"rp2040\"\nreset = \"uf2-touch-1200\"\n[[board.image]]\noffset = 0x1000\npath = \"application.bin\"\n",
+    )
+    .unwrap();
+    board
+}
+
+#[test]
+fn flash_copies_a_uf2_file_to_the_drive() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let board = uf2_board(directory.path());
+    let (drive, bootloader) = uf2_drive(directory.path(), true);
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&board),
+        "--volume",
+        path_text(&drive),
+    ]);
+    bootloader.join().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("flashed pico (rp2040)"), "{stdout}");
+    assert!(stdout.contains("accepted by the bootloader"), "{stdout}");
+    assert!(text(&output.stderr).contains("nothing was read back"));
+    let file = fs::read(drive.join("NANOFLASH.UF2")).unwrap();
+    assert_eq!(file.len(), 2 * 512);
+    assert_eq!(file[12..16], 0x1000_1000u32.to_le_bytes());
+}
+
+#[test]
+fn flash_reports_a_uf2_board_in_json() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let board = uf2_board(directory.path());
+    let (drive, bootloader) = uf2_drive(directory.path(), true);
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&board),
+        "--volume",
+        path_text(&drive),
+        "--json",
+    ]);
+    bootloader.join().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["ok"], true);
+    assert_eq!(document["report"]["verified"], false);
+    assert_eq!(document["report"]["chip"]["protocol"], "uf2");
+    assert_eq!(
+        document["report"]["warnings"][0]["kind"],
+        "not-verified-uf2"
+    );
+}
+
+#[test]
+fn flash_refuses_erase_all_on_a_uf2_board() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let board = uf2_board(directory.path());
+    let (drive, bootloader) = uf2_drive(directory.path(), false);
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&board),
+        "--volume",
+        path_text(&drive),
+        "--erase-all",
+    ]);
+    bootloader.join().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("no erase command"));
+    assert!(!drive.join("NANOFLASH.UF2").exists());
 }
 
 #[test]

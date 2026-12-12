@@ -167,7 +167,7 @@ fn select_port(
     }
 }
 
-fn choose_port(port: Option<&str>, filters: &[DeviceFilter]) -> Result<String, Failure> {
+pub(crate) fn choose_port(port: Option<&str>, filters: &[DeviceFilter]) -> Result<String, Failure> {
     if port.is_some() {
         return select_port(port, &[], filters);
     }
@@ -327,6 +327,8 @@ pub struct FlashArguments<'a> {
     pub json: bool,
     pub record: Option<&'a Path>,
     pub replay: Option<&'a Path>,
+    /// The directory of a UF2 drive; it makes the flash go through the drive.
+    pub volume: Option<&'a Path>,
 }
 
 /// The USB identities, in the application and in the bootloader, of the boards of `manifest`
@@ -366,6 +368,23 @@ pub fn flash_options(
 
 pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> {
     let (manifest, source) = source::load_manifest(arguments.board)?;
+    if crate::volume::is_volume_flash(&manifest, arguments.board_identifier, arguments.volume) {
+        if arguments.replay.is_some() || arguments.record.is_some() {
+            return Err(input(
+                "a UF2 drive has no serial session to record or replay".to_string(),
+            ));
+        }
+        return crate::volume::flash_command(crate::volume::VolumeArguments {
+            manifest,
+            source,
+            volume: arguments.volume,
+            port: arguments.port,
+            board_identifier: arguments.board_identifier,
+            erase_all: arguments.erase_all,
+            progress: arguments.progress,
+            json: arguments.json,
+        });
+    }
     let filters = board_filters(&manifest, arguments.board_identifier);
     let connection = Connection {
         port: arguments.port,
@@ -402,6 +421,9 @@ pub fn flash_output(report: &FlashReport, json: bool) -> String {
 
 /// The sentences `flash` prints for a report.
 pub fn flash_text(report: &FlashReport) -> String {
+    if report.chip.protocol == Protocol::Uf2 {
+        return crate::volume::report_text(report);
+    }
     summary_text(&FlashSummary::from(report))
 }
 
