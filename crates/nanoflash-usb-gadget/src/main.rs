@@ -3,5 +3,6 @@
 #![allow(dead_code)]
 
 mod descriptors;
+mod function;
 
 fn main() {}
