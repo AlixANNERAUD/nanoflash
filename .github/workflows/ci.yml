@@ -68,6 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
+      - run: mise x rust@1.88 -- rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin
       - run: mise run msrv
 
   cross:

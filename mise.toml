@@ -166,6 +166,19 @@ mise x rust@1.88 -- cargo build --locked $library
 mise x rust@1.88 -- cargo build --locked $library --all-features
 mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu
 mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,web
+# The USB transport has code of its own on Windows and on macOS, so it is checked for both. As in
+# the task `cross`, a missing target is skipped with a warning, except in CI.
+for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
+  if mise x rust@1.88 -- rustup target list --installed | grep -qx "$target"; then
+    mise x rust@1.88 -- cargo check --locked -p nanoflash-native-usb --target "$target"
+  elif [ -n "${CI:-}" ]; then
+    echo "the target $target is not installed for Rust 1.88, run: mise x rust@1.88 -- rustup target add $target" >&2
+    exit 1
+  else
+    echo "warning: the target $target is not installed for Rust 1.88, so its check is skipped" >&2
+    echo "Install it with: mise x rust@1.88 -- rustup target add $target" >&2
+  fi
+done
 
 # Rust 1.95: the command and the packages that are not published.
 mise x rust@1.95 -- cargo build --locked $command_and_packages
