@@ -23,6 +23,8 @@ nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0" }
 workspace = true
 
 [dev-dependencies]
-nanoflash-testing = { path = "../nanoflash-testing", version = "0.2.0" }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.2.0", features = ["dfu"] }
 pollster = "1"
 proptest = "1.12"
+# Checks the simulator of nanoflash-testing against a second implementation of DFU.
+dfu-core = { version = "0.11", features = ["std"] }
