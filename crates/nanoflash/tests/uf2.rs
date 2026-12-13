@@ -658,13 +658,29 @@ fn the_tail_of_the_last_block_must_not_reach_another_partition() {
     let error = try_build("rp2040", layout("base-address = 0x10000000\n"), 300).unwrap_err();
     let text = error.to_string();
     assert!(
-        text.contains("erase") && text.contains("\"application\"") && text.contains("\"settings\""),
+        text.contains("erase unit")
+            && text.contains("\"application\"")
+            && text.contains("\"settings\""),
         "{text}"
     );
     // An image that ends on the block is fine. One that fills its partition (0x180 bytes) is
     // refused: its block ends at 0x26200, after the start of `settings`.
     assert!(try_build("nrf52840", layout(""), 256).is_ok());
     assert!(try_build("nrf52840", layout(""), 0x180).is_err());
+    // The text names what happens to the bytes of `settings` on each family.
+    let text = try_build("nrf52840", layout(""), 300)
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("overwritten with 0xFF"), "{text}");
+    // The units of the SAMD51 line up with the flash only on a base address that is a multiple
+    // of 8 KiB.
+    let text = try_build("samd51", layout("base-address = 0x1000\n"), 256)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        text.contains("0x1000") && text.contains("not a multiple of 0x2000"),
+        "{text}"
+    );
 }
 
 /// The bootloader of the nRF52 writes the blocks that the file holds and nothing else, so a file
@@ -710,4 +726,12 @@ fn a_family_given_as_a_number_takes_one_segment() {
         text.contains("2 segments") && text.contains("0x0 to 0x100") && text.contains("0x4000"),
         "{text}"
     );
+    // Two images that touch end to end are one run of blocks, so one segment.
+    let files = [("a.bin", vec![1u8; 0x1000]), ("b.bin", vec![2u8; 0x100])];
+    let touching = format!("{one}[[board.image]]\noffset = 0x1000\npath = \"b.bin\"\n");
+    let output = build(&touching, &files).unwrap();
+    let decoded = decode(&output, Some(0x1234_5678)).unwrap();
+    assert_eq!(decoded.segments.len(), 1);
+    assert_eq!(decoded.segments[0].address, 0);
+    assert_eq!(decoded.segments[0].data.len(), 0x1100);
 }

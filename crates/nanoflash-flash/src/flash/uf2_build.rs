@@ -92,13 +92,13 @@ fn check_gap(
             )
         },
     );
-    let (action, word) = if padded {
-        ("erases whole units", "unit")
+    let (action, word, loss) = if padded {
+        ("erases whole erase units", "erase unit", "erased")
     } else {
-        ("writes whole blocks", "block")
+        ("writes whole blocks", "block", "overwritten with 0xFF")
     };
     Err(failure(format!(
-        "the UF2 bootloader of the chip \"{}\" {action} of 0x{unit:x} bytes, and the file fills the gap from 0x{from:x} to 0x{to:x} with 0xFF: \"{}\" of the board \"{}\" ends at 0x{from:x} in {inside}, and the gap reaches the partition \"{}\" (0x{:x} to 0x{:x}), which would be erased: end the data on a multiple of 0x{unit:x} (the {word}), or write the whole partition",
+        "the UF2 bootloader of the chip \"{}\" {action} of 0x{unit:x} bytes, and the file fills the gap from 0x{from:x} to 0x{to:x} with 0xFF: \"{}\" of the board \"{}\" ends at 0x{from:x} in {inside}, and the gap reaches the partition \"{}\" (0x{:x} to 0x{:x}), which would be {loss}: end the data on a multiple of 0x{unit:x} (the {word}), or write the whole partition",
         board.chip,
         label,
         board.identifier,
@@ -267,6 +267,14 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
             .checked_sub(base)
             .ok_or_else(|| below_base(label, address))
     };
+    // The units line up with the flash only when the base address is on a unit: the bootloader
+    // erases and writes at the real addresses.
+    if base % unit != 0 {
+        return Err(failure(format!(
+            "the layout of the board \"{}\" has the flash base address 0x{base:x}, which is not a multiple of 0x{unit:x}, the unit of the UF2 bootloader of the chip \"{}\": write a base-address that is a multiple of 0x{unit:x} in the [flash] table of the layout",
+            board.identifier, board.chip
+        )));
+    }
     let padded = |address: u64| base.saturating_add(round_up(address.saturating_sub(base), unit));
     // Each group: the first address, the end of the data and the end after the padding.
     let mut groups: Vec<(u64, u64, u64)> = Vec::new();
@@ -284,7 +292,9 @@ pub(crate) fn plan(board: &Board, prepared: &Prepared) -> Result<Plan, Error> {
             });
         }
         match groups.last_mut() {
-            Some((_, data_end, padded_end)) if piece.start < *padded_end => {
+            // A piece that starts where the segment before ends continues it: the blocks of
+            // the two follow each other without a gap.
+            Some((_, data_end, padded_end)) if piece.start <= *padded_end => {
                 *data_end = (*data_end).max(end);
                 *padded_end = padded(*data_end);
             }
