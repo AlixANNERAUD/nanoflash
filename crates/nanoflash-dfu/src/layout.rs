@@ -34,6 +34,8 @@ pub enum LayoutError {
     Number,
     /// A count or a size is zero.
     Zero,
+    /// A page is smaller than 2 bytes, the fewest bytes that a device takes in one block.
+    SmallPage,
     /// A region reaches above the 32-bit address space, or the sizes overflow.
     AddressRange,
     /// The string has no region, a region has no run, or a region has more runs than this
@@ -50,6 +52,7 @@ impl fmt::Display for LayoutError {
             LayoutError::Malformed => "does not follow the DfuSe grammar",
             LayoutError::Number => "has a number that is not valid",
             LayoutError::Zero => "has a count or a size of zero",
+            LayoutError::SmallPage => "has a page of 1 byte",
             LayoutError::AddressRange => "reaches above the 32-bit address space",
             LayoutError::Count => "has no region, no run, or too many",
             LayoutError::Overlap => "has regions that overlap or are not in ascending order",
@@ -232,6 +235,11 @@ fn run(text: &str) -> Result<Run, LayoutError> {
         return Err(LayoutError::Zero);
     }
     let size = size.checked_mul(unit).ok_or(LayoutError::AddressRange)?;
+    // A block of data holds at least 2 bytes, and a read or a write of a last byte uses its
+    // neighbour in the same page, so a page holds at least 2 bytes.
+    if size < 2 {
+        return Err(LayoutError::SmallPage);
+    }
     // A run that is longer than the address space cannot be valid.
     if count
         .checked_mul(size)
@@ -429,6 +437,9 @@ mod tests {
         assert_eq!(error("@Flash/0x08000000/-1*1Kg"), LayoutError::Number);
         assert_eq!(error("@Flash/0x08000000/0*1Kg"), LayoutError::Zero);
         assert_eq!(error("@Flash/0x08000000/1*0Kg"), LayoutError::Zero);
+        assert_eq!(error("@Flash/0x00000000/1*001Ba"), LayoutError::SmallPage);
+        assert_eq!(error("@Flash/0x08000000/4*1 g"), LayoutError::SmallPage);
+        assert!(parse_memory_layout("@Flash/0x08000000/4*2Bg").is_ok());
         // Multi-byte characters never split a string.
         assert_eq!(
             error("@Flash/0x08000000/1*1\u{e9}g"),
@@ -511,13 +522,13 @@ mod tests {
 
     #[test]
     fn a_huge_page_count_does_not_allocate_pages() {
-        // 2^20 pages of one byte: the parser keeps one run.
-        let layout = parse_memory_layout("@F/0x0/1048576*1 g").unwrap();
+        // 2^20 pages of two bytes: the parser keeps one run.
+        let layout = parse_memory_layout("@F/0x0/1048576*2 g").unwrap();
         assert_eq!(layout.regions[0].runs.len(), 1);
-        assert_eq!(layout.regions[0].size(), 1 << 20);
+        assert_eq!(layout.regions[0].size(), 1 << 21);
         assert_eq!(
-            layout.regions[0].page_at((1 << 20) - 1).unwrap().start,
-            (1 << 20) - 1
+            layout.regions[0].page_at((1 << 21) - 1).unwrap().start,
+            (1 << 21) - 2
         );
     }
 
@@ -547,7 +558,7 @@ mod tests {
         #[test]
         fn a_built_string_gives_its_numbers_back(
             address in 0u64..0x8000_0000,
-            runs in proptest::collection::vec((1u64..16, 1u64..16, 0usize..3, 0u8..7), 1..8),
+            runs in proptest::collection::vec((1u64..16, 2u64..16, 0usize..3, 0u8..7), 1..8),
         ) {
             let units = [(' ', 1u64), ('K', 1024), ('M', 1 << 20)];
             let body = runs
