@@ -207,7 +207,8 @@ removes what it finds by name):
   logs, the memory of the device and the requests that it saw. The path is fixed and no variable
   changes it. At the end, `chown` gives the directory back to your user and the script keeps it, so
   that you can read the logs. The next run deletes it. When a FunctionFS stays mounted below it,
-  the files of that mount stay owned by root, and the script prints a warning.
+  the script does not change the owner of the directory, so all its files stay owned by root, and
+  the script prints a warning.
 
 The script refuses to run when another gadget or a legacy gadget driver uses the dummy device
 controller, and the gadget program binds only to a controller that is named `dummy_udc.<number>`.
@@ -217,9 +218,10 @@ DFU mode: after the detach of scenarios 2 and 3 the command waits for any device
 it could open the real board in place of the simulator. In the other scenarios the command opens
 the device by its serial number and cannot take another one.
 
-The programs in `target/debug` belong to your user, and root runs them. A process of your user
-can replace them before they run, so run the test only on a machine where you trust the processes
-of your user.
+The programs in `target/debug`, the script itself and the files that it copies
+(`hardware/usb-gadget/*.toml`, `examples/dfu-boards/weact-black-pill-f411.layout.toml`) belong to
+your user, and root runs or reads them. A process of your user can change them before root uses
+them, so run the test only on a machine where you trust the processes of your user.
 
 `fwupd` can probe a new DFU device when the kernel shows it, and then it holds the device. When
 a claim of the device fails with a busy error, stop `fwupd` for the test (`sudo systemctl stop

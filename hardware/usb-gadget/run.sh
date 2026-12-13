@@ -25,7 +25,8 @@
 #     directory, both removed when the gadget ends (the program makes them, and the script removes
 #     what the program left),
 #   - deletes and makes the work directory target/usb-gadget again, and writes below it. It
-#     belongs to the user again at the end. The path is fixed: the script deletes it as root.
+#     belongs to the user again at the end, unless a file system stays mounted below it. The path
+#     is fixed: the script deletes it as root.
 # The script refuses to run when another gadget uses the dummy device controller.
 set -eu
 
@@ -182,7 +183,8 @@ cleanup() {
     if [ -n "$configfs_mounted" ]; then
         umount "$configfs" 2>/dev/null || echo "warning: $configfs stays mounted" >&2
     fi
-    # chown -R crosses mount points: a FunctionFS that stays mounted keeps the owner root.
+    # chown -R crosses mount points. While a FunctionFS stays mounted below the work directory,
+    # the script does not change the owner of the directory.
     if [ -n "${SUDO_USER:-}" ] && [ -d "$work" ]; then
         if awk -v prefix="$work/" 'index($2, prefix) == 1 { found = 1 } END { exit !found }' \
             /proc/mounts; then
