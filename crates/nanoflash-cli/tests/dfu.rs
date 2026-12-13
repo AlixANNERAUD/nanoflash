@@ -471,3 +471,19 @@ fn the_baud_rate_does_not_apply_to_a_dfu_board() {
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("--no-stub"), "{stderr}");
 }
+
+#[test]
+fn detect_with_the_protocol_dfu_refuses_a_serial_transcript() {
+    let serial = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../nanoflash/tests/transcripts/samba/recorded/emulator-samd21-read.transcript");
+    let output = run(&[
+        "detect",
+        "--protocol",
+        "dfu",
+        "--replay",
+        path_text(&serial),
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("is a serial transcript"), "{stderr}");
+}

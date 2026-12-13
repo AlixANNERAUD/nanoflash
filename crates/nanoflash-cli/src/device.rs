@@ -556,6 +556,7 @@ pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure
         )));
     }
     if usb {
+        crate::usb::check_replay(arguments.replay, true)?;
         let chip = crate::usb::detect_chip(arguments)?;
         return Ok(detect_output(&chip, arguments.json));
     }

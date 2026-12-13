@@ -65,7 +65,7 @@ path = "firmware.bin"
   `--erase-all` nanoflash does not make this check, because every partition is erased anyway.
 - The layout must have the flash at the address that the device reports. When it has not (the
   `base-address` is missing, so it is 0), the error says which `base-address` to set, and
-  nanoflash starts the application again if it had detached it.
+  nanoflash tries to start the application again if it had detached it.
 - A manifest with a DFU board and other boards needs `--board-identifier`.
 - The reset `none` means that the board is in the DFU mode already. nanoflash can also detach an
   application that has a DFU run-time interface (the protocol `0x01`): it sends `DFU_DETACH`,
@@ -168,9 +168,9 @@ Windows has no driver for the system bootloader of an STM32 that nanoflash can u
 WinUSB driver for the device `0483:df11` with [Zadig](https://zadig.akeo.ie/): enter the DFU mode,
 open Zadig, choose the device `STM32 BOOTLOADER` (use "List all devices" if it is missing), choose
 `WinUSB` and press "Replace Driver". This replaces the driver of the DFU mode only. It does not
-change the driver of an ST-Link, which has another product identifier. The WinUSB driver replaces
-the driver that STM32CubeProgrammer uses for DFU: that tool stops working with the device until you
-restore its driver in the Device Manager.
+change the driver of an ST-Link, which has another product identifier. STM32CubeProgrammer
+may stop seeing the device after this change. Zadig or the Device Manager can put the previous
+driver back.
 
 Windows needs one more rule: **unplug the board and plug it in again** when nanoflash asks for it.
 The host cannot reset the USB bus on Windows. nanoflash needs that reset after it detaches an

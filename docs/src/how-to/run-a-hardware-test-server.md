@@ -6,7 +6,7 @@ image over HTTP, runs it on one board with `nanoflash run`, and keeps the output
 for the client to read.
 
 The client is `nanoflash run --remote`. A board with the protocol `dfu` or `uf2` cannot be a
-target of the server yet: `nanoflash run` refuses it, because the board has no serial port to watch.
+target of the server yet: `nanoflash run` refuses it.
 
 ## What the server does
 
