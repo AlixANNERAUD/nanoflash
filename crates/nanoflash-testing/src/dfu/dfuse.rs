@@ -86,6 +86,16 @@ impl Model {
         Some(pages)
     }
 
+    /// The size that the address of a block uses: the length of the request, or the transfer size
+    /// for a device with [`Fault::AddressByTransferSize`].
+    fn block_size(&self, length: usize) -> u32 {
+        if self.has_fault(&Fault::AddressByTransferSize) {
+            u32::from(self.configuration.transfer_size)
+        } else {
+            u32::try_from(length).unwrap_or(u32::MAX)
+        }
+    }
+
     /// Whether a [`Fault::WriteProtected`] covers `page`.
     fn is_write_protected(&self, page: &Page) -> bool {
         self.faults.iter().any(|fault| {
@@ -212,7 +222,7 @@ impl Model {
     fn write_block(&mut self, block: u16, data: &[u8]) -> u64 {
         // AN3156: the address is `(block - 2) * wLength + pointer`, where `wLength` is the length
         // of this request, not the transfer size of the descriptor.
-        let size = u32::try_from(data.len()).unwrap_or(u32::MAX);
+        let size = self.block_size(data.len());
         let address = u32::from(block.saturating_sub(2))
             .checked_mul(size)
             .and_then(|offset| self.pointer.checked_add(offset));
@@ -290,7 +300,7 @@ impl Model {
             return Err(self.stall());
         }
         // The address uses the length of the request, as for a write.
-        let size = u32::try_from(length).unwrap_or(u32::MAX);
+        let size = self.block_size(length);
         let address = u32::from(block - 2)
             .checked_mul(size)
             .and_then(|offset| self.pointer.checked_add(offset));

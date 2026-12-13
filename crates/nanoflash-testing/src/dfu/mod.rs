@@ -56,6 +56,11 @@ pub enum Fault {
     SilentAfterManifestation,
     /// Like `SilentAfterManifestation`, and the request stalls.
     StallAfterManifestation,
+    /// The device computes the address of a block from `wTransferSize`, not from the length of the
+    /// request: `pointer + (block - 2) * wTransferSize`. AN3156 says the length of the request, and
+    /// a host that numbers a short last block after the full ones (`dfu-core`) works only with a
+    /// device of this kind. It applies to a DfuSe device.
+    AddressByTransferSize,
     /// The page that holds this address is write protected. The device answers that it erased it
     /// and wrote it, with no error, and changes nothing. The flash chips of the STM32 do this.
     WriteProtected(u32),

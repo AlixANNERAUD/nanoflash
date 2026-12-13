@@ -53,20 +53,76 @@ struct Adapter {
     descriptor: FunctionalDescriptor,
 }
 
+/// Asks the simulated device for a standard descriptor, as a host does.
+fn get_descriptor(device: &mut SimulatedDevice, kind: u8, index: u8) -> Vec<u8> {
+    let mut buffer = vec![0u8; 255];
+    let request = ControlRequest {
+        kind: RequestKind::Standard,
+        recipient: Recipient::Device,
+        request: 6,
+        value: u16::from(kind) << 8 | u16::from(index),
+        index: 0x0409,
+    };
+    let length =
+        pollster::block_on(device.control_in(request, &mut buffer, Duration::from_secs(5)))
+            .expect("read the descriptor");
+    buffer.truncate(length);
+    buffer
+}
+
+/// The text of a string descriptor: UTF-16, little-endian, after two bytes.
+fn string_of(device: &mut SimulatedDevice, index: u8) -> String {
+    let bytes = get_descriptor(device, 3, index);
+    let units: Vec<u16> = bytes
+        .get(2..)
+        .unwrap_or_default()
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    String::from_utf16(&units).expect("a valid string")
+}
+
 impl Adapter {
-    fn new(
-        simulator: &DfuSimulator,
-        interface_string: &str,
-        descriptor: FunctionalDescriptor,
-    ) -> Adapter {
-        let version = descriptor.dfu_version;
+    /// An adapter whose descriptor and layout string come from the simulator: the functional
+    /// descriptor of the configuration descriptor, and the name of the first alternate setting.
+    fn new(simulator: &DfuSimulator) -> Adapter {
         let mut device = simulator.device();
+        let configuration = get_descriptor(&mut device, 2, 0);
+        let mut functional = None;
+        let mut name_index = 0;
+        let mut offset = 0;
+        while let Some(&length) = configuration.get(offset) {
+            let length = usize::from(length);
+            let Some(entry) = configuration.get(offset..offset + length) else {
+                break;
+            };
+            match entry.get(1) {
+                // The first alternate setting names the memory.
+                Some(4) if functional.is_none() && name_index == 0 => name_index = entry[8],
+                Some(0x21) => functional = FunctionalDescriptor::from_bytes(entry),
+                _ => {}
+            }
+            if length == 0 {
+                break;
+            }
+            offset += length;
+        }
+        let descriptor = functional
+            .expect("a functional descriptor")
+            .expect("a valid functional descriptor");
+        // A DFU 1.1 device has no name for its setting: dfu-core ignores the string.
+        let interface_string = if name_index == 0 {
+            String::from("Firmware")
+        } else {
+            string_of(&mut device, name_index)
+        };
+        let version = descriptor.dfu_version;
         pollster::block_on(device.select_interface(0, 0)).expect("select the interface");
         Adapter {
             device: RefCell::new(device),
             simulator: simulator.clone(),
             start: Instant::now(),
-            protocol: DfuProtocol::new(interface_string, version).expect("protocol"),
+            protocol: DfuProtocol::new(&interface_string, version).expect("protocol"),
             descriptor,
         }
     }
@@ -146,18 +202,6 @@ impl DfuIo for Adapter {
     }
 }
 
-fn descriptor(attributes: u8, transfer_size: u16, version: (u8, u8)) -> FunctionalDescriptor {
-    FunctionalDescriptor {
-        can_download: attributes & 1 != 0,
-        can_upload: attributes & 2 != 0,
-        manifestation_tolerant: attributes & 4 != 0,
-        will_detach: attributes & 8 != 0,
-        detach_timeout: 1000,
-        transfer_size,
-        dfu_version: version,
-    }
-}
-
 fn image(length: usize) -> Vec<u8> {
     (0..length).map(|index| (index % 251) as u8).collect()
 }
@@ -165,7 +209,7 @@ fn image(length: usize) -> Vec<u8> {
 #[test]
 fn dfu_core_downloads_to_a_dfu_1_1_device() {
     let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1());
-    let adapter = Adapter::new(&simulator, "Firmware", descriptor(0x07, 64, (1, 0x10)));
+    let adapter = Adapter::new(&simulator);
     let data = image(300);
     DfuSync::new(adapter)
         .download_from_slice(&data)
@@ -179,8 +223,7 @@ fn dfu_core_downloads_to_a_dfu_1_1_device() {
 fn dfu_core_downloads_to_a_dfuse_device_across_two_pages() {
     let simulator =
         DfuSimulator::new(DfuConfiguration::stm32f411().with_fault(Fault::AnswerBeforeLeaving));
-    let layout = "@Internal Flash  /0x08000000/04*016Kg,01*064Kg,03*128Kg";
-    let adapter = Adapter::new(&simulator, layout, descriptor(0x0b, 2048, (1, 0x1a)));
+    let adapter = Adapter::new(&simulator);
     let data = image(600);
     let mut sync = DfuSync::new(adapter);
     sync.override_address(0x0800_3F00);
@@ -201,11 +244,51 @@ fn dfu_core_reports_the_device_that_leaves_without_an_answer() {
     // A real DfuSe device resets before it answers the status request after the leave command.
     // dfu-core reports this as an error. The flash holds the image, and the application started.
     let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
-    let layout = "@Internal Flash  /0x08000000/04*016Kg,01*064Kg,03*128Kg";
-    let adapter = Adapter::new(&simulator, layout, descriptor(0x0b, 2048, (1, 0x1a)));
+    let adapter = Adapter::new(&simulator);
     let data = image(100);
     let result = DfuSync::new(adapter).download_from_slice(&data);
     assert!(result.is_err());
     assert_eq!(&simulator.flash()[..data.len()], data.as_slice());
     assert!(simulator.application_started());
+}
+
+#[test]
+fn dfu_core_downloads_several_blocks_to_a_dfuse_device() {
+    // 5000 bytes are 2048, 2048 and 904 bytes: the last block is shorter than the others.
+    // `dfu-core` numbers the blocks one after the other and sets the address pointer once. That
+    // works only on a device that addresses a block by `wTransferSize`: on a device that follows
+    // AN3156 (the length of the request) the short block lands at the wrong address, which the
+    // default simulator shows. The engine of this crate sets the pointer before a short block.
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .with_fault(Fault::AnswerBeforeLeaving)
+            .with_fault(Fault::AddressByTransferSize),
+    );
+    let adapter = Adapter::new(&simulator);
+    let data = image(5000);
+    let mut sync = DfuSync::new(adapter);
+    sync.override_address(0x0800_4000);
+    sync.download_from_slice(&data).expect("the download works");
+    let flash = simulator.flash();
+    assert_eq!(&flash[0x4000..0x4000 + data.len()], data.as_slice());
+    assert!(flash[..0x4000].iter().all(|byte| *byte == 0xFF));
+    assert!(
+        flash[0x4000 + data.len()..0x8000]
+            .iter()
+            .all(|byte| *byte == 0xFF)
+    );
+}
+
+#[test]
+fn dfu_core_downloads_to_a_dfu_1_1_device_that_is_not_manifestation_tolerant() {
+    // bitCanDnload and bitCanUpload only: after the last block the device waits for a bus reset.
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1().with_attributes(0x03));
+    let adapter = Adapter::new(&simulator);
+    let data = image(300);
+    DfuSync::new(adapter)
+        .download_from_slice(&data)
+        .expect("the download works");
+    let flash = simulator.flash();
+    assert_eq!(&flash[..data.len()], data.as_slice());
+    assert!(flash[data.len()..].iter().all(|byte| *byte == 0xFF));
 }

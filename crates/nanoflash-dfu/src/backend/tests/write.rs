@@ -143,22 +143,30 @@ fn a_write_that_fails_half_way_does_not_leave_its_pages_blank() {
 
 #[test]
 fn writes_and_verifies_images_that_end_with_a_short_block() {
-    // 3000 is 2048 and 952 bytes, 5000 is 2048, 2048 and 904, 4097 ends with one byte.
-    for length in [3000, 5000, 4097, 2049, 1, 2] {
-        let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
-        let mut provider = simulator.provider();
-        let mut backend = connected(&simulator, &mut provider);
-        let data = image(length);
-        let segments = [segment("application", 0x4000, &data)];
-        block_on(backend.write(&segments, &mut ())).unwrap();
-        block_on(backend.verify(&segments, &mut ())).unwrap();
-        let flash = simulator.flash();
-        assert_eq!(&flash[0x4000..0x4000 + length], data.as_slice(), "{length}");
-        assert!(
-            flash[0x4000 + length..0x8000]
-                .iter()
-                .all(|byte| *byte == 0xFF)
-        );
+    // 3000 is 2048 and 952 bytes, 5000 is 2048, 2048 and 904, 4097 ends with one byte. The engine
+    // works with a device that addresses a block by the length of the request (AN3156) and with
+    // one that uses the transfer size.
+    for by_transfer_size in [false, true] {
+        for length in [3000, 5000, 4097, 2049, 1, 2] {
+            let mut configuration = DfuConfiguration::stm32f411();
+            if by_transfer_size {
+                configuration = configuration.with_fault(Fault::AddressByTransferSize);
+            }
+            let simulator = DfuSimulator::new(configuration);
+            let mut provider = simulator.provider();
+            let mut backend = connected(&simulator, &mut provider);
+            let data = image(length);
+            let segments = [segment("application", 0x4000, &data)];
+            block_on(backend.write(&segments, &mut ())).unwrap();
+            block_on(backend.verify(&segments, &mut ())).unwrap();
+            let flash = simulator.flash();
+            assert_eq!(&flash[0x4000..0x4000 + length], data.as_slice(), "{length}");
+            assert!(
+                flash[0x4000 + length..0x8000]
+                    .iter()
+                    .all(|byte| *byte == 0xFF)
+            );
+        }
     }
 }
 

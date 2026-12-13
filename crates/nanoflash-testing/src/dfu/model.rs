@@ -244,6 +244,11 @@ impl Model {
             (Bus::Runtime, APP_DETACH) => self.enter_dfu_mode(),
             (Bus::Runtime, _) => self.appear(Bus::Runtime),
             (Bus::Dfu, MANIFEST_WAIT_RESET) => self.start_application(),
+            // The device ends its manifestation before it handles the reset.
+            (Bus::Dfu, MANIFEST) => {
+                self.manifest();
+                self.start_application();
+            }
             // A device that stayed on the bus after the manifestation runs the new firmware.
             (Bus::Dfu, _) if self.manifested => self.start_application(),
             (Bus::Dfu, _) => self.appear(Bus::Dfu),

@@ -646,6 +646,43 @@ fn the_address_of_a_block_uses_the_length_of_the_request() {
 }
 
 #[test]
+fn a_device_can_address_a_block_by_the_transfer_size() {
+    // The short block 3 lands after block 2, as dfu-core and dfu-util on some devices expect.
+    let simulator =
+        DfuSimulator::new(DfuConfiguration::stm32f411().with_fault(Fault::AddressByTransferSize));
+    let mut device = simulator.device();
+    let data: Vec<u8> = (0..3000u32).map(|value| (value % 251) as u8).collect();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        command(&mut device, &address_command(0x41, 0x0800_0000)).await;
+        assert_eq!(write_block(&mut device, 2, &data[..2048]).await[4], 5);
+        assert_eq!(write_block(&mut device, 3, &data[2048..]).await[4], 5);
+    });
+    assert_eq!(&simulator.flash()[..3000], data.as_slice());
+}
+
+#[test]
+fn a_bus_reset_during_the_manifestation_ends_it_first() {
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1().with_attributes(0x03));
+    let mut device = simulator.device();
+    block_on(async {
+        device
+            .control_out(class(1, 0), &[7; 64], TIMEOUT)
+            .await
+            .unwrap();
+        status(&mut device).await.unwrap();
+        device.sleep(Duration::from_millis(10)).await;
+        status(&mut device).await.unwrap();
+        // The empty block, and a status request that shows dfuMANIFEST.
+        device.control_out(class(1, 1), &[], TIMEOUT).await.unwrap();
+        assert_eq!(status(&mut device).await.unwrap()[4], 7);
+        device.reset().await.unwrap();
+    });
+    assert!(simulator.flash()[..64].iter().all(|byte| *byte == 7));
+    assert!(simulator.application_started());
+}
+
+#[test]
 fn a_short_block_goes_to_the_pointer_as_block_2() {
     let (simulator, mut device) = stm32();
     let data: Vec<u8> = (0..952u32).map(|value| (value % 251) as u8).collect();
