@@ -125,22 +125,25 @@ run = [
 ]
 
 [tasks.cross]
-description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature, and check the USB transport of the host for Windows and macOS (its code differs there; a check needs no linker). The two last targets are not installed by default: rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin"
+description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature, and check the USB transport of the host for Windows and macOS (its code differs there; a check needs no linker). Without the two last targets, their check is skipped with a warning, except in CI: rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin"
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2",
   "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,web",
-  # The two targets are not in `tools.rust.targets`. Stop with the command that installs them.
+  # The two targets are not in `tools.rust.targets`. Without a target, the check of that target
+  # is skipped with a warning. In CI (`CI` is set), a missing target is an error.
   '''
   for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
-    if ! rustup target list --installed | grep -qx "$target"; then
-      echo "the target $target is not installed, run: rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin" >&2
+    if rustup target list --installed | grep -qx "$target"; then
+      cargo check -p nanoflash-native-usb --all-targets --target "$target" || exit 1
+    elif [ -n "${CI:-}" ]; then
+      echo "the target $target is not installed, run: rustup target add $target" >&2
       exit 1
+    else
+      echo "warning: the target $target is not installed, so the USB transport is not checked for it; run: rustup target add $target" >&2
     fi
   done
   ''',
-  "cargo check -p nanoflash-native-usb --all-targets --target x86_64-pc-windows-msvc",
-  "cargo check -p nanoflash-native-usb --all-targets --target aarch64-apple-darwin",
 ]
 
 [tasks.deny]
