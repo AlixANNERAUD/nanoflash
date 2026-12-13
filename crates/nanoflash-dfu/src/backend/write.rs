@@ -83,8 +83,9 @@ fn report(progress: &mut dyn Progress, stage: Stage, offset: u64, done: u64, tot
 
 /// Erases the pages of `[start, end)`. `offset` is the flash offset that the progress events name:
 /// it is the same in every event of one operation, like the offset of a write. A page that the
-/// session erased and did not write is left as it is. `strict` makes a page that cannot be erased an error: an explicit erase asks for it,
-/// and the write of an image does not need it, because such a memory has no page to erase.
+/// session erased and did not write is left as it is. `strict` makes a page that cannot be erased
+/// an error: an explicit erase asks for it, and the write of an image does not need it, because
+/// such a memory has no page to erase.
 async fn erase_pages<D: UsbDevice>(
     device: &mut D,
     session: &mut Session,

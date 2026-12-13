@@ -157,6 +157,23 @@ fn a_read_protected_device_explains_the_refusal() {
 }
 
 #[test]
+fn the_neighbour_of_a_last_byte_is_in_a_page_that_can_be_read() {
+    // The second page cannot be read. The last byte of the first page comes with the byte before.
+    let simulator = with_flash(vec![run(1, 0x1000, 7), run(1, 0x1000, 6)]);
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let data = image(0x1000);
+    block_on(backend.write(&[segment("a", 0, &data)], &mut ())).unwrap();
+    let mut sink = Collector::default();
+    let region = Region {
+        offset: 0xFFF,
+        size: 1,
+    };
+    block_on(backend.read(region, &mut sink, &mut ())).unwrap();
+    assert_eq!(sink.chunks, [(0xFFF, vec![data[0xFFF]])]);
+}
+
+#[test]
 fn a_stall_of_an_upload_is_not_always_a_read_protection() {
     let simulator =
         DfuSimulator::new(DfuConfiguration::stm32f411().with_fault(Fault::Stall { request: 2 }));

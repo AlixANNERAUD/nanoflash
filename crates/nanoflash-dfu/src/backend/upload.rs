@@ -73,10 +73,6 @@ async fn upload_dfuse<D: UsbDevice>(
 ) -> Result<(), Error> {
     let interface = session.interface;
     let transfer = usize::from(session.functional.transfer_size).max(MINIMUM_BLOCK);
-    let limit = session
-        .memory
-        .as_ref()
-        .map_or(u64::MAX, |memory| memory.region.end());
     let wanted = usize::try_from(length).unwrap_or(usize::MAX).min(transfer);
     let mut bytes = buffer(wanted.max(MINIMUM_BLOCK), "flash read buffer")?;
     let mut done = 0u64;
@@ -85,9 +81,17 @@ async fn upload_dfuse<D: UsbDevice>(
         let size = usize::try_from(length.saturating_sub(done))
             .unwrap_or(usize::MAX)
             .min(transfer);
-        // A device sends 2 bytes at least: the last byte comes with a neighbour.
+        // A device sends 2 bytes at least: the last byte comes with a neighbour that is in a page
+        // that the host can read.
         let (address, skip, request) = if size < MINIMUM_BLOCK {
-            let (address, skip) = read_pair(start.saturating_add(done), limit);
+            let at = start.saturating_add(done);
+            let next_readable = session.memory.as_ref().is_none_or(|memory| {
+                memory
+                    .region
+                    .page_at(at.saturating_add(1))
+                    .is_some_and(|page| page.attributes.readable())
+            });
+            let (address, skip) = read_pair(at, next_readable);
             (address, skip, MINIMUM_BLOCK)
         } else {
             (start.saturating_add(done), 0, size)

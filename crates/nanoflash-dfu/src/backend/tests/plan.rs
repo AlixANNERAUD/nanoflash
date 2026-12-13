@@ -242,3 +242,32 @@ fn a_misaligned_erase_names_its_region_and_the_page_at_the_failing_end() {
     }
     assert!(!message(&error).contains("erase region"), "{error}");
 }
+
+#[test]
+fn a_block_of_one_byte_does_not_go_on_a_page_that_cannot_be_erased() {
+    // The first page is readable and writable, not erasable (option bytes). The engine would
+    // write 0xFF on its second byte, so the plan refuses the image of one byte.
+    let simulator = with_flash(vec![run(1, 512, 5), run(1, 512, 7)]);
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let one = [0x12u8];
+    match backend.check_plan(None, &[], &[segment("a", 0, &one)]) {
+        Err(Error::Dfu { message, .. }) => {
+            assert!(message.contains("one byte"), "{message}");
+            assert!(message.contains("cannot be erased"), "{message}");
+            assert!(message.contains("0x8000000"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // Two bytes need no neighbour, and an image of one byte on a page that can be erased is fine.
+    assert!(
+        backend
+            .check_plan(None, &[], &[segment("a", 0, &[1, 2])])
+            .is_ok()
+    );
+    assert!(
+        backend
+            .check_plan(None, &[], &[segment("b", 512, &one)])
+            .is_ok()
+    );
+}

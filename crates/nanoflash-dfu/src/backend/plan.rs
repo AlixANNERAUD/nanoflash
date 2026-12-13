@@ -138,7 +138,8 @@ pub(super) fn check_erase(memory: &Memory, region: Region) -> Result<(), Error> 
         page.map_or(0, |page| page.end.saturating_sub(page.start))
     };
     let first = memory.region.page_at(start);
-    // The page that `end` is inside, when `end` is not the start of a page or the end of the memory.
+    // The page that `end` is inside, when `end` is not the start of a page or the end of the
+    // memory.
     let last = memory.region.page_at(end);
     let start_bad = !first.is_some_and(|page| page.start == start);
     let end_bad = last.is_some_and(|page| page.start != end);
@@ -195,12 +196,21 @@ fn check_segment<'a>(
         .and_then(|last| memory.region.page_at(last))
         .ok_or_else(|| input_error(format!("the {what} ends outside the memory")))?;
     // A device takes 2 bytes at least in a block: the engine sends the last byte with the byte
-    // after it, which must be in the page that the backend erases.
-    if length % transfer == 1 && last.end == end {
-        return Err(input_error(format!(
-            "the {what} ends with a block of one byte at the end of the page at 0x{:x}, and a device takes 2 bytes at least",
-            last.start
-        )));
+    // after it, which must be in the page that the backend erases. A page that cannot be erased
+    // (option bytes, OTP) is not erased, and the extra byte would be written on it.
+    if length % transfer == 1 {
+        if last.end == end {
+            return Err(input_error(format!(
+                "the {what} ends with a block of one byte at the end of the page at 0x{:x}, and a device takes 2 bytes at least",
+                last.start
+            )));
+        }
+        if !last.attributes.erasable() {
+            return Err(input_error(format!(
+                "the {what} ends with a block of one byte on the page at 0x{:x}, which cannot be erased: the device takes 2 bytes at least, and the second byte would be written on that page",
+                last.start
+            )));
+        }
     }
     Ok(Placed {
         label: segment.label,

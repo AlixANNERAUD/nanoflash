@@ -20,10 +20,12 @@ pub const FIRST_BLOCK: u16 = 2;
 /// The fewest bytes that a device takes in one block of data.
 pub const MINIMUM_BLOCK: usize = 2;
 
-/// For a last block of one byte at `address` in a memory that ends at `limit`: the address from
-/// which to read `MINIMUM_BLOCK` bytes, and the index of the wanted byte among them.
-pub fn read_pair(address: u64, limit: u64) -> (u64, usize) {
-    if address.saturating_add(MINIMUM_BLOCK as u64) <= limit {
+/// For a last block of one byte at `address`: the address from which to read `MINIMUM_BLOCK`
+/// bytes, and the index of the wanted byte among them. The byte after it is the neighbour, when
+/// its page can be read (`next_readable`). Otherwise the byte before it is: the page of the last
+/// byte holds at least 2 bytes, so the byte before it is in the same page.
+pub fn read_pair(address: u64, next_readable: bool) -> (u64, usize) {
+    if next_readable {
         (address, 0)
     } else {
         (address.saturating_sub(1), 1)
