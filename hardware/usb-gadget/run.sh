@@ -100,12 +100,14 @@ lacks() {
 # Undoes the gadget when the program left it: unbind, unmount FunctionFS, remove the directories.
 remove_gadget() {
     directory=$configfs/usb_gadget/$gadget_name
-    [ -d "$directory" ] || return 0
-    printf '\n' >"$directory/UDC" 2>/dev/null || true
+    if [ -d "$directory" ]; then
+        printf '\n' >"$directory/UDC" 2>/dev/null || true
+    fi
     awk -v prefix="$work/" '$3 == "functionfs" && index($2, prefix) == 1 { print $2 }' /proc/mounts |
         while read -r mount_point; do
             umount "$mount_point" 2>/dev/null || true
         done
+    [ -d "$directory" ] || return 0
     rm -f "$directory/configs/c.1/ffs.dfu"
     rmdir "$directory"/configs/c.1/strings/* "$directory/configs/c.1" "$directory/functions/ffs.dfu" \
         "$directory"/strings/* "$directory" 2>/dev/null || true
