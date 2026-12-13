@@ -476,3 +476,402 @@ fn the_alternate_setting_must_exist() {
         }]
     );
 }
+
+// The tests of DfuSe.
+
+fn stm32() -> (DfuSimulator, SimulatedDevice) {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let device = simulator.device();
+    (simulator, device)
+}
+
+/// Asks for the status until the device ends its work: it is idle, or it reports an error.
+async fn complete(device: &mut SimulatedDevice) -> [u8; 6] {
+    for _ in 0..100 {
+        let answer = status(device).await.unwrap();
+        if answer[4] == 5 || answer[4] == 10 {
+            return answer;
+        }
+        let poll = u64::from(answer[1]) | u64::from(answer[2]) << 8 | u64::from(answer[3]) << 16;
+        device.sleep(Duration::from_millis(poll)).await;
+    }
+    panic!("the device did not end its work");
+}
+
+/// Sends a DfuSe command and waits for its end. It returns the last status.
+async fn command(device: &mut SimulatedDevice, bytes: &[u8]) -> [u8; 6] {
+    device
+        .control_out(class(1, 0), bytes, TIMEOUT)
+        .await
+        .unwrap();
+    complete(device).await
+}
+
+async fn clear_status(device: &mut SimulatedDevice) {
+    device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+}
+
+fn address_command(code: u8, address: u32) -> [u8; 5] {
+    let bytes = address.to_le_bytes();
+    [code, bytes[0], bytes[1], bytes[2], bytes[3]]
+}
+
+async fn write_block(device: &mut SimulatedDevice, block: u16, data: &[u8]) -> [u8; 6] {
+    device
+        .control_out(class(1, block), data, TIMEOUT)
+        .await
+        .unwrap();
+    complete(device).await
+}
+
+#[test]
+fn an_stm32_gives_one_layout_string_for_each_memory() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut device = simulator.device();
+    assert_eq!(device.identity().vendor, 0x0483);
+    assert_eq!(device.identity().product, 0xdf11);
+    let mut name = [0u8; 255];
+    let get = |index: u8| ControlRequest {
+        kind: RequestKind::Standard,
+        recipient: Recipient::Device,
+        request: 6,
+        value: 0x0300 | u16::from(index),
+        index: 0x0409,
+    };
+    let mut strings = Vec::new();
+    for index in 4..8 {
+        let length = block_on(device.control_in(get(index), &mut name, TIMEOUT)).unwrap();
+        let units: Vec<u16> = name[2..length]
+            .chunks(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        strings.push(String::from_utf16(&units).unwrap());
+    }
+    assert_eq!(
+        strings,
+        [
+            "@Internal Flash  /0x08000000/04*016Kg,01*064Kg,03*128Kg",
+            "@Option Bytes  /0x1FFFC000/01*016 e",
+            "@OTP Memory  /0x1FFF7800/01*512 e,01*016 e",
+            "@Device Feature  /0xFFFF0000/01*004 e",
+        ]
+    );
+    assert_eq!(simulator.memory(0).len(), 512 * 1024);
+    assert_eq!(simulator.memory(1).len(), 16);
+    assert!(simulator.memory(4).is_empty());
+}
+
+#[test]
+fn erases_writes_and_reads_back_over_dfuse() {
+    let (simulator, mut device) = stm32();
+    let data: Vec<u8> = (0..2048u32).map(|value| (value % 251) as u8).collect();
+    block_on(async {
+        assert_eq!(
+            command(&mut device, &address_command(0x21, 0x0800_0000)).await[4],
+            5
+        );
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0800_0000)).await[4],
+            5
+        );
+        // Block 2 is at the pointer, block 3 follows it by one transfer.
+        assert_eq!(write_block(&mut device, 2, &data).await[4], 5);
+        assert_eq!(write_block(&mut device, 3, &data).await[4], 5);
+        // The read-back: set the pointer, abort to `dfuIDLE`, then upload from block 2.
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        device.control_out(class(6, 0), &[], TIMEOUT).await.unwrap();
+        let mut buffer = vec![0u8; 2048];
+        for block in [2u16, 3] {
+            let length = device
+                .control_in(class(2, block), &mut buffer, TIMEOUT)
+                .await
+                .unwrap();
+            assert_eq!(&buffer[..length], data.as_slice());
+        }
+        assert_eq!(status(&mut device).await.unwrap()[4], 9);
+    });
+    assert_eq!(&simulator.flash()[..2048], data.as_slice());
+    assert_eq!(&simulator.flash()[2048..4096], data.as_slice());
+    assert_eq!(simulator.flash()[4096], 0xff);
+    assert_eq!(simulator.pointer(), 0x0800_0000);
+    let operations = simulator.operations();
+    assert!(operations.contains(&Operation::Erase(0x0800_0000)));
+    assert!(operations.contains(&Operation::Write {
+        address: 0x0800_0800,
+        length: 2048
+    }));
+}
+
+#[test]
+fn a_write_to_a_page_that_was_not_erased_fails_the_verification() {
+    let (simulator, mut device) = stm32();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        command(&mut device, &address_command(0x41, 0x0800_0000)).await;
+        assert_eq!(write_block(&mut device, 2, &[0xf0; 16]).await[0], 0);
+        // A byte cannot go from 0xf0 to 0x0f without an erase: bits only clear.
+        let answer = write_block(&mut device, 2, &[0x0f; 16]).await;
+        assert_eq!((answer[0], answer[4]), (0x07, 10));
+    });
+    assert_eq!(&simulator.flash()[..16], &[0x00; 16]);
+}
+
+#[test]
+fn an_erase_takes_time_in_proportion_to_the_page() {
+    let (simulator, mut device) = stm32();
+    block_on(async {
+        // The page of 128 KiB at 0x08020000 takes 8 ms for each KiB.
+        device
+            .control_out(class(1, 0), &address_command(0x41, 0x0802_0000), TIMEOUT)
+            .await
+            .unwrap();
+        let answer = status(&mut device).await.unwrap();
+        assert_eq!(answer[4], 4);
+        assert_eq!(u32::from(answer[1]) | u32::from(answer[2]) << 8, 1024);
+        // The device is busy until the time passed.
+        device.sleep(Duration::from_millis(1023)).await;
+        assert_eq!(status(&mut device).await.unwrap()[4], 4);
+        device.sleep(Duration::from_millis(1)).await;
+        assert_eq!(status(&mut device).await.unwrap()[4], 5);
+    });
+    assert_eq!(simulator.elapsed(), Duration::from_millis(1024));
+}
+
+#[test]
+fn a_command_with_a_bad_address_is_an_error() {
+    let (_, mut device) = stm32();
+    block_on(async {
+        // An address outside the memory.
+        assert_eq!(
+            command(&mut device, &address_command(0x21, 0x2000_0000)).await[0],
+            0x08
+        );
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0900_0000)).await[0],
+            0x08
+        );
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        // A write that ends after the memory: the flash ends at 0x08080000.
+        command(&mut device, &address_command(0x21, 0x0807_f800)).await;
+        assert_eq!(write_block(&mut device, 3, &[0; 16]).await[0], 0x08);
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        // A command that DfuSe does not have.
+        assert_eq!(command(&mut device, &[0x55]).await[0], 0x0e);
+    });
+}
+
+#[test]
+fn a_page_that_cannot_be_erased_or_written_is_refused() {
+    let (_, mut device) = stm32();
+    block_on(async {
+        // The option bytes can be read and written, not erased.
+        device.select_interface(0, 1).await.unwrap();
+        assert_eq!(
+            command(&mut device, &address_command(0x21, 0x1fff_c000)).await[4],
+            5
+        );
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x1fff_c000)).await[0],
+            0x01
+        );
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        assert_eq!(write_block(&mut device, 2, &[0xaa; 4]).await[0], 0);
+        // The flash is not in this memory.
+        assert_eq!(
+            command(&mut device, &address_command(0x21, 0x0800_0000)).await[0],
+            0x08
+        );
+    });
+}
+
+#[test]
+fn an_upload_gives_the_commands_and_stops_at_the_end_of_a_page() {
+    let (_, mut device) = stm32();
+    block_on(async {
+        let mut buffer = [0u8; 16];
+        let length = device
+            .control_in(class(2, 0), &mut buffer, TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(&buffer[..length], &[0x00, 0x21, 0x41, 0x92]);
+        device.control_out(class(6, 0), &[], TIMEOUT).await.unwrap();
+        // The last 1 KiB of the page of 16 KiB at 0x08000000 comes in blocks of 2048 bytes, and
+        // the block that goes past the page is cut short.
+        command(&mut device, &address_command(0x21, 0x0800_3c00)).await;
+        device.control_out(class(6, 0), &[], TIMEOUT).await.unwrap();
+        let mut block = vec![0u8; 2048];
+        assert_eq!(
+            device
+                .control_in(class(2, 2), &mut block, TIMEOUT)
+                .await
+                .unwrap(),
+            1024
+        );
+    });
+}
+
+#[test]
+fn the_leave_command_starts_the_application_at_the_pointer() {
+    let (simulator, mut device) = stm32();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        device.control_out(class(1, 0), &[], TIMEOUT).await.unwrap();
+        // The status request after the leave command fails: the device left.
+        assert_eq!(
+            status(&mut device).await.unwrap_err(),
+            TransportError::Disconnected
+        );
+    });
+    assert!(simulator.application_started());
+    assert!(!simulator.is_in_dfu_mode());
+    assert_eq!(
+        *simulator.operations().last().unwrap(),
+        Operation::Leave {
+            address: 0x0800_0000
+        }
+    );
+}
+
+#[test]
+fn a_device_can_answer_before_it_leaves() {
+    let simulator =
+        DfuSimulator::new(DfuConfiguration::stm32f411().with_fault(Fault::AnswerBeforeLeaving));
+    let mut device = simulator.device();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        device.control_out(class(1, 0), &[], TIMEOUT).await.unwrap();
+        assert_eq!(status(&mut device).await.unwrap()[4], 7);
+    });
+    assert!(simulator.application_started());
+}
+
+#[test]
+fn a_fault_fails_the_next_operation_of_its_kind_once() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .with_fault(Fault::Fail {
+                target: Target::Write,
+                status: 0x07,
+            })
+            .with_fault(Fault::Fail {
+                target: Target::Erase,
+                status: 0x04,
+            })
+            .with_fault(Fault::Fail {
+                target: Target::SetPointer,
+                status: 0x08,
+            }),
+    );
+    let mut device = simulator.device();
+    block_on(async {
+        assert_eq!(
+            command(&mut device, &address_command(0x21, 0x0800_0000)).await[0],
+            0x08
+        );
+        clear_status(&mut device).await;
+        assert_eq!(
+            command(&mut device, &address_command(0x21, 0x0800_0000)).await[0],
+            0
+        );
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
+            0x04
+        );
+        clear_status(&mut device).await;
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
+            0
+        );
+        assert_eq!(write_block(&mut device, 2, &[0; 16]).await[0], 0x07);
+        clear_status(&mut device).await;
+        assert_eq!(write_block(&mut device, 2, &[0; 16]).await[0], 0);
+    });
+}
+
+#[test]
+fn a_protected_device_refuses_reads_writes_and_erases() {
+    let simulator =
+        DfuSimulator::new(DfuConfiguration::stm32f411().with_fault(Fault::ReadProtected));
+    let mut device = simulator.device();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        device.control_out(class(6, 0), &[], TIMEOUT).await.unwrap();
+        let mut block = vec![0u8; 2048];
+        assert_eq!(
+            device.control_in(class(2, 2), &mut block, TIMEOUT).await,
+            Err(TransportError::Stall)
+        );
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
+            0x0b
+        );
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        assert_eq!(write_block(&mut device, 2, &[0; 16]).await[0], 0x0b);
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        // The read unprotect command removes the protection and erases everything.
+        assert_eq!(command(&mut device, &[0x92]).await[0], 0);
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
+            0
+        );
+    });
+    assert!(simulator.operations().contains(&Operation::ReadUnprotect));
+}
+
+#[test]
+fn a_mass_erase_is_logged() {
+    let (simulator, mut device) = stm32();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        write_block(&mut device, 2, &[0; 16]).await;
+        assert_eq!(command(&mut device, &[0x41]).await[0], 0);
+    });
+    assert!(simulator.flash().iter().all(|byte| *byte == 0xff));
+    assert!(simulator.operations().contains(&Operation::MassErase));
+}
+
+#[test]
+fn a_layout_string_can_be_hostile() {
+    let mut configuration = DfuConfiguration::stm32f411();
+    configuration.alternates[0] = AlternateSetting::named("@Flash/0x08000000/99999999999*1Kg");
+    let simulator = DfuSimulator::new(configuration);
+    let mut device = simulator.device();
+    let mut name = [0u8; 255];
+    let request = ControlRequest {
+        kind: RequestKind::Standard,
+        recipient: Recipient::Device,
+        request: 6,
+        value: 0x0304,
+        index: 0x0409,
+    };
+    let length = block_on(device.control_in(request, &mut name, TIMEOUT)).unwrap();
+    assert_eq!(length, 2 + 2 * "@Flash/0x08000000/99999999999*1Kg".len());
+    // A setting without a memory map has the plain memory, and no write reaches a page.
+    assert_eq!(simulator.memory(0).len(), 16 * 1024);
+}
+
+#[test]
+fn the_layout_string_of_a_map_is_the_one_of_the_stm32_bootloader() {
+    let map = MemoryMap {
+        address: 0x0800_0000,
+        runs: vec![
+            PageRun {
+                count: 4,
+                size: 16 * 1024,
+                attributes: 7,
+            },
+            PageRun {
+                count: 1,
+                size: 16,
+                attributes: 1,
+            },
+        ],
+    };
+    assert_eq!(map.size(), 4 * 16 * 1024 + 16);
+    assert_eq!(
+        map.layout_string("Flash"),
+        "@Flash  /0x08000000/04*016Kg,01*016 a"
+    );
+}

@@ -126,8 +126,9 @@ mod feature_uf2_native {
 #[cfg(all(feature = "dfu", feature = "testing"))]
 mod feature_dfu_testing {
     use nanoflash::testing::{
-        DfuConfiguration as _, DfuSimulator as _, Fault as _, Operation as _, SimulatedDevice as _,
-        SimulatedProvider as _,
+        AlternateSetting as _, DfuConfiguration as _, DfuSimulator as _, Fault as _,
+        MemoryMap as _, Operation as _, PageRun as _, SimulatedDevice as _, SimulatedProvider as _,
+        Target as _,
     };
 }
 

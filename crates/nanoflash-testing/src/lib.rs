@@ -20,7 +20,8 @@ mod volume;
 
 #[cfg(feature = "dfu")]
 pub use dfu::{
-    DfuConfiguration, DfuSimulator, Fault, Operation, SimulatedDevice, SimulatedProvider,
+    AlternateSetting, DfuConfiguration, DfuSimulator, Fault, MemoryMap, Operation, PageRun,
+    SimulatedDevice, SimulatedProvider, Target,
 };
 pub use record::{RecordingPort, RecordingProvider, record};
 pub use replay::{ReplayPort, ReplayProvider, replay};

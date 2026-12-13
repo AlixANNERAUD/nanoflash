@@ -12,6 +12,7 @@
 //! [`Fault`] lists the failures that a real device shows: stalls, a device that stays busy, the
 //! largest poll timeout, a device that leaves during the manifestation.
 
+mod dfuse;
 mod model;
 
 use alloc::rc::Rc;
@@ -47,6 +48,33 @@ pub enum Fault {
     ShortStatus,
     /// The DFU device does not appear after a detach request or a bus reset.
     NeverReappears,
+    /// The next operation of this kind ends with this status code, such as `0x07` for `errVERIFY`.
+    /// The fault fires once. It applies to a DfuSe device.
+    Fail {
+        /// The operation that fails.
+        target: Target,
+        /// `bStatus`.
+        status: u8,
+    },
+    /// The device is protected against reads: it stalls an upload, and the status of an erase and
+    /// of a write is `errVENDOR`. The read unprotect command removes the protection and erases
+    /// the memories. It applies to a DfuSe device.
+    ReadProtected,
+    /// The status request after the leave command is answered before the device resets. Without
+    /// the fault, it fails, because the device left.
+    AnswerBeforeLeaving,
+}
+
+/// An operation of a DfuSe device that a [`Fault`] can fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Target {
+    /// The set address pointer command.
+    SetPointer,
+    /// The erase of a page.
+    Erase,
+    /// The write of a block.
+    Write,
 }
 
 /// A request that the simulated device received, for the assertions of a test.
@@ -85,6 +113,105 @@ pub enum Operation {
     },
     /// A reset on the bus.
     Reset,
+    /// The DfuSe command get commands.
+    GetCommands,
+    /// The DfuSe command set address pointer.
+    SetPointer(u32),
+    /// The DfuSe command erase of the page that holds this address.
+    Erase(u32),
+    /// The DfuSe command erase without an address: it erases every page. A flasher never sends it.
+    MassErase,
+    /// The DfuSe command read unprotect: it erases every memory. A flasher never sends it.
+    ReadUnprotect,
+    /// The write of a block of a DfuSe device, at this address.
+    Write {
+        /// The address of the first byte.
+        address: u32,
+        /// The number of bytes.
+        length: usize,
+    },
+    /// The leave command of a DfuSe device: the device resets and jumps to this address.
+    Leave {
+        /// The address pointer.
+        address: u32,
+    },
+}
+
+/// A run of pages of a memory of a DfuSe device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageRun {
+    /// The number of pages.
+    pub count: u32,
+    /// The size of a page in bytes.
+    pub size: u32,
+    /// The bit field: 1 readable, 2 erasable, 4 writable. The value 7 is the letter `g`.
+    pub attributes: u8,
+}
+
+/// A memory of a DfuSe device: an address and runs of pages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryMap {
+    /// The address of the first page.
+    pub address: u32,
+    /// The runs of pages.
+    pub runs: Vec<PageRun>,
+}
+
+impl MemoryMap {
+    /// The size of the memory in bytes.
+    pub fn size(&self) -> usize {
+        self.runs.iter().fold(0usize, |size, run| {
+            let bytes = usize::try_from(u64::from(run.count) * u64::from(run.size)).unwrap_or(0);
+            size.saturating_add(bytes)
+        })
+    }
+
+    /// The memory layout string that a device gives to this memory, such as
+    /// `@Internal Flash  /0x08000000/04*016Kg,01*064Kg,03*128Kg`.
+    pub fn layout_string(&self, name: &str) -> String {
+        let runs: Vec<String> = self
+            .runs
+            .iter()
+            .map(|run| {
+                let letter = char::from(b'a'.saturating_add(run.attributes).saturating_sub(1));
+                if run.size % 1024 == 0 {
+                    alloc::format!("{:02}*{:03}K{letter}", run.count, run.size / 1024)
+                } else {
+                    alloc::format!("{:02}*{:03} {letter}", run.count, run.size)
+                }
+            })
+            .collect();
+        alloc::format!("@{name}  /0x{:08X}/{}", self.address, runs.join(","))
+    }
+}
+
+/// An alternate setting: its name, which is the memory layout string of a DfuSe device, and its
+/// memory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlternateSetting {
+    /// The string that the device gives as the name of the setting.
+    pub name: String,
+    /// The memory. A device without a memory map has the plain memory of the configuration
+    /// (`flash_size`), which a DFU 1.1 download replaces.
+    pub memory: Option<MemoryMap>,
+}
+
+impl AlternateSetting {
+    /// A setting with this name and no memory map.
+    pub fn named(name: &str) -> AlternateSetting {
+        AlternateSetting {
+            name: name.to_string(),
+            memory: None,
+        }
+    }
+
+    /// A setting for a memory: its name is the layout string that the memory gives.
+    pub fn for_memory(name: &str, memory: MemoryMap) -> AlternateSetting {
+        AlternateSetting {
+            name: memory.layout_string(name),
+            memory: Some(memory),
+        }
+    }
 }
 
 /// What the simulated device is.
@@ -108,8 +235,8 @@ pub struct DfuConfiguration {
     pub version: u16,
     /// The names of the alternate settings. The device has one setting without a name when the
     /// list is empty.
-    pub alternates: Vec<String>,
-    /// The size of the memory in bytes.
+    pub alternates: Vec<AlternateSetting>,
+    /// The size of the memory in bytes, for an alternate setting without a memory map.
     pub flash_size: usize,
     /// Whether a bus reset works. A host on Windows cannot reset a device.
     pub reset_supported: bool,
@@ -137,11 +264,61 @@ impl DfuConfiguration {
             detach_timeout: 1000,
             transfer_size: 64,
             version: 0x0110,
-            alternates: alloc::vec!["Firmware".to_string()],
+            alternates: alloc::vec![AlternateSetting::named("Firmware")],
             flash_size: 16 * 1024,
             reset_supported: true,
             faults: Vec::new(),
         }
+    }
+
+    /// The system bootloader of an STM32F411 in the DFU mode: DfuSe with four memories, blocks of
+    /// 2048 bytes and `bitWillDetach`. The identity is that of the bootloader, `0483:df11`.
+    pub fn stm32f411() -> DfuConfiguration {
+        let run = |count, size, attributes| PageRun {
+            count,
+            size,
+            attributes,
+        };
+        let memory = |address, runs| MemoryMap { address, runs };
+        let flash = memory(
+            0x0800_0000,
+            alloc::vec![
+                run(4, 16 * 1024, 7),
+                run(1, 64 * 1024, 7),
+                run(3, 128 * 1024, 7)
+            ],
+        );
+        let mut configuration = DfuConfiguration::dfu_1_1();
+        configuration.runtime_identity = UsbIdentity {
+            vendor: 0x0483,
+            product: 0x5740,
+            serial_number: Some("377A35643238".to_string()),
+        };
+        configuration.dfu_identity = UsbIdentity {
+            vendor: 0x0483,
+            product: 0xdf11,
+            serial_number: Some("377A35643238".to_string()),
+        };
+        configuration.attributes = 0x0b;
+        configuration.detach_timeout = 255;
+        configuration.transfer_size = 2048;
+        configuration.version = 0x011a;
+        configuration.alternates = alloc::vec![
+            AlternateSetting::for_memory("Internal Flash", flash),
+            AlternateSetting::for_memory(
+                "Option Bytes",
+                memory(0x1fff_c000, alloc::vec![run(1, 16, 5)])
+            ),
+            AlternateSetting::for_memory(
+                "OTP Memory",
+                memory(0x1fff_7800, alloc::vec![run(1, 512, 5), run(1, 16, 5)])
+            ),
+            AlternateSetting::for_memory(
+                "Device Feature",
+                memory(0xffff_0000, alloc::vec![run(1, 4, 5)])
+            ),
+        ];
+        configuration
     }
 
     /// The device starts as the application.
@@ -216,9 +393,24 @@ impl DfuSimulator {
         }
     }
 
-    /// The memory of the device.
+    /// The memory of the first alternate setting: the flash.
     pub fn flash(&self) -> Vec<u8> {
-        self.model.borrow().flash.clone()
+        self.memory(0)
+    }
+
+    /// The memory of an alternate setting. It is empty when the device has no such setting.
+    pub fn memory(&self, alternate: u8) -> Vec<u8> {
+        self.model
+            .borrow()
+            .memories
+            .get(usize::from(alternate))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The address pointer of a DfuSe device.
+    pub fn pointer(&self) -> u32 {
+        self.model.borrow().pointer
     }
 
     /// The requests that the device received, in order.

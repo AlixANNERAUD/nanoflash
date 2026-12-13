@@ -16,7 +16,7 @@ use nanoflash_layout::transport::{
     ControlRequest, Recipient, RequestKind, TransportError, UsbIdentity, UsbInterface,
 };
 
-use super::{DfuConfiguration, Fault, Operation};
+use super::{DfuConfiguration, Fault, MemoryMap, Operation};
 
 // The DFU states.
 pub(super) const APP_IDLE: u8 = 0;
@@ -33,7 +33,12 @@ pub(super) const ERROR: u8 = 10;
 
 // The DFU statuses that the model reports.
 pub(super) const OK: u8 = 0x00;
+pub(super) const ERR_TARGET: u8 = 0x01;
+pub(super) const ERR_WRITE: u8 = 0x03;
+pub(super) const ERR_VERIFY: u8 = 0x07;
 pub(super) const ERR_ADDRESS: u8 = 0x08;
+pub(super) const ERR_VENDOR: u8 = 0x0b;
+pub(super) const ERR_UNKNOWN: u8 = 0x0e;
 pub(super) const ERR_STALLED_PACKET: u8 = 0x0f;
 
 // The requests.
@@ -65,8 +70,8 @@ pub(super) enum Bus {
 }
 
 /// A block that the device has and has not written yet.
-struct Block {
-    data: Vec<u8>,
+pub(super) struct Block {
+    pub(super) data: Vec<u8>,
 }
 
 pub(super) struct Model {
@@ -77,18 +82,23 @@ pub(super) struct Model {
     /// The virtual clock, in milliseconds.
     pub(super) now: u64,
     pub(super) operations: Vec<Operation>,
-    pub(super) flash: Vec<u8>,
+    /// The memory of each alternate setting.
+    pub(super) memories: Vec<Vec<u8>>,
+    /// The address pointer of a DfuSe device.
+    pub(super) pointer: u32,
     pub(super) application_started: bool,
     pub(super) alternate: u8,
-    state: u8,
-    status: u8,
-    busy_until: u64,
+    pub(super) state: u8,
+    pub(super) status: u8,
+    /// The status of the work that the device does while it is busy. The host sees it at the end.
+    deferred: u8,
+    pub(super) busy_until: u64,
     detach_deadline: Option<u64>,
-    pending: Option<Block>,
-    expected_block: u16,
+    pub(super) pending: Option<Block>,
+    pub(super) expected_block: u16,
     image: Vec<u8>,
     upload_offset: usize,
-    faults: Vec<Fault>,
+    pub(super) faults: Vec<Fault>,
 }
 
 fn word(value: u16) -> [u8; 2] {
@@ -107,7 +117,17 @@ impl Model {
         } else {
             IDLE
         };
-        let flash = vec![0xff; configuration.flash_size];
+        let memories = configuration
+            .alternates
+            .iter()
+            .map(|alternate| {
+                let size = alternate
+                    .memory
+                    .as_ref()
+                    .map_or(configuration.flash_size, MemoryMap::size);
+                vec![0xff; size]
+            })
+            .collect();
         let faults = configuration.faults.clone();
         Model {
             configuration,
@@ -115,11 +135,13 @@ impl Model {
             generation: 0,
             now: 0,
             operations: Vec::new(),
-            flash,
+            memories,
+            pointer: 0,
             application_started: false,
             alternate: 0,
             state,
             status: OK,
+            deferred: OK,
             busy_until: 0,
             detach_deadline: None,
             pending: None,
@@ -151,12 +173,12 @@ impl Model {
         }
     }
 
-    fn has_fault(&self, fault: &Fault) -> bool {
+    pub(super) fn has_fault(&self, fault: &Fault) -> bool {
         self.faults.contains(fault)
     }
 
     /// Takes the stall fault of a request, so that the request stalls once.
-    fn take_stall(&mut self, request: u8) -> bool {
+    pub(super) fn take_stall(&mut self, request: u8) -> bool {
         let fault = Fault::Stall { request };
         match self.faults.iter().position(|known| *known == fault) {
             Some(position) => {
@@ -184,7 +206,7 @@ impl Model {
         }
     }
 
-    fn appear(&mut self, bus: Bus) {
+    pub(super) fn appear(&mut self, bus: Bus) {
         self.bus = bus;
         self.generation = self.generation.wrapping_add(1);
         self.status = OK;
@@ -205,7 +227,7 @@ impl Model {
         }
     }
 
-    fn start_application(&mut self) {
+    pub(super) fn start_application(&mut self) {
         self.application_started = true;
         self.appear(Bus::Application);
     }
@@ -222,7 +244,7 @@ impl Model {
         }
     }
 
-    fn stall(&mut self) -> TransportError {
+    pub(super) fn stall(&mut self) -> TransportError {
         if self.bus == Bus::Dfu {
             self.state = ERROR;
             self.status = ERR_STALLED_PACKET;
@@ -231,7 +253,7 @@ impl Model {
     }
 
     /// The six bytes of an answer to `DFU_GETSTATUS`.
-    fn status_bytes(&self, poll: u64) -> Vec<u8> {
+    pub(super) fn status_bytes(&self, poll: u64) -> Vec<u8> {
         let busy = matches!(self.state, DOWNLOAD_BUSY | MANIFEST);
         let poll = match self.faults.iter().find_map(|fault| match fault {
             Fault::PollTimeout(value) if busy => Some(u64::from(*value)),
@@ -294,6 +316,7 @@ impl Model {
                 .configuration
                 .alternates
                 .get(usize::from(index).checked_sub(4)?)?
+                .name
                 .clone(),
         };
         let mut bytes = vec![0, 3];
@@ -440,17 +463,19 @@ impl Model {
             return Err(self.stall());
         }
         match self.state {
+            IDLE | UPLOAD_IDLE if self.is_dfuse() => {
+                let bytes = self.dfuse_upload(block, length)?;
+                self.state = UPLOAD_IDLE;
+                Ok(bytes)
+            }
             IDLE | UPLOAD_IDLE => {
                 if self.state == IDLE {
                     self.upload_offset = 0;
                 }
+                let flash = self.memories.first().map_or(&[][..], Vec::as_slice);
                 let size = usize::from(self.configuration.transfer_size).min(length);
-                let end = self
-                    .upload_offset
-                    .saturating_add(size)
-                    .min(self.flash.len());
-                let bytes = self
-                    .flash
+                let end = self.upload_offset.saturating_add(size).min(flash.len());
+                let bytes = flash
                     .get(self.upload_offset..end)
                     .unwrap_or_default()
                     .to_vec();
@@ -472,8 +497,10 @@ impl Model {
         match self.state {
             DOWNLOAD_SYNC => {
                 let duration = self.write_pending();
+                // The host learns the result when the device is not busy any more.
+                self.deferred = core::mem::replace(&mut self.status, OK);
                 if duration == 0 {
-                    self.state = DOWNLOAD_IDLE;
+                    self.end_work();
                 } else {
                     self.state = DOWNLOAD_BUSY;
                     self.busy_until = if self.has_fault(&Fault::StayBusy) {
@@ -486,16 +513,13 @@ impl Model {
             }
             DOWNLOAD_BUSY => {
                 if self.now >= self.busy_until {
-                    self.state = if self.status == OK {
-                        DOWNLOAD_IDLE
-                    } else {
-                        ERROR
-                    };
+                    self.end_work();
                     Ok(self.status_bytes(0))
                 } else {
                     Ok(self.status_bytes(self.busy_until.saturating_sub(self.now)))
                 }
             }
+            MANIFEST_SYNC if self.is_dfuse() => self.leave(),
             MANIFEST_SYNC => {
                 self.state = MANIFEST;
                 self.busy_until = self.now.saturating_add(MANIFEST_MILLISECONDS);
@@ -516,17 +540,30 @@ impl Model {
         }
     }
 
+    /// The device ends its work: it is idle, or it reports the error of its work.
+    fn end_work(&mut self) {
+        self.status = core::mem::replace(&mut self.deferred, OK);
+        self.state = if self.status == OK {
+            DOWNLOAD_IDLE
+        } else {
+            ERROR
+        };
+    }
+
     /// Writes the pending block, and returns the time that it takes in milliseconds.
     fn write_pending(&mut self) -> u64 {
         let Some(block) = self.pending.take() else {
             return 0;
         };
+        if self.is_dfuse() {
+            return self.dfuse_execute(self.expected_block, &block.data);
+        }
         // The blocks of a DFU 1.1 download are in order from 0.
         let expected =
             u16::try_from(self.image.len() / usize::from(self.configuration.transfer_size.max(1)))
                 .ok();
         if Some(self.expected_block) != expected
-            || self.image.len().saturating_add(block.data.len()) > self.flash.len()
+            || self.image.len().saturating_add(block.data.len()) > self.memory_size()
         {
             self.status = ERR_ADDRESS;
         } else {
@@ -535,14 +572,21 @@ impl Model {
         WRITE_MILLISECONDS
     }
 
+    /// The size of the memory of a DFU 1.1 device.
+    fn memory_size(&self) -> usize {
+        self.memories.first().map_or(0, Vec::len)
+    }
+
     /// The device has all blocks: it writes the firmware.
     fn manifest(&mut self) {
-        let length = self.image.len().min(self.flash.len());
-        self.flash.fill(0xff);
-        if let (Some(target), Some(source)) =
-            (self.flash.get_mut(..length), self.image.get(..length))
-        {
-            target.copy_from_slice(source);
+        let length = self.image.len().min(self.memory_size());
+        if let Some(flash) = self.memories.first_mut() {
+            flash.fill(0xff);
+            if let (Some(target), Some(source)) =
+                (flash.get_mut(..length), self.image.get(..length))
+            {
+                target.copy_from_slice(source);
+            }
         }
         self.image.clear();
         self.expected_block = 0;
