@@ -1,9 +1,10 @@
 # Run the hardware tests
 
-This page is for contributors. Four checks run the flashing path against something other than a
-transcript: Espressif's QEMU, arduino/BOSSA's SAM-BA emulator and Arduino's AVR bootloaders in
-simavr (no board needed), and real boards attached to a machine. Two manual checks cover the
-monitor, the Cargo runner and the browser package. [How nanoflash is
+This page is for contributors. Five checks run the flashing path against something other than a
+transcript: Espressif's QEMU, arduino/BOSSA's SAM-BA emulator, Arduino's AVR bootloaders in
+simavr and a software USB DFU device in the Linux kernel (no board needed), and real boards
+attached to a machine. Two manual checks cover the monitor, the Cargo runner and the browser
+package. [How nanoflash is
 tested](../explanation/testing.md) explains where these checks fit.
 
 The files are in the directory `hardware/` of the repository.
@@ -162,6 +163,100 @@ changed. To move to a newer ArduinoCore-avr, update `ARDUINO_AVR_COMMIT` (and th
 the first line of each recorded transcript), delete `target/simavr/*.hex`, run the task, and
 copy `target/simavr/<name>.transcript` over the recorded transcripts, keeping their first
 comment line.
+
+## USB gadget
+
+`mise run test-usb-gadget` runs `hardware/usb-gadget/run.sh` on Linux 6.12 or later. It runs the
+`nanoflash` command against a software USB DFU device that the Linux kernel shows as a real USB
+device. The transcripts and the simulator cannot check what this checks: the native USB transport
+(`nusb`), the descriptors that the kernel gives, the control transfers, `DFU_DETACH`, the bus
+reset and the new enumeration of the device, all in a real kernel.
+
+**The test needs root, once.** Run the script as your user: it builds `nanoflash` and
+`nanoflash-usb-gadget` as your user, so that no file in `target/` belongs to root, and then it
+starts itself again with `sudo`, which asks for your password. You can also build first and start
+the script with `sudo` yourself:
+
+```sh
+cargo build -p nanoflash-cli -p nanoflash-usb-gadget
+sudo hardware/usb-gadget/run.sh
+```
+
+The kernel needs the modules `dummy_hcd`, `libcomposite` and `usb_f_fs` (the Debian and Ubuntu
+kernels have them), and the DFU functional descriptor in FunctionFS, which exists since Linux 6.12.
+The check runs on this machine's kernel. It is not part of CI: a hosted runner may not load the
+modules, and `sudo` is not for a test that you did not read.
+
+What the script changes on the machine, and how it undoes each change (also after a failed check,
+`Ctrl-C` or another signal; `SIGKILL` cannot be handled, so run the script again after it: it
+removes what it finds by name):
+
+- It loads `dummy_hcd`, `libcomposite` and `usb_f_fs`, if they are not loaded. `dummy_hcd` adds a
+  virtual USB host controller and a virtual device controller (`dummy_udc.0`), and the host then
+  shows a new USB bus. At the end, the script runs `modprobe -r` for the modules that it loaded.
+  The modules that were loaded before stay.
+- It mounts configfs at `/sys/kernel/config`, if it is not mounted. At the end, it unmounts it
+  only when the script mounted it.
+- It creates the gadget `nanoflash-dfu` in configfs, and it mounts FunctionFS in
+  `target/usb-gadget/<scenario>/functionfs`. The gadget program makes both, and removes both each
+  time the device goes away. The script removes what the program left, by name.
+- It writes files in `target/usb-gadget` (or `$USB_GADGET_DIRECTORY`): the images, the logs, the
+  memory of the device and the requests that it saw. At the end, `chown` gives the directory back
+  to your user. The script does not delete it, so that you can read the logs.
+
+The script refuses to run when another gadget or a legacy gadget driver uses the dummy device
+controller. It never touches a real USB device.
+
+The program `nanoflash-usb-gadget` (`crates/nanoflash-usb-gadget`, not published, no release) is the
+device. It reads the descriptors and the strings of the DFU simulator of `nanoflash-testing` and
+gives them to FunctionFS. It then answers each DFU request of the kernel with the simulator, and it
+moves the clock of the simulator with real time. When the device changes mode (a detach, a bus
+reset, the leave command), it removes the gadget and builds a new one, as a real device appears
+again. With `--replug`, a device that left appears again 1.5 seconds later, with the memory that it
+had, so that one run can flash and then read. When the device leaves, the program writes the memory
+of the simulator to `flash-<n>.bin` and the requests that it saw to `operations-<n>.txt`, and the
+script compares them with what it flashed. The unit tests of the crate run without a kernel: they
+check the descriptors, and they run the real flash code over the function with a fake `ep0`. They
+are part of `cargo test`.
+
+The script runs four scenarios, each with its own gadget program:
+
+1. An STM32F411 in the DFU mode (`0483:df11`, DfuSe, 512 KiB):
+   - the kernel shows the interface `0xFE/0x01/0x02` with four alternate settings,
+   - `nanoflash detect` names the protocol `dfu` and the flash of 512 KiB,
+   - `nanoflash flash` of an image of 200000 bytes reports that it verified the image, the device
+     holds the image and `0xFF` elsewhere, it saw a leave command, and it saw no mass erase and no
+     read unprotect command,
+   - when the device appears again, `nanoflash read --partition application` gives the image,
+     padded with `0xFF` to the size of the partition,
+   - `nanoflash flash --erase-all` of an image of 50000 bytes leaves the device with this image
+     and `0xFF` elsewhere,
+2. The same device as an application (`0483:5740`, interface `0xFE/0x01/0x01`) with `bitWillDetach`:
+   `nanoflash flash` with the reset `dfu-detach` detaches it, waits for the DFU device and flashes
+   it. The device saw `DFU_DETACH`, and the host did not reset the bus.
+3. The application without `bitWillDetach`: the host sends `DFU_DETACH` and then resets the bus, and
+   the device appears again in the DFU mode.
+4. A plain DFU 1.1 device (`1209:0002`, 16 KiB, blocks of 64 bytes): `nanoflash flash` of an
+   image of 4000 bytes at offset 0, verified, and the host resets the bus to start the new
+   firmware.
+
+The script prints `PASS <check>` or `FAIL <check>` for each check, shows the log of a failed step,
+and ends with `PASS: all N checks passed` (exit code 0) or `FAIL: K of N checks failed` (exit code
+1). Any other exit code is an error of the script itself.
+
+Limits:
+
+- FunctionFS acknowledges a control request that has a data stage when the program reads its data,
+  before the simulator sees the data. When the simulator refuses such a request, the program cannot
+  stall it. The simulator then is in the error state, and the next `DFU_GETSTATUS` shows it. A
+  stall of a request without data, and every stall of a request that reads from the device, work.
+- The kernel does not tell the program which alternate setting the host selected, and Linux 6.12
+  selects only the alternate settings 0 to 2 (`MAX_ALT_SETTINGS` in `f_fs.c`). The simulator keeps
+  the alternate setting 0, the internal flash, which is the one that nanoflash uses.
+- The program takes the event `DISABLE` of FunctionFS for a reset of the bus. An unconfigure
+  request of the host has the same event.
+- The host sees the device at high speed on a virtual bus. The timing is not that of a real
+  device.
 
 ## Real boards
 

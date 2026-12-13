@@ -30,7 +30,7 @@ Other tasks:
 | `mise run web-test` | Runs the tests of the web package in Node, against a mocked Web Serial port. |
 | `mise run web-demo` | Serves the demonstration page at `http://localhost:8000/web/demo/`. |
 | `mise run pages-serve` | Serves the flasher site at `http://localhost:8000/`. |
-| `mise run test-qemu`, `test-samba-emulator`, `test-simavr`, `test-hardware` | See [Run the hardware tests](run-hardware-tests.md). |
+| `mise run test-qemu`, `test-samba-emulator`, `test-simavr`, `test-usb-gadget`, `test-hardware` | See [Run the hardware tests](run-hardware-tests.md). |
 
 ## Rules of the code
 

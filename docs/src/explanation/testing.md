@@ -64,7 +64,10 @@ tests of the other crates also read.
   `crates/nanoflash/tests/transcripts/dfu` come from it. Their first lines say that they were not
   recorded on hardware: they show that the engine and the simulator agree, and they do not show
   that a real STM32 answers the same. Set `NANOFLASH_UPDATE_TRANSCRIPTS=1` to write them again
-  with `cargo test -p nanoflash --features dfu,testing --test dfu_transcripts`.
+  with `cargo test -p nanoflash --features dfu,testing --test dfu_transcripts`. The same
+  simulator also runs as a USB gadget of the Linux kernel, so that the command reaches it through
+  the native USB transport and a real kernel (the script `hardware/usb-gadget/run.sh`, which needs
+  root).
 - **Recordings from real boards**, added as they are made.
 - **Hand-written transcripts** for error paths: timeouts, bad checksums, a wrong chip.
 

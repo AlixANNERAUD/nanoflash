@@ -368,6 +368,10 @@ run = "hardware/samba-emulator/run.sh"
 description = "Flash Optiboot, ATmegaBOOT and the Mega 2560 bootloader emulated by simavr (Linux; needs a C compiler and libsimavr-dev, or apt-get download)"
 run = "hardware/simavr/run.sh"
 
+[tasks.test-usb-gadget]
+description = "Run nanoflash against a software USB DFU device that the Linux kernel shows through dummy_hcd and FunctionFS (Linux 6.12 or later; asks for root once with sudo, loads kernel modules and undoes every change)"
+run = "hardware/usb-gadget/run.sh"
+
 [tasks.release-sbom]
 description = "Write one CycloneDX SBOM of nanoflash-cli per release target into target/sbom"
 tools = { "cargo:cargo-cyclonedx" = "0.5.10" }
