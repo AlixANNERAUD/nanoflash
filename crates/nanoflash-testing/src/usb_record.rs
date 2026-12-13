@@ -1,0 +1,338 @@
+//! USB devices that record what passes through them into a transcript.
+//!
+//! A call that fails with an error that a transcript cannot tell is not recorded. A transfer that
+//! fails with `Io` is recorded as `! timeout`, because the trait gives a timeout that error.
+
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use super::transcript::{HostToken, OpenFailure};
+use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
+use nanoflash_layout::transport::{
+    ControlRequest, DeviceFilter, Duration, TransportError, UsbDevice, UsbIdentity, UsbProvider,
+};
+
+struct Recording {
+    identity: UsbIdentity,
+    events: Vec<UsbEvent>,
+}
+
+impl Recording {
+    /// Records the events of a call that ended with `result`: the call, then its failure, or the
+    /// event that `success` gives for the value of a success.
+    fn call<T>(
+        &mut self,
+        event: UsbEvent,
+        result: &Result<T, TransportError>,
+        success: impl FnOnce(&T) -> Option<UsbEvent>,
+    ) {
+        let failure = match result {
+            Ok(value) => {
+                self.events.push(event);
+                self.events.extend(success(value));
+                return;
+            }
+            Err(TransportError::Stall) => UsbEvent::Stall,
+            Err(TransportError::Io { .. }) => UsbEvent::Timeout,
+            Err(TransportError::Disconnected) => UsbEvent::Disconnect,
+            Err(_) => return,
+        };
+        self.events.push(event);
+        self.events.push(failure);
+    }
+}
+
+/// A device that records every call into the transcript it shares with its provider.
+pub struct UsbRecordingDevice<D> {
+    inner: D,
+    recording: Rc<RefCell<Recording>>,
+}
+
+/// A provider that records its opens, and wraps the devices it opens in recording devices.
+pub struct UsbRecordingProvider<P> {
+    inner: P,
+    recording: Rc<RefCell<Recording>>,
+}
+
+/// Records the session of `device` and of the devices `provider` opens.
+pub fn record_usb<P: UsbProvider>(
+    device: P::Device,
+    provider: P,
+) -> (UsbRecordingDevice<P::Device>, UsbRecordingProvider<P>) {
+    let recording = Rc::new(RefCell::new(Recording {
+        identity: device.identity(),
+        events: Vec::new(),
+    }));
+    (
+        UsbRecordingDevice {
+            inner: device,
+            recording: Rc::clone(&recording),
+        },
+        UsbRecordingProvider {
+            inner: provider,
+            recording,
+        },
+    )
+}
+
+impl<P: UsbProvider> UsbRecordingProvider<P> {
+    /// The session recorded so far.
+    pub fn transcript(&self) -> UsbTranscript {
+        let recording = self.recording.borrow();
+        UsbTranscript {
+            identity: recording.identity.clone(),
+            events: recording
+                .events
+                .iter()
+                .enumerate()
+                .map(|(index, event)| UsbEntry {
+                    // The first line of the text is the identity.
+                    line: index + 2,
+                    event: event.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The provider being recorded.
+    pub fn inner(&self) -> &P {
+        &self.inner
+    }
+}
+
+impl<D: UsbDevice> UsbDevice for UsbRecordingDevice<D> {
+    async fn control_in(
+        &mut self,
+        request: ControlRequest,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        let length = buffer.len();
+        let result = self.inner.control_in(request, buffer, timeout).await;
+        self.recording
+            .borrow_mut()
+            .call(UsbEvent::In { request, length }, &result, |count| {
+                let received = buffer.get(..*count).unwrap_or(&[]);
+                Some(UsbEvent::Answer(received.to_vec()))
+            });
+        result
+    }
+
+    async fn control_out(
+        &mut self,
+        request: ControlRequest,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        let result = self.inner.control_out(request, data, timeout).await;
+        let data = data.iter().map(|byte| HostToken::Byte(*byte)).collect();
+        self.recording
+            .borrow_mut()
+            .call(UsbEvent::Out { request, data }, &result, |_| None);
+        result
+    }
+
+    async fn select_interface(
+        &mut self,
+        interface: u8,
+        alternate: u8,
+    ) -> Result<(), TransportError> {
+        let result = self.inner.select_interface(interface, alternate).await;
+        let event = UsbEvent::Select {
+            interface,
+            alternate,
+        };
+        self.recording.borrow_mut().call(event, &result, |_| None);
+        result
+    }
+
+    async fn reset(&mut self) -> Result<(), TransportError> {
+        let result = self.inner.reset().await;
+        self.recording
+            .borrow_mut()
+            .call(UsbEvent::Reset, &result, |_| None);
+        result
+    }
+
+    async fn sleep(&mut self, duration: Duration) {
+        self.inner.sleep(duration).await;
+        self.recording
+            .borrow_mut()
+            .events
+            .push(UsbEvent::Sleep(duration));
+    }
+
+    fn identity(&self) -> UsbIdentity {
+        self.inner.identity()
+    }
+}
+
+impl<P: UsbProvider> UsbProvider for UsbRecordingProvider<P> {
+    type Device = UsbRecordingDevice<P::Device>;
+
+    async fn open(
+        &mut self,
+        filter: &DeviceFilter,
+        timeout: Duration,
+    ) -> Result<Self::Device, TransportError> {
+        let device = match self.inner.open(filter, timeout).await {
+            Ok(device) => device,
+            Err(error) => {
+                let failure = match error {
+                    TransportError::NotFound { .. } => Some(OpenFailure::NotFound),
+                    TransportError::NotGranted { .. } => Some(OpenFailure::NotGranted),
+                    _ => None,
+                };
+                if let Some(failure) = failure {
+                    self.recording
+                        .borrow_mut()
+                        .events
+                        .push(UsbEvent::OpenFails(failure));
+                }
+                return Err(error);
+            }
+        };
+        self.recording
+            .borrow_mut()
+            .events
+            .push(UsbEvent::Reopen(device.identity()));
+        Ok(UsbRecordingDevice {
+            inner: device,
+            recording: Rc::clone(&self.recording),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::replay_usb;
+    use nanoflash_layout::transport::{Recipient, RequestKind};
+    use pollster::block_on;
+
+    const TIMEOUT: Duration = Duration::from_millis(10);
+
+    const fn request(request: u8) -> ControlRequest {
+        ControlRequest {
+            kind: RequestKind::Class,
+            recipient: Recipient::Interface,
+            request,
+            value: 0,
+            index: 0,
+        }
+    }
+
+    #[test]
+    fn recording_a_replay_gives_the_same_transcript() {
+        let transcript = UsbTranscript::parse(
+            "! identity 0483:df11 abc\n\
+             > in class interface 03 0000 0000 len 6\n\
+             < 00 64 00 00 04 00\n\
+             > select 0 1\n\
+             > out class interface 01 0000 0000 21 00 08\n\
+             > out class interface 01 0000 0000\n\
+             ! stall\n\
+             > in class interface 05 0000 0000 len 1\n\
+             ! timeout\n\
+             ! sleep 100\n\
+             > in class interface 05 0000 0000 len 1\n\
+             <\n\
+             > select 1 0\n\
+             ! disconnect\n\
+             > reset\n\
+             ! reopen 0483:df11 abc\n\
+             > in class interface 05 0000 0000 len 1\n\
+             < 02\n\
+             ! open-fails not-found\n\
+             ! open-fails not-granted\n",
+        )
+        .unwrap();
+        let (device, provider) = replay_usb(transcript.clone());
+        let (mut device, mut provider) = record_usb(device, provider);
+        let filter = DeviceFilter {
+            vendor: 0x0483,
+            product: None,
+            serial_number: None,
+        };
+        block_on(async {
+            let mut buffer = [0u8; 6];
+            assert_eq!(
+                device.control_in(request(3), &mut buffer, TIMEOUT).await,
+                Ok(6)
+            );
+            device.select_interface(0, 1).await.unwrap();
+            device
+                .control_out(request(1), &[0x21, 0, 8], TIMEOUT)
+                .await
+                .unwrap();
+            assert_eq!(
+                device.control_out(request(1), &[], TIMEOUT).await,
+                Err(TransportError::Stall)
+            );
+            assert!(matches!(
+                device
+                    .control_in(request(5), &mut buffer[..1], TIMEOUT)
+                    .await,
+                Err(TransportError::Io { .. })
+            ));
+            device.sleep(Duration::from_millis(100)).await;
+            assert_eq!(
+                device
+                    .control_in(request(5), &mut buffer[..1], TIMEOUT)
+                    .await,
+                Ok(0)
+            );
+            assert_eq!(
+                device.select_interface(1, 0).await,
+                Err(TransportError::Disconnected)
+            );
+            device.reset().await.unwrap();
+            let mut reopened = provider.open(&filter, TIMEOUT).await.unwrap();
+            assert_eq!(
+                reopened
+                    .control_in(request(5), &mut buffer[..1], TIMEOUT)
+                    .await,
+                Ok(1)
+            );
+            assert!(matches!(
+                provider.open(&filter, TIMEOUT).await,
+                Err(TransportError::NotFound { .. })
+            ));
+            assert!(matches!(
+                provider.open(&filter, TIMEOUT).await,
+                Err(TransportError::NotGranted { .. })
+            ));
+        });
+        let recorded = provider.transcript();
+        assert_eq!(recorded.identity, transcript.identity);
+        let events = |transcript: &UsbTranscript| -> Vec<UsbEvent> {
+            transcript
+                .events
+                .iter()
+                .map(|entry| entry.event.clone())
+                .collect()
+        };
+        assert_eq!(events(&recorded), events(&transcript));
+        // The text of the recording reads back and has the line numbers of the text.
+        let text = alloc::string::ToString::to_string(&recorded);
+        let again = UsbTranscript::parse(&text).unwrap();
+        assert_eq!(again, recorded);
+        provider.inner().finish().unwrap();
+    }
+
+    #[test]
+    fn an_error_that_a_transcript_cannot_tell_is_not_recorded() {
+        let (device, provider) =
+            replay_usb(UsbTranscript::parse("! identity 0483:df11\n> reset\n").unwrap());
+        let (mut device, provider) = record_usb(device, provider);
+        // The replay reports a divergence for this call: the recording drops the call.
+        assert!(matches!(
+            block_on(device.select_interface(0, 0)),
+            Err(TransportError::Replay { .. })
+        ));
+        assert!(provider.transcript().events.is_empty());
+        block_on(device.reset()).unwrap();
+        assert_eq!(provider.transcript().events.len(), 1);
+    }
+}

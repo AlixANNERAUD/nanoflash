@@ -42,7 +42,10 @@ The kind is `standard`, `class` or `vendor`. The recipient is `device`, `interfa
 `other`. The request is one byte in hexadecimal. The value and the index are 16-bit numbers in
 hexadecimal. The data of `out` uses the tokens of the serial format: bytes, quoted texts, `..` and
 `..N`. `replay_usb` in the `testing` feature gives a device and a provider that fail on any
-divergence.
+divergence. `record_usb` wraps a device and its provider and writes the transcript of the session.
+It writes the bytes that the host sent, not wildcards. It writes a transfer that fails with an
+`Io` error as `! timeout`, because the trait gives a timeout that error. No command records a USB
+session yet.
 
 The unit tests are in the crate of each module. The integration tests of the library stay in the
 facade (`crates/nanoflash/tests`), with the transcripts, boards, layouts and images that the unit
