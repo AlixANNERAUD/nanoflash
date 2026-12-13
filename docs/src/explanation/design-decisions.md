@@ -154,6 +154,15 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
   DfuSe parser needs `std`, can panic on a device answer and allocates without limit. It has no
   upload, no leave command and no abort. `dfu-core` is a test-only reference: a test drives a
   simulated device through it and compares the result.
+- The DFU engine erases the last page of an image whole, because a DfuSe device erases by page. An
+  image of one partition can therefore erase the start of the next partition, when both are in the
+  same page. On the STM32F411, the sector of 128 KiB at 0x20000 holds the end of an `application`
+  partition of 0x20000 + 64 KiB and the start of a `storage` partition at 0x30000. The engine
+  refuses an image that shares a page with another image (`check_plan`), and it cannot see the
+  partitions that have no image. The orchestration of `flash` (task B10) must check, after
+  `connect`, that every partition boundary of the layout lies on a page that the device reports,
+  or that the partition that starts inside the page is written in the same run. It must refuse a
+  layout that fails this check, and name the partitions and the page, before it erases anything.
 - UF2 stays outside the `Backend` trait, as the section "UF2 is an image format and a copy step"
   below says.
 

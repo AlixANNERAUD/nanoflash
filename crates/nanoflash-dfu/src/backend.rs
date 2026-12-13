@@ -161,6 +161,9 @@ fn contains_ignoring_case(text: &str, part: &str) -> bool {
 
 impl<P: UsbProvider> Backend for DfuBackend<'_, P> {
     async fn connect(&mut self) -> Result<ChipInformation, Error> {
+        // The trait has no progress sink for `connect`: the message that says the backend detaches
+        // an application does not reach the user through the trait. The inherent `connect` takes
+        // the sink, and the orchestration of `nanoflash-flash` does not use it yet.
         DfuBackend::connect(self, &mut ()).await
     }
 

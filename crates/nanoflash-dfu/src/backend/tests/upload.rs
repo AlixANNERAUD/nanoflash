@@ -322,7 +322,7 @@ fn reads_a_range_of_a_dfu_1_1_firmware() {
         size: 20_000,
     };
     let error = block_on(backend.read(region, &mut Collector::default(), &mut ())).unwrap_err();
-    assert!(message(&error).contains("holds 16384 bytes"), "{error}");
+    assert!(message(&error).contains("holds 0x4000 bytes"), "{error}");
 }
 
 #[test]

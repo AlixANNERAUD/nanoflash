@@ -449,3 +449,20 @@ fn a_write_protected_page_is_found_by_the_read_back() {
         other => panic!("{other}"),
     }
 }
+
+#[test]
+fn leaves_a_device_that_a_failed_write_left_in_dfu_error() {
+    let configuration = DfuConfiguration::stm32f411().with_fault(Fault::FailAfter {
+        target: Target::Write,
+        successes: 0,
+        status: 0x03,
+    });
+    let simulator = DfuSimulator::new(configuration);
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let data = image(100);
+    assert!(block_on(backend.write(&[segment("a", 0, &data)], &mut ())).is_err());
+    // The device is in dfuERROR: the backend clears it before it sends the command.
+    block_on(backend.reset_to_application()).unwrap();
+    assert!(simulator.application_started());
+}

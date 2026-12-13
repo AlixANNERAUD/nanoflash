@@ -164,7 +164,7 @@ async fn upload_dfu_1_1<D: UsbDevice>(
     }
     if position < end {
         return Err(device_error(format!(
-            "the device holds {position} bytes of firmware, and 0x{end:x} bytes are needed"
+            "the device holds 0x{position:x} bytes of firmware, and 0x{end:x} bytes are needed"
         )));
     }
     abort(device, interface).await
@@ -272,7 +272,14 @@ fn compare(segment: &Segment<'_>, at: u64, chunk: &[u8]) -> Result<(), Error> {
     let expected = segment
         .data
         .get(start..start.saturating_add(chunk.len()))
-        .unwrap_or_default();
+        .ok_or_else(|| {
+            device_error(format!(
+                "the device sent 0x{:x} bytes at 0x{at:x} of the image \"{}\", which has 0x{:x} bytes",
+                chunk.len(),
+                segment.label,
+                segment.data.len()
+            ))
+        })?;
     for (index, (want, got)) in expected.iter().zip(chunk).enumerate() {
         if want != got {
             return Err(Error::ReadBackDiffers {

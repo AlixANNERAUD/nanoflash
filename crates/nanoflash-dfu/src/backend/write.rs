@@ -231,6 +231,9 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             return Ok(());
         };
         let (address, interface) = (memory.region.address, session.interface);
+        // A device in an open transfer (`dfuDNLOAD-IDLE`, `dfuUPLOAD-IDLE`) or in `dfuERROR` does
+        // not take a command.
+        to_idle(device, interface).await?;
         set_pointer(device, interface, address).await?;
         download(device, interface, 0, &[]).await?;
         // The device resets while it answers, or before: an error here means that it left.
