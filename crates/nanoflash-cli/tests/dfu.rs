@@ -1,0 +1,222 @@
+//! End-to-end tests of the `nanoflash` command for a board with the protocol `dfu`, over the USB
+//! transcripts that the DFU simulator made. No board is involved: the transcripts were not
+//! recorded on hardware.
+
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn run(arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_nanoflash"))
+        .args(arguments)
+        .output()
+        .expect("the nanoflash binary runs")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn path_text(path: &Path) -> &str {
+    path.to_str().expect("UTF-8 path")
+}
+
+fn transcript(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../nanoflash/tests/transcripts/dfu")
+        .join(name)
+}
+
+fn example(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/dfu-boards")
+        .join(name);
+    fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// The example board of the Black Pill with a firmware of 300 bytes, as the transcripts have it.
+fn board(directory: &Path) -> PathBuf {
+    let manifest = directory.join("board.toml");
+    fs::write(&manifest, example("weact-black-pill-f411.toml")).unwrap();
+    fs::write(
+        directory.join("weact-black-pill-f411.layout.toml"),
+        example("weact-black-pill-f411.layout.toml"),
+    )
+    .unwrap();
+    let firmware: Vec<u8> = (0..300u32).map(|index| (index % 251) as u8).collect();
+    fs::write(directory.join("firmware.bin"), firmware).unwrap();
+    manifest
+}
+
+fn scratch() -> tempfile::TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+fn flash_replaying(name: &str, extra: &[&str]) -> Output {
+    let directory = scratch();
+    let manifest = board(directory.path());
+    let transcript = transcript(name);
+    let mut arguments = vec![
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--replay",
+        path_text(&transcript),
+    ];
+    arguments.extend_from_slice(extra);
+    run(&arguments)
+}
+
+#[test]
+fn the_example_board_is_valid() {
+    let directory = scratch();
+    let manifest = board(directory.path());
+    let output = run(&[
+        "layout",
+        "check",
+        "--manifest",
+        path_text(&manifest),
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+#[test]
+fn flash_replays_a_dfu_transcript() {
+    let output = flash_replaying("stm32f411-flash.txt", &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "flashed weact-black-pill-f411 (stm32f411, 512 KiB)\n  0x0  application  300 B\nverified\n"
+    );
+}
+
+#[test]
+fn flash_replays_a_dfu_transcript_with_json() {
+    let output = flash_replaying("stm32f411-flash.txt", &["--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty(), "{}", text(&output.stderr));
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["ok"], true);
+    assert_eq!(document["report"]["board"], "weact-black-pill-f411");
+    assert_eq!(document["report"]["verified"], true);
+    assert_eq!(document["report"]["chip"]["protocol"], "dfu");
+    assert_eq!(document["report"]["chip"]["flash_size"], 0x8_0000);
+}
+
+#[test]
+fn flash_waits_for_a_busy_device() {
+    let output = flash_replaying("stm32f411-busy.txt", &[]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+#[test]
+fn a_stall_fails_the_flash_with_the_exit_code_of_a_device() {
+    let output = flash_replaying("stm32f411-stall.txt", &["--json"]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stdout));
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["ok"], false);
+    let message = document["errors"][0]["message"].as_str().unwrap();
+    assert!(message.contains("stall"), "{message}");
+}
+
+#[test]
+fn a_replay_that_diverges_from_the_transcript_fails() {
+    // The detect session does not hold a flash.
+    let output = flash_replaying("stm32f411-detect.txt", &[]);
+    assert_ne!(output.status.code(), Some(0));
+    assert!(!text(&output.stderr).is_empty());
+}
+
+#[test]
+fn a_dfu_session_is_recorded_as_it_replays() {
+    let directory = scratch();
+    let recorded = directory.path().join("recorded.txt");
+    let output = flash_replaying("stm32f411-flash.txt", &["--record", path_text(&recorded)]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let strip = |text: String| -> String {
+        text.lines()
+            .filter(|line| !line.starts_with('#'))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let original = fs::read_to_string(transcript("stm32f411-flash.txt")).unwrap();
+    assert_eq!(
+        strip(fs::read_to_string(&recorded).unwrap()),
+        strip(original)
+    );
+}
+
+#[test]
+fn a_device_that_is_not_there_gives_the_usb_devices_that_were_found() {
+    let directory = scratch();
+    let manifest = board(directory.path());
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--usb-device",
+        "0000:0001",
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("0000:0001"), "{stderr}");
+    assert!(stderr.contains("USB devices found"), "{stderr}");
+}
+
+#[test]
+fn a_dfu_board_has_no_serial_port() {
+    let directory = scratch();
+    let manifest = board(directory.path());
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--port",
+        "/dev/ttyUSB0",
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("--usb-device"), "{stderr}");
+}
+
+#[test]
+fn the_usb_device_is_for_a_dfu_board() {
+    let directory = scratch();
+    let manifest = directory.path().join("board.toml");
+    fs::write(
+        &manifest,
+        "[[board]]\nidentifier = \"uno\"\nprotocol = \"stk500v1\"\nchip = \"atmega328p\"\n[[board.image]]\noffset = 0\npath = \"a.bin\"\n",
+    )
+    .unwrap();
+    fs::write(directory.path().join("a.bin"), [1u8; 16]).unwrap();
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--usb-device",
+        "0483:df11",
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("protocol dfu"), "{stderr}");
+}
+
+#[test]
+fn a_dfu_board_cannot_run_an_application() {
+    let directory = scratch();
+    let manifest = board(directory.path());
+    let image = directory.path().join("firmware.bin");
+    let output = run(&[
+        "run",
+        path_text(&image),
+        "--board",
+        path_text(&manifest),
+        "--no-monitor",
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("`run` does not work"), "{stderr}");
+    assert!(stderr.contains("dfu"), "{stderr}");
+}

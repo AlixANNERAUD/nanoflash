@@ -1,0 +1,21 @@
+# A WeAct Black Pill with an STM32F411CE. The system bootloader of the chip speaks DfuSe over USB.
+# Hold the button BOOT0 while you press and release NRST (the button NRST resets the chip), then
+# release BOOT0: the board shows the USB device 0483:df11. Connect the USB port of the board, not
+# a serial adapter.
+#
+# The USB identity (0483:df11) and the memory map are those of the documentation of
+# STMicroelectronics (AN2606, AN3156, RM0383). They were not checked on a board: nanoflash tests
+# DFU against a simulator only.
+[[board]]
+identifier = "weact-black-pill-f411"
+name = "WeAct Black Pill (STM32F411CE)"
+protocol = "dfu"
+chip = "stm32f411"
+layout = "weact-black-pill-f411.layout.toml"
+# The board is in the DFU mode already: nanoflash does not detach an application.
+reset = "none"
+bootloader-devices = [{ vendor = 0x0483, product = 0xdf11 }]
+
+[[board.image]]
+partition = "application"
+path = "firmware.bin"

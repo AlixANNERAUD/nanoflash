@@ -1,0 +1,379 @@
+//! The commands for a board with the protocol `dfu`: its device is a USB device, not a serial
+//! port, so it is found by its USB identity, and a session is a USB transcript.
+
+use crate::ProgressFormat;
+use crate::device::{Reporter, progress_format};
+use crate::output::Failure;
+use crate::source::FileSource;
+use nanoflash::Error;
+use nanoflash::flash::{FlashOptions, FlashReport, Hooks, flash_usb};
+use nanoflash::manifest::{Manifest, Protocol};
+use nanoflash::native_usb::{NativeUsbProvider, UsbDeviceInformation, list_devices};
+use nanoflash::testing::{UsbTranscript, record_usb, replay_usb};
+use nanoflash::transport::{DeviceFilter, TransportError, UsbFilter, UsbIdentity, UsbProvider};
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+/// How long the command waits for the device that it listed to open.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// What to do once a USB device is open.
+pub(crate) trait UsbOperation {
+    type Output;
+
+    async fn run<U: UsbProvider>(
+        self,
+        device: U::Device,
+        provider: &mut U,
+    ) -> Result<Self::Output, Error>;
+}
+
+/// Where the USB session comes from and goes to.
+pub(crate) struct UsbConnection<'a> {
+    /// The device to open, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL, else the only suitable one.
+    pub device: Option<&'a str>,
+    /// A USB transcript to replay instead of using a device.
+    pub replay: Option<&'a Path>,
+    /// A file to write the transcript of the session to.
+    pub record: Option<&'a Path>,
+    /// The USB identities that suit the board, when no device is given.
+    pub filters: Vec<DeviceFilter>,
+}
+
+fn input(message: String) -> Failure {
+    Failure::Input(message)
+}
+
+/// Whether every board that the command may use has the protocol `dfu`.
+pub(crate) fn is_usb_flash(manifest: &Manifest, board_identifier: Option<&str>) -> bool {
+    let mut boards = manifest
+        .boards
+        .iter()
+        .filter(|board| board_identifier.is_none_or(|identifier| board.identifier == identifier))
+        .peekable();
+    boards.peek().is_some() && boards.all(|board| board.protocol == Protocol::Dfu)
+}
+
+/// Refuses `command` for a board with the protocol `dfu`: nanoflash cannot run the application
+/// of such a board, because the device is not a serial port.
+pub(crate) fn refuse_for_dfu(
+    manifest: &Manifest,
+    board_identifier: Option<&str>,
+    command: &str,
+) -> Result<(), Failure> {
+    if is_usb_flash(manifest, board_identifier) {
+        return Err(input(format!(
+            "`{command}` does not work with a board whose protocol is dfu: its device is a USB device that has no serial port in the bootloader, so nanoflash cannot watch the application; use `nanoflash flash`"
+        )));
+    }
+    Ok(())
+}
+
+/// Reads a USB device as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL: the numbers in hexadecimal.
+pub(crate) fn parse_usb_device(text: &str) -> Result<DeviceFilter, Failure> {
+    let bad = || {
+        input(format!(
+            "bad --usb-device \"{text}\": write VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL, the numbers in hexadecimal, such as 0483:df11"
+        ))
+    };
+    let number =
+        |part: &str| u16::from_str_radix(part.trim_start_matches("0x"), 16).map_err(|_| bad());
+    let mut parts = text.splitn(3, ':');
+    let (Some(vendor), Some(product)) = (parts.next(), parts.next()) else {
+        return Err(bad());
+    };
+    Ok(DeviceFilter {
+        vendor: number(vendor)?,
+        product: Some(number(product)?),
+        serial_number: parts.next().map(String::from),
+    })
+}
+
+/// The USB devices for a message, one per line.
+fn describe(devices: &[UsbDeviceInformation]) -> String {
+    if devices.is_empty() {
+        return "none".to_string();
+    }
+    let mut text = String::new();
+    for device in devices {
+        let identity = &device.identity;
+        text.push_str(&format!(
+            "\n  {:04x}:{:04x}",
+            identity.vendor, identity.product
+        ));
+        if let Some(serial) = &identity.serial_number {
+            text.push_str(&format!(":{serial}"));
+        }
+        if let Some(product) = &device.product {
+            text.push_str(&format!("  {product}"));
+        }
+        text.push_str(&format!(
+            "  (bus {}, address {})",
+            device.bus, device.address
+        ));
+    }
+    text
+}
+
+/// The device to open among `devices`: the one asked for, else the only one that `filters` select.
+fn select_device(
+    asked: Option<&str>,
+    devices: &[UsbDeviceInformation],
+    filters: &[DeviceFilter],
+) -> Result<UsbIdentity, Failure> {
+    let wanted = match asked {
+        Some(text) => vec![parse_usb_device(text)?],
+        None => filters.to_vec(),
+    };
+    let matching: Vec<&UsbDeviceInformation> = devices
+        .iter()
+        .filter(|device| wanted.iter().any(|filter| filter.matches(&device.identity)))
+        .collect();
+    match matching.as_slice() {
+        [device] => Ok(device.identity.clone()),
+        [] => {
+            let names: Vec<String> = wanted.iter().map(ToString::to_string).collect();
+            Err(input(format!(
+                "no USB device matches {}: plug the board in the DFU mode (hold BOOT0 while you reset it), or pass --usb-device. USB devices found: {}",
+                if names.is_empty() {
+                    "the board".to_string()
+                } else {
+                    names.join(" or ")
+                },
+                describe(devices)
+            )))
+        }
+        several => {
+            let found: Vec<UsbDeviceInformation> =
+                several.iter().map(|device| (*device).clone()).collect();
+            Err(input(format!(
+                "several USB devices match: pass --usb-device with the serial number, such as VENDOR:PRODUCT:SERIAL. Candidates: {}",
+                describe(&found)
+            )))
+        }
+    }
+}
+
+fn transcript_error(path: &Path, error: impl std::fmt::Display) -> Failure {
+    input(format!("{}: {error}", path.display()))
+}
+
+/// Runs `operation` over a device and its provider, recording the session when asked, and, for a
+/// replay, checking that the whole transcript was used.
+fn drive<U: UsbProvider, O: UsbOperation>(
+    operation: O,
+    device: U::Device,
+    provider: U,
+    record_to: Option<&Path>,
+    finish: impl Fn(&U) -> Result<(), TransportError>,
+) -> Result<O::Output, Failure> {
+    let (outcome, session) = match record_to {
+        None => {
+            let mut provider = provider;
+            let outcome = pollster::block_on(operation.run(device, &mut provider));
+            (outcome, finish(&provider))
+        }
+        Some(destination) => {
+            let (device, mut provider) = record_usb(device, provider);
+            let outcome = pollster::block_on(operation.run(device, &mut provider));
+            let written = fs::write(destination, provider.transcript().to_string())
+                .map_err(|error| input(format!("cannot write {}: {error}", destination.display())));
+            let session = finish(provider.inner());
+            // The transcript is written whether the command succeeded or not.
+            if let Err(failure) = written {
+                return outcome.map_err(Failure::Error).and(Err(failure));
+            }
+            (outcome, session)
+        }
+    };
+    let value = outcome.map_err(Failure::Error)?;
+    session.map_err(|error| Failure::Error(error.into()))?;
+    Ok(value)
+}
+
+/// Opens the USB device and runs `operation`.
+pub(crate) fn connect<O: UsbOperation>(
+    connection: &UsbConnection<'_>,
+    operation: O,
+) -> Result<O::Output, Failure> {
+    if let Some(file) = connection.replay {
+        let text = fs::read_to_string(file)
+            .map_err(|error| input(format!("cannot read {}: {error}", file.display())))?;
+        let transcript =
+            UsbTranscript::parse(&text).map_err(|error| transcript_error(file, error))?;
+        let (device, provider) = replay_usb(transcript);
+        return drive(operation, device, provider, connection.record, |provider| {
+            provider.finish()
+        });
+    }
+    let devices = list_devices().map_err(|error| Failure::Error(error.into()))?;
+    let identity = select_device(connection.device, &devices, &connection.filters)?;
+    let mut provider = NativeUsbProvider;
+    let device = pollster::block_on(provider.open(
+        &UsbFilter::new(DeviceFilter::exact(&identity)),
+        OPEN_TIMEOUT,
+    ))
+    .map_err(|error| Failure::Error(error.into()))?;
+    drive(operation, device, provider, connection.record, |_| Ok(()))
+}
+
+struct FlashOperation {
+    manifest: Manifest,
+    source: FileSource,
+    options: FlashOptions,
+    progress: ProgressFormat,
+}
+
+impl UsbOperation for FlashOperation {
+    type Output = FlashReport;
+
+    async fn run<U: UsbProvider>(
+        mut self,
+        device: U::Device,
+        provider: &mut U,
+    ) -> Result<FlashReport, Error> {
+        let mut reporter = Reporter::new(self.progress);
+        flash_usb(
+            &self.manifest,
+            device,
+            provider,
+            Hooks {
+                source: &mut self.source,
+                verifier: &mut (),
+                progress: &mut reporter,
+            },
+            &self.options,
+        )
+        .await
+    }
+}
+
+pub(crate) struct UsbFlashArguments<'a> {
+    pub manifest: Manifest,
+    pub source: FileSource,
+    pub usb_device: Option<&'a str>,
+    pub board_identifier: Option<&'a str>,
+    pub erase_all: bool,
+    pub no_verify: bool,
+    pub progress: Option<ProgressFormat>,
+    pub json: bool,
+    pub record: Option<&'a Path>,
+    pub replay: Option<&'a Path>,
+}
+
+/// The USB identities of the boards of `manifest` that `board_identifier` allows.
+pub(crate) fn filters(manifest: &Manifest, board_identifier: Option<&str>) -> Vec<DeviceFilter> {
+    crate::device::board_filters(manifest, board_identifier)
+}
+
+/// Flashes a DFU board and returns the sentences to print.
+pub(crate) fn flash_command(arguments: UsbFlashArguments<'_>) -> Result<String, Failure> {
+    let connection = UsbConnection {
+        device: arguments.usb_device,
+        replay: arguments.replay,
+        record: arguments.record,
+        filters: filters(&arguments.manifest, arguments.board_identifier),
+    };
+    let progress = progress_format(arguments.progress, arguments.json);
+    let report = connect(
+        &connection,
+        FlashOperation {
+            options: crate::device::flash_options(
+                arguments.board_identifier,
+                arguments.erase_all,
+                arguments.no_verify,
+                None,
+            ),
+            manifest: arguments.manifest,
+            source: arguments.source,
+            progress,
+        },
+    )?;
+    Ok(crate::device::flash_output(&report, arguments.json))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn information(vendor: u16, product: u16, serial: Option<&str>) -> UsbDeviceInformation {
+        UsbDeviceInformation {
+            identity: UsbIdentity {
+                vendor,
+                product,
+                serial_number: serial.map(String::from),
+            },
+            product: Some("STM32 BOOTLOADER".to_string()),
+            bus: "1".to_string(),
+            address: 4,
+        }
+    }
+
+    fn filter(vendor: u16, product: u16) -> DeviceFilter {
+        DeviceFilter {
+            vendor,
+            product: Some(product),
+            serial_number: None,
+        }
+    }
+
+    #[test]
+    fn reads_a_usb_device() {
+        let device = parse_usb_device("0483:df11").unwrap();
+        assert_eq!((device.vendor, device.product), (0x0483, Some(0xdf11)));
+        assert_eq!(device.serial_number, None);
+        let device = parse_usb_device("0x0483:0xDF11:377A35643238").unwrap();
+        assert_eq!(device.vendor, 0x0483);
+        assert_eq!(device.serial_number.as_deref(), Some("377A35643238"));
+        for text in ["", "0483", "0483:", "zzzz:df11", "10000:df11", "0483:df11x"] {
+            let failure = parse_usb_device(text).unwrap_err();
+            assert!(failure.human().contains("VENDOR:PRODUCT"), "{text}");
+        }
+    }
+
+    #[test]
+    fn picks_the_only_device_that_suits_the_board() {
+        let devices = [
+            information(0x1d6b, 0x0002, None),
+            information(0x0483, 0xdf11, Some("A")),
+        ];
+        let identity = select_device(None, &devices, &[filter(0x0483, 0xdf11)]).unwrap();
+        assert_eq!(identity.serial_number.as_deref(), Some("A"));
+    }
+
+    #[test]
+    fn no_device_lists_the_devices_found() {
+        let devices = [information(0x1d6b, 0x0002, None)];
+        let failure = select_device(None, &devices, &[filter(0x0483, 0xdf11)]).unwrap_err();
+        let message = failure.human();
+        assert!(message.contains("0483:df11"), "{message}");
+        assert!(message.contains("1d6b:0002"), "{message}");
+        assert!(message.contains("BOOT0"), "{message}");
+        let failure = select_device(None, &[], &[filter(0x0483, 0xdf11)]).unwrap_err();
+        assert!(failure.human().contains("USB devices found: none"));
+    }
+
+    #[test]
+    fn several_devices_ask_for_the_serial_number() {
+        let devices = [
+            information(0x0483, 0xdf11, Some("A")),
+            information(0x0483, 0xdf11, Some("B")),
+        ];
+        let failure = select_device(None, &devices, &[filter(0x0483, 0xdf11)]).unwrap_err();
+        let message = failure.human();
+        assert!(message.contains("--usb-device"), "{message}");
+        assert!(message.contains("0483:df11:A"), "{message}");
+        assert!(message.contains("0483:df11:B"), "{message}");
+        // The serial number tells them apart.
+        let identity = select_device(Some("0483:df11:B"), &devices, &[]).unwrap();
+        assert_eq!(identity.serial_number.as_deref(), Some("B"));
+    }
+
+    #[test]
+    fn the_device_asked_for_replaces_the_filters_of_the_board() {
+        let devices = [information(0x1209, 0x0002, None)];
+        let identity = select_device(Some("1209:0002"), &devices, &[filter(0x0483, 0xdf11)]);
+        assert_eq!(identity.unwrap().vendor, 0x1209);
+    }
+}

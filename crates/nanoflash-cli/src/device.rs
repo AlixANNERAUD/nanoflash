@@ -12,7 +12,9 @@ use nanoflash::Error;
 use nanoflash::backend::{
     Backend, BackendOptions, Backends, ChipInformation, Progress, ProgressEvent, Stage,
 };
-use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect, flash, protocol_for_identity};
+use nanoflash::flash::{
+    FlashOptions, FlashReport, Hooks, Warning, detect, flash, protocol_for_identity,
+};
 use nanoflash::manifest::{Board, Manifest, Protocol, ResetSequence};
 use nanoflash::native::{NativePortProvider, NativeSerialPort, PortInformation, list_ports};
 use nanoflash::quantity;
@@ -329,6 +331,8 @@ pub struct FlashArguments<'a> {
     pub replay: Option<&'a Path>,
     /// The directory of a UF2 drive; it makes the flash go through the drive.
     pub volume: Option<&'a Path>,
+    /// The USB device of a board with the protocol `dfu`.
+    pub usb_device: Option<&'a str>,
 }
 
 /// The USB identities, in the application and in the bootloader, of the boards of `manifest`
@@ -385,6 +389,30 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
             json: arguments.json,
         });
     }
+    if crate::usb::is_usb_flash(&manifest, arguments.board_identifier) {
+        if arguments.port.is_some() {
+            return Err(input(
+                "a board with the protocol dfu has no serial port: use --usb-device".to_string(),
+            ));
+        }
+        return crate::usb::flash_command(crate::usb::UsbFlashArguments {
+            manifest,
+            source,
+            usb_device: arguments.usb_device,
+            board_identifier: arguments.board_identifier,
+            erase_all: arguments.erase_all,
+            no_verify: arguments.no_verify,
+            progress: arguments.progress,
+            json: arguments.json,
+            record: arguments.record,
+            replay: arguments.replay,
+        });
+    }
+    if arguments.usb_device.is_some() {
+        return Err(input(
+            "--usb-device is for a board with the protocol dfu".to_string(),
+        ));
+    }
     let filters = board_filters(&manifest, arguments.board_identifier);
     let connection = Connection {
         port: arguments.port,
@@ -424,7 +452,15 @@ pub fn flash_text(report: &FlashReport) -> String {
     if report.chip.protocol == Protocol::Uf2 {
         return crate::volume::report_text(report);
     }
-    summary_text(&FlashSummary::from(report))
+    let text = summary_text(&FlashSummary::from(report));
+    if report.warnings.contains(&Warning::NotVerifiedDfu) {
+        // The summary knows only the flag --no-verify: this device could not read its flash back.
+        return text.replace(
+            "not verified (--no-verify)\n",
+            "not verified (the device cannot send its flash back)\n",
+        );
+    }
+    text
 }
 
 /// The members of a flash report that the sentences of `flash` use. `run --remote` reads them

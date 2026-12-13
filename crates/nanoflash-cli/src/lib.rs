@@ -18,6 +18,7 @@ mod read;
 mod remote;
 mod run;
 mod source;
+mod usb;
 mod volume;
 
 use getargs_derive::{Error as ArgumentError, GetArgs, Subcommand, ValueEnum};
@@ -55,6 +56,15 @@ enum Command {
         /// The directory where the system mounted the drive of a UF2 bootloader; by default the FAT drive that has INFO_UF2.TXT.
         #[arg(long, value_name = "DIRECTORY", conflicts_with = "replay")]
         volume: Option<PathBuf>,
+        /// The USB device of a board with the protocol dfu, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only USB device that the board lists.
+        #[arg(
+            long,
+            value_name = "DEVICE",
+            conflicts_with = "port",
+            conflicts_with = "volume",
+            conflicts_with = "replay"
+        )]
+        usb_device: Option<String>,
         /// The board of the manifest to flash, when the device cannot tell; by default the one the Cargo package names.
         #[arg(long)]
         board_identifier: Option<String>,
@@ -515,6 +525,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             board,
             port,
             volume,
+            usb_device,
             board_identifier,
             erase_all,
             no_verify,
@@ -539,6 +550,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                         record: record.as_deref(),
                         replay: replay.as_deref(),
                         volume: volume.as_deref(),
+                        usb_device: usb_device.as_deref(),
                     })
                 },
             ),

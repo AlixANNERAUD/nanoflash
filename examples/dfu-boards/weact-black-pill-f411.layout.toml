@@ -1,0 +1,24 @@
+# The flash of an STM32F411CE: 512 KiB in 8 sectors. A DfuSe device erases a whole sector, so every
+# partition starts and ends on a sector boundary.
+#
+# Sectors 0 to 3: 16 KiB each (0x00000 to 0x10000). Sector 4: 64 KiB (0x10000 to 0x20000).
+# Sectors 5 to 7: 128 KiB each (0x20000 to 0x80000).
+[flash]
+size = "512 KiB"
+alignment = "16 KiB"
+# The flash starts at 0x08000000 in the memory map of the chip. The DFU device names this address,
+# and nanoflash refuses a layout with another base address.
+base-address = 0x0800_0000
+
+# Sectors 0 to 6. The vector table is at the start, where the system bootloader of the chip jumps.
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "384 KiB"
+
+# Sector 7, a whole sector: an image of the application never erases it.
+[[partition]]
+name = "storage"
+role = "storage"
+size = "128 KiB"
