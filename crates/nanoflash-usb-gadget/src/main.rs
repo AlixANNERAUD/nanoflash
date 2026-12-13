@@ -210,6 +210,14 @@ mod linux {
             let identity = description.identity.clone();
             let mut gadget =
                 Gadget::create(settings, &description).map_err(|error| error.to_string())?;
+            // A signal that came before the bind found no gadget to unbind, so the read of `ep0`
+            // would wait for ever. The handler sets the flag before it unbinds: a signal after
+            // this check finds the bound gadget.
+            if stop.load(Ordering::SeqCst) {
+                gadget.remove();
+                return write_session(&settings.directory, session, &simulator)
+                    .map_err(|error| error.to_string());
+            }
             println!(
                 "gadget: ready {mode} {:04x}:{:04x} {}",
                 identity.vendor,
