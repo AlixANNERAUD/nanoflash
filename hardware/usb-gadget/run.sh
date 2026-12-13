@@ -157,14 +157,16 @@ cleanup() {
     exit "$status"
 }
 
+# The modules that are loaded now stay loaded. The list is complete before the trap exists, so
+# that the cleanup never unloads a module that it did not load.
+modules_before=$(lsmod | awk 'NR > 1 { print $1 }')
+
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 # --- The machine -----------------------------------------------------------------------------
-
-modules_before=$(lsmod | awk 'NR > 1 { print $1 }')
 
 if ! mountpoint -q "$configfs"; then
     mount -t configfs none "$configfs"
