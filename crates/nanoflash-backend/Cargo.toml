@@ -18,6 +18,8 @@ default = []
 elf = []
 # The error of a UF2 file.
 uf2 = []
+# The error of a USB DFU device.
+dfu = []
 # The 1200-baud touch that the SAM-BA and AVR109 backends share.
 touch = []
 

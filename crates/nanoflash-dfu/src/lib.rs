@@ -19,6 +19,9 @@ extern crate alloc;
 
 mod descriptor;
 mod layout;
+// The backend uses the requests from the next commits. TODO(B9): remove this allow.
+#[allow(dead_code)]
+mod request;
 
 pub use descriptor::{
     Alternate, DFU_CLASS, DFU_SUBCLASS, DescriptorError, DfuInterface, Functional,

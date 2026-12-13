@@ -587,6 +587,15 @@ pub enum Error {
         /// Who can fix it.
         class: ErrorClass,
     },
+    /// A USB DFU device refused a request or answered in a way that the engine does not accept.
+    /// The text is made by the crate `nanoflash-dfu`, so that this enum stays small.
+    #[cfg(feature = "dfu")]
+    Dfu {
+        /// What went wrong, with the addresses involved.
+        message: String,
+        /// Who can fix it.
+        class: ErrorClass,
+    },
 }
 
 /// Who can fix an error: the input (exit code 1), the device or its connection (2), or the
@@ -679,6 +688,8 @@ impl Error {
             | Error::ReadChecksumMismatch { .. } => ErrorClass::Verification,
             #[cfg(feature = "uf2")]
             Error::Uf2 { class, .. } => *class,
+            #[cfg(feature = "dfu")]
+            Error::Dfu { class, .. } => *class,
         }
     }
 }
@@ -939,6 +950,8 @@ impl fmt::Display for Error {
             }
             #[cfg(feature = "uf2")]
             Error::Uf2 { message, .. } => formatter.write_str(message),
+            #[cfg(feature = "dfu")]
+            Error::Dfu { message, .. } => formatter.write_str(message),
             Error::ImageNeedsLayout { board, partition } => write!(
                 formatter,
                 "the board \"{board}\" has a manifest image or erase entry for the partition \"{partition}\" and no layout: add a \"layout\" to the board, or use an \"offset\""
@@ -1405,6 +1418,17 @@ pub(crate) fn stub_error(code: u8) -> &'static str {
 mod tests {
     use super::*;
     use alloc::string::ToString;
+
+    #[cfg(feature = "dfu")]
+    #[test]
+    fn a_dfu_error_has_the_text_and_the_class_that_the_engine_gives() {
+        let error = Error::Dfu {
+            message: "the device reported errVERIFY".to_string(),
+            class: ErrorClass::Device,
+        };
+        assert_eq!(error.to_string(), "the device reported errVERIFY");
+        assert_eq!(error.class(), ErrorClass::Device);
+    }
 
     #[test]
     fn stub_errors_have_names() {

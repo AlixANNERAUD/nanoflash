@@ -16,9 +16,13 @@ categories = ["embedded", "no-std", "hardware-support"]
 all-features = true
 
 [dependencies]
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.2.0", features = ["dfu"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.2.0" }
+pollster = "1"
 proptest = "1.12"

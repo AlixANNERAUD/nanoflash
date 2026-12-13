@@ -1626,6 +1626,10 @@ dependencies = [
 name = "nanoflash-dfu"
 version = "0.2.0"
 dependencies = [
+ "nanoflash-backend",
+ "nanoflash-layout",
+ "nanoflash-testing",
+ "pollster",
  "proptest",
 ]
 
