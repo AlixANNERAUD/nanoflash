@@ -139,7 +139,9 @@ module_loaded() {
 
 cleanup() {
     status=$?
-    trap - EXIT INT TERM HUP
+    # A second signal must not stop the cleanup: it waits up to 10 seconds for the gadget program.
+    trap '' INT TERM HUP
+    trap - EXIT
     stop_gadget
     for module in usb_f_fs libcomposite dummy_hcd; do
         if module_loaded "$module" && ! printf '%s\n' "$modules_before" | grep -qx "$module"; then
@@ -154,6 +156,7 @@ cleanup() {
     fi
     exit "$status"
 }
+
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -259,7 +262,9 @@ start_gadget() {
 nanoflash_run() {
     log=$1
     shift
-    timeout 120 "$nanoflash" "$@" >"$log" 2>&1
+    # --foreground keeps the command in the process group of the terminal: a Ctrl-C reaches it at
+    # once. -k 10 kills a command that ignores the termination signal.
+    timeout --foreground -k 10 120 "$nanoflash" "$@" >"$log" 2>&1
 }
 
 # pad <file> <size>: the file, then bytes 0xFF up to <size> bytes, on the standard output.
