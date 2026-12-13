@@ -81,20 +81,21 @@ fn report(progress: &mut dyn Progress, stage: Stage, offset: u64, done: u64, tot
     });
 }
 
-/// Erases the pages of `[start, end)`. A page that the session erased and did not write is left
-/// as it is. `strict` makes a page that cannot be erased an error: an explicit erase asks for it,
+/// Erases the pages of `[start, end)`. `offset` is the flash offset that the progress events name:
+/// it is the same in every event of one operation, like the offset of a write. A page that the
+/// session erased and did not write is left as it is. `strict` makes a page that cannot be erased an error: an explicit erase asks for it,
 /// and the write of an image does not need it, because such a memory has no page to erase.
 async fn erase_pages<D: UsbDevice>(
     device: &mut D,
     session: &mut Session,
     (start, end): (u64, u64),
+    offset: u64,
     strict: bool,
     progress: &mut dyn Progress,
 ) -> Result<(), Error> {
     let Some(memory) = &session.memory else {
         return Err(input_error("a DFU 1.1 device erases by itself".into()));
     };
-    let base = memory.region.address;
     let total = end.saturating_sub(start);
     let mut at = start;
     while at < end {
@@ -115,13 +116,7 @@ async fn erase_pages<D: UsbDevice>(
         }
         at = page.end;
         let done = at.min(end).saturating_sub(start);
-        report(
-            progress,
-            Stage::Erasing,
-            page.start.saturating_sub(base),
-            done,
-            total,
-        );
+        report(progress, Stage::Erasing, offset, done, total);
     }
     Ok(())
 }
@@ -151,7 +146,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         let start = memory.region.address.saturating_add(region.offset);
         let end = start.saturating_add(region.size);
         to_idle(device, session.interface).await?;
-        erase_pages(device, session, (start, end), true, progress).await
+        erase_pages(device, session, (start, end), region.offset, true, progress).await
     }
 
     /// Writes `segments`: for each one, it erases the pages that the image covers (the pages that
@@ -177,7 +172,22 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         to_idle(device, interface).await?;
         for segment in segments.iter().filter(|segment| !segment.data.is_empty()) {
             let (start, end) = segment_range(&memory, segment);
-            erase_pages(device, session, (start, end), false, progress).await?;
+            erase_pages(
+                device,
+                session,
+                (start, end),
+                segment.offset,
+                false,
+                progress,
+            )
+            .await?;
+            // The pages of the image are not blank any more. This holds from the first byte: an
+            // image that fails half way leaves pages that the next write must erase again.
+            let page_end = memory
+                .region
+                .page_at(end.saturating_sub(1))
+                .map_or(end, |page| page.end);
+            session.blank.remove(start, page_end)?;
             let total = u64::try_from(segment.data.len()).unwrap_or(u64::MAX);
             let mut done = 0u64;
             let mut block = Some(FIRST_BLOCK);
@@ -207,12 +217,6 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
                 done = done.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
                 report(progress, Stage::Writing, segment.offset, done, total);
             }
-            // The pages of the image are not blank any more.
-            let page_end = memory
-                .region
-                .page_at(end.saturating_sub(1))
-                .map_or(end, |page| page.end);
-            session.blank.remove(start, page_end)?;
         }
         Ok(())
     }

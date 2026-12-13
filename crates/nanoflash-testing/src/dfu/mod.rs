@@ -56,6 +56,15 @@ pub enum Fault {
         /// `bStatus`.
         status: u8,
     },
+    /// Like `Fail`, after `successes` operations of this kind ended well. It fires once.
+    FailAfter {
+        /// The operation that fails.
+        target: Target,
+        /// The number of operations of this kind that end well first.
+        successes: u32,
+        /// `bStatus`.
+        status: u8,
+    },
     /// The device is protected against reads: it stalls an upload, and the status of an erase and
     /// of a write is `errVENDOR`. The read unprotect command removes the protection and erases
     /// the memories. It applies to a DfuSe device.

@@ -96,13 +96,33 @@ impl Model {
         self.memories.get_mut(usize::from(self.alternate))
     }
 
-    /// Takes the fault that fails the next operation of this kind, and gives its status.
+    /// Takes the fault that fails this operation, and gives its status. A fault that waits for
+    /// `successes` operations counts this one.
     fn take_failure(&mut self, target: Target) -> Option<u8> {
-        let position = self.faults.iter().position(
-            |fault| matches!(fault, Fault::Fail { target: known, .. } if *known == target),
-        )?;
-        match self.faults.remove(position) {
-            Fault::Fail { status, .. } => Some(status),
+        let mut found = None;
+        for (position, fault) in self.faults.iter_mut().enumerate() {
+            match fault {
+                Fault::Fail { target: known, .. } if *known == target => {
+                    found = Some(position);
+                    break;
+                }
+                Fault::FailAfter {
+                    target: known,
+                    successes,
+                    ..
+                } if *known == target => {
+                    if *successes == 0 {
+                        found = Some(position);
+                    } else {
+                        *successes = successes.saturating_sub(1);
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        match self.faults.remove(found?) {
+            Fault::Fail { status, .. } | Fault::FailAfter { status, .. } => Some(status),
             _ => None,
         }
     }

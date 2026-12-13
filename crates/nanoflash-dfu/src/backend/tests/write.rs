@@ -1,6 +1,6 @@
 use super::*;
 use nanoflash_backend::backend::{ProgressEvent, Region, Stage};
-use nanoflash_testing::Target;
+use nanoflash_testing::{Fault, Target};
 
 /// The pages of the STM32F411: 4 of 16 KiB, 1 of 64 KiB and 3 of 128 KiB.
 const PAGE: u64 = 0x4000;
@@ -95,6 +95,50 @@ fn writes_an_image_after_it_erases_its_page() {
         (erasing.offset, erasing.done, erasing.total),
         (0, 5000, 5000)
     );
+}
+
+#[test]
+fn the_progress_of_the_erase_in_a_write_names_the_offset_of_the_image() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    // The image covers two pages of 16 KiB: the events must not name the offset of each page.
+    let data = image(usize::try_from(PAGE).unwrap() + 0x100);
+    let mut events = Events(Vec::new());
+    block_on(backend.write(&[segment("a", 0x4000, &data)], &mut events)).unwrap();
+    let erasing: Vec<(u64, u64)> = events
+        .0
+        .iter()
+        .filter(|event| event.stage == Stage::Erasing)
+        .map(|event| (event.offset, event.done))
+        .collect();
+    assert_eq!(erasing, [(0x4000, 0x4000), (0x4000, 0x4100)]);
+}
+
+#[test]
+fn a_write_that_fails_half_way_does_not_leave_its_pages_blank() {
+    // The second block fails: the first one is in the page, and the device holds half an image.
+    let configuration = DfuConfiguration::stm32f411().with_fault(Fault::FailAfter {
+        target: Target::Write,
+        successes: 1,
+        status: 0x0A,
+    });
+    let simulator = DfuSimulator::new(configuration);
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let first = image(5000);
+    let segments = [segment("application", 0, &first)];
+    assert!(block_on(backend.write(&segments, &mut ())).is_err());
+    // A second write in the same session erases the page again, and the flash holds the new image.
+    let second: Vec<u8> = image(3000).iter().map(|byte| byte ^ 0x5A).collect();
+    let segments = [segment("application", 0, &second)];
+    block_on(backend.write(&segments, &mut ())).unwrap();
+    block_on(backend.verify(&segments, &mut ())).unwrap();
+    let erases = changes(&simulator)
+        .into_iter()
+        .filter(|operation| matches!(operation, Operation::Erase(_)))
+        .count();
+    assert_eq!(erases, 2);
 }
 
 #[test]

@@ -48,7 +48,8 @@ fn erases_the_pages_of_a_region_one_by_one() {
             .iter()
             .all(|event| event.stage == Stage::Erasing && event.total == 0x3_8000)
     );
-    assert_eq!(events.0[0].offset, 0x8000);
+    // The offset is the one of the region in every event.
+    assert!(events.0.iter().all(|event| event.offset == 0x8000));
     // The pages that were erased hold 0xFF, and the device did not touch the others.
     assert!(simulator.flash().iter().all(|byte| *byte == 0xFF));
 }
