@@ -48,6 +48,12 @@ pub enum Fault {
     ShortStatus,
     /// The DFU device does not appear after a detach request or a bus reset.
     NeverReappears,
+    /// The device resets while it takes `DFU_DETACH`, and the request fails with `Disconnected`.
+    /// A device with `bitWillDetach` does this.
+    DetachDropsDevice,
+    /// Another device is on the bus in the DFU mode: while the simulated device runs its
+    /// application, the provider opens that device for a filter that matches the DFU mode.
+    OtherDeviceInDfuMode,
     /// The next operation of this kind ends with this status code, such as `0x07` for `errVERIFY`.
     /// The fault fires once. It applies to a DfuSe device.
     Fail {
@@ -554,6 +560,20 @@ impl UsbProvider for SimulatedProvider {
         _timeout: Duration,
     ) -> Result<SimulatedDevice, TransportError> {
         let model = self.model.borrow();
+        if model.bus == Bus::Runtime && model.has_fault(&Fault::OtherDeviceInDfuMode) {
+            // The other device: a filter for the DFU mode finds it, and the handle is not usable.
+            let identity = model.configuration.dfu_identity.clone();
+            let interfaces = [nanoflash_layout::transport::UsbInterface::new(
+                0xfe, 0x01, 0x02,
+            )];
+            if filter.matches(&identity, &interfaces) {
+                return Ok(SimulatedDevice {
+                    model: Rc::clone(&self.model),
+                    generation: model.generation.wrapping_add(1),
+                    identity,
+                });
+            }
+        }
         match model.identity() {
             Some(identity) if filter.matches(&identity, &model.interfaces()) => {
                 Ok(SimulatedDevice {

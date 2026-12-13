@@ -26,6 +26,9 @@ use crate::layout::MemoryRegion;
 const DETACH_LIMIT: u16 = 1000;
 /// How long to wait for the device in the DFU mode after a detach.
 const REAPPEAR_TIMEOUT: Duration = Duration::from_secs(10);
+/// The time that the wait for the DFU device spends on one filter, when the board has more than
+/// one.
+const REOPEN_STEP: Duration = Duration::from_millis(500);
 /// The address of the flash of an STM32 chip. A DfuSe device that lists no region here has its
 /// flash somewhere else, and the manifest gives the address.
 const DEFAULT_FLASH_ADDRESS: u64 = 0x0800_0000;

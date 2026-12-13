@@ -284,6 +284,94 @@ fn resets_the_bus_after_a_detach_when_the_device_does_not_detach_itself() {
 }
 
 #[test]
+fn a_device_that_resets_while_it_takes_the_detach_is_not_an_error() {
+    // `bitWillDetach`: the device leaves the bus before the host sees the end of the request.
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .in_runtime_mode()
+            .with_fault(Fault::DetachDropsDevice),
+    );
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let result = connect(&simulator, Some(ResetSequence::DfuDetach), options).0;
+    assert!(result.is_ok(), "{result:?}");
+    assert!(simulator.is_in_dfu_mode());
+}
+
+#[test]
+fn a_stall_of_the_detach_is_an_error() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .in_runtime_mode()
+            .with_fault(Fault::Stall { request: 0 }),
+    );
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, Some(ResetSequence::DfuDetach), options)
+        .0
+        .unwrap_err();
+    assert!(message(&error).contains("DFU_DETACH"), "{error}");
+}
+
+#[test]
+fn refuses_to_detach_when_another_device_is_in_the_dfu_mode() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .in_runtime_mode()
+            .with_fault(Fault::OtherDeviceInDfuMode),
+    );
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, Some(ResetSequence::DfuDetach), options)
+        .0
+        .unwrap_err();
+    assert!(message(&error).contains("0483:df11"), "{error}");
+    assert!(
+        message(&error).contains("in the DFU mode already"),
+        "{error}"
+    );
+    // The backend asks before it detaches.
+    assert!(
+        !simulator
+            .operations()
+            .iter()
+            .any(|operation| matches!(operation, Operation::Detach { .. }))
+    );
+}
+
+#[test]
+fn waits_for_any_of_the_bootloader_devices() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411().in_runtime_mode());
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf12), filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let result = connect(&simulator, Some(ResetSequence::DfuDetach), options).0;
+    assert!(result.is_ok(), "{result:?}");
+    // None of them appears: the message names both.
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .in_runtime_mode()
+            .with_fault(Fault::NeverReappears),
+    );
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf12), filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, Some(ResetSequence::DfuDetach), options)
+        .0
+        .unwrap_err();
+    assert!(message(&error).contains("0483:df12"), "{error}");
+    assert!(message(&error).contains("0483:df11"), "{error}");
+}
+
+#[test]
 fn limits_the_detach_timeout_that_the_device_lists() {
     let mut configuration = DfuConfiguration::dfu_1_1().in_runtime_mode();
     configuration.detach_timeout = 60_000;

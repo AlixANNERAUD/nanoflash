@@ -406,6 +406,9 @@ impl Model {
         if self.configuration.attributes & 0x08 != 0 {
             // `bitWillDetach`: the device resets itself.
             self.enter_dfu_mode();
+            if self.has_fault(&Fault::DetachDropsDevice) {
+                return Err(TransportError::Disconnected);
+            }
         }
         Ok(())
     }

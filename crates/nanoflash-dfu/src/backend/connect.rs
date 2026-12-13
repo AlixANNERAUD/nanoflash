@@ -8,14 +8,14 @@ use alloc::vec::Vec;
 use nanoflash_backend::backend::{ChipInformation, Progress};
 use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::{Protocol, ResetSequence};
-use nanoflash_layout::transport::TransportError;
 use nanoflash_layout::transport::{
-    DeviceFilter, InterfaceFilter, UsbDevice, UsbFilter, UsbProvider,
+    DeviceFilter, Duration, InterfaceFilter, TransportError, UsbDevice, UsbFilter, UsbIdentity,
+    UsbProvider,
 };
 
 use super::{
     AlternateSelector, DEFAULT_FLASH_ADDRESS, DETACH_LIMIT, DfuBackend, Memory, REAPPEAR_TIMEOUT,
-    Session, contains_ignoring_case, input_error,
+    REOPEN_STEP, Session, contains_ignoring_case, input_error,
 };
 use crate::descriptor::{DFU_CLASS, DFU_SUBCLASS, DfuInterface, PROTOCOL_DFU_MODE};
 use crate::fetch::{read_interfaces, read_language, read_name};
@@ -150,13 +150,35 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
     /// A device without `bitWillDetach` needs a bus reset from the host. A host that cannot send
     /// one (Windows) gets an error that asks for a manual start of the DFU mode: the backend never
     /// loops on it.
+    ///
+    /// The backend finds the board again by its USB identity. It refuses to detach when a device
+    /// that matches is in the DFU mode already: it could open that device instead of the board.
     async fn detach_application(&mut self, runtime: &DfuInterface) -> Result<(), Error> {
+        let identity = self.device()?.identity();
+        let filters = self.bootloader_filters(&identity);
+        for filter in &filters {
+            if let Ok(other) = self.provider.open(filter, Duration::ZERO).await {
+                let found = other.identity();
+                return Err(device_error(format!(
+                    "a device {:04x}:{:04x} is in the DFU mode already: the backend could not tell it from the board after DFU_DETACH. Unplug it, or put the board in the DFU mode by hand",
+                    found.vendor, found.product
+                )));
+            }
+        }
         let device = self.device()?;
-        let identity = device.identity();
         let timeout = runtime.functional.detach_timeout.min(DETACH_LIMIT);
-        detach(device, runtime.number, timeout).await?;
+        match detach(device, runtime.number, timeout).await {
+            Ok(()) => {}
+            // A device with `bitWillDetach` resets while it takes the request: the request may
+            // fail for that reason. A stall is an answer of the device, and it is an error.
+            Err(Error::Transport {
+                error: TransportError::Disconnected | TransportError::Io { .. },
+                ..
+            }) if runtime.functional.will_detach() => {}
+            Err(error) => return Err(error),
+        }
         if !runtime.functional.will_detach() {
-            device.reset().await.map_err(|error| {
+            self.device()?.reset().await.map_err(|error| {
                 device_error(format!(
                     "the application needs a bus reset after DFU_DETACH, and the host cannot send it ({error}): put the board in the DFU mode by hand, then flash again"
                 ))
@@ -164,34 +186,68 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         }
         // The handle is of the application, which is away now.
         self.device = None;
-        let device_filter = self
-            .options
-            .bootloader_devices
-            .iter()
-            .find(|filter| filter.vendor == identity.vendor)
-            .or(self.options.bootloader_devices.first())
-            .cloned()
-            .unwrap_or(DeviceFilter {
+        self.reopen(&filters).await
+    }
+
+    /// The filters of the device in the DFU mode: the `bootloader_devices` of the board, else the
+    /// identity of the application. The interface is the DFU mode of DFU 1.1.
+    fn bootloader_filters(&self, identity: &UsbIdentity) -> Vec<UsbFilter> {
+        let devices = if self.options.bootloader_devices.is_empty() {
+            alloc::vec![DeviceFilter {
                 vendor: identity.vendor,
                 product: Some(identity.product),
                 serial_number: None,
-            });
-        let filter = UsbFilter::new(device_filter).with_interface(
-            InterfaceFilter::new(DFU_CLASS)
-                .with_subclass(DFU_SUBCLASS)
-                .with_protocol(PROTOCOL_DFU_MODE),
-        );
-        match self.provider.open(&filter, REAPPEAR_TIMEOUT).await {
-            Ok(device) => {
-                self.device = Some(device);
-                Ok(())
+            }]
+        } else {
+            self.options.bootloader_devices.clone()
+        };
+        devices
+            .into_iter()
+            .map(|device| {
+                UsbFilter::new(device).with_interface(
+                    InterfaceFilter::new(DFU_CLASS)
+                        .with_subclass(DFU_SUBCLASS)
+                        .with_protocol(PROTOCOL_DFU_MODE),
+                )
+            })
+            .collect()
+    }
+
+    /// Waits for a device that one of the `filters` selects, up to `REAPPEAR_TIMEOUT`. With more
+    /// than one filter it asks each of them for `REOPEN_STEP` in turn.
+    async fn reopen(&mut self, filters: &[UsbFilter]) -> Result<(), Error> {
+        let rounds = match filters {
+            [_] => 1,
+            _ => REAPPEAR_TIMEOUT.as_millis() / REOPEN_STEP.as_millis().max(1),
+        };
+        let step = if filters.len() == 1 {
+            REAPPEAR_TIMEOUT
+        } else {
+            REOPEN_STEP
+        };
+        for _ in 0..rounds {
+            for filter in filters {
+                match self.provider.open(filter, step).await {
+                    Ok(device) => {
+                        self.device = Some(device);
+                        return Ok(());
+                    }
+                    Err(TransportError::NotFound { .. }) => {}
+                    Err(error) => return Err(transport_error(error, "waiting for the DFU device")),
+                }
             }
-            Err(TransportError::NotFound { .. }) => Err(device_error(format!(
-                "no DFU device matching {filter} appeared within {} s after DFU_DETACH: list its USB identity in \"bootloader-devices\" of the board",
-                REAPPEAR_TIMEOUT.as_secs()
-            ))),
-            Err(error) => Err(transport_error(error, "waiting for the DFU device")),
         }
+        let mut wanted = String::new();
+        for (index, filter) in filters.iter().enumerate() {
+            if index > 0 {
+                wanted.push_str(" or ");
+            }
+            wanted.push_str(&format!("{filter}"));
+        }
+        Err(device_error(format!(
+            "no DFU device matching {wanted} appeared within {} s after DFU_DETACH: list its USB identity in \"bootloader-devices\" of the board",
+            REAPPEAR_TIMEOUT.as_secs()
+        )))
     }
 
     /// The alternate settings of the interface, with their names and their layouts.
