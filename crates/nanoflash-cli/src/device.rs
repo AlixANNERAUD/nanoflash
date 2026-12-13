@@ -389,12 +389,26 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
             json: arguments.json,
         });
     }
+    crate::usb::refuse_mixed_unless_serial(
+        &manifest,
+        arguments.board_identifier,
+        arguments.port,
+        arguments.usb_device,
+        arguments.replay,
+    )?;
     if crate::usb::is_usb_flash(&manifest, arguments.board_identifier) {
         if arguments.port.is_some() {
             return Err(input(
                 "a board with the protocol dfu has no serial port: use --usb-device".to_string(),
             ));
         }
+        if arguments.baud_rate.is_some() {
+            return Err(input(
+                "--baud-rate does not apply to a board with the protocol dfu: its device is a USB device"
+                    .to_string(),
+            ));
+        }
+        crate::usb::check_replay(arguments.replay, true)?;
         return crate::usb::flash_command(crate::usb::UsbFlashArguments {
             manifest,
             source,
@@ -413,6 +427,7 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
             "--usb-device is for a board with the protocol dfu".to_string(),
         ));
     }
+    crate::usb::check_replay(arguments.replay, false)?;
     let filters = board_filters(&manifest, arguments.board_identifier);
     let connection = Connection {
         port: arguments.port,
@@ -452,15 +467,7 @@ pub fn flash_text(report: &FlashReport) -> String {
     if report.chip.protocol == Protocol::Uf2 {
         return crate::volume::report_text(report);
     }
-    let text = summary_text(&FlashSummary::from(report));
-    if report.warnings.contains(&Warning::NotVerifiedDfu) {
-        // The summary knows only the flag --no-verify: this device could not read its flash back.
-        return text.replace(
-            "not verified (--no-verify)\n",
-            "not verified (the device cannot send its flash back)\n",
-        );
-    }
-    text
+    summary_text(&FlashSummary::from(report))
 }
 
 /// The members of a flash report that the sentences of `flash` use. `run --remote` reads them
@@ -474,6 +481,8 @@ pub struct FlashSummary {
     pub flash_size: Option<u64>,
     /// Whether the chip only accepts the commands of the secure download mode.
     pub secure_download_mode: bool,
+    /// Whether the device cannot send its flash back, so that nothing could be checked.
+    pub cannot_read_back: bool,
     /// Whether what was written was checked.
     pub verified: bool,
     /// The images written: the offset, the label and the size of each.
@@ -487,6 +496,7 @@ impl From<&FlashReport> for FlashSummary {
             chip: report.chip.chip.clone(),
             flash_size: report.chip.flash_size,
             secure_download_mode: report.chip.secure_download_mode,
+            cannot_read_back: report.warnings.contains(&Warning::NotVerifiedDfu),
             verified: report.verified,
             images: report
                 .images
@@ -513,6 +523,8 @@ pub fn summary_text(summary: &FlashSummary) -> String {
         "verified\n"
     } else if summary.secure_download_mode {
         "not verified (secure download mode)\n"
+    } else if summary.cannot_read_back {
+        "not verified (the device cannot send its flash back)\n"
     } else {
         "not verified (--no-verify)\n"
     });
@@ -530,7 +542,19 @@ pub struct DetectArguments<'a> {
 }
 
 pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure> {
-    let usb = arguments.usb_device.is_some() || arguments.protocol == Some(ProtocolArgument::Dfu);
+    // A replay of a USB transcript is a DFU session, whatever the protocol says.
+    let usb_replay = arguments.replay.and_then(crate::usb::replay_is_usb) == Some(true);
+    let usb = arguments.usb_device.is_some()
+        || arguments.protocol == Some(ProtocolArgument::Dfu)
+        || (usb_replay && arguments.protocol.is_none());
+    if !usb && usb_replay {
+        return Err(input(format!(
+            "{} is a USB transcript: use it with --protocol dfu",
+            arguments
+                .replay
+                .map_or_else(String::new, |path| path.display().to_string())
+        )));
+    }
     if usb {
         let chip = crate::usb::detect_chip(arguments)?;
         return Ok(detect_output(&chip, arguments.json));
@@ -582,15 +606,22 @@ fn detect_output(chip: &ChipInformation, json: bool) -> String {
         .writable_to
         .map_or_else(String::new, |offset| format!("writable to {offset:#x}\n"));
     let writable = format!("{writable_from}{writable_to}");
+    // DFU has no secure download mode: the line would say nothing.
+    let secure = if chip.protocol == Protocol::Dfu {
+        String::new()
+    } else {
+        format!(
+            "secure download mode {}\n",
+            if chip.secure_download_mode {
+                "yes"
+            } else {
+                "no"
+            }
+        )
+    };
     format!(
-        "protocol {}\nchip {}\nflash {flash}\n{writable}usb {usb}\nsecure download mode {}\n",
-        chip.protocol,
-        chip.chip,
-        if chip.secure_download_mode {
-            "yes"
-        } else {
-            "no"
-        }
+        "protocol {}\nchip {}\nflash {flash}\n{writable}usb {usb}\n{secure}",
+        chip.protocol, chip.chip
     )
 }
 

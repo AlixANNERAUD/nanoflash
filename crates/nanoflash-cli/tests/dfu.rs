@@ -49,6 +49,16 @@ fn board(directory: &Path) -> PathBuf {
     manifest
 }
 
+/// The command found no device. A host that lists its USB devices says which it found. A host
+/// that cannot list them (a container without `/sys/bus/usb`) says so, and the command fails the
+/// same way.
+fn assert_no_device(output: &Output, message: &str) {
+    assert!(!output.status.success(), "{message}");
+    let listed = message.contains("0000:0001") && message.contains("USB devices found");
+    let not_listed = message.contains("cannot list the USB devices");
+    assert!(listed || not_listed, "{message}");
+}
+
 fn scratch() -> tempfile::TempDir {
     tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
 }
@@ -160,9 +170,7 @@ fn a_device_that_is_not_there_gives_the_usb_devices_that_were_found() {
         "0000:0001",
     ]);
     let stderr = text(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("0000:0001"), "{stderr}");
-    assert!(stderr.contains("USB devices found"), "{stderr}");
+    assert_no_device(&output, &stderr);
 }
 
 #[test]
@@ -304,9 +312,162 @@ fn detect_replays_a_dfu_transcript() {
 #[test]
 fn detect_without_a_device_lists_the_usb_devices_that_were_found() {
     let output = run(&["detect", "--usb-device", "0000:0001", "--json"]);
-    assert_eq!(output.status.code(), Some(1));
     let document: Value = serde_json::from_slice(&output.stdout).unwrap();
     let message = document["errors"][0]["message"].as_str().unwrap();
-    assert!(message.contains("0000:0001"), "{message}");
-    assert!(message.contains("USB devices found"), "{message}");
+    assert_no_device(&output, message);
+}
+
+#[test]
+fn detect_prints_no_secure_download_mode_for_dfu() {
+    let transcript = transcript("stm32f411-detect.txt");
+    let output = run(&["detect", "--replay", path_text(&transcript)]);
+    // The transcript is a USB transcript: the command takes the USB path without --protocol.
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("protocol dfu"), "{stdout}");
+    assert!(!stdout.contains("secure download mode"), "{stdout}");
+}
+
+#[test]
+fn a_dfu_board_in_the_dfu_mode_is_not_reset_by_detect() {
+    let transcript = transcript("stm32f411-detect.txt");
+    let output = run(&["detect", "--replay", path_text(&transcript)]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        !text(&output.stderr).contains("resetting"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
+#[test]
+fn a_usb_transcript_is_not_read_as_a_serial_one() {
+    let transcript = transcript("stm32f411-detect.txt");
+    let output = run(&[
+        "detect",
+        "--protocol",
+        "samba",
+        "--replay",
+        path_text(&transcript),
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("is a USB transcript"), "{stderr}");
+}
+
+#[test]
+fn a_flash_of_a_serial_board_refuses_a_usb_transcript() {
+    let directory = scratch();
+    let manifest = directory.path().join("board.toml");
+    fs::write(
+        &manifest,
+        "[[board]]\nidentifier = \"uno\"\nprotocol = \"stk500v1\"\nchip = \"atmega328p\"\n[[board.image]]\noffset = 0\npath = \"a.bin\"\n",
+    )
+    .unwrap();
+    fs::write(directory.path().join("a.bin"), [1u8; 16]).unwrap();
+    let transcript = transcript("stm32f411-flash.txt");
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--replay",
+        path_text(&transcript),
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("is a USB transcript"), "{stderr}");
+}
+
+#[test]
+fn a_dfu_board_refuses_a_serial_transcript() {
+    let directory = scratch();
+    let manifest = board(directory.path());
+    let serial = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../nanoflash/tests/transcripts/samba/recorded/emulator-samd21-read.transcript");
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--replay",
+        path_text(&serial),
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("is a serial transcript"), "{stderr}");
+}
+
+/// A manifest with the board of the Black Pill and a serial board.
+fn mixed_manifest(directory: &Path) -> PathBuf {
+    let manifest = board(directory);
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str(
+        "\n[[board]]\nidentifier = \"uno\"\nprotocol = \"stk500v1\"\nchip = \"atmega328p\"\n[[board.image]]\noffset = 0\npath = \"firmware.bin\"\n",
+    );
+    let mixed = directory.join("mixed.toml");
+    fs::write(&mixed, text).unwrap();
+    mixed
+}
+
+#[test]
+fn a_manifest_with_a_dfu_board_and_a_serial_board_asks_for_the_board() {
+    let directory = scratch();
+    let manifest = mixed_manifest(directory.path());
+    for extra in [&["--usb-device", "0483:df11"][..], &[][..]] {
+        let mut arguments = vec!["flash", "--board", path_text(&manifest)];
+        arguments.extend_from_slice(extra);
+        let output = run(&arguments);
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("--board-identifier"), "{stderr}");
+        assert!(
+            stderr.contains("\"weact-black-pill-f411\" (dfu)"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("\"uno\" (stk500v1)"), "{stderr}");
+    }
+}
+
+#[test]
+fn a_board_identifier_chooses_in_a_mixed_manifest() {
+    let directory = scratch();
+    let manifest = mixed_manifest(directory.path());
+    let transcript = transcript("stm32f411-flash.txt");
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--board-identifier",
+        "weact-black-pill-f411",
+        "--replay",
+        path_text(&transcript),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+#[test]
+fn the_baud_rate_does_not_apply_to_a_dfu_board() {
+    let directory = scratch();
+    let manifest = board(directory.path());
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--baud-rate",
+        "115200",
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("--baud-rate"), "{stderr}");
+    let file = directory.path().join("out.bin");
+    let output = run(&[
+        "read",
+        "--board",
+        path_text(&manifest),
+        "--no-stub",
+        "--output",
+        path_text(&file),
+    ]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("--no-stub"), "{stderr}");
 }

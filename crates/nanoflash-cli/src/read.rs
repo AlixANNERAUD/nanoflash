@@ -231,10 +231,23 @@ fn read_with_flag(
             arguments.output.display()
         ))
     })?;
+    crate::usb::refuse_mixed_unless_serial(
+        &manifest,
+        arguments.board_identifier,
+        arguments.port,
+        arguments.usb_device,
+        arguments.replay,
+    )?;
     let usb = crate::usb::is_usb_flash(&manifest, arguments.board_identifier);
     if usb && arguments.port.is_some() {
         return Err(Failure::Input(
             "a board with the protocol dfu has no serial port: use --usb-device".to_string(),
+        ));
+    }
+    if usb && (arguments.baud_rate.is_some() || arguments.no_stub) {
+        return Err(Failure::Input(
+            "--baud-rate and --no-stub do not apply to a board with the protocol dfu: its device is a USB device"
+                .to_string(),
         ));
     }
     if !usb && arguments.usb_device.is_some() {
@@ -242,6 +255,7 @@ fn read_with_flag(
             "--usb-device is for a board with the protocol dfu".to_string(),
         ));
     }
+    crate::usb::check_replay(arguments.replay, usb)?;
     let operation = ReadOperation {
         options: ReadOptions {
             board_identifier: arguments.board_identifier.map(String::from),

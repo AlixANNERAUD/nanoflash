@@ -48,12 +48,94 @@ fn input(message: String) -> Failure {
 
 /// Whether every board that the command may use has the protocol `dfu`.
 pub(crate) fn is_usb_flash(manifest: &Manifest, board_identifier: Option<&str>) -> bool {
-    let mut boards = manifest
-        .boards
-        .iter()
-        .filter(|board| board_identifier.is_none_or(|identifier| board.identifier == identifier))
-        .peekable();
+    let mut boards = candidates(manifest, board_identifier).peekable();
     boards.peek().is_some() && boards.all(|board| board.protocol == Protocol::Dfu)
+}
+
+/// The boards of `manifest` that `board_identifier` allows.
+fn candidates<'m>(
+    manifest: &'m Manifest,
+    board_identifier: Option<&'m str>,
+) -> impl Iterator<Item = &'m nanoflash::manifest::Board> {
+    manifest.boards.iter().filter(move |board| {
+        board_identifier.is_none_or(|identifier| board.identifier == identifier)
+    })
+}
+
+/// Refuses a manifest that has a board with the protocol `dfu` among other candidate boards: the
+/// command cannot tell whether the device is a USB device or a serial port. The user chooses.
+pub(crate) fn refuse_mixed(
+    manifest: &Manifest,
+    board_identifier: Option<&str>,
+) -> Result<(), Failure> {
+    let boards: Vec<_> = candidates(manifest, board_identifier).collect();
+    let dfu = boards
+        .iter()
+        .filter(|board| board.protocol == Protocol::Dfu)
+        .count();
+    if dfu == 0 || dfu == boards.len() {
+        return Ok(());
+    }
+    let names: Vec<String> = boards
+        .iter()
+        .map(|board| format!("\"{}\" ({})", board.identifier, board.protocol))
+        .collect();
+    Err(input(format!(
+        "the manifest has a board with the protocol dfu and other boards, and a USB device is not a serial port: pass --board-identifier with one of {}",
+        names.join(", ")
+    )))
+}
+
+/// Refuses a mixed manifest when the command cannot tell from its arguments which kind of device
+/// the user means: a USB device (`--usb-device`, or a USB transcript) or no device at all. With
+/// `--port`, or a serial transcript, the user means a serial port and the other protocols.
+pub(crate) fn refuse_mixed_unless_serial(
+    manifest: &Manifest,
+    board_identifier: Option<&str>,
+    port: Option<&str>,
+    usb_device: Option<&str>,
+    replay: Option<&Path>,
+) -> Result<(), Failure> {
+    let replay_kind = replay.and_then(replay_is_usb);
+    let serial = port.is_some() || replay_kind == Some(false);
+    if usb_device.is_some() || !serial {
+        refuse_mixed(manifest, board_identifier)?;
+    }
+    Ok(())
+}
+
+/// Whether `text` is a USB transcript: its first line that sends something is a transfer, a
+/// selection or a reset, and not the bytes of a serial session.
+fn is_usb_transcript(text: &str) -> bool {
+    text.lines()
+        .find_map(|line| line.strip_prefix("> "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .is_some_and(|word| matches!(word, "in" | "out" | "select" | "reset"))
+}
+
+/// What the file `replay` holds, when it can be read: `Some(true)` for a USB transcript and
+/// `Some(false)` for a serial one. A file that cannot be read gives `None`, and the replay says
+/// why it cannot.
+pub(crate) fn replay_is_usb(replay: &Path) -> Option<bool> {
+    fs::read_to_string(replay)
+        .ok()
+        .map(|text| is_usb_transcript(&text))
+}
+
+/// Refuses a replay of the wrong kind: a USB transcript for a serial board, or a serial
+/// transcript for a USB device.
+pub(crate) fn check_replay(replay: Option<&Path>, usb: bool) -> Result<(), Failure> {
+    match (replay.and_then(replay_is_usb), usb) {
+        (Some(true), false) => Err(input(format!(
+            "{} is a USB transcript: use it with a board whose protocol is dfu, or with `detect --protocol dfu`",
+            replay.map_or_else(String::new, |path| path.display().to_string())
+        ))),
+        (Some(false), true) => Err(input(format!(
+            "{} is a serial transcript, and a board with the protocol dfu has a USB device: replay a USB transcript",
+            replay.map_or_else(String::new, |path| path.display().to_string())
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Refuses `command` for a board with the protocol `dfu`: nanoflash cannot run the application
@@ -78,16 +160,29 @@ pub(crate) fn parse_usb_device(text: &str) -> Result<DeviceFilter, Failure> {
             "bad --usb-device \"{text}\": write VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL, the numbers in hexadecimal, such as 0483:df11"
         ))
     };
-    let number =
-        |part: &str| u16::from_str_radix(part.trim_start_matches("0x"), 16).map_err(|_| bad());
+    // One optional prefix `0x` or `0X`, then 1 to 4 hexadecimal digits: no sign, no second prefix.
+    let number = |part: &str| {
+        let digits = part
+            .strip_prefix("0x")
+            .or_else(|| part.strip_prefix("0X"))
+            .unwrap_or(part);
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(bad());
+        }
+        u16::from_str_radix(digits, 16).map_err(|_| bad())
+    };
     let mut parts = text.splitn(3, ':');
     let (Some(vendor), Some(product)) = (parts.next(), parts.next()) else {
         return Err(bad());
     };
+    let serial_number = match parts.next() {
+        Some("") => return Err(bad()),
+        serial => serial.map(String::from),
+    };
     Ok(DeviceFilter {
         vendor: number(vendor)?,
         product: Some(number(product)?),
-        serial_number: parts.next().map(String::from),
+        serial_number,
     })
 }
 
@@ -376,7 +471,20 @@ mod tests {
         let device = parse_usb_device("0x0483:0xDF11:377A35643238").unwrap();
         assert_eq!(device.vendor, 0x0483);
         assert_eq!(device.serial_number.as_deref(), Some("377A35643238"));
-        for text in ["", "0483", "0483:", "zzzz:df11", "10000:df11", "0483:df11x"] {
+        let device = parse_usb_device("0X0483:0Xdf11").unwrap();
+        assert_eq!((device.vendor, device.product), (0x0483, Some(0xdf11)));
+        for text in [
+            "",
+            "0483",
+            "0483:",
+            "zzzz:df11",
+            "10000:df11",
+            "0483:df11x",
+            "0483:df11:",
+            "+483:df11",
+            "0x0x483:df11",
+            "0x:df11",
+        ] {
             let failure = parse_usb_device(text).unwrap_err();
             assert!(failure.human().contains("VENDOR:PRODUCT"), "{text}");
         }
