@@ -193,8 +193,9 @@ removes what it finds by name):
 
 - It loads `dummy_hcd`, `libcomposite` and `usb_f_fs`, if they are not loaded. `dummy_hcd` adds a
   virtual USB host controller and a virtual device controller (`dummy_udc.0`), and the host then
-  shows a new USB bus. At the end, the script runs `modprobe -r` for the modules that it loaded.
-  The modules that were loaded before stay.
+  shows a new USB bus. At the end, the script runs `rmmod` for each module that it loaded, in the
+  opposite order. The modules that were loaded before stay, and `rmmod` never removes a
+  dependency.
 - It mounts configfs at `/sys/kernel/config`, if it is not mounted. At the end, it unmounts it
   only when the script mounted it.
 - It creates the gadget `nanoflash-dfu` in configfs, and it mounts FunctionFS in

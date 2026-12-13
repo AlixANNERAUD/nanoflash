@@ -16,7 +16,8 @@
 #
 # What the script changes on the machine, and how it undoes it (also after a failure or a signal):
 #   - loads the modules dummy_hcd, libcomposite and usb_f_fs, unless they are loaded; at the end it
-#     unloads the ones that it loaded,
+#     unloads the ones that it loaded, each one with rmmod, so that a module that was loaded before
+#     stays loaded (modprobe -r would also remove the dependencies that nothing uses),
 #   - mounts configfs at /sys/kernel/config, unless it is mounted; at the end it unmounts it
 #     if it mounted it,
 #   - creates the gadget "nanoflash-dfu" in configfs and mounts FunctionFS below the work
@@ -142,7 +143,7 @@ cleanup() {
     stop_gadget
     for module in usb_f_fs libcomposite dummy_hcd; do
         if module_loaded "$module" && ! printf '%s\n' "$modules_before" | grep -qx "$module"; then
-            modprobe -r "$module" 2>/dev/null || echo "warning: the module $module stays loaded" >&2
+            rmmod "$module" 2>/dev/null || echo "warning: the module $module stays loaded" >&2
         fi
     done
     if [ -n "$configfs_mounted" ]; then
