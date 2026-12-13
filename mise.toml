@@ -126,12 +126,52 @@ run = [
 ]
 
 [tasks.msrv]
-description = "Build the whole workspace with the minimum supported Rust version (1.95)"
+description = "Build with the newest releases of the dependencies: the library crates with Rust 1.88 (also for Cortex-M4F and WebAssembly), the command and the packages that are not published with Rust 1.95"
+# Cargo.lock keeps the versions that the repository tests. This task updates a copy of it to the
+# newest releases of every dependency, so that a release that needs a newer Rust than the minimum
+# supported version makes the task fail. The task restores both lockfiles when it ends, also on
+# failure. The setting `incompatible-rust-versions` is `allow` in .cargo/config.toml too, so that
+# Cargo does not select an older release because of the `rust-version` of the library crates.
+# The Rust versions are in Cargo.toml (`rust-version` of the library crates) and in the Cargo.toml
+# of the command and of the other packages. Keep the numbers here in step with them.
+# The targets of the cross builds are in `tools.rust.targets`, which `mise x rust@1.88` uses.
 env.RUSTFLAGS = "-D warnings"
-run = [
-  "mise x rust@1.95 -- cargo build --workspace --locked",
-  "mise x rust@1.95 -- cargo build --workspace --locked --all-features",
-]
+env.CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS = "allow"
+run = '''
+set -eu
+scratch="${XDG_CACHE_HOME:-$HOME/.cache}/nanoflash-scratch"
+mkdir -p "$scratch"
+backup=$(mktemp -d "$scratch/msrv.XXXXXX")
+cp Cargo.lock "$backup/Cargo.lock"
+cp examples/nano33ble/Cargo.lock "$backup/example.lock"
+restore() {
+  cp "$backup/Cargo.lock" Cargo.lock
+  cp "$backup/example.lock" examples/nano33ble/Cargo.lock
+  rm -rf "$backup"
+}
+trap restore EXIT
+trap 'exit 1' INT TERM
+
+library="-p nanoflash -p nanoflash-layout -p nanoflash-backend -p nanoflash-espressif -p nanoflash-samba -p nanoflash-avr -p nanoflash-uf2 -p nanoflash-dfu -p nanoflash-flash -p nanoflash-native -p nanoflash-native-usb -p nanoflash-testing -p nanoflash-build -p nanoflash-web-serial"
+command_and_packages="-p nanoflash-cli -p nanoflash-server -p nanoflash-web -p nanoflash-usb-gadget"
+
+cargo update
+(cd examples/nano33ble && cargo update)
+
+# Rust 1.88: every published library crate, then the two targets without an operating system.
+mise x rust@1.88 -- cargo build --locked $library
+mise x rust@1.88 -- cargo build --locked $library --all-features
+mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu
+mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,web
+
+# Rust 1.95: the command and the packages that are not published.
+mise x rust@1.95 -- cargo build --locked $command_and_packages
+mise x rust@1.95 -- cargo build --locked $command_and_packages --all-features
+# The example has its own .cargo/config.toml (the target and the runner), which Cargo reads
+# from the working directory. Its target directory is below the one of the caller, as in the
+# task `example`.
+(cd examples/nano33ble && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-../../target}/example" mise x rust@1.95 -- cargo build --locked --release)
+'''
 
 [tasks.cross]
 description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature, and check the USB transport of the host for Windows and macOS (its code differs there; a check needs no linker). Without the two last targets, their check is skipped with a warning, except in CI: rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin"
