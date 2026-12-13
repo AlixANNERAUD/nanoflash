@@ -150,7 +150,7 @@ restore() {
   rm -rf "$backup"
 }
 trap restore EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' HUP INT TERM
 
 library="-p nanoflash -p nanoflash-layout -p nanoflash-backend -p nanoflash-espressif -p nanoflash-samba -p nanoflash-avr -p nanoflash-uf2 -p nanoflash-dfu -p nanoflash-flash -p nanoflash-native -p nanoflash-native-usb -p nanoflash-testing -p nanoflash-build -p nanoflash-web-serial"
 command_and_packages="-p nanoflash-cli -p nanoflash-server -p nanoflash-web -p nanoflash-usb-gadget"
