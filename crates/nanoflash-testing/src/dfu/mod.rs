@@ -454,6 +454,24 @@ impl DfuSimulator {
             .unwrap_or_default()
     }
 
+    /// Writes `data` into the memory of an alternate setting at `offset`, as if the device held
+    /// it already. It returns `false`, and changes nothing, when the setting does not exist or
+    /// the range does not fit.
+    pub fn load_memory(&self, alternate: u8, offset: usize, data: &[u8]) -> bool {
+        let mut model = self.model.borrow_mut();
+        let target = model
+            .memories
+            .get_mut(usize::from(alternate))
+            .and_then(|memory| memory.get_mut(offset..offset.checked_add(data.len())?));
+        match target {
+            Some(target) => {
+                target.copy_from_slice(data);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The address pointer of a DfuSe device.
     pub fn pointer(&self) -> u32 {
         self.model.borrow().pointer

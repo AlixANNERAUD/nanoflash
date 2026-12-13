@@ -1096,3 +1096,23 @@ fn the_layout_string_of_a_map_is_the_one_of_the_stm32_bootloader() {
         "@Flash  /0x08000000/04*016Kg,01*016 a"
     );
 }
+
+#[test]
+fn a_memory_can_be_loaded_before_the_host_reads_it() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    assert!(simulator.load_memory(0, 4, &[1, 2, 3]));
+    assert_eq!(
+        &simulator.flash()[..8],
+        &[0xff, 0xff, 0xff, 0xff, 1, 2, 3, 0xff]
+    );
+    // The last byte of the flash fits, one byte more does not, and nothing changes then.
+    let size = simulator.flash().len();
+    assert!(simulator.load_memory(0, size - 1, &[9]));
+    assert!(!simulator.load_memory(0, size - 1, &[9, 9]));
+    assert!(!simulator.load_memory(0, usize::MAX, &[9, 9]));
+    assert!(!simulator.load_memory(9, 0, &[9]));
+    assert_eq!(simulator.flash().last(), Some(&9));
+    // The option bytes are another memory.
+    assert!(simulator.load_memory(1, 0, &[7]));
+    assert_eq!(simulator.memory(1).first(), Some(&7));
+}
