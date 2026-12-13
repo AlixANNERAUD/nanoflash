@@ -58,19 +58,30 @@ fi
 
 nanoflash=$root/target/debug/nanoflash
 gadget=$root/target/debug/nanoflash-usb-gadget
-if [ ! -x "$nanoflash" ] || [ ! -x "$gadget" ]; then
-    # Started with sudo and nothing built: build as the user who started sudo, never as root.
-    if [ -n "${SUDO_USER:-}" ]; then
-        home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-        # shellcheck disable=SC2016 # the script of `sh -c` expands its own arguments
-        runuser -u "$SUDO_USER" -- env "PATH=$home/.local/share/mise/shims:$home/.cargo/bin:$PATH" \
-            sh -c 'cd "$1" && cargo build --quiet -p nanoflash-cli -p nanoflash-usb-gadget' sh "$root" \
-            || true
-    fi
-    if [ ! -x "$nanoflash" ] || [ ! -x "$gadget" ]; then
-        echo "build the programs first, as your user: cargo build -p nanoflash-cli -p nanoflash-usb-gadget" >&2
-        exit 1
-    fi
+build_command="cargo build -p nanoflash-cli -p nanoflash-usb-gadget"
+
+# Started with sudo: build as the user who started sudo, never as root, so that the programs
+# are those of the sources. cargo does nothing when they are up to date.
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+    home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+    # shellcheck disable=SC2016 # the script of `sh -c` expands its own arguments
+    runuser -u "$SUDO_USER" -- env "HOME=$home" \
+        "PATH=$home/.local/share/mise/shims:$home/.cargo/bin:$PATH" \
+        sh -c 'cd "$1" && cargo build --quiet -p nanoflash-cli -p nanoflash-usb-gadget' sh "$root" ||
+        echo "the build as $SUDO_USER failed" >&2
+fi
+
+# stale <program>: the program does not exist, or a source file is newer than it.
+stale() {
+    [ ! -x "$1" ] ||
+        [ -n "$(find crates Cargo.toml Cargo.lock \( -name '*.rs' -o -name Cargo.toml -o -name Cargo.lock \) \
+            -newer "$1" -print -quit)" ]
+}
+
+if stale "$nanoflash" || stale "$gadget"; then
+    echo "the programs do not exist or are older than the sources. Build them as your user:" >&2
+    echo "  $build_command" >&2
+    exit 1
 fi
 
 configfs=/sys/kernel/config
