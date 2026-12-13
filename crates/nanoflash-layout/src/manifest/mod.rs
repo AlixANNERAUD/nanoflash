@@ -60,8 +60,10 @@ impl fmt::Display for Protocol {
 /// bootloaders write whole pages: the largest page of the chips of each protocol. The UF2
 /// bootloaders write the blocks of a file: the RP2040 boot ROM erases sectors of 4 KiB, so a
 /// segment that starts inside a sector would lose the bytes before it. DFU is the lowest page
-/// size that a DfuSe memory layout can give (1 KiB on the small STM32 chips): it is a lower bound
-/// for the checks before the connection. The check against the real pages runs after it.
+/// size of the DfuSe memories that this library knows: 128 bytes on the STM32L0 (RM0377), 256
+/// bytes on the STM32L1, 1 KiB or more on the other STM32 chips. It is a lower bound for the checks
+/// before the connection: the check against the real pages runs after it. A DfuSe memory with a
+/// page under 128 bytes is not covered.
 ///
 /// The match is exhaustive: a new protocol must say its erase unit, because a wrong unit lets an
 /// erase wipe the neighbour of a partition. The flash checks use this function. It is not a
@@ -72,7 +74,7 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
         Protocol::Espressif | Protocol::Samba | Protocol::Uf2 => 0x1000,
         Protocol::Stk500v1 | Protocol::Avr109 => 0x80,
         Protocol::Stk500v2 => 0x100,
-        Protocol::Dfu => 0x400,
+        Protocol::Dfu => 0x80,
     }
 }
 

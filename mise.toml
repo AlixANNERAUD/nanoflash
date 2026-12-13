@@ -75,6 +75,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features avr --test api",
   "cargo test -p nanoflash --no-default-features --features uf2 --test api",
   "cargo test -p nanoflash --no-default-features --features dfu --test api",
+  "cargo test -p nanoflash --no-default-features --features dfu,testing --test api",
   "cargo test -p nanoflash --no-default-features --features elf --test api",
   "cargo test -p nanoflash --no-default-features --features testing --test api",
   "cargo test -p nanoflash --no-default-features --features native --test api",
