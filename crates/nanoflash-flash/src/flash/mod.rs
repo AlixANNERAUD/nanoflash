@@ -187,14 +187,54 @@ fn report(progress: &mut dyn Progress, stage: Stage, offset: u64, done: u64, tot
     });
 }
 
+/// What the flash and read sequences ask of a backend beyond the `Backend` trait: the connection
+/// with a progress sink, and the few points where a backend differs. The serial backends take the
+/// defaults.
+trait Session: Backend {
+    /// Resets the board into its bootloader and detects the chip, reporting through `progress`
+    /// the settings the backend could not apply.
+    async fn connect_reporting(
+        &mut self,
+        progress: &mut dyn Progress,
+    ) -> Result<ChipInformation, Error>;
+
+    /// The warning that tells why `verify` cannot read the flash back, when the connected device
+    /// cannot.
+    fn unverifiable(&self) -> Option<Warning> {
+        None
+    }
+
+    /// Checks what the plan cannot see, after `connect` and before the first erase: the partitions
+    /// of `prepared` against what the device erases.
+    fn check_layout(&self, prepared: &Prepared) -> Result<(), Error> {
+        let _ = prepared;
+        Ok(())
+    }
+
+    /// Whether a board that stays in its bootloader after a good flash is a warning, not a
+    /// failure: the bytes are written, and the user can reset the board.
+    fn failed_reset_is_warning(&self) -> bool {
+        false
+    }
+}
+
+impl<P: PortProvider> Session for Backends<'_, P> {
+    async fn connect_reporting(
+        &mut self,
+        progress: &mut dyn Progress,
+    ) -> Result<ChipInformation, Error> {
+        Backends::connect(self, progress).await
+    }
+}
+
 /// Connects, reporting `Connecting`.
-async fn connect<P: PortProvider>(
-    backend: &mut Backends<'_, P>,
+async fn connect<B: Session>(
+    backend: &mut B,
     progress: &mut dyn Progress,
 ) -> Result<ChipInformation, Error> {
     report(progress, Stage::Connecting, 0, 0, 0);
     backend
-        .connect(progress)
+        .connect_reporting(progress)
         .await
         .map_err(|error| error.during(|| "connecting".into()))
 }
@@ -283,10 +323,38 @@ pub async fn flash<P: PortProvider, S: ImageSource>(
         selection.reset.clone(),
         &backend_options,
     )?;
-    let chip = connect(&mut backend, progress).await?;
-    let outcome = flash_connected(
+    run_flash(
         &mut backend,
         &selection,
+        prepared,
+        Hooks {
+            source,
+            verifier,
+            progress,
+        },
+        options,
+    )
+    .await
+}
+
+/// Connects `backend`, flashes and resets it into its application, whether flashing succeeds or
+/// not. `flash` and `flash_usb` share it.
+async fn run_flash<B: Session, S: ImageSource>(
+    backend: &mut B,
+    selection: &Selection<'_>,
+    prepared: Option<Prepared>,
+    hooks: Hooks<'_, S>,
+    options: &FlashOptions,
+) -> Result<FlashReport, Error> {
+    let Hooks {
+        source,
+        verifier,
+        progress,
+    } = hooks;
+    let chip = connect(backend, progress).await?;
+    let outcome = flash_connected(
+        backend,
+        selection,
         prepared,
         chip,
         Hooks {
@@ -298,12 +366,23 @@ pub async fn flash<P: PortProvider, S: ImageSource>(
     )
     .await;
     match outcome {
-        Ok(flashed) => {
-            reset(&mut backend, progress).await?;
+        Ok(mut flashed) => {
+            match reset(backend, progress).await {
+                Ok(()) => {}
+                // The bytes are written and checked: the board only stays in its bootloader.
+                Err(error) if backend.failed_reset_is_warning() => {
+                    let warning = Warning::ResetFailed {
+                        message: error.to_string(),
+                    };
+                    progress.message(&warning.to_string());
+                    flashed.warnings.push(warning);
+                }
+                Err(error) => return Err(error),
+            }
             Ok(flashed)
         }
         Err(error) => {
-            reset_after_failure(&mut backend, progress).await;
+            reset_after_failure(backend, progress).await;
             Err(error)
         }
     }
@@ -550,7 +629,7 @@ fn doing(stage: &str, segment: &Segment<'_>) -> String {
 }
 
 /// The part of [`flash`] between connecting and resetting into the application.
-async fn flash_connected<B: Backend, S: ImageSource>(
+async fn flash_connected<B: Session, S: ImageSource>(
     backend: &mut B,
     selection: &Selection<'_>,
     prepared: Option<Prepared>,
@@ -608,6 +687,10 @@ async fn flash_connected<B: Backend, S: ImageSource>(
     // bootloader that erases in its own order (the Mega 2560's) would otherwise refuse an image
     // after the erases and the images before it went through.
     backend.check_plan(erase_all, &erases, &segments)?;
+    // `--erase-all` erases every partition anyway: the check is for the pages around an image.
+    if erase_all.is_none() {
+        backend.check_layout(&prepared)?;
+    }
     if let Some(region) = erase_all {
         erase(backend, region, progress).await?;
     }
@@ -624,11 +707,16 @@ async fn flash_connected<B: Backend, S: ImageSource>(
     let mut warnings = prepared.warnings;
     // The backend reported the erase as it happened; the report keeps it.
     warnings.extend(erases_to_end);
-    // The ROM loader in secure download mode refuses SPI_FLASH_MD5: failing after a successful
-    // write would only hide that the write went through.
-    let verify = options.verify && !chip.secure_download_mode;
-    if options.verify && !verify {
-        let warning = Warning::NotVerifiedInSecureDownloadMode;
+    // The ROM loader in secure download mode refuses SPI_FLASH_MD5, and a DFU device may not send
+    // its flash back: failing after a successful write would only hide that the write went
+    // through.
+    let not_verified = match (options.verify, chip.secure_download_mode) {
+        (false, _) => None,
+        (true, true) => Some(Warning::NotVerifiedInSecureDownloadMode),
+        (true, false) => backend.unverifiable(),
+    };
+    let verify = options.verify && not_verified.is_none();
+    if let Some(warning) = not_verified {
         progress.message(&warning.to_string());
         warnings.push(warning);
     }

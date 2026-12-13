@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use super::prepare::{Warning, read_layout, resolve};
 use super::{
-    ImageSource, Selection, bootloader_devices, connect, report, reset, reset_after_failure, select,
+    ImageSource, Selection, Session, bootloader_devices, connect, report, reset,
+    reset_after_failure, select,
 };
 use crate::backend::{
     Backend, BackendOptions, Backends, ChipInformation, Progress, ReadSink, Region, Stage,
@@ -100,7 +101,11 @@ fn layout_for_chip(
 }
 
 /// The error of a partition that the layout of `board` does not have.
-fn missing_partition(board: &Board, layout: Option<&ResolvedLayout>, name: &str) -> Error {
+pub(super) fn missing_partition(
+    board: &Board,
+    layout: Option<&ResolvedLayout>,
+    name: &str,
+) -> Error {
     Error::ReadPartition {
         board: board.identifier.clone(),
         partition: name.into(),
@@ -234,10 +239,38 @@ pub async fn read<P: PortProvider, S: ImageSource>(
         selection.reset.clone(),
         &backend_options,
     )?;
-    let chip = connect(&mut backend, progress).await?;
-    let outcome = read_connected(
+    run_read(
         &mut backend,
         &selection,
+        early,
+        ReadHooks {
+            source,
+            progress,
+            sink,
+        },
+        options,
+    )
+    .await
+}
+
+/// Connects `backend`, reads and resets it into its application, whether the read succeeds or
+/// not. `read` and `read_usb` share it.
+pub(super) async fn run_read<B: Session, S: ImageSource>(
+    backend: &mut B,
+    selection: &Selection<'_>,
+    early: Option<(Layout, ResolvedLayout)>,
+    hooks: ReadHooks<'_, S>,
+    options: &ReadOptions,
+) -> Result<ReadReport, Error> {
+    let ReadHooks {
+        source,
+        progress,
+        sink,
+    } = hooks;
+    let chip = connect(backend, progress).await?;
+    let outcome = read_connected(
+        backend,
+        selection,
         early,
         chip,
         ReadHooks {
@@ -252,7 +285,7 @@ pub async fn read<P: PortProvider, S: ImageSource>(
         Ok(mut read) => {
             // The bytes are complete: a board that stays in its bootloader is a warning, not a
             // failure that would make the caller drop them.
-            if let Err(reset_error) = reset(&mut backend, progress).await {
+            if let Err(reset_error) = reset(backend, progress).await {
                 let warning = Warning::ResetFailed {
                     message: reset_error.to_string(),
                 };
@@ -262,7 +295,7 @@ pub async fn read<P: PortProvider, S: ImageSource>(
             Ok(read)
         }
         Err(error) => {
-            reset_after_failure(&mut backend, progress).await;
+            reset_after_failure(backend, progress).await;
             Err(error)
         }
     }
