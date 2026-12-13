@@ -79,6 +79,9 @@ jobs:
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: cross
+      # The host code of the USB transport differs on Windows and macOS. mise.toml does not
+      # install these targets for the other jobs.
+      - run: mise x -- rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin
       - run: mise run cross
 
   # Builds the WebAssembly modules, checks their size and runs the tests of the web package in
