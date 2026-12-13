@@ -1,16 +1,17 @@
-//! Erasing the pages of a DfuSe device.
+//! Erasing and writing the pages of a DfuSe device, and leaving the DFU mode.
 
 use alloc::format;
 use alloc::vec::Vec;
 
-use nanoflash_backend::backend::{Progress, ProgressEvent, Region, Stage};
+use nanoflash_backend::backend::{Progress, ProgressEvent, Region, Segment, Stage};
 use nanoflash_backend::error::Error;
 use nanoflash_layout::transport::{UsbDevice, UsbProvider};
 
-use super::dfuse::erase_page;
+use super::dfuse::{FIRST_BLOCK, erase_page, set_pointer, write_block};
 use super::plan::check_erase;
-use super::{DfuBackend, Session, input_error};
-use crate::request::{device_error, to_idle};
+use super::{DfuBackend, Memory, Session, input_error};
+use crate::fetch::buffer_for;
+use crate::request::{Status, device_error, download, get_status, to_idle};
 
 /// Address ranges that this session erased and did not write since, in no order, without
 /// overlap. The backend does not erase a page twice: `--erase-all` followed by a write would
@@ -40,6 +41,25 @@ impl Blank {
         });
         self.ranges.try_reserve(1).map_err(|_| out_of_memory())?;
         self.ranges.push((first, last));
+        Ok(())
+    }
+
+    fn remove(&mut self, start: u64, end: u64) -> Result<(), Error> {
+        let mut rest: Vec<(u64, u64)> =
+            buffer_for(self.ranges.len().saturating_mul(2), "erased pages")?;
+        for &(from, to) in &self.ranges {
+            if to <= start || from >= end {
+                rest.push((from, to));
+                continue;
+            }
+            if from < start {
+                rest.push((from, start));
+            }
+            if to > end {
+                rest.push((end, to));
+            }
+        }
+        self.ranges = rest;
         Ok(())
     }
 }
@@ -132,4 +152,88 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         to_idle(device, session.interface).await?;
         erase_pages(device, session, (start, end), true, progress).await
     }
+
+    /// Writes `segments`: for each one, it erases the pages that the image covers (the pages that
+    /// this session erased already stay as they are), sets the address pointer to the start of the
+    /// image and sends the blocks.
+    pub async fn write(
+        &mut self,
+        segments: &[Segment<'_>],
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        self.check_plan(None, &[], segments)?;
+        let (device, session) = self.parts()?;
+        // The memory is a copy: `erase_pages` borrows the session.
+        let Some(memory) = session.memory.clone() else {
+            return Err(input_error(
+                "this version does not write a DFU 1.1 device".into(),
+            ));
+        };
+        let transfer = usize::from(session.functional.transfer_size).max(1);
+        let interface = session.interface;
+        to_idle(device, interface).await?;
+        for segment in segments.iter().filter(|segment| !segment.data.is_empty()) {
+            let (start, end) = segment_range(&memory, segment);
+            erase_pages(device, session, (start, end), false, progress).await?;
+            let total = u64::try_from(segment.data.len()).unwrap_or(u64::MAX);
+            let mut done = 0u64;
+            let mut block = Some(FIRST_BLOCK);
+            set_pointer(device, interface, start).await?;
+            for chunk in segment.data.chunks(transfer) {
+                let address = start.saturating_add(done);
+                let number = match block {
+                    Some(number) => number,
+                    // The block number has 16 bits: the next block starts a new run.
+                    None => {
+                        set_pointer(device, interface, address).await?;
+                        FIRST_BLOCK
+                    }
+                };
+                write_block(device, interface, number, address, chunk).await?;
+                block = number.checked_add(1);
+                done = done.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+                report(progress, Stage::Writing, segment.offset, done, total);
+            }
+            // The pages of the image are not blank any more.
+            let page_end = memory
+                .region
+                .page_at(end.saturating_sub(1))
+                .map_or(end, |page| page.end);
+            session.blank.remove(start, page_end)?;
+        }
+        Ok(())
+    }
+
+    /// Leaves the DFU mode: the device resets and starts the application at the start of the
+    /// flash. The command is the address pointer, then a download of no bytes, then one status
+    /// request, which the device may not answer because it left.
+    pub async fn reset_to_application(&mut self) -> Result<(), Error> {
+        let (device, session) = self.parts()?;
+        let Some(memory) = &session.memory else {
+            return Err(input_error(
+                "this version does not leave a DFU 1.1 device".into(),
+            ));
+        };
+        let (address, interface) = (memory.region.address, session.interface);
+        set_pointer(device, interface, address).await?;
+        download(device, interface, 0, &[]).await?;
+        // The device resets while it answers, or before: an error here means that it left.
+        if let Ok(report) = get_status(device, interface).await
+            && report.status != Status::Ok
+        {
+            return Err(device_error(format!(
+                "the device reported {} when it left the DFU mode",
+                report.status.description()
+            )));
+        }
+        self.session = None;
+        Ok(())
+    }
+}
+
+/// The address range of a segment in the memory.
+fn segment_range(memory: &Memory, segment: &Segment<'_>) -> (u64, u64) {
+    let length = u64::try_from(segment.data.len()).unwrap_or(u64::MAX);
+    let start = memory.region.address.saturating_add(segment.offset);
+    (start, start.saturating_add(length))
 }

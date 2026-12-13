@@ -1,4 +1,7 @@
-//! The commands of DfuSe, which a device takes as a `DFU_DNLOAD` with block number 0. After each
+//! The commands of DfuSe, which a device takes as a `DFU_DNLOAD` with block number 0, and the
+//! blocks of data, which start at block number 2.
+//!
+//! The address of a block is the address pointer plus `(block - 2) * transfer size`. After each
 //! request the host asks for the status until the device is idle again.
 
 use alloc::format;
@@ -8,7 +11,10 @@ use nanoflash_layout::transport::UsbDevice;
 
 use crate::request::{Budget, State, download, wait_for};
 
+const SET_POINTER: u8 = 0x21;
 const ERASE: u8 = 0x41;
+/// The number of the first block of data. The blocks 0 and 1 are for commands.
+pub const FIRST_BLOCK: u16 = 2;
 
 /// The 32-bit address of a DfuSe command, from the 64-bit address that the layout holds.
 fn word(address: u64) -> Result<[u8; 4], Error> {
@@ -31,6 +37,24 @@ async fn command<D: UsbDevice>(
     Ok(())
 }
 
+/// Sets the address pointer to `address`.
+pub async fn set_pointer<D: UsbDevice>(
+    device: &mut D,
+    interface: u8,
+    address: u64,
+) -> Result<(), Error> {
+    let what = || format!("setting the address pointer to 0x{address:08x}");
+    command(
+        device,
+        interface,
+        SET_POINTER,
+        address,
+        Budget::BLOCK,
+        &what,
+    )
+    .await
+}
+
 /// Erases the page that holds `address`. The command with no address erases every page: this
 /// crate never sends it.
 pub async fn erase_page<D: UsbDevice>(
@@ -40,4 +64,25 @@ pub async fn erase_page<D: UsbDevice>(
 ) -> Result<(), Error> {
     let what = || format!("erasing the page at 0x{address:08x}");
     command(device, interface, ERASE, address, Budget::ERASE, &what).await
+}
+
+/// Writes `data` as block number `block`, at the address pointer plus `(block - 2)` blocks.
+pub async fn write_block<D: UsbDevice>(
+    device: &mut D,
+    interface: u8,
+    block: u16,
+    address: u64,
+    data: &[u8],
+) -> Result<(), Error> {
+    download(device, interface, block, data).await?;
+    let what = || format!("writing block {block} at 0x{address:08x}");
+    wait_for(
+        device,
+        interface,
+        &[State::DownloadIdle],
+        Budget::BLOCK,
+        &what,
+    )
+    .await?;
+    Ok(())
 }
