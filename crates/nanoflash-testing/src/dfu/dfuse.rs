@@ -41,6 +41,18 @@ impl Page {
     }
 }
 
+/// Whether `data` is a command of DfuSe in the block `block`. The commands are in block 0. A
+/// device stalls anything else in the blocks 0 and 1.
+pub(super) fn is_command(block: u16, data: &[u8]) -> bool {
+    matches!(
+        (block, data),
+        (
+            0,
+            [SET_POINTER | ERASE, _, _, _, _] | [ERASE | READ_UNPROTECT | GET_COMMANDS]
+        )
+    )
+}
+
 impl Model {
     pub(super) fn is_dfuse(&self) -> bool {
         self.configuration.version == 0x011a

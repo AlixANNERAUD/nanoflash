@@ -768,8 +768,22 @@ fn a_command_with_a_bad_address_is_an_error() {
         command(&mut device, &address_command(0x21, 0x0807_f800)).await;
         assert_eq!(write_block(&mut device, 3, &[0; 2048]).await[0], 0x01);
         device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
-        // A command that DfuSe does not have.
-        assert_eq!(command(&mut device, &[0x55]).await[0], 0x0e);
+        // A command that DfuSe does not have, and a block 1: the request stalls, and the device
+        // reports errSTALLEDPKT.
+        assert_eq!(
+            device.control_out(class(1, 0), &[0x55], TIMEOUT).await,
+            Err(TransportError::Stall)
+        );
+        assert_eq!(status(&mut device).await.unwrap()[0], 0x0f);
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        assert_eq!(
+            device.control_out(class(1, 1), &[0x21; 5], TIMEOUT).await,
+            Err(TransportError::Stall)
+        );
+        assert_eq!(status(&mut device).await.unwrap()[0], 0x0f);
+        device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        // The leave command is accepted from dfuIDLE.
+        device.control_out(class(1, 0), &[], TIMEOUT).await.unwrap();
     });
 }
 

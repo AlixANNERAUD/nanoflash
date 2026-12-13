@@ -16,7 +16,7 @@ use nanoflash_layout::transport::{
     ControlRequest, Recipient, RequestKind, TransportError, UsbIdentity, UsbInterface,
 };
 
-use super::dfuse::{MAXIMUM_BLOCK, MINIMUM_BLOCK};
+use super::dfuse::{MAXIMUM_BLOCK, MINIMUM_BLOCK, is_command};
 use super::{DfuConfiguration, Fault, MemoryMap, Operation};
 
 // The DFU states.
@@ -462,19 +462,29 @@ impl Model {
                 if data.len() > usize::from(self.configuration.transfer_size) {
                     return Err(self.stall());
                 }
-                // A block of data of a DfuSe device has 2 to 2048 bytes. Block 0 and 1 are for
-                // commands.
-                if self.is_dfuse()
-                    && block >= 2
-                    && !(MINIMUM_BLOCK..=MAXIMUM_BLOCK).contains(&data.len())
-                {
-                    return Err(self.stall());
+                // A block of data of a DfuSe device has 2 to 2048 bytes. Block 0 has the commands,
+                // and a command that the device does not know stalls, as does any block 1.
+                if self.is_dfuse() {
+                    let valid = if block >= 2 {
+                        (MINIMUM_BLOCK..=MAXIMUM_BLOCK).contains(&data.len())
+                    } else {
+                        is_command(block, data)
+                    };
+                    if !valid {
+                        return Err(self.stall());
+                    }
                 }
                 self.pending = Some(Block {
                     data: data.to_vec(),
                 });
                 self.expected_block = block;
                 self.state = DOWNLOAD_SYNC;
+                Ok(())
+            }
+            // The leave command of DfuSe is accepted from `dfuIDLE`, as well as from an open
+            // download.
+            IDLE if self.is_dfuse() => {
+                self.state = MANIFEST_SYNC;
                 Ok(())
             }
             DOWNLOAD_IDLE => {

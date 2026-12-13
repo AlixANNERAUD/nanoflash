@@ -11,6 +11,12 @@
 //!
 //! [`Fault`] lists the failures that a real device shows: stalls, a device that stays busy, the
 //! largest poll timeout, a device that leaves during the manifestation.
+//!
+//! The behaviour comes from the USB Device Class Specification for Firmware Upgrade, version 1.1,
+//! and from the ST application note AN3156 (the DfuSe commands, the address of a block, the status
+//! codes). The behaviour of `dfu-util` and of `dfu-core` is a reference for what a host sends. No
+//! code of dfu-util, dfu-core or of ST is copied: the file states facts, values and command
+//! sequences only.
 
 mod dfuse;
 mod model;
