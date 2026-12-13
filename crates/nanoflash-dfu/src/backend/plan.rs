@@ -1,7 +1,6 @@
 //! Checking a whole flash before anything is erased.
 
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use nanoflash_backend::backend::{Region, Segment};
@@ -37,8 +36,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             return check_dfu_1_1(erase_all, erases, segments);
         };
         for region in erase_all.iter().chain(erases) {
-            let what = format!("erase region at 0x{:x}", region.offset);
-            check_erase(memory, &what, *region)?;
+            check_erase(memory, *region)?;
         }
         let mut placed: Vec<Placed<'_>> = buffer_for(segments.len(), "image list")?;
         let transfer = u64::from(session.functional.transfer_size).max(MINIMUM_BLOCK as u64);
@@ -122,31 +120,49 @@ fn check_bounds(memory: &Memory, what: &str, start: u64, end: u64) -> Result<(),
     Ok(())
 }
 
-pub(super) fn check_erase(memory: &Memory, what: &str, region: Region) -> Result<(), Error> {
+/// Checks an erase entry: it lies in the pages that the host writes, it starts and ends on a page,
+/// and every page in it can be erased. The last check makes the plan refuse before the first
+/// erase: `--erase-all` over a page that the layout string marks as not erasable would stop half
+/// way otherwise.
+pub(super) fn check_erase(memory: &Memory, region: Region) -> Result<(), Error> {
+    let entry = format!("region at 0x{:x}", region.offset);
     let end_offset = region.offset.saturating_add(region.size);
     let (Some(start), Some(end)) = (address(memory, region.offset), address(memory, end_offset))
     else {
         return Err(input_error(format!(
-            "the {what} is outside the address space"
+            "the erase {entry} is outside the address space"
         )));
     };
-    check_bounds(memory, &format!("the {what}"), start, end)?;
-    let first = memory.region.page_at(start);
-    let on_boundary = |at: u64| {
-        memory
-            .region
-            .page_at(at)
-            .is_some_and(|page| page.start == at)
+    check_bounds(memory, &format!("the erase {entry}"), start, end)?;
+    let size = |page: Option<crate::layout::Page>| {
+        page.map_or(0, |page| page.end.saturating_sub(page.start))
     };
-    let end_ok = end == memory.region.end() || on_boundary(end);
-    if !first.is_some_and(|page| page.start == start) || !end_ok {
-        let required = first.map_or(0, |page| page.end.saturating_sub(page.start));
+    let first = memory.region.page_at(start);
+    // The page that `end` is inside, when `end` is not the start of a page or the end of the memory.
+    let last = memory.region.page_at(end);
+    let start_bad = !first.is_some_and(|page| page.start == start);
+    let end_bad = last.is_some_and(|page| page.start != end);
+    if start_bad || end_bad {
         return Err(Error::MisalignedErase {
-            entry: String::from(what),
+            entry,
             offset: region.offset,
             size: region.size,
-            required,
+            // The page that the failing end is inside.
+            required: if start_bad { size(first) } else { size(last) },
         });
+    }
+    let mut at = start;
+    while at < end {
+        let Some(page) = memory.region.page_at(at) else {
+            break;
+        };
+        if !page.attributes.erasable() {
+            return Err(input_error(format!(
+                "the erase {entry} covers the page at 0x{:x}, which cannot be erased: the layout string of the device does not mark it as erasable",
+                page.start
+            )));
+        }
+        at = page.end;
     }
     Ok(())
 }

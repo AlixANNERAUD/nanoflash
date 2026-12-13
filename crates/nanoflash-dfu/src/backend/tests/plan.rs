@@ -191,3 +191,54 @@ fn an_image_does_not_end_with_one_byte_at_the_end_of_a_page() {
             .is_ok()
     );
 }
+
+#[test]
+fn an_erase_over_a_page_that_cannot_be_erased_is_refused_before_it_starts() {
+    // The second page is readable and writable, and not erasable.
+    let simulator = with_flash(vec![
+        run(1, 0x4000, 7),
+        run(1, 0x4000, 5),
+        run(2, 0x4000, 7),
+    ]);
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let all = Region {
+        offset: 0,
+        size: 0x10000,
+    };
+    match backend.check_plan(Some(all), &[], &[]) {
+        Err(Error::Dfu { message, .. }) => {
+            assert!(message.contains("0x8004000"), "{message}");
+            assert!(message.contains("cannot be erased"), "{message}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let before = Region {
+        offset: 0,
+        size: 0x4000,
+    };
+    assert!(backend.check_plan(None, &[before], &[]).is_ok());
+}
+
+#[test]
+fn a_misaligned_erase_names_its_region_and_the_page_at_the_failing_end() {
+    let simulator = with_flash(vec![run(1, 0x4000, 7), run(1, 0x1_0000, 7)]);
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let region = Region {
+        offset: 0,
+        size: 0x8000,
+    };
+    let error = backend.check_plan(None, &[region], &[]).unwrap_err();
+    match &error {
+        Error::MisalignedErase {
+            entry, required, ..
+        } => {
+            assert_eq!(entry, "region at 0x0");
+            // The end is inside the page of 64 KiB.
+            assert_eq!(*required, 0x1_0000);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!message(&error).contains("erase region"), "{error}");
+}

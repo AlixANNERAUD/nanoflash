@@ -141,8 +141,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         let Some(memory) = &session.memory else {
             return Err(input_error("a DFU 1.1 device erases by itself".into()));
         };
-        let what = format!("erase region at 0x{:x}", region.offset);
-        check_erase(memory, &what, region)?;
+        check_erase(memory, region)?;
         let start = memory.region.address.saturating_add(region.offset);
         let end = start.saturating_add(region.size);
         to_idle(device, session.interface).await?;
