@@ -1787,6 +1787,7 @@ name = "nanoflash-usb-gadget"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
+ "nanoflash",
  "nanoflash-layout",
  "nanoflash-testing",
  "pollster",

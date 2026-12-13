@@ -16,6 +16,10 @@ mod descriptors;
 mod function;
 #[cfg(target_os = "linux")]
 mod gadget;
+#[cfg(test)]
+mod testing;
+#[cfg(test)]
+mod through_the_flash_code;
 
 use std::process::ExitCode;
 

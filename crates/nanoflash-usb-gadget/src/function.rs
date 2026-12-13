@@ -261,11 +261,13 @@ impl Function {
         }
     }
 
-    /// The host reset the bus: the device resets as a real one does.
+    /// The host reset the bus: the device resets as a real one does. The reset comes before the
+    /// clock moves. A detach request gives the host a few hundred milliseconds to reset the bus,
+    /// and the program only learns of the reset after the kernel and the host did their work.
     fn bus_reset(&mut self) {
-        self.advance_clock();
         let mut device = self.simulator.device();
         let _ = pollster::block_on(device.reset());
+        self.advance_clock();
         if mode_of(&self.simulator) != self.mode {
             self.change_after_enable = true;
         }
@@ -302,48 +304,8 @@ impl Function {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{Call, Fake};
     use nanoflash_testing::{DfuConfiguration, Operation};
-    use std::collections::VecDeque;
-
-    /// What the fake `ep0` was asked to do.
-    #[derive(Debug, PartialEq, Eq)]
-    enum Call {
-        Write(Vec<u8>),
-        Read(usize),
-        Stall,
-    }
-
-    /// An `ep0` that gives scripted events, and the data of the requests that write.
-    #[derive(Default)]
-    struct Fake {
-        events: VecDeque<Vec<Event>>,
-        data: VecDeque<Vec<u8>>,
-        calls: Vec<Call>,
-        /// How long a wait for events takes.
-        delay: Duration,
-    }
-
-    impl Endpoint0 for Fake {
-        fn read_events(&mut self) -> io::Result<Vec<Event>> {
-            std::thread::sleep(self.delay);
-            Ok(self
-                .events
-                .pop_front()
-                .unwrap_or_else(|| vec![Event::Unbind]))
-        }
-        fn read_data(&mut self, length: usize) -> io::Result<Vec<u8>> {
-            self.calls.push(Call::Read(length));
-            Ok(self.data.pop_front().unwrap_or_default())
-        }
-        fn write_data(&mut self, data: &[u8]) -> io::Result<()> {
-            self.calls.push(Call::Write(data.to_vec()));
-            Ok(())
-        }
-        fn stall(&mut self, _setup: &Setup) -> io::Result<()> {
-            self.calls.push(Call::Stall);
-            Ok(())
-        }
-    }
 
     fn class_in(request: u8, value: u16, length: u16) -> Event {
         Event::Setup(Setup {
