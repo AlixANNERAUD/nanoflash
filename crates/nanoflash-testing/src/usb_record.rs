@@ -11,7 +11,7 @@ use super::transcript::{HostToken, OpenFailure};
 use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
 use nanoflash_layout::transport::{
     ControlRequest, Duration, TransportError, UsbDevice, UsbFilter, UsbIdentity, UsbInterface,
-    UsbProvider,
+    UsbProvider, check_control_length,
 };
 
 struct Recording {
@@ -109,6 +109,9 @@ impl<D: UsbDevice> UsbDevice for UsbRecordingDevice<D> {
         buffer: &mut [u8],
         timeout: Duration,
     ) -> Result<usize, TransportError> {
+        // A transcript cannot hold a longer request, and a device refuses it: so does the
+        // recorder, before the device sees it, and it records nothing.
+        check_control_length(buffer.len())?;
         let length = buffer.len();
         let result = self.inner.control_in(request, buffer, timeout).await;
         self.recording
@@ -126,6 +129,7 @@ impl<D: UsbDevice> UsbDevice for UsbRecordingDevice<D> {
         data: &[u8],
         timeout: Duration,
     ) -> Result<(), TransportError> {
+        check_control_length(data.len())?;
         let result = self.inner.control_out(request, data, timeout).await;
         let data = data.iter().map(|byte| HostToken::Byte(*byte)).collect();
         self.recording
@@ -336,6 +340,35 @@ mod tests {
         let again = UsbTranscript::parse(&text).unwrap();
         assert_eq!(again, recorded);
         provider.inner().finish().unwrap();
+    }
+
+    #[test]
+    fn a_request_above_65535_bytes_is_refused_and_not_recorded() {
+        let (device, provider) =
+            replay_usb(UsbTranscript::parse("! identity 0483:df11\n> reset\n").unwrap());
+        let (mut device, provider) = record_usb(device, provider);
+        let refusal = TransportError::Io {
+            message: "a control transfer holds at most 65535 bytes, not 70000".into(),
+        };
+        let mut buffer = alloc::vec![0u8; 70_000];
+        assert_eq!(
+            block_on(device.control_in(request(3), &mut buffer, TIMEOUT)),
+            Err(refusal.clone())
+        );
+        assert_eq!(
+            block_on(device.control_out(request(1), &buffer, TIMEOUT)),
+            Err(refusal)
+        );
+        // The device did not see the calls: its transcript still starts with the reset.
+        assert!(provider.transcript().events.is_empty());
+        block_on(device.reset()).unwrap();
+        provider.inner().finish().unwrap();
+        // The largest request is allowed.
+        let mut largest = alloc::vec![0u8; 65_535];
+        assert!(matches!(
+            block_on(device.control_in(request(3), &mut largest, TIMEOUT)),
+            Err(TransportError::Replay { .. })
+        ));
     }
 
     #[test]
