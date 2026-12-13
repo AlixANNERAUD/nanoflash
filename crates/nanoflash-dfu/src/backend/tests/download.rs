@@ -104,6 +104,23 @@ fn a_device_that_is_silent_after_the_manifestation_gets_a_bus_reset() {
 }
 
 #[test]
+fn a_device_that_is_silent_from_the_first_request_in_dfumanifest_gets_a_bus_reset() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::dfu_1_1()
+            .with_attributes(0x03)
+            .with_fault(Fault::SilentInManifestation),
+    );
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let data = image(100);
+    block_on(backend.write(&[segment("firmware", 0, &data)], &mut ())).unwrap();
+    block_on(backend.reset_to_application()).unwrap();
+    assert!(simulator.operations().contains(&Operation::Reset));
+    assert!(simulator.application_started());
+    assert_eq!(&simulator.flash()[..data.len()], data.as_slice());
+}
+
+#[test]
 fn a_stall_after_the_manifestation_is_an_error_also_with_bit_will_detach() {
     for attributes in [0x03, 0x0b] {
         let simulator = DfuSimulator::new(
