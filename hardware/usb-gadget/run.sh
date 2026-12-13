@@ -28,14 +28,25 @@
 # The script refuses to run when another gadget uses the dummy device controller.
 set -eu
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
-script=$root/hardware/usb-gadget/run.sh
+# The path of the script with every link resolved, so that a link to the script, or a start from
+# another directory, finds the same root.
+script=$(readlink -f "$0")
+root=$(cd "$(dirname "$script")/../.." && pwd -P)
 cd "$root"
 
 if [ "$(uname -s)" != Linux ]; then
     echo "USB gadgets exist only on Linux" >&2
     exit 1
 fi
+
+# /proc/mounts writes a space as \040 and a backslash as \134. The script compares the mount
+# points that it made with paths, so it refuses a root path that has either character.
+case $root in
+*[[:space:]]* | *\\*)
+    echo "the path $root has a space or a backslash: move the repository to another path" >&2
+    exit 1
+    ;;
+esac
 
 export CARGO_BUILD_JOBS=4
 
