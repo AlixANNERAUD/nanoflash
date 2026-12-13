@@ -50,6 +50,9 @@ pub struct Family {
     /// page, patch the block in and write the page back, and the SAMD21 erases one row of 256
     /// bytes for each block). A family that the table does not have is false.
     pub pads_to_unit: bool,
+    /// Whether the user gave the family as a number (`uf2:0x...`): nanoflash knows nothing about
+    /// its bootloader.
+    pub given_as_number: bool,
 }
 
 /// The erase unit of the families that have no bigger one: 4 KiB.
@@ -67,6 +70,7 @@ const fn memory(name: &'static str, chip: &'static str, identifier: u32, base: u
         base_address: base,
         erase_unit: DEFAULT_ERASE_UNIT,
         pads_to_unit: false,
+        given_as_number: false,
     }
 }
 
@@ -88,6 +92,7 @@ const fn application(name: &'static str, chip: &'static str, identifier: u32) ->
         base_address: 0,
         erase_unit: DEFAULT_ERASE_UNIT,
         pads_to_unit: false,
+        given_as_number: false,
     }
 }
 
@@ -155,7 +160,10 @@ fn parse_number(text: &str) -> Option<u32> {
 pub fn family_for_chip(chip: &str) -> Option<Family> {
     if let Some(number) = chip.strip_prefix("uf2:") {
         let identifier = parse_number(number.trim())?;
-        return Some(memory(CUSTOM_NAME, CUSTOM_NAME, identifier, 0));
+        return Some(Family {
+            given_as_number: true,
+            ..memory(CUSTOM_NAME, CUSTOM_NAME, identifier, 0)
+        });
     }
     FAMILIES
         .iter()
@@ -233,6 +241,8 @@ mod tests {
             .collect();
         assert_eq!(padded, ["rp2040", "samd51"]);
         assert!(!family_for_chip("uf2:0x1").unwrap().pads_to_unit);
+        assert!(family_for_chip("uf2:0x1").unwrap().given_as_number);
+        assert!(FAMILIES.iter().all(|family| !family.given_as_number));
     }
 
     #[test]

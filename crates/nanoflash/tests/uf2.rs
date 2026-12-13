@@ -618,3 +618,96 @@ fn an_erase_entry_inside_the_padding_of_a_segment_is_refused() {
         "{error}"
     );
 }
+
+/// Every family writes the last block of a segment whole, and the bytes of the file after the
+/// data are `0xFF`. A partition that starts inside that block is therefore refused, also for a
+/// family that is not padded to the erase unit.
+#[test]
+fn the_tail_of_the_last_block_must_not_reach_another_partition() {
+    let layout = |base: &str| {
+        format!(
+            "[flash]\nsize = \"2 MiB\"\nalignment = 128\n{base}[[partition]]\nname = \"application\"\nrole = \"firmware\"\noffset = 0x26000\nsize = 0x180\n[[partition]]\nname = \"settings\"\nrole = \"storage\"\nfilesystem = \"fat\"\nsize = \"remaining\"\n"
+        )
+    };
+    let manifest = |chip: &str| {
+        format!(
+            "[[board]]\nidentifier = \"board\"\nprotocol = \"uf2\"\nchip = \"{chip}\"\nlayout = \"layout.toml\"\n[[board.image]]\npartition = \"application\"\npath = \"a.bin\"\n"
+        )
+    };
+    let try_build = |chip: &str, layout: String, size: usize| {
+        build(
+            &manifest(chip),
+            &[
+                ("layout.toml", layout.into_bytes()),
+                ("a.bin", vec![1u8; size]),
+            ],
+        )
+    };
+    // 300 bytes end at 0x2612c, the block ends at 0x26200, and `settings` starts at 0x26180.
+    let error = try_build("nrf52840", layout(""), 300).unwrap_err();
+    let text = error.to_string();
+    assert_eq!(error.class(), ErrorClass::Input, "{text}");
+    assert!(
+        text.contains("block")
+            && text.contains("\"application\"")
+            && text.contains("\"settings\"")
+            && text.contains("0x26180")
+            && text.contains("0x26200"),
+        "{text}"
+    );
+    let error = try_build("rp2040", layout("base-address = 0x10000000\n"), 300).unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains("erase") && text.contains("\"application\"") && text.contains("\"settings\""),
+        "{text}"
+    );
+    // An image that ends on the block is fine. One that fills its partition (0x180 bytes) is
+    // refused: its block ends at 0x26200, after the start of `settings`.
+    assert!(try_build("nrf52840", layout(""), 256).is_ok());
+    assert!(try_build("nrf52840", layout(""), 0x180).is_err());
+}
+
+/// The bootloader of the nRF52 writes the blocks that the file holds and nothing else, so a file
+/// with blocks far apart is fine: its segments start on the block, not on the 4 KiB unit.
+#[test]
+fn a_sparse_uf2_file_is_accepted_for_a_family_that_is_not_padded() {
+    use nanoflash::uf2::{Segment, encode};
+    let input = encode(
+        &[
+            Segment {
+                address: 0x26000,
+                data: &[0x11; 256],
+            },
+            Segment {
+                address: 0x26400,
+                data: &[0x22; 256],
+            },
+        ],
+        0xada5_2840,
+    )
+    .unwrap();
+    let manifest = "[[board]]\nidentifier = \"nrf\"\nprotocol = \"uf2\"\nchip = \"nrf52840\"\n[[board.image]]\noffset = 0x26000\npath = \"a.uf2\"\n";
+    let output = build(manifest, &[("a.uf2", input)]).unwrap();
+    let decoded = decode(&output, Some(0xada5_2840)).unwrap();
+    let parts: Vec<(u64, usize)> = decoded
+        .segments
+        .iter()
+        .map(|segment| (segment.address, segment.data.len()))
+        .collect();
+    assert_eq!(parts, [(0x26000, 0x100), (0x26400, 0x100)]);
+}
+
+#[test]
+fn a_family_given_as_a_number_takes_one_segment() {
+    let one = "[[board]]\nidentifier = \"other\"\nprotocol = \"uf2\"\nchip = \"uf2:0x12345678\"\n[[board.image]]\noffset = 0x0\npath = \"a.bin\"\n";
+    let files = [("a.bin", vec![1u8; 0x100]), ("b.bin", vec![2u8; 0x100])];
+    assert!(build(one, &files).is_ok());
+    let two = format!("{one}[[board.image]]\noffset = 0x4000\npath = \"b.bin\"\n");
+    let error = build(&two, &files).unwrap_err();
+    let text = error.to_string();
+    assert_eq!(error.class(), ErrorClass::Input, "{text}");
+    assert!(
+        text.contains("2 segments") && text.contains("0x0 to 0x100") && text.contains("0x4000"),
+        "{text}"
+    );
+}
