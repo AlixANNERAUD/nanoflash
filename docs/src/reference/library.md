@@ -31,6 +31,7 @@ No feature is enabled by default. Every feature only adds code.
 | `uf2` | The UF2 file format: an encoder and a decoder for UF2 files, the table of chip families, the information file of a UF2 bootloader and the traits of its drive. Image preparation reads UF2 images. Implies `flash`. | no |
 | `testing` | Transcript replay and recording transports, and `MemorySource`. | no |
 | `native` | The host serial port over the `serialport` crate, and port listing. | yes |
+| `native-usb` | The USB transport of the host over the `nusb` crate (control transfers), and device listing. | yes |
 | `web` | The serial port of the browser over Web Serial, through hand-written `wasm-bindgen` bindings, without `web-sys`. No `web_sys_unstable_apis` flag is needed downstream. | no |
 | `build` | Constants and linker regions for the `build.rs` of a firmware. Implies `toml`, `json`, `table-linker` and `cargo`. | yes |
 | `cargo` | The board that `[package.metadata.nanoflash]` of a `Cargo.toml` names. Implies `toml`. | yes |
@@ -56,6 +57,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
 | `uf2` | `uf2` | `nanoflash-uf2` | The UF2 file format: `encode` and `decode` for the blocks of a file, the table of chip families, `BootloaderInformation` (`INFO_UF2.TXT`), and the traits `Volume` and `VolumeProvider`. |
 | `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
+| `native_usb` | `native-usb` | `nanoflash-native-usb` | The USB transport of the host over `nusb`: `NativeUsbDevice`, `NativeUsbProvider` and `list_devices`. |
 | `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |
 | `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`). |
 | `build` | `build` | `nanoflash-build` | Constants and linker regions for a `build.rs`, from a layout file or from the board of the package, and a whole `memory.x`. See [Build and cargo features](build-and-cargo.md). |
@@ -186,8 +188,8 @@ exception is `build::Generated`, which is `#[non_exhaustive]`.
 - Every loop that waits on a device is bounded: attempt counts, inactivity timeouts passed to
   `SerialPort::read`, byte budgets.
 - `#![forbid(unsafe_code)]` in every crate.
-- The library is `#![no_std]` with `extern crate alloc`. Only the `build`, `cargo` and `native`
-  features enable `std`: they add `nanoflash-build` and `nanoflash-native`, the only crates of the
-  library that need it.
+- The library is `#![no_std]` with `extern crate alloc`. Only the `build`, `cargo`, `native` and
+  `native-usb` features enable `std`: they add `nanoflash-build`, `nanoflash-native` and
+  `nanoflash-native-usb`, the only crates of the library that need it.
 - Features only add code. `default = []`. A function that needs a missing feature returns an
   error (for example `ProtocolNotEnabled`).

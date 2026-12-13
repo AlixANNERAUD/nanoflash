@@ -43,6 +43,8 @@ uf2 = ["flash", "dep:nanoflash-uf2", "nanoflash-flash/uf2", "nanoflash-native?/u
 testing = ["dep:nanoflash-testing"]
 # The serial transport of the host, over the `serialport` crate (needs the standard library).
 native = ["dep:nanoflash-native"]
+# The USB transport of the host, over the `nusb` crate (needs the standard library).
+native-usb = ["dep:nanoflash-native-usb"]
 # Constants and linker scripts for the `build.rs` of a firmware (needs the standard library).
 build = ["toml", "json", "table-linker", "cargo", "nanoflash-build/build"]
 # The board of a Cargo package, read from its `Cargo.toml` (needs the standard library).
@@ -62,6 +64,7 @@ nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.2.0", opti
 nanoflash-flash = { path = "../nanoflash-flash", version = "0.2.0", optional = true }
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0" }
 nanoflash-native = { path = "../nanoflash-native", version = "0.2.0", optional = true }
+nanoflash-native-usb = { path = "../nanoflash-native-usb", version = "0.2.0", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.2.0", optional = true }
 nanoflash-testing = { path = "../nanoflash-testing", version = "0.2.0", optional = true }
 nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.2.0", optional = true }

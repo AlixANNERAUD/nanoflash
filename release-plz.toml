@@ -55,6 +55,7 @@ changelog_include = [
   "nanoflash-flash",
   "nanoflash-layout",
   "nanoflash-native",
+  "nanoflash-native-usb",
   "nanoflash-samba",
   "nanoflash-testing",
   "nanoflash-uf2",
@@ -126,6 +127,15 @@ changelog_update = false
 name = "nanoflash-native"
 version_group = "nanoflash"
 git_tag_name = "v{{ version }}"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+# No tag of nanoflash contains this crate yet, so it has no `git_tag_name`. See the comment of
+# `nanoflash-uf2` below. Add the line after the first tag that contains the crate.
+[[package]]
+name = "nanoflash-native-usb"
+version_group = "nanoflash"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false

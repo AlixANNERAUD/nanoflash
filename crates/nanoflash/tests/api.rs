@@ -170,6 +170,14 @@ mod feature_cargo {
     };
 }
 
+#[cfg(feature = "native-usb")]
+mod feature_native_usb {
+    use nanoflash::native_usb as _;
+    use nanoflash::native_usb::{
+        NativeUsbDevice as _, NativeUsbProvider as _, UsbDeviceInformation as _, list_devices as _,
+    };
+}
+
 #[cfg(feature = "web")]
 mod feature_web {
     use nanoflash::web as _;
