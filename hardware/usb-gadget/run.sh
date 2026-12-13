@@ -245,16 +245,35 @@ fi
 # --- Helpers ---------------------------------------------------------------------------------
 
 # usb_device <vendor> <product> <serial>: the directory in sysfs of the device on the bus.
+# A function of sh has no local variables: the loop variable must not be one of the scenarios
+# (such as device).
 usb_device() {
-    for device in /sys/bus/usb/devices/*; do
-        [ -f "$device/idVendor" ] || continue
-        if [ "$(cat "$device/idVendor")" = "$1" ] && [ "$(cat "$device/idProduct")" = "$2" ] &&
-            [ "$(cat "$device/serial" 2>/dev/null || true)" = "$3" ]; then
-            echo "$device"
+    for candidate in /sys/bus/usb/devices/*; do
+        [ -f "$candidate/idVendor" ] || continue
+        if [ "$(cat "$candidate/idVendor")" = "$1" ] &&
+            [ "$(cat "$candidate/idProduct")" = "$2" ] &&
+            [ "$(cat "$candidate/serial" 2>/dev/null || true)" = "$3" ]; then
+            echo "$candidate"
             return 0
         fi
     done
     return 1
+}
+
+# alternate_settings <device directory>: the number of alternate settings of the interface 0.
+# sysfs has no file for it, so this counts the interface descriptors (type 4) of the interface 0
+# in the descriptors that the kernel read from the device.
+alternate_settings() {
+    od -An -v -tu1 "$1/descriptors" | awk '
+        { for (field = 1; field <= NF; field++) bytes[count++] = $field }
+        END {
+            at = 0
+            while (at < count && bytes[at] > 0) {
+                if (bytes[at + 1] == 4 && bytes[at + 2] == 0) settings++
+                at += bytes[at]
+            }
+            print settings + 0
+        }'
 }
 
 # wait_for_usb <vendor> <product> <serial>: waits up to 15 seconds for the device.
@@ -352,12 +371,13 @@ dir=$work/dfu-mode
 board=$work/stm32f411.toml
 device=0483:df11:$stm32_serial
 if start_gadget "$dir" --replug && wait_for_usb 0483 df11 "$stm32_serial"; then
-    interface=$(usb_device 0483 df11 "$stm32_serial"):1.0
+    usb_directory=$(usb_device 0483 df11 "$stm32_serial")
+    interface=$usb_directory:1.0
     triple=$(cat "$interface/bInterfaceClass" "$interface/bInterfaceSubClass" \
         "$interface/bInterfaceProtocol" | tr '\n' ' ')
     check "the kernel shows the interface 0xFE/0x01/0x02" test "$triple" = "fe 01 02 "
     check "the kernel shows four alternate settings" \
-        test "$(tr -d ' ' <"$interface/bNumAlternateSettings")" = 4
+        test "$(alternate_settings "$usb_directory")" = 4
 
     if nanoflash_run "$dir/detect.log" detect --usb-device "$device"; then
         check "detect names the protocol dfu" grep -q 'protocol dfu' "$dir/detect.log"
