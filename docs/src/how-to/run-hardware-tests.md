@@ -174,8 +174,9 @@ reset and the new enumeration of the device, all in a real kernel.
 
 **The test needs root, once.** Run the script as your user: it builds `nanoflash` and
 `nanoflash-usb-gadget` as your user, so that no file in `target/` belongs to root, and then it
-starts itself again with `sudo`, which asks for your password. You can also build first and start
-the script with `sudo` yourself:
+starts itself again with `sudo`, which asks for your password. You can also start the script with
+`sudo` yourself. It then builds the two programs as the user that started `sudo`, and it stops
+when a program is missing or older than a source file. In that case, build as your user:
 
 ```sh
 cargo build -p nanoflash-cli -p nanoflash-usb-gadget
@@ -207,7 +208,16 @@ removes what it finds by name):
   that you can read the logs. The next run deletes it.
 
 The script refuses to run when another gadget or a legacy gadget driver uses the dummy device
-controller. It never touches a real USB device.
+controller, and the gadget program binds only to a controller that is named `dummy_udc.<number>`.
+The gadget does not use a real USB port. The `nanoflash` command runs as root, though, and it
+looks at the real USB bus too. Before you run the script, unplug each STM32 board that is in the
+DFU mode: after the detach of scenario 2 the command waits for any device `0483:df11`, and it
+could open the real board in place of the simulator. In the other scenarios the command opens the
+device by its serial number and cannot take another one.
+
+`fwupd` can probe a new DFU device when the kernel shows it, and then it holds the device. When
+a claim of the device fails with a busy error, stop `fwupd` for the test (`sudo systemctl stop
+fwupd`) and start it again after the test.
 
 The program `nanoflash-usb-gadget` (`crates/nanoflash-usb-gadget`, not published, no release) is the
 device. It reads the descriptors and the strings of the DFU simulator of `nanoflash-testing` and
