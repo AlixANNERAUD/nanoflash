@@ -51,6 +51,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features samba",
   "cargo test -p nanoflash --no-default-features --features avr",
   "cargo test -p nanoflash --no-default-features --features uf2",
+  "cargo test -p nanoflash --no-default-features --features dfu",
   "cargo test -p nanoflash --no-default-features --features uf2,testing --test uf2",
   "cargo test -p nanoflash --no-default-features --features testing --test usb",
   "cargo test -p nanoflash --no-default-features --features elf",
@@ -73,6 +74,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features samba --test api",
   "cargo test -p nanoflash --no-default-features --features avr --test api",
   "cargo test -p nanoflash --no-default-features --features uf2 --test api",
+  "cargo test -p nanoflash --no-default-features --features dfu --test api",
   "cargo test -p nanoflash --no-default-features --features elf --test api",
   "cargo test -p nanoflash --no-default-features --features testing --test api",
   "cargo test -p nanoflash --no-default-features --features native --test api",
@@ -98,6 +100,7 @@ run = [
   "cargo test -p nanoflash-samba",
   "cargo test -p nanoflash-avr",
   "cargo test -p nanoflash-uf2",
+  "cargo test -p nanoflash-dfu",
   "cargo test -p nanoflash-flash --no-default-features",
   "cargo test -p nanoflash-flash --no-default-features --features espressif",
   "cargo test -p nanoflash-flash --no-default-features --features samba",
@@ -128,8 +131,8 @@ run = [
 description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature, and check the USB transport of the host for Windows and macOS (its code differs there; a check needs no linker). Without the two last targets, their check is skipped with a warning, except in CI: rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin"
 env.RUSTFLAGS = "-D warnings"
 run = [
-  "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2",
-  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,web",
+  "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu",
+  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,web",
   # The two targets are not in `tools.rust.targets`. Without a target, the check of that target
   # is skipped with a warning. In CI (`CI` is set), a missing target is an error.
   '''

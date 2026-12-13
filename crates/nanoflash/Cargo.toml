@@ -39,6 +39,9 @@ elf = ["flash", "nanoflash-flash/elf"]
 # The UF2 file format: encode and decode UF2 files, the families of chips, and the traits of the
 # USB drive of a UF2 bootloader.
 uf2 = ["flash", "dep:nanoflash-uf2", "nanoflash-flash/uf2", "nanoflash-native?/uf2", "nanoflash-testing?/uf2"]
+# The USB DFU backend: DFU 1.1 and DfuSe, the extension of STMicroelectronics (STM32 system
+# bootloaders), over the USB traits.
+dfu = ["flash", "dep:nanoflash-dfu"]
 # Replay and record serial sessions from transcripts.
 testing = ["dep:nanoflash-testing"]
 # The serial transport of the host, over the `serialport` crate (needs the standard library).
@@ -60,6 +63,7 @@ all-features = true
 nanoflash-avr = { path = "../nanoflash-avr", version = "0.2.0", optional = true }
 nanoflash-backend = { path = "../nanoflash-backend", version = "0.2.0", optional = true }
 nanoflash-build = { path = "../nanoflash-build", version = "0.2.0", optional = true }
+nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.2.0", optional = true }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.2.0", optional = true }
 nanoflash-flash = { path = "../nanoflash-flash", version = "0.2.0", optional = true }
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0" }

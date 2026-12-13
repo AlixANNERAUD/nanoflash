@@ -56,6 +56,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `samba` | `samba` | `nanoflash-samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
 | `uf2` | `uf2` | `nanoflash-uf2` | The UF2 file format: `encode` and `decode` for the blocks of a file, the table of chip families, `BootloaderInformation` (`INFO_UF2.TXT`), and the traits `Volume` and `VolumeProvider`. |
+| `dfu` | `dfu` | `nanoflash-dfu` | The USB DFU engine: the descriptors of a DFU device. |
 | `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
 | `native_usb` | `native-usb` | `nanoflash-native-usb` | The USB transport of the host over `nusb`: `NativeUsbDevice`, `NativeUsbProvider` and `list_devices`. |
 | `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |

@@ -28,6 +28,9 @@ pub use nanoflash_build::build;
 #[cfg(feature = "cargo")]
 #[doc(inline)]
 pub use nanoflash_build::cargo;
+#[cfg(feature = "dfu")]
+#[doc(inline)]
+pub use nanoflash_dfu as dfu;
 #[cfg(feature = "espressif")]
 #[doc(inline)]
 pub use nanoflash_espressif as espressif;

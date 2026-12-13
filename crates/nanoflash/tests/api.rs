@@ -91,6 +91,17 @@ mod feature_espressif_stub {
     use nanoflash::espressif::{EspressifBackend as _, EspressifOptions as _};
 }
 
+#[cfg(feature = "dfu")]
+mod feature_dfu {
+    use nanoflash::dfu as _;
+    use nanoflash::dfu::{
+        Alternate as _, DFU_CLASS as _, DFU_SUBCLASS as _, DescriptorError as _, DfuInterface as _,
+        Functional as _, MAXIMUM_ALTERNATES as _, MAXIMUM_INTERFACES as _, PROTOCOL_DFU_MODE as _,
+        PROTOCOL_RUNTIME as _, VERSION_DFUSE as _, first_language as _, parse_configuration as _,
+        parse_string as _, total_length as _,
+    };
+}
+
 #[cfg(feature = "uf2")]
 mod feature_uf2 {
     use nanoflash::flash::{

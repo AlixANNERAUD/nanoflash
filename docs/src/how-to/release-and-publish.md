@@ -37,9 +37,9 @@ run for a release is called by `release.yml` itself.
 
 ## The crates of the library
 
-The library is the facade `nanoflash` and twelve crates behind it (`nanoflash-layout`,
+The library is the facade `nanoflash` and thirteen crates behind it (`nanoflash-layout`,
 `nanoflash-backend`, `nanoflash-espressif`, `nanoflash-samba`, `nanoflash-avr`,
-`nanoflash-uf2`, `nanoflash-flash`, `nanoflash-native`, `nanoflash-native-usb`,
+`nanoflash-uf2`, `nanoflash-dfu`, `nanoflash-flash`, `nanoflash-native`, `nanoflash-native-usb`,
 `nanoflash-web-serial`, `nanoflash-testing`, `nanoflash-build`). In `release-plz.toml`:
 
 - They are in the version group `nanoflash` (`version_group`): a change in one of them gives a

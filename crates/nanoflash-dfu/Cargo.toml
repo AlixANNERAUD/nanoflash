@@ -1,0 +1,21 @@
+[package]
+name = "nanoflash-dfu"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The USB DFU backend for nanoflash: DFU 1.1 and the DfuSe extension of STMicroelectronics, over the USB control-transfer traits."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["dfu", "usb", "stm32", "bootloader", "flash"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+
+[lints]
+workspace = true

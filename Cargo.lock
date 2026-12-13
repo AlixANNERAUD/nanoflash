@@ -1556,6 +1556,7 @@ dependencies = [
  "nanoflash-avr",
  "nanoflash-backend",
  "nanoflash-build",
+ "nanoflash-dfu",
  "nanoflash-espressif",
  "nanoflash-flash",
  "nanoflash-layout",
@@ -1620,6 +1621,10 @@ dependencies = [
  "toml",
  "ureq",
 ]
+
+[[package]]
+name = "nanoflash-dfu"
+version = "0.2.0"
 
 [[package]]
 name = "nanoflash-espressif"
