@@ -7,7 +7,7 @@ use nanoflash_backend::backend::{Progress, ProgressEvent, Region, Segment, Stage
 use nanoflash_backend::error::Error;
 use nanoflash_layout::transport::{UsbDevice, UsbProvider};
 
-use super::dfuse::{FIRST_BLOCK, erase_page, set_pointer, write_block};
+use super::dfuse::{FIRST_BLOCK, MINIMUM_BLOCK, erase_page, set_pointer, write_block};
 use super::download::{download_image, leave};
 use super::plan::check_erase;
 use super::{DfuBackend, Memory, Session, input_error};
@@ -172,7 +172,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
                 None => Ok(()),
             };
         };
-        let transfer = usize::from(session.functional.transfer_size).max(1);
+        let transfer = usize::from(session.functional.transfer_size).max(MINIMUM_BLOCK);
         let interface = session.interface;
         to_idle(device, interface).await?;
         for segment in segments.iter().filter(|segment| !segment.data.is_empty()) {
@@ -184,15 +184,25 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             set_pointer(device, interface, start).await?;
             for chunk in segment.data.chunks(transfer) {
                 let address = start.saturating_add(done);
+                // The address of a block is the pointer plus `(block - 2)` times the length of
+                // the request: a block that is shorter than the others (the last one) needs its
+                // own pointer and the number 2. The 16-bit block number ends in the same way.
+                let short = chunk.len() < transfer && done > 0;
                 let number = match block {
-                    Some(number) => number,
-                    // The block number has 16 bits: the next block starts a new run.
-                    None => {
+                    Some(number) if !short => number,
+                    _ => {
                         set_pointer(device, interface, address).await?;
                         FIRST_BLOCK
                     }
                 };
-                write_block(device, interface, number, address, chunk).await?;
+                match chunk {
+                    // A device takes 2 bytes at least. The byte after the image is in the page
+                    // that was erased (`check_plan`), so 0xFF there changes nothing.
+                    [byte] => {
+                        write_block(device, interface, number, address, &[*byte, 0xFF]).await?
+                    }
+                    _ => write_block(device, interface, number, address, chunk).await?,
+                }
                 block = number.checked_add(1);
                 done = done.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
                 report(progress, Stage::Writing, segment.offset, done, total);

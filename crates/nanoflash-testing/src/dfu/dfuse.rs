@@ -23,6 +23,9 @@ const GET_COMMANDS: u8 = 0x00;
 const SET_POINTER: u8 = 0x21;
 const ERASE: u8 = 0x41;
 const READ_UNPROTECT: u8 = 0x92;
+/// The shortest and the longest block of data that the bootloader takes (AN3156).
+pub(super) const MINIMUM_BLOCK: usize = 2;
+pub(super) const MAXIMUM_BLOCK: usize = 2048;
 
 /// A page of the selected memory.
 struct Page {
@@ -179,7 +182,9 @@ impl Model {
     }
 
     fn write_block(&mut self, block: u16, data: &[u8]) -> u64 {
-        let size = u32::from(self.configuration.transfer_size);
+        // AN3156: the address is `(block - 2) * wLength + pointer`, where `wLength` is the length
+        // of this request, not the transfer size of the descriptor.
+        let size = u32::try_from(data.len()).unwrap_or(u32::MAX);
         let address = u32::from(block.saturating_sub(2))
             .checked_mul(size)
             .and_then(|offset| self.pointer.checked_add(offset));
@@ -245,7 +250,11 @@ impl Model {
         if block == 1 || self.has_fault(&Fault::ReadProtected) {
             return Err(self.stall());
         }
-        let size = u32::from(self.configuration.transfer_size);
+        if !(MINIMUM_BLOCK..=MAXIMUM_BLOCK).contains(&length) {
+            return Err(self.stall());
+        }
+        // The address uses the length of the request, as for a write.
+        let size = u32::try_from(length).unwrap_or(u32::MAX);
         let address = u32::from(block - 2)
             .checked_mul(size)
             .and_then(|offset| self.pointer.checked_add(offset));
@@ -253,7 +262,7 @@ impl Model {
         let (Some(address), Some(start)) = (address, address.and_then(|at| self.offset(at))) else {
             return Err(self.stall());
         };
-        let count = usize::try_from(size).unwrap_or(0).min(length);
+        let count = length;
         let Some(page) = self.page_at(address).filter(readable) else {
             return Err(self.stall());
         };

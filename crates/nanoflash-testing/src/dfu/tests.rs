@@ -626,6 +626,58 @@ fn erases_writes_and_reads_back_over_dfuse() {
 }
 
 #[test]
+fn the_address_of_a_block_uses_the_length_of_the_request() {
+    // AN3156: the address is `(block - 2) * length + pointer`. A short block 3 does not land at
+    // the end of block 2, and a host that sends it that way writes at the wrong address.
+    let (simulator, mut device) = stm32();
+    let data: Vec<u8> = (0..3000u32).map(|value| (value % 251) as u8).collect();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        command(&mut device, &address_command(0x41, 0x0800_0000)).await;
+        assert_eq!(write_block(&mut device, 2, &data[..2048]).await[4], 5);
+        // 952 bytes as block 3: the address is pointer + 952, not pointer + 2048.
+        let answer = write_block(&mut device, 3, &data[2048..]).await;
+        assert_eq!((answer[0], answer[4]), (0x07, 10));
+    });
+    assert!(simulator.operations().contains(&Operation::Write {
+        address: 0x0800_0000 + 952,
+        length: 952
+    }));
+}
+
+#[test]
+fn a_short_block_goes_to_the_pointer_as_block_2() {
+    let (simulator, mut device) = stm32();
+    let data: Vec<u8> = (0..952u32).map(|value| (value % 251) as u8).collect();
+    block_on(async {
+        command(&mut device, &address_command(0x41, 0x0800_0000)).await;
+        command(&mut device, &address_command(0x21, 0x0800_0800)).await;
+        assert_eq!(write_block(&mut device, 2, &data).await[4], 5);
+    });
+    assert_eq!(&simulator.flash()[0x800..0x800 + 952], data.as_slice());
+}
+
+#[test]
+fn a_block_of_data_has_2_to_2048_bytes() {
+    let (_, mut device) = stm32();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        for length in [1usize, 2049] {
+            let result = device
+                .control_out(class(1, 2), &vec![0xaa; length], TIMEOUT)
+                .await;
+            assert_eq!(result, Err(TransportError::Stall));
+            device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+        }
+        let mut buffer = [0u8; 1];
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        device.control_out(class(6, 0), &[], TIMEOUT).await.unwrap();
+        let result = device.control_in(class(2, 2), &mut buffer, TIMEOUT).await;
+        assert_eq!(result, Err(TransportError::Stall));
+    });
+}
+
+#[test]
 fn a_write_to_a_page_that_was_not_erased_fails_the_verification() {
     let (simulator, mut device) = stm32();
     block_on(async {
@@ -677,7 +729,7 @@ fn a_command_with_a_bad_address_is_an_error() {
         device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
         // A write that ends after the memory: the flash ends at 0x08080000.
         command(&mut device, &address_command(0x21, 0x0807_f800)).await;
-        assert_eq!(write_block(&mut device, 3, &[0; 16]).await[0], 0x08);
+        assert_eq!(write_block(&mut device, 3, &[0; 2048]).await[0], 0x08);
         device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
         // A command that DfuSe does not have.
         assert_eq!(command(&mut device, &[0x55]).await[0], 0x0e);

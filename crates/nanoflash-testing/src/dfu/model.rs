@@ -16,6 +16,7 @@ use nanoflash_layout::transport::{
     ControlRequest, Recipient, RequestKind, TransportError, UsbIdentity, UsbInterface,
 };
 
+use super::dfuse::{MAXIMUM_BLOCK, MINIMUM_BLOCK};
 use super::{DfuConfiguration, Fault, MemoryMap, Operation};
 
 // The DFU states.
@@ -446,6 +447,14 @@ impl Model {
         match self.state {
             IDLE | DOWNLOAD_IDLE if !data.is_empty() => {
                 if data.len() > usize::from(self.configuration.transfer_size) {
+                    return Err(self.stall());
+                }
+                // A block of data of a DfuSe device has 2 to 2048 bytes. Block 0 and 1 are for
+                // commands.
+                if self.is_dfuse()
+                    && block >= 2
+                    && !(MINIMUM_BLOCK..=MAXIMUM_BLOCK).contains(&data.len())
+                {
                     return Err(self.stall());
                 }
                 self.pending = Some(Block {

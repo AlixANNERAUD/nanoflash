@@ -9,6 +9,7 @@ use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::UsbProvider;
 
+use super::dfuse::MINIMUM_BLOCK;
 use super::{DfuBackend, Memory, input_error};
 use crate::fetch::buffer_for;
 
@@ -40,8 +41,9 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             check_erase(memory, &what, *region)?;
         }
         let mut placed: Vec<Placed<'_>> = buffer_for(segments.len(), "image list")?;
+        let transfer = u64::from(session.functional.transfer_size).max(MINIMUM_BLOCK as u64);
         for segment in segments.iter().filter(|segment| !segment.data.is_empty()) {
-            placed.push(check_segment(memory, segment)?);
+            placed.push(check_segment(memory, segment, transfer)?);
         }
         placed.sort_by_key(|entry| entry.start);
         for pair in placed.windows(2) {
@@ -149,7 +151,11 @@ pub(super) fn check_erase(memory: &Memory, what: &str, region: Region) -> Result
     Ok(())
 }
 
-fn check_segment<'a>(memory: &Memory, segment: &Segment<'a>) -> Result<Placed<'a>, Error> {
+fn check_segment<'a>(
+    memory: &Memory,
+    segment: &Segment<'a>,
+    transfer: u64,
+) -> Result<Placed<'a>, Error> {
     let what = format!("image \"{}\"", segment.label);
     let length = u64::try_from(segment.data.len()).unwrap_or(u64::MAX);
     let end_offset = segment.offset.saturating_add(length);
@@ -172,6 +178,14 @@ fn check_segment<'a>(memory: &Memory, segment: &Segment<'a>) -> Result<Placed<'a
         .checked_sub(1)
         .and_then(|last| memory.region.page_at(last))
         .ok_or_else(|| input_error(format!("the {what} ends outside the memory")))?;
+    // A device takes 2 bytes at least in a block: the engine sends the last byte with the byte
+    // after it, which must be in the page that the backend erases.
+    if length % transfer == 1 && last.end == end {
+        return Err(input_error(format!(
+            "the {what} ends with a block of one byte at the end of the page at 0x{:x}, and a device takes 2 bytes at least",
+            last.start
+        )));
+    }
     Ok(Placed {
         label: segment.label,
         start,

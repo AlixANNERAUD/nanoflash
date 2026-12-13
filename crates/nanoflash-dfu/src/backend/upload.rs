@@ -14,7 +14,7 @@ use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::{TransportError, UsbDevice};
 
-use super::dfuse::{FIRST_BLOCK, set_pointer};
+use super::dfuse::{FIRST_BLOCK, MINIMUM_BLOCK, read_pair, set_pointer};
 use super::{DfuBackend, Session, input_error};
 use crate::fetch::buffer;
 use crate::request::{abort, device_error, to_idle, upload};
@@ -59,18 +59,34 @@ async fn upload_dfuse<D: UsbDevice>(
     chunks: Chunks<'_>,
 ) -> Result<(), Error> {
     let interface = session.interface;
-    let transfer = usize::from(session.functional.transfer_size).max(1);
+    let transfer = usize::from(session.functional.transfer_size).max(MINIMUM_BLOCK);
+    let limit = session
+        .memory
+        .as_ref()
+        .map_or(u64::MAX, |memory| memory.region.end());
     let wanted = usize::try_from(length).unwrap_or(usize::MAX).min(transfer);
-    let mut bytes = buffer(wanted, "flash read buffer")?;
+    let mut bytes = buffer(wanted.max(MINIMUM_BLOCK), "flash read buffer")?;
     let mut done = 0u64;
     let mut block = None;
     while done < length {
-        let address = start.saturating_add(done);
+        let size = usize::try_from(length.saturating_sub(done))
+            .unwrap_or(usize::MAX)
+            .min(transfer);
+        // A device sends 2 bytes at least: the last byte comes with a neighbour.
+        let (address, skip, request) = if size < MINIMUM_BLOCK {
+            let (address, skip) = read_pair(start.saturating_add(done), limit);
+            (address, skip, MINIMUM_BLOCK)
+        } else {
+            (start.saturating_add(done), 0, size)
+        };
+        // The address of a block is the pointer plus `(block - 2)` times the length of the
+        // request: a block that is shorter than the others (the last one) needs its own pointer.
         let number = match block {
-            Some(number) => number,
-            None => {
-                // The first block, and the block after the 16-bit block number ended. A device
-                // in `dfuUPLOAD-IDLE` does not take a command: it goes to `dfuIDLE` first.
+            Some(number) if !(size < transfer && done > 0) => number,
+            _ => {
+                // The first block, a short block, and the block after the 16-bit block number
+                // ended. A device in `dfuUPLOAD-IDLE` does not take a command: it goes to
+                // `dfuIDLE` first.
                 if done > 0 {
                     abort(device, interface).await?;
                 }
@@ -79,17 +95,19 @@ async fn upload_dfuse<D: UsbDevice>(
                 FIRST_BLOCK
             }
         };
-        let size = usize::try_from(length.saturating_sub(done))
-            .unwrap_or(usize::MAX)
-            .min(transfer);
-        let target = bytes.get_mut(..size).unwrap_or_default();
+        let target = bytes.get_mut(..request).unwrap_or_default();
         let received = upload_block(device, interface, number, target, address).await?;
-        if received != size {
+        if received != request {
             return Err(device_error(format!(
-                "the device sent {received} bytes of the block {number} at 0x{address:08x} instead of {size}"
+                "the device sent {received} bytes of the block {number} at 0x{address:08x} instead of {request}"
             )));
         }
-        chunks(done, target)?;
+        chunks(
+            done,
+            target
+                .get(skip..skip.saturating_add(size))
+                .unwrap_or_default(),
+        )?;
         done = done.saturating_add(u64::try_from(size).unwrap_or(u64::MAX));
         block = number.checked_add(1);
     }

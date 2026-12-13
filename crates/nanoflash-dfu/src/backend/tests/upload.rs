@@ -51,8 +51,9 @@ fn verifies_what_a_dfuse_device_holds() {
     block_on(backend.write(&segments, &mut ())).unwrap();
     let mut events = Events(Vec::new());
     block_on(backend.verify(&segments, &mut events)).unwrap();
-    // The blocks of 2048, 2048 and 904 bytes, from block 2.
-    assert_eq!(uploads(&simulator), [2, 3, 4]);
+    // The blocks of 2048 and 2048 bytes, from block 2, then the block of 904 bytes as block 2 after
+    // a new address pointer.
+    assert_eq!(uploads(&simulator), [2, 3, 2]);
     let done: Vec<u64> = events.0.iter().map(|event| event.done).collect();
     assert_eq!(done, [2048, 4096, 5000]);
     assert!(
@@ -61,14 +62,43 @@ fn verifies_what_a_dfuse_device_holds() {
             .iter()
             .all(|event| event.stage == Stage::Verifying && event.total == 5000)
     );
-    // The address pointer is at the start of the image, and an abort brings the device to dfuIDLE.
+    // The last address pointer is at the short block, and an abort brings the device to dfuIDLE.
     let operations = simulator.operations();
     let pointers: Vec<&Operation> = operations
         .iter()
         .filter(|operation| matches!(operation, Operation::SetPointer(_)))
         .collect();
-    assert_eq!(pointers.last(), Some(&&Operation::SetPointer(0x0800_4000)));
+    assert_eq!(pointers.last(), Some(&&Operation::SetPointer(0x0800_5000)));
     assert_eq!(simulator.state(), 2);
+}
+
+#[test]
+fn reads_a_range_that_ends_with_one_byte() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let data = image(4097);
+    block_on(backend.write(&[segment("application", 0x4000, &data)], &mut ())).unwrap();
+    let mut sink = Collector::default();
+    let region = Region {
+        offset: 0x4000,
+        size: 4097,
+    };
+    block_on(backend.read(region, &mut sink, &mut ())).unwrap();
+    let all: Vec<u8> = sink
+        .chunks
+        .iter()
+        .flat_map(|(_, chunk)| chunk.clone())
+        .collect();
+    assert_eq!(all, data);
+    // One byte at the end of the flash comes with its neighbour before it.
+    let mut sink = Collector::default();
+    let region = Region {
+        offset: 0x7_FFFF,
+        size: 1,
+    };
+    block_on(backend.read(region, &mut sink, &mut ())).unwrap();
+    assert_eq!(sink.chunks, [(0x7_FFFF, vec![0xFF])]);
 }
 
 #[test]

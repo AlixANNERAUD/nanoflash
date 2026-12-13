@@ -1,8 +1,10 @@
 //! The commands of DfuSe, which a device takes as a `DFU_DNLOAD` with block number 0, and the
 //! blocks of data, which start at block number 2.
 //!
-//! The address of a block is the address pointer plus `(block - 2) * transfer size`. After each
-//! request the host asks for the status until the device is idle again.
+//! The address of a block is the address pointer plus `(block - 2)` times the length of the request
+//! (AN3156), not the transfer size of the descriptor. A block shorter than the transfer size
+//! therefore gets a new address pointer and the block number 2. A device takes 2 to 2048 bytes in a
+//! block. After each request the host asks for the status until the device is idle again.
 
 use alloc::format;
 
@@ -15,6 +17,18 @@ const SET_POINTER: u8 = 0x21;
 const ERASE: u8 = 0x41;
 /// The number of the first block of data. The blocks 0 and 1 are for commands.
 pub const FIRST_BLOCK: u16 = 2;
+/// The fewest bytes that a device takes in one block of data.
+pub const MINIMUM_BLOCK: usize = 2;
+
+/// For a last block of one byte at `address` in a memory that ends at `limit`: the address from
+/// which to read `MINIMUM_BLOCK` bytes, and the index of the wanted byte among them.
+pub fn read_pair(address: u64, limit: u64) -> (u64, usize) {
+    if address.saturating_add(MINIMUM_BLOCK as u64) <= limit {
+        (address, 0)
+    } else {
+        (address.saturating_sub(1), 1)
+    }
+}
 
 /// The 32-bit address of a DfuSe command, from the 64-bit address that the layout holds.
 fn word(address: u64) -> Result<[u8; 4], Error> {

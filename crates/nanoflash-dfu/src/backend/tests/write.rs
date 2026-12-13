@@ -52,7 +52,8 @@ fn writes_an_image_after_it_erases_its_page() {
             .iter()
             .all(|byte| *byte == 0xFF)
     );
-    // One page to erase, one address pointer, and three blocks of at most 2048 bytes.
+    // One page to erase, one address pointer, two blocks of 2048 bytes, and a new address pointer
+    // for the block of 904 bytes: its address is the pointer plus (block - 2) times its length.
     assert_eq!(
         changes(&simulator),
         [
@@ -66,6 +67,7 @@ fn writes_an_image_after_it_erases_its_page() {
                 address: 0x0800_0800,
                 length: 2048
             },
+            Operation::SetPointer(0x0800_1000),
             Operation::Write {
                 address: 0x0800_1000,
                 length: 904
@@ -93,6 +95,80 @@ fn writes_an_image_after_it_erases_its_page() {
         (erasing.offset, erasing.done, erasing.total),
         (0, 5000, 5000)
     );
+}
+
+#[test]
+fn writes_and_verifies_images_that_end_with_a_short_block() {
+    // 3000 is 2048 and 952 bytes, 5000 is 2048, 2048 and 904, 4097 ends with one byte.
+    for length in [3000, 5000, 4097, 2049, 1, 2] {
+        let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+        let mut provider = simulator.provider();
+        let mut backend = connected(&simulator, &mut provider);
+        let data = image(length);
+        let segments = [segment("application", 0x4000, &data)];
+        block_on(backend.write(&segments, &mut ())).unwrap();
+        block_on(backend.verify(&segments, &mut ())).unwrap();
+        let flash = simulator.flash();
+        assert_eq!(&flash[0x4000..0x4000 + length], data.as_slice(), "{length}");
+        assert!(
+            flash[0x4000 + length..0x8000]
+                .iter()
+                .all(|byte| *byte == 0xFF)
+        );
+    }
+}
+
+#[test]
+fn a_short_block_has_its_own_address_pointer() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let data = image(3000);
+    block_on(backend.write(&[segment("application", 0, &data)], &mut ())).unwrap();
+    assert_eq!(
+        changes(&simulator),
+        [
+            Operation::Erase(0x0800_0000),
+            Operation::SetPointer(0x0800_0000),
+            Operation::Write {
+                address: 0x0800_0000,
+                length: 2048
+            },
+            Operation::SetPointer(0x0800_0800),
+            Operation::Write {
+                address: 0x0800_0800,
+                length: 952
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_last_byte_goes_in_a_block_of_two() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let data = image(2049);
+    block_on(backend.write(&[segment("application", 0, &data)], &mut ())).unwrap();
+    let writes: Vec<Operation> = changes(&simulator)
+        .into_iter()
+        .filter(|operation| matches!(operation, Operation::Write { .. }))
+        .collect();
+    assert_eq!(
+        writes,
+        [
+            Operation::Write {
+                address: 0x0800_0000,
+                length: 2048
+            },
+            Operation::Write {
+                address: 0x0800_0800,
+                length: 2
+            },
+        ]
+    );
+    assert_eq!(simulator.flash()[0x800], data[2048]);
+    assert_eq!(simulator.flash()[0x801], 0xFF);
 }
 
 #[test]

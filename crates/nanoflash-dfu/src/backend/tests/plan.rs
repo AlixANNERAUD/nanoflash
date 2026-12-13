@@ -170,3 +170,24 @@ fn the_plan_of_a_dfu_1_1_device_is_one_image_at_zero() {
     let error = backend.check_plan(None, &[region], &[]).unwrap_err();
     assert!(message(&error).contains("erases by itself"), "{error}");
 }
+
+#[test]
+fn an_image_does_not_end_with_one_byte_at_the_end_of_a_page() {
+    // A page of 2049 bytes is not a layout of a real device. The last byte of an image of one page
+    // would go alone in a block, and a device takes 2 bytes at least.
+    let mut configuration = flash_configuration(vec![run(4, 2049, 7)]);
+    configuration.transfer_size = 2048;
+    let simulator = DfuSimulator::new(configuration);
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let data = [0u8; 2049];
+    assert!(matches!(
+        backend.check_plan(None, &[], &[segment("a", 0, &data)]),
+        Err(Error::Dfu { .. })
+    ));
+    assert!(
+        backend
+            .check_plan(None, &[], &[segment("a", 0, &data[..2048])])
+            .is_ok()
+    );
+}
