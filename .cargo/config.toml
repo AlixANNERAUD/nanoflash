@@ -1,0 +1,8 @@
+# With resolver 3, Cargo prefers the releases of dependencies that support the `rust-version` of
+# the workspace. The library crates declare 1.88, which is lower than the Rust version that the
+# newest releases of some dependencies need. Without this setting, `cargo update` and Dependabot
+# would select older releases to keep the build possible with 1.88. The project does not pin or
+# select old releases for a lower minimum supported Rust version: the minimum follows the newest
+# dependencies. The task `mise run msrv` checks that the newest releases still build with 1.88.
+[resolver]
+incompatible-rust-versions = "allow"
