@@ -52,7 +52,8 @@ export CARGO_BUILD_JOBS=4
 
 if [ "$(id -u)" -ne 0 ]; then
     cargo build --quiet -p nanoflash-cli -p nanoflash-usb-gadget
-    echo "The test needs root once: it loads kernel modules, mounts FunctionFS and creates a USB gadget."
+    echo "The test needs root once: it loads kernel modules, mounts FunctionFS and creates a" \
+        "USB gadget."
     exec sudo "$script" "$@"
 fi
 
@@ -67,14 +68,15 @@ if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
     # shellcheck disable=SC2016 # the script of `sh -c` expands its own arguments
     runuser -u "$SUDO_USER" -- env "HOME=$home" \
         "PATH=$home/.local/share/mise/shims:$home/.cargo/bin:$PATH" \
-        sh -c 'cd "$1" && cargo build --quiet -p nanoflash-cli -p nanoflash-usb-gadget' sh "$root" ||
-        echo "the build as $SUDO_USER failed" >&2
+        sh -c 'cd "$1" && cargo build --quiet -p nanoflash-cli -p nanoflash-usb-gadget' sh \
+        "$root" || echo "the build as $SUDO_USER failed" >&2
 fi
 
 # stale <program>: the program does not exist, or a source file is newer than it.
 stale() {
     [ ! -x "$1" ] ||
-        [ -n "$(find crates Cargo.toml Cargo.lock \( -name '*.rs' -o -name Cargo.toml -o -name Cargo.lock \) \
+        [ -n "$(find crates Cargo.toml Cargo.lock \
+            \( -name '*.rs' -o -name Cargo.toml -o -name Cargo.lock \) \
             -newer "$1" -print -quit)" ]
 }
 
@@ -115,7 +117,8 @@ check() {
     fi
 }
 
-# lacks <pattern> <file>: the file has no line that matches the pattern (a basic regular expression).
+# lacks <pattern> <file>: the file has no line that matches the pattern (a basic regular
+# expression).
 lacks() {
     ! grep -q "$1" "$2"
 }
@@ -126,13 +129,15 @@ remove_gadget() {
     if [ -d "$directory" ]; then
         printf '\n' >"$directory/UDC" 2>/dev/null || true
     fi
-    awk -v prefix="$work/" '$3 == "functionfs" && index($2, prefix) == 1 { print $2 }' /proc/mounts |
+    awk -v prefix="$work/" \
+        '$3 == "functionfs" && index($2, prefix) == 1 { print $2 }' /proc/mounts |
         while read -r mount_point; do
             umount "$mount_point" 2>/dev/null || true
         done
     [ -d "$directory" ] || return 0
     rm -f "$directory/configs/c.1/ffs.dfu"
-    rmdir "$directory"/configs/c.1/strings/* "$directory/configs/c.1" "$directory/functions/ffs.dfu" \
+    rmdir "$directory"/configs/c.1/strings/* "$directory/configs/c.1" \
+        "$directory/functions/ffs.dfu" \
         "$directory"/strings/* "$directory" 2>/dev/null || true
     if [ -d "$directory" ]; then
         echo "warning: $directory was not removed" >&2
@@ -338,9 +343,11 @@ board=$work/stm32f411.toml
 device=0483:df11:$stm32_serial
 if start_gadget "$dir" --replug && wait_for_usb 0483 df11 "$stm32_serial"; then
     interface=$(usb_device 0483 df11 "$stm32_serial"):1.0
-    check "the kernel shows the interface 0xFE/0x01/0x02" \
-        test "$(cat "$interface/bInterfaceClass" "$interface/bInterfaceSubClass" "$interface/bInterfaceProtocol" | tr '\n' ' ')" = "fe 01 02 "
-    check "the kernel shows four alternate settings" test "$(tr -d ' ' <"$interface/bNumAlternateSettings")" = 4
+    triple=$(cat "$interface/bInterfaceClass" "$interface/bInterfaceSubClass" \
+        "$interface/bInterfaceProtocol" | tr '\n' ' ')
+    check "the kernel shows the interface 0xFE/0x01/0x02" test "$triple" = "fe 01 02 "
+    check "the kernel shows four alternate settings" \
+        test "$(tr -d ' ' <"$interface/bNumAlternateSettings")" = 4
 
     if nanoflash_run "$dir/detect.log" detect --usb-device "$device"; then
         check "detect names the protocol dfu" grep -q 'protocol dfu' "$dir/detect.log"
@@ -359,7 +366,8 @@ if start_gadget "$dir" --replug && wait_for_usb 0483 df11 "$stm32_serial"; then
         show "$dir/flash-a.log"
     fi
     if session_files "$dir" 1; then
-        check "the device holds the image, and 0xFF elsewhere" cmp -s "$dir/flash-1.bin" "$work/expected-a.bin"
+        check "the device holds the image, and 0xFF elsewhere" \
+            cmp -s "$dir/flash-1.bin" "$work/expected-a.bin"
         check "the device saw a leave command" grep -q '^Leave' "$dir/operations-1.txt"
         check "the device saw no mass erase and no read unprotect" \
             lacks 'MassErase\|ReadUnprotect' "$dir/operations-1.txt"
@@ -385,7 +393,8 @@ if start_gadget "$dir" --replug && wait_for_usb 0483 df11 "$stm32_serial"; then
 
     if wait_for_usb 0483 df11 "$stm32_serial"; then
         cp "$work/image-b.bin" "$work/image.bin"
-        if nanoflash_run "$dir/flash-b.log" flash --board "$board" --usb-device "$device" --erase-all; then
+        if nanoflash_run "$dir/flash-b.log" flash --board "$board" --usb-device "$device" \
+            --erase-all; then
             ok "flash of an image of 50000 bytes with --erase-all"
         else
             fail "flash of an image of 50000 bytes with --erase-all"
@@ -414,8 +423,9 @@ board=$work/stm32f411-runtime.toml
 device=0483:5740:$stm32_serial
 if start_gadget "$dir" --runtime --replug && wait_for_usb 0483 5740 "$stm32_serial"; then
     interface=$(usb_device 0483 5740 "$stm32_serial"):1.0
-    check "the kernel shows the interface 0xFE/0x01/0x01" \
-        test "$(cat "$interface/bInterfaceClass" "$interface/bInterfaceSubClass" "$interface/bInterfaceProtocol" | tr '\n' ' ')" = "fe 01 01 "
+    triple=$(cat "$interface/bInterfaceClass" "$interface/bInterfaceSubClass" \
+        "$interface/bInterfaceProtocol" | tr '\n' ' ')
+    check "the kernel shows the interface 0xFE/0x01/0x01" test "$triple" = "fe 01 01 "
     cp "$work/image-a.bin" "$work/image.bin"
     if nanoflash_run "$dir/flash.log" flash --board "$board" --usb-device "$device"; then
         ok "flash through a detach"
@@ -445,7 +455,8 @@ echo "== STM32F411 as an application without bitWillDetach: DFU_DETACH, then a r
 dir=$work/runtime-reset
 board=$work/stm32f411-runtime.toml
 device=0483:5740:$stm32_serial
-if start_gadget "$dir" --runtime --without-will-detach --replug && wait_for_usb 0483 5740 "$stm32_serial"; then
+if start_gadget "$dir" --runtime --without-will-detach --replug &&
+    wait_for_usb 0483 5740 "$stm32_serial"; then
     cp "$work/image-a.bin" "$work/image.bin"
     if nanoflash_run "$dir/flash.log" flash --board "$board" --usb-device "$device"; then
         ok "flash through a detach and a reset of the bus"
