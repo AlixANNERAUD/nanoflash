@@ -35,6 +35,9 @@ pub enum Protocol {
     Avr109,
     /// A UF2 bootloader: it shows a USB drive, and a UF2 file copied to it is written to flash.
     Uf2,
+    /// USB DFU 1.1 and its STMicroelectronics extension, DfuSe: the board shows a USB device
+    /// with a DFU interface, and the host writes flash with control transfers.
+    Dfu,
 }
 
 impl fmt::Display for Protocol {
@@ -46,6 +49,7 @@ impl fmt::Display for Protocol {
             Protocol::Stk500v2 => "stk500v2",
             Protocol::Avr109 => "avr109",
             Protocol::Uf2 => "uf2",
+            Protocol::Dfu => "dfu",
         })
     }
 }
@@ -55,7 +59,9 @@ impl fmt::Display for Protocol {
 /// and erases whole 4 KiB pages, which the 256-byte rows of the SAMD21 divide. The AVR
 /// bootloaders write whole pages: the largest page of the chips of each protocol. The UF2
 /// bootloaders write the blocks of a file: the RP2040 boot ROM erases sectors of 4 KiB, so a
-/// segment that starts inside a sector would lose the bytes before it.
+/// segment that starts inside a sector would lose the bytes before it. DFU is the lowest page
+/// size that a DfuSe memory layout can give (1 KiB on the small STM32 chips): it is a lower bound
+/// for the checks before the connection. The check against the real pages runs after it.
 ///
 /// The match is exhaustive: a new protocol must say its erase unit, because a wrong unit lets an
 /// erase wipe the neighbour of a partition. The flash checks use this function. It is not a
@@ -66,6 +72,7 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
         Protocol::Espressif | Protocol::Samba | Protocol::Uf2 => 0x1000,
         Protocol::Stk500v1 | Protocol::Avr109 => 0x80,
         Protocol::Stk500v2 => 0x100,
+        Protocol::Dfu => 0x400,
     }
 }
 
@@ -78,7 +85,11 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
 #[doc(hidden)]
 pub fn address_limit(protocol: Protocol) -> u64 {
     match protocol {
-        Protocol::Espressif | Protocol::Samba | Protocol::Stk500v2 | Protocol::Uf2 => 1 << 32,
+        Protocol::Espressif
+        | Protocol::Samba
+        | Protocol::Stk500v2
+        | Protocol::Uf2
+        | Protocol::Dfu => 1 << 32,
         Protocol::Stk500v1 | Protocol::Avr109 => 1 << 17,
     }
 }
@@ -98,6 +109,10 @@ pub enum ResetSequence {
     /// Open the port at 1200 baud and close it, then wait for a UF2 drive.
     #[serde(rename = "uf2-touch-1200")]
     Uf2Touch1200,
+    /// Ask the application to detach with the DFU run-time interface, then wait for the device
+    /// of the DFU mode. Only the protocol `dfu` accepts it.
+    #[serde(rename = "dfu-detach")]
+    DfuDetach,
     /// No reset: the board is already in its bootloader.
     None,
     /// Explicit steps.
@@ -114,6 +129,7 @@ impl ResetSequence {
             ResetSequence::EspressifUsbSerialJtag => "espressif-usb-serial-jtag",
             ResetSequence::Touch1200 => "touch-1200",
             ResetSequence::Uf2Touch1200 => "uf2-touch-1200",
+            ResetSequence::DfuDetach => "dfu-detach",
             ResetSequence::None => "none",
             ResetSequence::Custom(_) => "custom",
         }
@@ -636,6 +652,7 @@ mod tests {
             ResetSequence::EspressifUsbSerialJtag,
             ResetSequence::Touch1200,
             ResetSequence::Uf2Touch1200,
+            ResetSequence::DfuDetach,
             ResetSequence::None,
             ResetSequence::Custom(Vec::new()),
         ] {
@@ -966,6 +983,22 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         .unwrap();
         assert_eq!(manifest.boards[0].protocol, Protocol::Uf2);
         assert_eq!(manifest.boards[0].reset, Some(ResetSequence::Uf2Touch1200));
+    }
+
+    #[test]
+    fn dfu_protocol() {
+        assert_eq!(Protocol::Dfu.to_string(), "dfu");
+        let parsed: Protocol = serde_json::from_value("dfu".into()).unwrap();
+        assert_eq!(parsed, Protocol::Dfu);
+        // The smallest page of a DfuSe layout is 1 KiB; the address of a DfuSe command is 32 bits.
+        assert_eq!(erase_unit(Protocol::Dfu), 0x400);
+        assert_eq!(address_limit(Protocol::Dfu), 1 << 32);
+        let manifest = Manifest::parse(
+            "[[board]]\nidentifier = \"black-pill\"\nprotocol = \"dfu\"\nchip = \"stm32f411\"\nreset = \"dfu-detach\"\n",
+        )
+        .unwrap();
+        assert_eq!(manifest.boards[0].protocol, Protocol::Dfu);
+        assert_eq!(manifest.boards[0].reset, Some(ResetSequence::DfuDetach));
     }
 
     #[test]

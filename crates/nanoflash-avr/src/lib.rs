@@ -221,7 +221,7 @@ impl<'p, P: PortProvider> AvrBackend<'p, P> {
             (_, None) => None,
             (_, Some(sequence @ (ResetSequence::None | ResetSequence::Custom(_))))
             | (Dialect::Avr109, Some(sequence @ ResetSequence::Touch1200)) => Some(sequence),
-            // `Touch1200` on STK500v1 and STK500v2, `Uf2Touch1200`, `EspressifClassic`,
+            // `Touch1200` on STK500v1 and STK500v2, `Uf2Touch1200`, `DfuDetach`, `EspressifClassic`,
             // `EspressifUsbSerialJtag`, and a sequence that this match does not know yet.
             (_, Some(sequence)) => {
                 return Err(Error::UnsupportedReset {

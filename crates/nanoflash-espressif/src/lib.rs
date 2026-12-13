@@ -204,7 +204,11 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         options: EspressifOptions,
     ) -> Result<Self, Error> {
         let reset = match reset {
-            Some(sequence @ (ResetSequence::Touch1200 | ResetSequence::Uf2Touch1200)) => {
+            Some(
+                sequence @ (ResetSequence::Touch1200
+                | ResetSequence::Uf2Touch1200
+                | ResetSequence::DfuDetach),
+            ) => {
                 return Err(reset::unsupported(&sequence));
             }
             Some(sequence) => sequence,

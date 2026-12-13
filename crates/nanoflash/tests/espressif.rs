@@ -226,6 +226,7 @@ fn touch_resets_are_refused() {
     for (reset, name) in [
         (ResetSequence::Touch1200, "touch-1200"),
         (ResetSequence::Uf2Touch1200, "uf2-touch-1200"),
+        (ResetSequence::DfuDetach, "dfu-detach"),
     ] {
         let (port, mut provider) = replay(Transcript::default());
         let error = EspressifBackend::new(port, &mut provider, Some(reset), Default::default())

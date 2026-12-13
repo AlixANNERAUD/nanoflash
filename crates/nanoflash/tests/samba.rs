@@ -597,6 +597,7 @@ fn espressif_resets_are_refused() {
             "espressif-usb-serial-jtag",
         ),
         (ResetSequence::Uf2Touch1200, "uf2-touch-1200"),
+        (ResetSequence::DfuDetach, "dfu-detach"),
     ] {
         let (port, mut provider) = replay(Transcript::parse("").unwrap());
         match SambaBackend::new(port, &mut provider, Some(reset), SambaOptions::default()) {

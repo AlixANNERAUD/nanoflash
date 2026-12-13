@@ -106,6 +106,7 @@ impl<'p, P: PortProvider> SambaBackend<'p, P> {
             None => ResetSequence::Touch1200,
             Some(
                 sequence @ (ResetSequence::Uf2Touch1200
+                | ResetSequence::DfuDetach
                 | ResetSequence::EspressifClassic
                 | ResetSequence::EspressifUsbSerialJtag),
             ) => {

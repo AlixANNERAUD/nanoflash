@@ -470,6 +470,7 @@ fn resets_that_do_not_apply_are_refused() {
         (Protocol::Stk500v1, ResetSequence::Touch1200),
         (Protocol::Stk500v2, ResetSequence::Uf2Touch1200),
         (Protocol::Avr109, ResetSequence::EspressifClassic),
+        (Protocol::Avr109, ResetSequence::DfuDetach),
     ] {
         let (port, mut provider) = replay(Transcript::default());
         let name = reset.to_string();
