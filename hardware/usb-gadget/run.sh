@@ -168,6 +168,8 @@ module_loaded() {
 
 cleanup() {
     status=$?
+    # A failed step of the cleanup must not stop the steps after it.
+    set +e
     # A second signal must not stop the cleanup: it waits up to 10 seconds for the gadget program.
     trap '' INT TERM HUP
     trap - EXIT
