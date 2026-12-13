@@ -34,6 +34,10 @@ use nanoflash_testing::DfuSimulator;
 
 /// How long a control transfer to the simulator may take. The simulator does not wait.
 const TIMEOUT: Duration = Duration::from_secs(1);
+/// How long the program waits, after the host selected the configuration again, before the device
+/// goes away. A real device needs a moment to start its new firmware, and the host needs a moment
+/// to end its reset: a device that goes away at once can make the reset of the host fail.
+const REBOOT_DELAY: Duration = Duration::from_millis(100);
 /// The size of one event of FunctionFS: the setup packet of 8 bytes, the type and 3 bytes of
 /// padding.
 pub const EVENT_SIZE: usize = 12;
@@ -250,7 +254,11 @@ impl Function {
                         }
                     }
                     Event::Disable => self.bus_reset(),
-                    Event::Enable if self.change_after_enable => return Ok(Exit::ModeChanged),
+                    Event::Enable if self.change_after_enable => {
+                        // The kernel and the host still finish the reset when the event comes.
+                        std::thread::sleep(REBOOT_DELAY);
+                        return Ok(Exit::ModeChanged);
+                    }
                     Event::Bind
                     | Event::Enable
                     | Event::Suspend
