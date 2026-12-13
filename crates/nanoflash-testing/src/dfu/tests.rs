@@ -145,6 +145,29 @@ fn a_download_is_manifested_and_the_device_goes_back_to_idle() {
 }
 
 #[test]
+fn a_tolerant_device_starts_the_new_firmware_at_a_bus_reset() {
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1());
+    let mut device = simulator.device();
+    block_on(async {
+        download(&mut device, &image(), 64).await;
+        wait_for(&mut device, 2).await;
+        assert!(!simulator.application_started());
+        device.reset().await.unwrap();
+    });
+    assert!(simulator.application_started());
+    assert_eq!(&simulator.flash()[..200], image().as_slice());
+}
+
+#[test]
+fn a_bus_reset_before_a_manifestation_keeps_the_device_in_the_dfu_mode() {
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1());
+    let mut device = simulator.device();
+    block_on(device.reset()).unwrap();
+    assert!(!simulator.application_started());
+    assert!(simulator.is_in_dfu_mode());
+}
+
+#[test]
 fn a_device_that_is_not_tolerant_waits_for_a_reset_and_starts_the_application() {
     let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1().with_attributes(0x03));
     let mut device = simulator.device();

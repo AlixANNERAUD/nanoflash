@@ -95,6 +95,8 @@ pub(super) struct Model {
     pub(super) busy_until: u64,
     detach_deadline: Option<u64>,
     pub(super) pending: Option<Block>,
+    /// A manifestation ended, and the new firmware waits for a bus reset to run.
+    manifested: bool,
     pub(super) expected_block: u16,
     image: Vec<u8>,
     upload_offset: usize,
@@ -145,6 +147,7 @@ impl Model {
             busy_until: 0,
             detach_deadline: None,
             pending: None,
+            manifested: false,
             expected_block: 0,
             image: Vec::new(),
             upload_offset: 0,
@@ -211,6 +214,7 @@ impl Model {
         self.generation = self.generation.wrapping_add(1);
         self.status = OK;
         self.pending = None;
+        self.manifested = false;
         self.detach_deadline = None;
         self.state = match bus {
             Bus::Runtime => APP_IDLE,
@@ -239,6 +243,8 @@ impl Model {
             (Bus::Runtime, APP_DETACH) => self.enter_dfu_mode(),
             (Bus::Runtime, _) => self.appear(Bus::Runtime),
             (Bus::Dfu, MANIFEST_WAIT_RESET) => self.start_application(),
+            // A device that stayed on the bus after the manifestation runs the new firmware.
+            (Bus::Dfu, _) if self.manifested => self.start_application(),
             (Bus::Dfu, _) => self.appear(Bus::Dfu),
             (Bus::Application | Bus::Absent, _) => {}
         }
@@ -590,6 +596,7 @@ impl Model {
         }
         self.image.clear();
         self.expected_block = 0;
+        self.manifested = true;
         self.state = if self.configuration.attributes & 0x04 != 0 {
             IDLE
         } else {
