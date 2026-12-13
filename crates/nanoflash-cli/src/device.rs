@@ -521,6 +521,7 @@ pub fn summary_text(summary: &FlashSummary) -> String {
 
 pub struct DetectArguments<'a> {
     pub port: Option<&'a str>,
+    pub usb_device: Option<&'a str>,
     pub protocol: Option<ProtocolArgument>,
     pub progress: Option<ProgressFormat>,
     pub json: bool,
@@ -529,6 +530,16 @@ pub struct DetectArguments<'a> {
 }
 
 pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure> {
+    let usb = arguments.usb_device.is_some() || arguments.protocol == Some(ProtocolArgument::Dfu);
+    if usb {
+        let chip = crate::usb::detect_chip(arguments)?;
+        return Ok(detect_output(&chip, arguments.json));
+    }
+    if arguments.port.is_none() && arguments.replay.is_none() {
+        return Err(input(
+            "detect needs --port (or --usb-device for a device of the protocol dfu)".to_string(),
+        ));
+    }
     let connection = Connection {
         port: arguments.port,
         replay: arguments.replay,
@@ -544,12 +555,18 @@ pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure
                 ProtocolArgument::Stk500v1 => Protocol::Stk500v1,
                 ProtocolArgument::Stk500v2 => Protocol::Stk500v2,
                 ProtocolArgument::Avr109 => Protocol::Avr109,
+                ProtocolArgument::Dfu => Protocol::Dfu,
             }),
             progress: progress_format(arguments.progress, arguments.json),
         },
     )?;
-    if arguments.json {
-        return Ok(output::detect_json(&chip));
+    Ok(detect_output(&chip, arguments.json))
+}
+
+/// The text or the JSON document that `detect` prints for a chip.
+fn detect_output(chip: &ChipInformation, json: bool) -> String {
+    if json {
+        return output::detect_json(chip);
     }
     let flash = chip
         .flash_size
@@ -565,7 +582,7 @@ pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure
         .writable_to
         .map_or_else(String::new, |offset| format!("writable to {offset:#x}\n"));
     let writable = format!("{writable_from}{writable_to}");
-    Ok(format!(
+    format!(
         "protocol {}\nchip {}\nflash {flash}\n{writable}usb {usb}\nsecure download mode {}\n",
         chip.protocol,
         chip.chip,
@@ -574,7 +591,7 @@ pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure
         } else {
             "no"
         }
-    ))
+    )
 }
 
 /// The state of DTR and RTS after the monitor opens a port.

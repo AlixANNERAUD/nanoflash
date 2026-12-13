@@ -96,6 +96,14 @@ enum Command {
         /// The serial port; by default the only one that suits the board.
         #[arg(long, conflicts_with = "replay")]
         port: Option<String>,
+        /// The USB device of a board with the protocol dfu, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only USB device that the board lists.
+        #[arg(
+            long,
+            value_name = "DEVICE",
+            conflicts_with = "port",
+            conflicts_with = "replay"
+        )]
+        usb_device: Option<String>,
         /// The board of the manifest to read, when the device cannot tell; by default the one the Cargo package names.
         #[arg(long)]
         board_identifier: Option<String>,
@@ -133,10 +141,18 @@ enum Command {
     },
     /// Connect to a device and tell what chip it is.
     Detect {
-        /// The serial port.
-        #[arg(long, conflicts_with = "replay", required_unless_present = "replay")]
+        /// The serial port. Not needed with --replay, with --usb-device or with --protocol dfu.
+        #[arg(long, conflicts_with = "replay", conflicts_with = "usb_device")]
         port: Option<String>,
-        /// The protocol of the device, when its USB identity does not tell.
+        /// The USB device of the protocol dfu, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only device 0483:df11 (the system bootloader of an STM32).
+        #[arg(
+            long,
+            value_name = "DEVICE",
+            conflicts_with = "port",
+            conflicts_with = "replay"
+        )]
+        usb_device: Option<String>,
+        /// The protocol of the device, when its USB identity does not tell. With --replay, "dfu" tells that the transcript is a USB session.
         #[arg(long, value_enum)]
         protocol: Option<ProtocolArgument>,
         /// How to report progress on standard error; quiet with --json.
@@ -339,6 +355,8 @@ enum ProtocolArgument {
     Stk500v2,
     /// AVR109: Arduino Leonardo, Micro, Pro Micro (Caterina).
     Avr109,
+    /// USB DFU: the system bootloader of an STM32, found by its USB identity, not a serial port.
+    Dfu,
 }
 
 #[derive(Debug, Subcommand)]
@@ -558,6 +576,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
         Command::Read {
             board,
             port,
+            usb_device,
             board_identifier,
             partition,
             address,
@@ -577,6 +596,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
                     read::read_command(&read::ReadArguments {
                         board: &choice.manifest,
                         port: port.as_deref(),
+                        usb_device: usb_device.as_deref(),
                         board_identifier: choice.board_identifier.as_deref(),
                         partition: partition.as_deref(),
                         address: address.as_deref(),
@@ -595,6 +615,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
         ),
         Command::Detect {
             port,
+            usb_device,
             protocol,
             progress,
             json,
@@ -604,6 +625,7 @@ fn run(command: Command) -> (Mode, Result<String, Failure>) {
             Mode::document(json),
             device::detect_command(&device::DetectArguments {
                 port: port.as_deref(),
+                usb_device: usb_device.as_deref(),
                 protocol,
                 progress,
                 json,

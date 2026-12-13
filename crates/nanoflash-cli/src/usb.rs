@@ -6,7 +6,8 @@ use crate::device::{Reporter, progress_format};
 use crate::output::Failure;
 use crate::source::FileSource;
 use nanoflash::Error;
-use nanoflash::flash::{FlashOptions, FlashReport, Hooks, flash_usb};
+use nanoflash::backend::{BackendOptions, ChipInformation};
+use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect_usb, flash_usb};
 use nanoflash::manifest::{Manifest, Protocol};
 use nanoflash::native_usb::{NativeUsbProvider, UsbDeviceInformation, list_devices};
 use nanoflash::testing::{UsbTranscript, record_usb, replay_usb};
@@ -291,6 +292,55 @@ pub(crate) fn flash_command(arguments: UsbFlashArguments<'_>) -> Result<String, 
         },
     )?;
     Ok(crate::device::flash_output(&report, arguments.json))
+}
+
+struct DetectOperation {
+    progress: ProgressFormat,
+}
+
+impl UsbOperation for DetectOperation {
+    type Output = ChipInformation;
+
+    async fn run<U: UsbProvider>(
+        self,
+        device: U::Device,
+        provider: &mut U,
+    ) -> Result<ChipInformation, Error> {
+        let mut reporter = Reporter::new(self.progress);
+        detect_usb(device, provider, &BackendOptions::default(), &mut reporter).await
+    }
+}
+
+/// The system bootloader of an STM32: the device that `detect` looks for when it is not told.
+fn default_filters() -> Vec<DeviceFilter> {
+    vec![DeviceFilter {
+        vendor: 0x0483,
+        product: Some(0xdf11),
+        serial_number: None,
+    }]
+}
+
+/// Tells what chip a DFU device is.
+pub(crate) fn detect_chip(
+    arguments: &crate::device::DetectArguments<'_>,
+) -> Result<ChipInformation, Failure> {
+    if arguments.port.is_some() {
+        return Err(input(
+            "a device of the protocol dfu has no serial port: use --usb-device".to_string(),
+        ));
+    }
+    let connection = UsbConnection {
+        device: arguments.usb_device,
+        replay: arguments.replay,
+        record: arguments.record,
+        filters: default_filters(),
+    };
+    connect(
+        &connection,
+        DetectOperation {
+            progress: progress_format(arguments.progress, arguments.json),
+        },
+    )
 }
 
 #[cfg(test)]

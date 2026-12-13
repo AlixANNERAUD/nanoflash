@@ -220,3 +220,93 @@ fn a_dfu_board_cannot_run_an_application() {
     assert!(stderr.contains("`run` does not work"), "{stderr}");
     assert!(stderr.contains("dfu"), "{stderr}");
 }
+
+fn read_replaying(name: &str, directory: &Path, extra: &[&str]) -> Output {
+    let manifest = board(directory);
+    let transcript = transcript(name);
+    let output = directory.join("flash.bin");
+    let mut arguments = vec![
+        "read",
+        "--board",
+        path_text(&manifest),
+        "--address",
+        "0",
+        "--size",
+        "0x1000",
+        "--output",
+        path_text(&output),
+        "--replay",
+        path_text(&transcript),
+    ];
+    arguments.extend_from_slice(extra);
+    run(&arguments)
+}
+
+#[test]
+fn read_replays_a_dfu_transcript() {
+    let directory = scratch();
+    let output = read_replaying("stm32f411-read.txt", directory.path(), &["--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["ok"], true);
+    let bytes = fs::read(directory.path().join("flash.bin")).unwrap();
+    assert_eq!(bytes.len(), 0x1000);
+    assert!(bytes.iter().all(|byte| *byte == 0xff));
+}
+
+#[test]
+fn a_read_protected_device_leaves_no_file_and_explains() {
+    let directory = scratch();
+    let output = read_replaying("stm32f411-read-protected.txt", directory.path(), &[]);
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("read protection"), "{stderr}");
+    assert!(!directory.path().join("flash.bin").exists());
+}
+
+#[test]
+fn a_dfu_board_has_no_serial_port_for_a_read() {
+    let directory = scratch();
+    let manifest = board(directory.path());
+    let output = directory.path().join("flash.bin");
+    let result = run(&[
+        "read",
+        "--board",
+        path_text(&manifest),
+        "--port",
+        "/dev/ttyUSB0",
+        "--output",
+        path_text(&output),
+    ]);
+    let stderr = text(&result.stderr);
+    assert_eq!(result.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("--usb-device"), "{stderr}");
+}
+
+#[test]
+fn detect_replays_a_dfu_transcript() {
+    let transcript = transcript("stm32f411-detect.txt");
+    let output = run(&[
+        "detect",
+        "--protocol",
+        "dfu",
+        "--replay",
+        path_text(&transcript),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("protocol dfu"), "{stdout}");
+    assert!(stdout.contains("chip stm32"), "{stdout}");
+    assert!(stdout.contains("flash 512 KiB"), "{stdout}");
+    assert!(stdout.contains("usb 0483:df11"), "{stdout}");
+}
+
+#[test]
+fn detect_without_a_device_lists_the_usb_devices_that_were_found() {
+    let output = run(&["detect", "--usb-device", "0000:0001", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let message = document["errors"][0]["message"].as_str().unwrap();
+    assert!(message.contains("0000:0001"), "{message}");
+    assert!(message.contains("USB devices found"), "{message}");
+}

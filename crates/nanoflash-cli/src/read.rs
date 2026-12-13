@@ -6,9 +6,9 @@ use crate::output::{self, Failure};
 use crate::source::{self, FileSource};
 use nanoflash::Error;
 use nanoflash::backend::{BackendOptions, Region};
-use nanoflash::flash::{ReadHooks, ReadOptions, ReadRange, ReadReport, read};
+use nanoflash::flash::{ReadHooks, ReadOptions, ReadRange, ReadReport, read, read_usb};
 use nanoflash::quantity;
-use nanoflash::transport::PortProvider;
+use nanoflash::transport::{PortProvider, UsbProvider};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -38,6 +38,7 @@ fn signal_flag() -> Result<Arc<AtomicBool>, Failure> {
 pub struct ReadArguments<'a> {
     pub board: &'a Path,
     pub port: Option<&'a str>,
+    pub usb_device: Option<&'a str>,
     pub board_identifier: Option<&'a str>,
     pub partition: Option<&'a str>,
     pub address: Option<&'a str>,
@@ -91,6 +92,31 @@ impl Operation for ReadOperation {
         let report = read(
             &self.manifest,
             port,
+            provider,
+            ReadHooks {
+                source: &mut self.source,
+                progress: &mut reporter,
+                sink: &mut self.output,
+            },
+            &self.options,
+        )
+        .await?;
+        Ok((report, self.output))
+    }
+}
+
+impl crate::usb::UsbOperation for ReadOperation {
+    type Output = (ReadReport, TemporaryOutput);
+
+    async fn run<U: UsbProvider>(
+        mut self,
+        device: U::Device,
+        provider: &mut U,
+    ) -> Result<(ReadReport, TemporaryOutput), Error> {
+        let mut reporter = Reporter::new(self.progress);
+        let report = read_usb(
+            &self.manifest,
+            device,
             provider,
             ReadHooks {
                 source: &mut self.source,
@@ -205,34 +231,57 @@ fn read_with_flag(
             arguments.output.display()
         ))
     })?;
-    let connection = Connection {
-        port: arguments.port,
-        replay: arguments.replay,
-        record: arguments.record,
-        filters: board_filters(&manifest, arguments.board_identifier),
-    };
-    let (report, output) = connect(
-        &connection,
-        ReadOperation {
-            manifest,
-            source,
-            options: ReadOptions {
-                board_identifier: arguments.board_identifier.map(String::from),
-                range,
-                backend: BackendOptions {
-                    baud_rate: arguments.baud_rate,
-                    no_stub: arguments.no_stub,
-                    ..BackendOptions::default()
-                },
-            },
-            progress: progress_format(arguments.progress, arguments.json),
-            output: TemporaryOutput {
-                file,
-                interrupted: Arc::clone(interrupted),
+    let usb = crate::usb::is_usb_flash(&manifest, arguments.board_identifier);
+    if usb && arguments.port.is_some() {
+        return Err(Failure::Input(
+            "a board with the protocol dfu has no serial port: use --usb-device".to_string(),
+        ));
+    }
+    if !usb && arguments.usb_device.is_some() {
+        return Err(Failure::Input(
+            "--usb-device is for a board with the protocol dfu".to_string(),
+        ));
+    }
+    let operation = ReadOperation {
+        options: ReadOptions {
+            board_identifier: arguments.board_identifier.map(String::from),
+            range,
+            backend: BackendOptions {
+                baud_rate: arguments.baud_rate,
+                no_stub: arguments.no_stub,
+                ..BackendOptions::default()
             },
         },
-    )
-    .map_err(|failure| match failure {
+        progress: progress_format(arguments.progress, arguments.json),
+        output: TemporaryOutput {
+            file,
+            interrupted: Arc::clone(interrupted),
+        },
+        source,
+        manifest,
+    };
+    let result = if usb {
+        crate::usb::connect(
+            &crate::usb::UsbConnection {
+                device: arguments.usb_device,
+                replay: arguments.replay,
+                record: arguments.record,
+                filters: board_filters(&operation.manifest, arguments.board_identifier),
+            },
+            operation,
+        )
+    } else {
+        connect(
+            &Connection {
+                port: arguments.port,
+                replay: arguments.replay,
+                record: arguments.record,
+                filters: board_filters(&operation.manifest, arguments.board_identifier),
+            },
+            operation,
+        )
+    };
+    let (report, output) = result.map_err(|failure| match failure {
         // The file is dropped with the operation: no part of the flash stays on the disk.
         Failure::Error(Error::ReadOutput { message, .. }) if message == INTERRUPTED => {
             interruption()
@@ -344,6 +393,7 @@ mod tests {
         ReadArguments {
             board,
             port: None,
+            usb_device: None,
             board_identifier: None,
             partition: None,
             address: Some("0x1fc0"),
