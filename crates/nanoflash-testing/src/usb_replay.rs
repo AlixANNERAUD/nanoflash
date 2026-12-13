@@ -1,0 +1,462 @@
+//! A USB device that follows a transcript and reports where the host diverges from it.
+
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use super::replay::step;
+use super::transcript::{HostToken, OpenFailure};
+use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
+use nanoflash_layout::transport::{
+    ControlRequest, DeviceFilter, Duration, TransportError, UsbDevice, UsbIdentity, UsbProvider,
+};
+
+struct State {
+    events: Vec<UsbEntry>,
+    /// The index of the next event.
+    next: usize,
+}
+
+/// Compares the bytes that the host sends with the tokens of a line.
+fn match_tokens(tokens: &[HostToken], data: &[u8]) -> Result<(), String> {
+    let (mut position, mut count) = (0, 0);
+    for &byte in data {
+        (position, count) = step(tokens, position, count, byte)?;
+    }
+    if position < tokens.len() {
+        return Err(format!(
+            "the host sent {} bytes, fewer than the transcript has",
+            data.len()
+        ));
+    }
+    Ok(())
+}
+
+impl State {
+    fn event(&self) -> Option<&UsbEvent> {
+        self.events.get(self.next).map(|entry| &entry.event)
+    }
+
+    fn line(&self) -> usize {
+        self.events
+            .get(self.next)
+            .or(self.events.last())
+            .map_or(0, |entry| entry.line)
+    }
+
+    fn unexpected(&self, got: &str) -> TransportError {
+        match self.events.get(self.next) {
+            Some(entry) => TransportError::Replay {
+                line: entry.line,
+                message: format!("expected {}, got {got}", entry.event),
+            },
+            None => TransportError::Replay {
+                line: self.line(),
+                message: format!("expected the end of the transcript, got {got}"),
+            },
+        }
+    }
+
+    /// The failure that the event at the cursor tells, which it consumes.
+    fn failure(&mut self) -> Option<TransportError> {
+        let error = match self.event()? {
+            UsbEvent::Stall => TransportError::Stall,
+            UsbEvent::Timeout => TransportError::Io {
+                message: "timed out".to_string(),
+            },
+            UsbEvent::Disconnect => TransportError::Disconnected,
+            _ => return None,
+        };
+        self.next += 1;
+        Some(error)
+    }
+
+    /// Consumes the event at the cursor when it is `expected`, then the failure after it, if any.
+    fn call(&mut self, expected: &UsbEvent) -> Result<(), TransportError> {
+        if self.event() != Some(expected) {
+            return Err(self.unexpected(&expected.to_string()));
+        }
+        self.next += 1;
+        self.failure().map_or(Ok(()), Err)
+    }
+
+    fn control_in(
+        &mut self,
+        request: ControlRequest,
+        buffer: &mut [u8],
+    ) -> Result<usize, TransportError> {
+        let expected = UsbEvent::In {
+            request,
+            length: buffer.len(),
+        };
+        if self.event() != Some(&expected) {
+            return Err(self.unexpected(&expected.to_string()));
+        }
+        let request_line = self.line();
+        self.next += 1;
+        if let Some(error) = self.failure() {
+            return Err(error);
+        }
+        let Some(UsbEvent::Answer(bytes)) = self.event() else {
+            return Err(TransportError::Replay {
+                line: request_line,
+                message: "the transcript has no answer for this request".to_string(),
+            });
+        };
+        let line = self.line();
+        let Some(destination) = buffer.get_mut(..bytes.len()) else {
+            return Err(TransportError::Replay {
+                line,
+                message: format!(
+                    "the answer has {} bytes, the request has room for {}",
+                    bytes.len(),
+                    buffer.len()
+                ),
+            });
+        };
+        destination.copy_from_slice(bytes);
+        let count = bytes.len();
+        self.next += 1;
+        Ok(count)
+    }
+
+    fn control_out(&mut self, request: ControlRequest, data: &[u8]) -> Result<(), TransportError> {
+        let line = self.line();
+        match self.event() {
+            Some(UsbEvent::Out {
+                request: expected,
+                data: tokens,
+            }) if *expected == request => {
+                match_tokens(tokens, data)
+                    .map_err(|message| TransportError::Replay { line, message })?;
+            }
+            _ => {
+                let got = UsbEvent::Out {
+                    request,
+                    data: data.iter().map(|byte| HostToken::Byte(*byte)).collect(),
+                };
+                return Err(self.unexpected(&got.to_string()));
+            }
+        }
+        self.next += 1;
+        self.failure().map_or(Ok(()), Err)
+    }
+}
+
+/// The device of a replayed USB session.
+pub struct UsbReplayDevice {
+    state: Rc<RefCell<State>>,
+    identity: UsbIdentity,
+}
+
+/// The provider of a replayed USB session.
+pub struct UsbReplayProvider {
+    state: Rc<RefCell<State>>,
+}
+
+/// Replays `transcript`: the device starts with its identity, the provider opens the devices of
+/// its `! reopen` events, and both consume the same events in order.
+pub fn replay_usb(transcript: UsbTranscript) -> (UsbReplayDevice, UsbReplayProvider) {
+    let state = Rc::new(RefCell::new(State {
+        events: transcript.events,
+        next: 0,
+    }));
+    (
+        UsbReplayDevice {
+            state: Rc::clone(&state),
+            identity: transcript.identity,
+        },
+        UsbReplayProvider { state },
+    )
+}
+
+impl UsbReplayProvider {
+    /// Fails, naming the line of the first event that was never reached.
+    pub fn finish(&self) -> Result<(), TransportError> {
+        let state = self.state.borrow();
+        match state.events.get(state.next) {
+            None => Ok(()),
+            Some(entry) => Err(TransportError::Replay {
+                line: entry.line,
+                message: format!("the session ended before {}", entry.event),
+            }),
+        }
+    }
+}
+
+impl UsbDevice for UsbReplayDevice {
+    async fn control_in(
+        &mut self,
+        request: ControlRequest,
+        buffer: &mut [u8],
+        _timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        self.state.borrow_mut().control_in(request, buffer)
+    }
+
+    async fn control_out(
+        &mut self,
+        request: ControlRequest,
+        data: &[u8],
+        _timeout: Duration,
+    ) -> Result<(), TransportError> {
+        self.state.borrow_mut().control_out(request, data)
+    }
+
+    async fn select_interface(
+        &mut self,
+        interface: u8,
+        alternate: u8,
+    ) -> Result<(), TransportError> {
+        self.state.borrow_mut().call(&UsbEvent::Select {
+            interface,
+            alternate,
+        })
+    }
+
+    async fn reset(&mut self) -> Result<(), TransportError> {
+        self.state.borrow_mut().call(&UsbEvent::Reset)
+    }
+
+    async fn sleep(&mut self, duration: Duration) {
+        // The trait gives a sleep no way to fail; a divergence surfaces at the next fallible
+        // call or at `finish`, because the event is left unconsumed.
+        let mut state = self.state.borrow_mut();
+        if state.event() == Some(&UsbEvent::Sleep(duration)) {
+            state.next += 1;
+        }
+    }
+
+    fn identity(&self) -> UsbIdentity {
+        self.identity.clone()
+    }
+}
+
+impl UsbProvider for UsbReplayProvider {
+    type Device = UsbReplayDevice;
+
+    async fn open(
+        &mut self,
+        filter: &DeviceFilter,
+        _timeout: Duration,
+    ) -> Result<UsbReplayDevice, TransportError> {
+        let mut state = self.state.borrow_mut();
+        if let Some(UsbEvent::OpenFails(failure)) = state.event() {
+            let filter = filter.to_string();
+            let error = match failure {
+                OpenFailure::NotFound => TransportError::NotFound { filter },
+                OpenFailure::NotGranted => TransportError::NotGranted { filter },
+            };
+            state.next += 1;
+            return Err(error);
+        }
+        // The device of the transcript must be one that the filter selects.
+        let identity = match state.event() {
+            Some(UsbEvent::Reopen(identity)) if filter.matches(identity) => identity.clone(),
+            _ => return Err(state.unexpected(&format!("an open of {filter}"))),
+        };
+        state.next += 1;
+        drop(state);
+        Ok(UsbReplayDevice {
+            state: Rc::clone(&self.state),
+            identity,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nanoflash_layout::transport::{Recipient, RequestKind};
+    use pollster::block_on;
+
+    const TIMEOUT: Duration = Duration::from_millis(100);
+
+    const GET_DESCRIPTOR: ControlRequest = ControlRequest {
+        kind: RequestKind::Standard,
+        recipient: Recipient::Device,
+        request: 6,
+        value: 0x0200,
+        index: 0,
+    };
+
+    const fn dfu(request: u8, value: u16) -> ControlRequest {
+        ControlRequest {
+            kind: RequestKind::Class,
+            recipient: Recipient::Interface,
+            request,
+            value,
+            index: 0,
+        }
+    }
+
+    fn device(text: &str) -> (UsbReplayDevice, UsbReplayProvider) {
+        replay_usb(UsbTranscript::parse(&format!("! identity 0483:df11 abc\n{text}")).unwrap())
+    }
+
+    #[test]
+    fn replay_follows_the_transcript() {
+        let (mut device, provider) = device(
+            "> in standard device 06 0200 0000 len 8\n< 09 02 36\n\
+             > select 0 1\n\
+             > out class interface 01 0000 0000 21 .. 08\n\
+             > in class interface 03 0000 0000 len 6\n< 00 64 00 00 04 00\n\
+             ! sleep 100\n\
+             > out class interface 01 0002 0000 ..4\n\
+             > reset\n",
+        );
+        assert_eq!(device.identity().serial_number.as_deref(), Some("abc"));
+        block_on(async {
+            let mut buffer = [0u8; 8];
+            let count = device
+                .control_in(GET_DESCRIPTOR, &mut buffer, TIMEOUT)
+                .await
+                .unwrap();
+            assert_eq!((count, &buffer[..3]), (3, &[9, 2, 0x36][..]));
+            device.select_interface(0, 1).await.unwrap();
+            device
+                .control_out(dfu(1, 0), &[0x21, 1, 2, 3, 8], TIMEOUT)
+                .await
+                .unwrap();
+            let mut status = [0u8; 6];
+            assert_eq!(
+                device.control_in(dfu(3, 0), &mut status, TIMEOUT).await,
+                Ok(6)
+            );
+            assert_eq!(status, [0, 0x64, 0, 0, 4, 0]);
+            device.sleep(Duration::from_millis(100)).await;
+            device
+                .control_out(dfu(1, 2), &[9, 9, 9, 9], TIMEOUT)
+                .await
+                .unwrap();
+            device.reset().await.unwrap();
+        });
+        provider.finish().unwrap();
+    }
+
+    #[test]
+    fn a_failure_line_fails_the_call_before_it() {
+        let (mut device, provider) = device(
+            "> in class interface 03 0000 0000 len 6\n! stall\n\
+             > out class interface 01 0000 0000\n! timeout\n\
+             > select 0 0\n! disconnect\n\
+             > reset\n\
+             > in class interface 03 0000 0000 len 6\n< \n",
+        );
+        block_on(async {
+            let mut status = [0u8; 6];
+            assert_eq!(
+                device.control_in(dfu(3, 0), &mut status, TIMEOUT).await,
+                Err(TransportError::Stall)
+            );
+            assert_eq!(
+                device.control_out(dfu(1, 0), &[], TIMEOUT).await,
+                Err(TransportError::Io {
+                    message: "timed out".into()
+                })
+            );
+            assert_eq!(
+                device.select_interface(0, 0).await,
+                Err(TransportError::Disconnected)
+            );
+            device.reset().await.unwrap();
+            // A zero-length answer is an answer.
+            assert_eq!(
+                device.control_in(dfu(3, 0), &mut status, TIMEOUT).await,
+                Ok(0)
+            );
+        });
+        provider.finish().unwrap();
+    }
+
+    #[test]
+    fn replay_reports_divergence() {
+        let line_of = |error: TransportError| match error {
+            TransportError::Replay { line, message } => (line, message),
+            other => panic!("{other:?}"),
+        };
+        // A different request.
+        let (mut device, _) = device("> in standard device 06 0200 0000 len 8\n< 00\n");
+        let mut buffer = [0u8; 8];
+        let (line, message) =
+            line_of(block_on(device.control_in(dfu(3, 0), &mut buffer, TIMEOUT)).unwrap_err());
+        assert_eq!(line, 2);
+        assert!(
+            message.contains("expected > in standard device"),
+            "{message}"
+        );
+        // A different buffer length.
+        let mut short = [0u8; 4];
+        let (_, message) =
+            line_of(block_on(device.control_in(GET_DESCRIPTOR, &mut short, TIMEOUT)).unwrap_err());
+        assert!(message.contains("len 4"), "{message}");
+        // Different data.
+        let (mut device, _) = self::device("> out class interface 01 0000 0000 21 00\n");
+        let (line, message) =
+            line_of(block_on(device.control_out(dfu(1, 0), &[0x21, 1], TIMEOUT)).unwrap_err());
+        assert_eq!(line, 2);
+        assert!(message.contains("expected 00, got 01"), "{message}");
+        let (_, message) =
+            line_of(block_on(device.control_out(dfu(1, 0), &[0x21], TIMEOUT)).unwrap_err());
+        assert!(message.contains("fewer than the transcript"), "{message}");
+        // An answer that does not fit, and a request without an answer.
+        let (mut device, _) = self::device("> in class interface 03 0000 0000 len 2\n< 01 02 03\n");
+        let (line, message) =
+            line_of(block_on(device.control_in(dfu(3, 0), &mut short[..2], TIMEOUT)).unwrap_err());
+        assert_eq!(line, 3);
+        assert!(message.contains("room for 2"), "{message}");
+        let (mut device, _) = self::device("> in class interface 03 0000 0000 len 2\n> reset\n");
+        let (line, message) =
+            line_of(block_on(device.control_in(dfu(3, 0), &mut short[..2], TIMEOUT)).unwrap_err());
+        assert_eq!(line, 2);
+        assert!(message.contains("no answer"), "{message}");
+        // The end of the transcript, and a step that was never reached.
+        let (mut device, provider) = self::device("> reset\n! sleep 5\n");
+        block_on(device.reset()).unwrap();
+        let (_, message) = line_of(block_on(device.reset()).unwrap_err());
+        assert!(
+            message.contains("expected ! sleep 5, got > reset"),
+            "{message}"
+        );
+        assert!(provider.finish().is_err());
+        let (mut device, _) = self::device("");
+        let (_, message) = line_of(block_on(device.select_interface(1, 2)).unwrap_err());
+        assert!(message.contains("end of the transcript"), "{message}");
+    }
+
+    #[test]
+    fn disconnect_then_reopen() {
+        let (mut device, mut provider) = device(
+            "> reset\n! disconnect\n! reopen 0483:df11 other\n> select 0 0\n\
+             ! open-fails not-granted\n! open-fails not-found\n",
+        );
+        let filter = DeviceFilter {
+            vendor: 0x0483,
+            product: Some(0xdf11),
+            serial_number: None,
+        };
+        block_on(async {
+            assert_eq!(device.reset().await, Err(TransportError::Disconnected));
+            let mut reopened = provider.open(&filter, TIMEOUT).await.unwrap();
+            assert_eq!(reopened.identity().serial_number.as_deref(), Some("other"));
+            reopened.select_interface(0, 0).await.unwrap();
+            assert!(matches!(
+                provider.open(&filter, TIMEOUT).await,
+                Err(TransportError::NotGranted { .. })
+            ));
+            assert!(matches!(
+                provider.open(&filter, TIMEOUT).await,
+                Err(TransportError::NotFound { .. })
+            ));
+        });
+        provider.finish().unwrap();
+        // A device that the filter does not select is a divergence.
+        let (_, mut provider) = self::device("! reopen 1209:0001\n");
+        assert!(matches!(
+            block_on(provider.open(&filter, TIMEOUT)),
+            Err(TransportError::Replay { line: 2, .. })
+        ));
+    }
+}

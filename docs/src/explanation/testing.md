@@ -20,6 +20,30 @@ transport behind the hidden `--record <file>` flag of the command. The transcrip
 are in `crates/nanoflash/tests/transcripts`. The transcripts of `nanoflash monitor` and
 `nanoflash run` are in `crates/nanoflash-cli/tests/transcripts`.
 
+### USB transcripts
+
+A USB session has its own format, because it is a list of transfers and not a stream of bytes.
+The first line is `! identity` with the vendor, the product and the serial number of the device.
+The other lines are:
+
+| Line | Event |
+| --- | --- |
+| `> in <kind> <recipient> <request> <value> <index> len <length>` | A control transfer that reads. |
+| `> out <kind> <recipient> <request> <value> <index> <data>` | A control transfer that writes. |
+| `<` and bytes | The answer to the transfer before it. It can have no byte. |
+| `> select <interface> <alternate>` | The claim of an interface and the choice of its alternate setting. |
+| `> reset` | A reset of the device on the bus. |
+| `! stall`, `! timeout`, `! disconnect` | The transfer before the line fails. |
+| `! sleep <milliseconds>` | A wait. |
+| `! reopen <vendor>:<product> [serial]` | The next open of the provider gives this device. |
+| `! open-fails not-found`, `! open-fails not-granted` | The next open fails. |
+
+The kind is `standard`, `class` or `vendor`. The recipient is `device`, `interface`, `endpoint` or
+`other`. The request is one byte in hexadecimal. The value and the index are 16-bit numbers in
+hexadecimal. The data of `out` uses the tokens of the serial format: bytes, quoted texts, `..` and
+`..N`. `replay_usb` in the `testing` feature gives a device and a provider that fail on any
+divergence.
+
 The unit tests are in the crate of each module. The integration tests of the library stay in the
 facade (`crates/nanoflash/tests`), with the transcripts, boards, layouts and images that the unit
 tests of the other crates also read.

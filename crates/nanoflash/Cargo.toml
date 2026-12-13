@@ -107,3 +107,7 @@ required-features = ["avr", "samba", "testing"]
 [[test]]
 name = "uf2"
 required-features = ["uf2", "testing"]
+
+[[test]]
+name = "usb"
+required-features = ["testing"]

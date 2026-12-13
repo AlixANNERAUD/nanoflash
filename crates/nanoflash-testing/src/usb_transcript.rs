@@ -25,10 +25,11 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
 use super::transcript::{
     HostToken, OpenFailure, Piece, TranscriptError, parse_byte, parse_hex_u16, parse_identity,
-    pieces, tokens_from,
+    pieces, tokens_from, write_identity,
 };
 use nanoflash_layout::transport::{ControlRequest, Duration, Recipient, RequestKind, UsbIdentity};
 
@@ -113,6 +114,23 @@ fn recipient_from_name(name: &str) -> Result<Recipient, String> {
         other => Err(format!(
             "`{other}` is not a recipient, use device, interface, endpoint or other"
         )),
+    }
+}
+
+fn kind_name(kind: RequestKind) -> &'static str {
+    match kind {
+        RequestKind::Standard => "standard",
+        RequestKind::Class => "class",
+        RequestKind::Vendor => "vendor",
+    }
+}
+
+fn recipient_name(recipient: Recipient) -> &'static str {
+    match recipient {
+        Recipient::Device => "device",
+        Recipient::Interface => "interface",
+        Recipient::Endpoint => "endpoint",
+        Recipient::Other => "other",
     }
 }
 
@@ -314,6 +332,80 @@ impl UsbTranscript {
     }
 }
 
+fn write_request(formatter: &mut fmt::Formatter<'_>, request: &ControlRequest) -> fmt::Result {
+    write!(
+        formatter,
+        "{} {} {:02x} {:04x} {:04x}",
+        kind_name(request.kind),
+        recipient_name(request.recipient),
+        request.request,
+        request.value,
+        request.index
+    )
+}
+
+impl fmt::Display for UsbEvent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UsbEvent::In { request, length } => {
+                formatter.write_str("> in ")?;
+                write_request(formatter, request)?;
+                write!(formatter, " len {length}")
+            }
+            UsbEvent::Out { request, data } => {
+                formatter.write_str("> out ")?;
+                write_request(formatter, request)?;
+                for token in data {
+                    match token {
+                        HostToken::Byte(byte) => write!(formatter, " {byte:02x}")?,
+                        HostToken::Any => formatter.write_str(" ..")?,
+                        HostToken::Count(count) => write!(formatter, " ..{count}")?,
+                    }
+                }
+                Ok(())
+            }
+            UsbEvent::Answer(bytes) => {
+                formatter.write_str("<")?;
+                for byte in bytes {
+                    write!(formatter, " {byte:02x}")?;
+                }
+                Ok(())
+            }
+            UsbEvent::Select {
+                interface,
+                alternate,
+            } => write!(formatter, "> select {interface} {alternate}"),
+            UsbEvent::Reset => formatter.write_str("> reset"),
+            UsbEvent::Sleep(duration) => write!(formatter, "! sleep {}", duration.as_millis()),
+            UsbEvent::Stall => formatter.write_str("! stall"),
+            UsbEvent::Timeout => formatter.write_str("! timeout"),
+            UsbEvent::Disconnect => formatter.write_str("! disconnect"),
+            UsbEvent::Reopen(identity) => {
+                formatter.write_str("! reopen ")?;
+                write_identity(formatter, identity)
+            }
+            UsbEvent::OpenFails(OpenFailure::NotFound) => {
+                formatter.write_str("! open-fails not-found")
+            }
+            UsbEvent::OpenFails(OpenFailure::NotGranted) => {
+                formatter.write_str("! open-fails not-granted")
+            }
+        }
+    }
+}
+
+impl fmt::Display for UsbTranscript {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("! identity ")?;
+        write_identity(formatter, &self.identity)?;
+        formatter.write_str("\n")?;
+        for entry in &self.events {
+            writeln!(formatter, "{}", entry.event)?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,6 +481,19 @@ mod tests {
         assert_eq!(*events[7], UsbEvent::Answer(Vec::new()));
         // The line numbers count the comments and the identity.
         assert_eq!(transcript.events[0].line, 3);
+    }
+
+    #[test]
+    fn display_gives_the_text_again() {
+        let transcript = UsbTranscript::parse(EVERY_KIND).unwrap();
+        let text = transcript.to_string();
+        assert_eq!(UsbTranscript::parse(&text).unwrap().events.len(), 15);
+        let again = UsbTranscript::parse(&text).unwrap();
+        let events = |t: &UsbTranscript| -> Vec<UsbEvent> {
+            t.events.iter().map(|e| e.event.clone()).collect()
+        };
+        assert_eq!(events(&again), events(&transcript));
+        assert_eq!(again.identity, transcript.identity);
     }
 
     #[test]

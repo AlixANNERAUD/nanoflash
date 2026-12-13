@@ -1,0 +1,25 @@
+# A made-up session that uses every call of UsbDevice and UsbProvider once. The device has the
+# identity of the STM32 system bootloader. No backend reads it yet.
+! identity 0483:df11 377A35643238
+# Read the first bytes of the configuration descriptor.
+> in standard device 06 0200 0000 len 9
+< 09 02 1b 00 01 01 00 80 32
+> select 0 0
+# A class request to the interface: the device is busy, then idle.
+> out class interface 01 0000 0000 21 00 00 00 08
+> in class interface 03 0000 0000 len 6
+< 00 64 00 00 04 00
+! sleep 100
+> in class interface 03 0000 0000 len 6
+< 00 00 00 00 05 00
+# A block of data, and a request that the device refuses.
+> out class interface 01 0002 0000 ..16
+> out class interface 04 0000 0000
+! stall
+# The device leaves the bus. The host resets it, and it appears again.
+> in class interface 05 0000 0000 len 1
+! disconnect
+> reset
+! reopen 0483:df11 377A35643238
+> in class interface 05 0000 0000 len 1
+< 02

@@ -140,7 +140,8 @@ mod feature_testing {
     use nanoflash::testing::{
         Entry as _, Event as _, HostToken as _, OpenFailure as _, RecordingPort as _,
         RecordingProvider as _, ReplayPort as _, ReplayProvider as _, Transcript as _,
-        TranscriptError as _, record as _, replay as _,
+        TranscriptError as _, UsbEntry as _, UsbEvent as _, UsbReplayDevice as _,
+        UsbReplayProvider as _, UsbTranscript as _, record as _, replay as _, replay_usb as _,
     };
 }
 
