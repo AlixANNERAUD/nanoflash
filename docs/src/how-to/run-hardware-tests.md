@@ -197,7 +197,7 @@ removes what it finds by name):
   virtual USB host controller and a virtual device controller (`dummy_udc.0`), and the host then
   shows a new USB bus. At the end, the script runs `rmmod` for each module that it loaded, in the
   opposite order. The modules that were loaded before stay, and `rmmod` never removes a
-  dependency.
+  dependency: `udc_core`, which `dummy_hcd` and `libcomposite` load, stays loaded.
 - It mounts configfs at `/sys/kernel/config`, if it is not mounted. At the end, it unmounts it
   only when the script mounted it.
 - It creates the gadget `nanoflash-dfu` in configfs, and it mounts FunctionFS in
@@ -213,9 +213,13 @@ The script refuses to run when another gadget or a legacy gadget driver uses the
 controller, and the gadget program binds only to a controller that is named `dummy_udc.<number>`.
 The gadget does not use a real USB port. The `nanoflash` command runs as root, though, and it
 looks at the real USB bus too. Before you run the script, unplug each STM32 board that is in the
-DFU mode: after the detach of scenario 2 the command waits for any device `0483:df11`, and it
-could open the real board in place of the simulator. In the other scenarios the command opens the
-device by its serial number and cannot take another one.
+DFU mode: after the detach of scenarios 2 and 3 the command waits for any device `0483:df11`, and
+it could open the real board in place of the simulator. In the other scenarios the command opens
+the device by its serial number and cannot take another one.
+
+The programs in `target/debug` belong to your user, and root runs them. A process of your user
+can replace them before they run, so run the test only on a machine where you trust the processes
+of your user.
 
 `fwupd` can probe a new DFU device when the kernel shows it, and then it holds the device. When
 a claim of the device fails with a busy error, stop `fwupd` for the test (`sudo systemctl stop
