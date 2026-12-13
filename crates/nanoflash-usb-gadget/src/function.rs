@@ -301,9 +301,14 @@ impl Function {
                 Err(_) => endpoint.stall(&setup),
             }
         } else {
-            // The read acknowledges the request, so the simulator cannot stall it any more.
+            // The read acknowledges the request, so the simulator cannot stall it any more. The
+            // host cancelled the data stage when the read gives less than the host announced
+            // (the kernel then gives the error `EIDRM`). The simulator must not see the request:
+            // an empty download is the leave command of DfuSe and the end of a DFU 1.1 download.
             let data = endpoint.read_data(length)?;
-            let _ = pollster::block_on(device.control_out(request, &data, TIMEOUT));
+            if data.len() == length {
+                let _ = pollster::block_on(device.control_out(request, &data, TIMEOUT));
+            }
             Ok(())
         }
     }
@@ -458,6 +463,23 @@ mod tests {
             panic!("no answer: {:?}", fake.calls);
         };
         assert_eq!(last.get(4), Some(&5));
+    }
+
+    #[test]
+    fn a_cancelled_data_stage_does_not_reach_the_simulator() {
+        let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+        let mut fake = Fake::default();
+        // The fake gives no data, as `ep0` does for a request that the host cancelled.
+        fake.events.push_back(vec![class_out(1, 0, 5)]);
+        assert_eq!(serve(&simulator, &mut fake), Exit::Unbound);
+        assert_eq!(fake.calls, [Call::Read(5)]);
+        assert_eq!(simulator.operations(), []);
+        // A data stage that is shorter than the host announced is not a good request either.
+        let mut fake = Fake::default();
+        fake.data.push_back(vec![0x21, 0x00]);
+        fake.events.push_back(vec![class_out(1, 0, 5)]);
+        serve(&simulator, &mut fake);
+        assert_eq!(simulator.operations(), []);
     }
 
     #[test]
