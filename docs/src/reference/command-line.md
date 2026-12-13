@@ -168,11 +168,11 @@ verified (the device cannot send its flash back)`. `--erase-all` erases the firs
 writable pages. After the connection, `flash` refuses a layout in which writing an image would
 erase the start of another partition in the same page. `run` refuses a board with the protocol
 `dfu`. `flash` refuses `--baud-rate` for a DFU board, and `read` refuses `--baud-rate` and
-`--no-stub` for a DFU board. When the manifest has a DFU board and other boards, `flash` and `read` ask for
-`--board-identifier`, unless `--port` or a serial transcript says that the device is a serial
-port. `--replay` checks the kind of the transcript: a USB transcript
-for a serial board, and a serial transcript for a DFU board, are refused with a message that says
-so. See [Flash a DFU board](../how-to/flash-a-dfu-board.md).
+`--no-stub` for a DFU board. When the manifest has a DFU board and other boards, `flash` and
+`read` ask for `--board-identifier`, unless `--port` or a serial transcript says that the device
+is a serial port. `--replay` checks the kind of the transcript: a USB transcript for a serial
+board, and a serial transcript for a DFU board, are refused with a message that says so. See
+[Flash a DFU board](../how-to/flash-a-dfu-board.md).
 
 ## `nanoflash read`
 
