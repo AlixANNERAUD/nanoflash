@@ -21,6 +21,26 @@ struct Placed<'a> {
 }
 
 impl<P: UsbProvider> DfuBackend<'_, P> {
+    /// The page of a DfuSe device that the backend erases when it writes the byte at the flash
+    /// offset `offset`, as a region of flash offsets, or `None` when there is no such page: the
+    /// device is a DFU 1.1 device, `connect` did not succeed, the offset is outside the memory,
+    /// or the layout string does not mark the page as erasable (the backend does not erase it).
+    ///
+    /// The backend erases the whole page, so a partition that starts inside the page is erased
+    /// with the partition that ends in it. The orchestration of `flash` uses this to refuse such a
+    /// layout before the first erase.
+    pub fn erased_page_at(&self, offset: u64) -> Option<Region> {
+        let memory = self.session.as_ref()?.memory.as_ref()?;
+        let page = memory.region.page_at(address(memory, offset)?)?;
+        if !page.attributes.erasable() {
+            return None;
+        }
+        Some(Region {
+            offset: page.start.checked_sub(memory.region.address)?,
+            size: page.end.checked_sub(page.start)?,
+        })
+    }
+
     /// Checks, after `connect`, a whole flash as `flash` sends it. A DfuSe device needs every
     /// image to start on a page, every erase entry to cover whole pages, everything to lie in the
     /// pages that the host writes, and no two images to share a page. A DFU 1.1 device takes one

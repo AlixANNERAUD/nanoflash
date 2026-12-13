@@ -271,3 +271,76 @@ fn a_block_of_one_byte_does_not_go_on_a_page_that_cannot_be_erased() {
             .is_ok()
     );
 }
+
+#[test]
+fn the_erased_page_of_an_offset_is_the_page_that_the_backend_erases() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let page = |offset| backend.erased_page_at(offset);
+    // Four pages of 16 KiB, one of 64 KiB and three of 128 KiB.
+    assert_eq!(
+        page(0),
+        Some(Region {
+            offset: 0,
+            size: 0x4000
+        })
+    );
+    assert_eq!(
+        page(0xffff),
+        Some(Region {
+            offset: 0xc000,
+            size: 0x4000
+        })
+    );
+    assert_eq!(
+        page(0x1_0000),
+        Some(Region {
+            offset: 0x1_0000,
+            size: 0x1_0000
+        })
+    );
+    assert_eq!(
+        page(0x3_0000),
+        Some(Region {
+            offset: 0x2_0000,
+            size: 0x2_0000
+        })
+    );
+    assert_eq!(page(0x8_0000), None);
+    assert_eq!(page(u64::MAX), None);
+}
+
+#[test]
+fn a_page_that_cannot_be_erased_has_no_erased_page() {
+    // The first run is writable and not erasable (the letter `e` is 5: readable and writable).
+    let simulator = with_flash(vec![run(2, 0x1000, 5), run(2, 0x1000, 7)]);
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    assert_eq!(backend.erased_page_at(0), None);
+    assert_eq!(
+        backend.erased_page_at(0x2000),
+        Some(Region {
+            offset: 0x2000,
+            size: 0x1000
+        })
+    );
+}
+
+#[test]
+fn a_dfu_1_1_device_has_no_erased_page() {
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1());
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    assert_eq!(backend.erased_page_at(0), None);
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let unconnected = DfuBackend::new(
+        simulator.device(),
+        &mut provider,
+        None,
+        DfuOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(unconnected.erased_page_at(0), None);
+}
