@@ -10,7 +10,9 @@
 //!   access to the vendor and the product of the board does this.
 //! - Windows: the device or its interface must use the WinUSB driver. Install it once with a tool
 //!   such as Zadig. A control transfer needs a claimed interface, so `select_interface` comes
-//!   first, except for `GET_DESCRIPTOR`. `reset` is not supported.
+//!   first, except for `GET_DESCRIPTOR`. The operating system gives that read its own timeout and
+//!   ignores the timeout of the call. `reset` is not possible: a caller that needs a bus reset
+//!   asks the user to unplug the device and plug it in again.
 //! - macOS: nothing.
 //!
 //! Another driver or program that holds an interface makes `select_interface` fail. This crate
@@ -83,6 +85,52 @@ fn classify(kind: ErrorKind, context: &str, message: &str) -> TransportError {
     };
     TransportError::Io {
         message: format!("{context}: {hint}"),
+    }
+}
+
+/// The error code that the operating system gives a stalled control request. `nusb` has no kind
+/// for it when it selects an alternate setting, so the code tells.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const STALL_CODE: u32 = 32;
+#[cfg(target_os = "macos")]
+const STALL_CODE: u32 = 0xe000_404f;
+#[cfg(windows)]
+const STALL_CODE: u32 = 31;
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    windows
+)))]
+const STALL_CODE: u32 = u32::MAX;
+
+/// Whether the error code of the operating system is a stall.
+fn is_stall(code: Option<u32>, stall_code: u32) -> bool {
+    code == Some(stall_code)
+}
+
+/// Describes the error of the selection of an alternate setting. A stall is `Stall`.
+fn alternate_error(context: &str, error: &nusb::Error, stall_code: u32) -> TransportError {
+    if is_stall(error.os_error(), stall_code) {
+        return TransportError::Stall;
+    }
+    error_of(context, error)
+}
+
+/// Describes the error of a bus reset. Windows cannot reset a device at all, so the hint of
+/// `classify` about the driver does not apply.
+fn reset_error(kind: ErrorKind, windows: bool, message: &str) -> TransportError {
+    let context = "cannot reset the device";
+    if kind != ErrorKind::Unsupported {
+        return classify(kind, context, message);
+    }
+    let reason = if windows {
+        "a bus reset is not possible on Windows"
+    } else {
+        "the platform or the driver does not allow a bus reset"
+    };
+    TransportError::Io {
+        message: format!("{context}: {reason}"),
     }
 }
 
@@ -300,9 +348,10 @@ impl UsbDevice for NativeUsbDevice {
             .wait()
             .map_err(|error| error_of(&format!("cannot claim interface {interface}"), &error))?;
         claimed.set_alt_setting(alternate).wait().map_err(|error| {
-            error_of(
+            alternate_error(
                 &format!("cannot select alternate setting {alternate} of interface {interface}"),
                 &error,
+                STALL_CODE,
             )
         })?;
         self.interface = Some(claimed);
@@ -314,7 +363,7 @@ impl UsbDevice for NativeUsbDevice {
         self.device
             .reset()
             .wait()
-            .map_err(|error| error_of("cannot reset the device", &error))
+            .map_err(|error| reset_error(error.kind(), cfg!(windows), &error.to_string()))
     }
 
     async fn sleep(&mut self, duration: Duration) {
@@ -365,11 +414,13 @@ fn interfaces_of(information: &nusb::DeviceInfo) -> Vec<UsbInterface> {
 
 /// Opens the first device that `filter` selects and that `open` accepts, trying again every
 /// `POLL_INTERVAL` until `timeout` has passed. `clock` gives the time since the start and
-/// `pause` waits. The wait is bounded: it makes one attempt more than `timeout` has intervals.
+/// `pause` waits. The wait stops at once when a device opens. Else it lasts the whole `timeout`:
+/// one attempt, then one more after each pause, and the last attempt gives the error.
 ///
 /// The error of a device that is selected and does not open (no permission, for example) is
-/// kept, and ends the wait if the device stays. When no device is selected, the device is gone:
-/// the wait then ends with `NotFound`, not with the error of a device that is no longer there.
+/// kept, and the wait ends with it if the device stays. When no device is selected, the device is
+/// gone: the wait then ends with `NotFound`, not with the error of a device that is no longer
+/// there.
 fn open_within<H, T>(
     filter: &UsbFilter,
     timeout: Duration,
@@ -545,6 +596,40 @@ mod tests {
             TransportError::Io { message } => assert!(message.contains("timed out"), "{message}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_code_of_the_platform_tells_a_stall() {
+        assert!(is_stall(Some(32), 32));
+        assert!(!is_stall(Some(5), 32));
+        assert!(!is_stall(None, 32));
+        // The codes of nusb for a stalled pipe: EPIPE, IOReturn and ERROR_GEN_FAILURE.
+        #[cfg(target_os = "linux")]
+        assert_eq!(STALL_CODE, 32);
+        #[cfg(target_os = "macos")]
+        assert_eq!(STALL_CODE, 0xe000_404f);
+        #[cfg(windows)]
+        assert_eq!(STALL_CODE, 31);
+    }
+
+    #[test]
+    fn a_reset_that_the_platform_refuses_says_why() {
+        let message = |kind, windows| match reset_error(kind, windows, "raw text") {
+            TransportError::Io { message } => message,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            message(ErrorKind::Unsupported, true),
+            "cannot reset the device: a bus reset is not possible on Windows"
+        );
+        assert!(!message(ErrorKind::Unsupported, true).contains("WinUSB"));
+        assert!(message(ErrorKind::Unsupported, false).contains("platform or the driver"));
+        // The other kinds keep their hints.
+        assert!(message(ErrorKind::PermissionDenied, false).contains("udev"));
+        assert_eq!(
+            reset_error(ErrorKind::Disconnected, true, ""),
+            TransportError::Disconnected
+        );
     }
 
     #[test]

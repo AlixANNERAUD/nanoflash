@@ -131,6 +131,9 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
   interfaces of each candidate and goes on to the next one when they do not match. `DeviceFilter`
   stays as it is, because serial users build it with a struct literal.
 - Every transfer has a timeout argument, as `SerialPort::read` has. The library has no clock.
+- A bus reset is not possible on Windows: `nusb` does not support it under WinUSB. A backend
+  must not rely on `reset`. A DFU detach for a device without `bitWillDetach` needs a reset, so on
+  Windows the backend asks the user to unplug the board and plug it in again. It never loops.
 - Natively, `nanoflash-native-usb` implements the traits over `nusb` (Apache-2.0 OR MIT, no C
   code, no system library). `rusb` needs libusb, whose licence (LGPL-2.1) and C build would
   complicate the release archives. `nusb` is also asynchronous.
