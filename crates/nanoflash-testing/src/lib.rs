@@ -1,11 +1,14 @@
 //! Transcripts of a serial session and of a USB session, to replay against a backend and to record
-//! from a real one, and a UF2 drive in memory (feature `uf2`).
+//! from a real one, a UF2 drive in memory (feature `uf2`) and a USB DFU device in memory (feature
+//! `dfu`).
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+#[cfg(feature = "dfu")]
+mod dfu;
 mod record;
 mod replay;
 mod transcript;
@@ -15,6 +18,10 @@ mod usb_transcript;
 #[cfg(feature = "uf2")]
 mod volume;
 
+#[cfg(feature = "dfu")]
+pub use dfu::{
+    DfuConfiguration, DfuSimulator, Fault, Operation, SimulatedDevice, SimulatedProvider,
+};
 pub use record::{RecordingPort, RecordingProvider, record};
 pub use replay::{ReplayPort, ReplayProvider, replay};
 pub use transcript::{Entry, Event, HostToken, OpenFailure, Transcript, TranscriptError};

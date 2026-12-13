@@ -16,6 +16,8 @@ categories = ["embedded", "no-std", "development-tools::testing"]
 default = []
 # A UF2 drive in memory (`FakeVolume`).
 uf2 = ["dep:nanoflash-uf2"]
+# A USB DFU device in memory (`DfuSimulator`).
+dfu = []
 
 [package.metadata.docs.rs]
 all-features = true
