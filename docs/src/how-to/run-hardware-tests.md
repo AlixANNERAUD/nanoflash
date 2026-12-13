@@ -206,7 +206,8 @@ removes what it finds by name):
 - It deletes `target/usb-gadget` at the start, as root, and writes files in it: the images, the
   logs, the memory of the device and the requests that it saw. The path is fixed and no variable
   changes it. At the end, `chown` gives the directory back to your user and the script keeps it, so
-  that you can read the logs. The next run deletes it.
+  that you can read the logs. The next run deletes it. When a FunctionFS stays mounted below it,
+  the files of that mount stay owned by root, and the script prints a warning.
 
 The script refuses to run when another gadget or a legacy gadget driver uses the dummy device
 controller, and the gadget program binds only to a controller that is named `dummy_udc.<number>`.

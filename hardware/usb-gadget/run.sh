@@ -182,8 +182,14 @@ cleanup() {
     if [ -n "$configfs_mounted" ]; then
         umount "$configfs" 2>/dev/null || echo "warning: $configfs stays mounted" >&2
     fi
+    # chown -R crosses mount points: a FunctionFS that stays mounted keeps the owner root.
     if [ -n "${SUDO_USER:-}" ] && [ -d "$work" ]; then
-        chown -R "$SUDO_USER" "$work" 2>/dev/null || true
+        if awk -v prefix="$work/" 'index($2, prefix) == 1 { found = 1 } END { exit !found }' \
+            /proc/mounts; then
+            echo "warning: a file system stays mounted below $work, so it stays owned by root" >&2
+        else
+            chown -R "$SUDO_USER" "$work" 2>/dev/null || true
+        fi
     fi
     exit "$status"
 }
@@ -320,7 +326,7 @@ session_files() {
 
 # --- The files of the test --------------------------------------------------------------------
 
-rm -rf "$work"
+rm -rf --one-file-system "$work"
 mkdir -p "$work"
 cp hardware/usb-gadget/stm32f411.toml hardware/usb-gadget/stm32f411-runtime.toml \
     hardware/usb-gadget/dfu-1-1.toml "$work/"
