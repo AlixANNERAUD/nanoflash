@@ -510,8 +510,27 @@ impl Model {
         }
     }
 
+    /// The failure of a status request that a device shows after the manifestation, when a fault
+    /// asks for it.
+    fn silence(&self) -> Option<TransportError> {
+        if self.has_fault(&Fault::SilentAfterManifestation) {
+            Some(TransportError::Io {
+                message: String::from("the request timed out"),
+            })
+        } else if self.has_fault(&Fault::StallAfterManifestation) {
+            Some(TransportError::Stall)
+        } else {
+            None
+        }
+    }
+
     fn get_status(&mut self) -> Result<Vec<u8>, TransportError> {
         self.operations.push(Operation::Status);
+        if self.state == MANIFEST_WAIT_RESET
+            && let Some(error) = self.silence()
+        {
+            return Err(error);
+        }
         match self.state {
             DOWNLOAD_SYNC => {
                 let duration = self.write_pending();
@@ -551,6 +570,11 @@ impl Model {
                 if self.has_fault(&Fault::LeaveDuringManifestation) {
                     self.start_application();
                     return Err(TransportError::Disconnected);
+                }
+                if self.state == MANIFEST_WAIT_RESET
+                    && let Some(error) = self.silence()
+                {
+                    return Err(error);
                 }
                 Ok(self.status_bytes(0))
             }

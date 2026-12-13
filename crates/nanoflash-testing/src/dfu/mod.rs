@@ -48,6 +48,11 @@ pub enum Fault {
     ShortStatus,
     /// The DFU device does not appear after a detach request or a bus reset.
     NeverReappears,
+    /// A device that is not manifestation tolerant does not answer a status request after the
+    /// manifestation: the request times out. A real device does so in `dfuMANIFEST`.
+    SilentAfterManifestation,
+    /// Like `SilentAfterManifestation`, and the request stalls.
+    StallAfterManifestation,
     /// The device resets while it takes `DFU_DETACH`, and the request fails with `Disconnected`.
     /// A device with `bitWillDetach` does this.
     DetachDropsDevice,

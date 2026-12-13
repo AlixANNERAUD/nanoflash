@@ -6,7 +6,7 @@ use alloc::string::String;
 
 use nanoflash_backend::backend::{Progress, ProgressEvent, Segment, Stage};
 use nanoflash_backend::error::Error;
-use nanoflash_layout::transport::UsbDevice;
+use nanoflash_layout::transport::{TransportError, UsbDevice};
 
 use super::{Session, input_error};
 use crate::request::{Budget, State, device_error, download, to_idle, wait_for};
@@ -29,6 +29,8 @@ pub async fn download_image<D: UsbDevice>(
     let mut done = 0u64;
     let mut blocks = 0usize;
     for (index, chunk) in segment.data.chunks(transfer).enumerate() {
+        // The specification lets the block number wrap, and a device may take it. The engine
+        // refuses the image instead: no device that this crate knows needs it.
         let block = u16::try_from(index).map_err(|_| {
             input_error(format!(
                 "the image \"{}\" needs more than 65536 blocks of {transfer} bytes, which the device cannot take",
@@ -77,8 +79,13 @@ pub async fn download_image<D: UsbDevice>(
     .await
     {
         Ok(_) => Ok(()),
-        // The device detached itself before it answered.
-        Err(Error::Transport { .. }) if functional.will_detach() => Ok(()),
+        // A device that is not manifestation tolerant may not answer in `dfuMANIFEST`: it
+        // manifests, then waits for a bus reset, or detaches itself. A timeout or a disconnect
+        // is no failure, and `leave` sends the bus reset. A stall is an answer: the device refuses.
+        Err(Error::Transport {
+            error: TransportError::Disconnected | TransportError::Io { .. },
+            ..
+        }) => Ok(()),
         Err(error) => Err(error),
     }
 }
