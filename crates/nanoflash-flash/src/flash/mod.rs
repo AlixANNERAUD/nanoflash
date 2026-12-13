@@ -200,10 +200,7 @@ async fn connect<P: PortProvider>(
 }
 
 /// Resets into the application, reporting `Resetting`.
-async fn reset<P: PortProvider>(
-    backend: &mut Backends<'_, P>,
-    progress: &mut dyn Progress,
-) -> Result<(), Error> {
+async fn reset<B: Backend>(backend: &mut B, progress: &mut dyn Progress) -> Result<(), Error> {
     report(progress, Stage::Resetting, 0, 0, 0);
     backend
         .reset_to_application()
@@ -211,9 +208,19 @@ async fn reset<P: PortProvider>(
         .map_err(|error| error.during(|| "resetting into the application".into()))
 }
 
+/// Resets into the application after a failure. The first error is the one to fix: a failed reset
+/// is only told.
+async fn reset_after_failure<B: Backend>(backend: &mut B, progress: &mut dyn Progress) {
+    if let Err(reset_error) = reset(backend, progress).await {
+        progress.message(&format!(
+            "could not reset into the application: {reset_error}; press the board's reset button"
+        ));
+    }
+}
+
 /// Erases `region`, reporting `Erasing` before and after.
-async fn erase<P: PortProvider>(
-    backend: &mut Backends<'_, P>,
+async fn erase<B: Backend>(
+    backend: &mut B,
     region: Region,
     progress: &mut dyn Progress,
 ) -> Result<(), Error> {
@@ -296,12 +303,7 @@ pub async fn flash<P: PortProvider, S: ImageSource>(
             Ok(flashed)
         }
         Err(error) => {
-            // The first error is the one to fix; the failed reset is only told.
-            if let Err(reset_error) = reset(&mut backend, progress).await {
-                progress.message(&format!(
-                    "could not reset into the application: {reset_error}; press the board's reset button"
-                ));
-            }
+            reset_after_failure(&mut backend, progress).await;
             Err(error)
         }
     }
@@ -548,8 +550,8 @@ fn doing(stage: &str, segment: &Segment<'_>) -> String {
 }
 
 /// The part of [`flash`] between connecting and resetting into the application.
-async fn flash_connected<P: PortProvider, S: ImageSource>(
-    backend: &mut Backends<'_, P>,
+async fn flash_connected<B: Backend, S: ImageSource>(
+    backend: &mut B,
     selection: &Selection<'_>,
     prepared: Option<Prepared>,
     chip: ChipInformation,

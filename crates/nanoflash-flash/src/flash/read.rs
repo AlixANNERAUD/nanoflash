@@ -7,7 +7,9 @@ use alloc::vec::Vec;
 use serde::Serialize;
 
 use super::prepare::{Warning, read_layout, resolve};
-use super::{ImageSource, Selection, bootloader_devices, connect, report, reset, select};
+use super::{
+    ImageSource, Selection, bootloader_devices, connect, report, reset, reset_after_failure, select,
+};
 use crate::backend::{
     Backend, BackendOptions, Backends, ChipInformation, Progress, ReadSink, Region, Stage,
 };
@@ -260,20 +262,15 @@ pub async fn read<P: PortProvider, S: ImageSource>(
             Ok(read)
         }
         Err(error) => {
-            // The first error is the one to fix; the failed reset is only told.
-            if let Err(reset_error) = reset(&mut backend, progress).await {
-                progress.message(&format!(
-                    "could not reset into the application: {reset_error}; press the board's reset button"
-                ));
-            }
+            reset_after_failure(&mut backend, progress).await;
             Err(error)
         }
     }
 }
 
 /// The part of [`read`] between connecting and resetting into the application.
-async fn read_connected<P: PortProvider, S: ImageSource>(
-    backend: &mut Backends<'_, P>,
+async fn read_connected<B: Backend, S: ImageSource>(
+    backend: &mut B,
     selection: &Selection<'_>,
     early: Option<(Layout, ResolvedLayout)>,
     chip: ChipInformation,
