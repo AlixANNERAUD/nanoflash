@@ -71,7 +71,7 @@ jobs:
       - run: mise run msrv
 
   cross:
-    name: Cross (Cortex-M4F and WebAssembly)
+    name: Cross (Cortex-M4F, WebAssembly, and the USB transport for Windows and macOS)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

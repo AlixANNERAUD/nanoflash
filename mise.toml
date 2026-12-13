@@ -1,7 +1,7 @@
 [tools]
 # `targets` are the cross targets of the `cross` task. `mr_boxington` routes Cargo through mbx,
 # a shared build cache.
-rust = { version = "stable", components = "rustfmt,clippy,llvm-tools", targets = "thumbv7em-none-eabihf,wasm32-unknown-unknown", mr_boxington = true }
+rust = { version = "stable", components = "rustfmt,clippy,llvm-tools", targets = "thumbv7em-none-eabihf,wasm32-unknown-unknown,x86_64-pc-windows-msvc,aarch64-apple-darwin", mr_boxington = true }
 mr-boxington = "latest"
 "aqua:taiki-e/cargo-llvm-cov" = "latest"
 # Builds the guide in docs/ (mise run docs).
@@ -123,11 +123,13 @@ run = [
 ]
 
 [tasks.cross]
-description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature"
+description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature, and check the USB transport of the host for Windows and macOS (its code differs there; a check needs no linker)"
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2",
   "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,web",
+  "cargo check -p nanoflash-native-usb --all-targets --target x86_64-pc-windows-msvc",
+  "cargo check -p nanoflash-native-usb --all-targets --target aarch64-apple-darwin",
 ]
 
 [tasks.deny]
