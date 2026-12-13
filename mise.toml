@@ -140,7 +140,8 @@ run = [
       echo "the target $target is not installed, run: rustup target add $target" >&2
       exit 1
     else
-      echo "warning: the target $target is not installed, so the USB transport is not checked for it; run: rustup target add $target" >&2
+      echo "warning: the target $target is not installed, so its USB check is skipped" >&2
+      echo "Install it with: rustup target add $target" >&2
     fi
   done
   ''',

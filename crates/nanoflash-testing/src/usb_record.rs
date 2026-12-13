@@ -201,8 +201,19 @@ impl<P: UsbProvider> UsbProvider for UsbRecordingProvider<P> {
         self.recording.borrow_mut().events.push(UsbEvent::Reopen {
             identity: device.identity(),
             // A device that the provider opened has the interface of the filter. The recording
-            // writes only the parts that the filter has: it does not know the others.
-            interfaces: filter.interface.into_iter().collect(),
+            // writes only the parts that the filter has: it does not know the others. With a
+            // protocol and no subclass, the subclass is not known either, but the line must write
+            // one: it writes 00, and the event has 00 too, so that it equals the text read back.
+            interfaces: filter
+                .interface
+                .map(|mut interface| {
+                    if interface.protocol.is_some() && interface.subclass.is_none() {
+                        interface.subclass = Some(0);
+                    }
+                    interface
+                })
+                .into_iter()
+                .collect(),
         });
         Ok(UsbRecordingDevice {
             inner: device,
@@ -372,8 +383,11 @@ mod tests {
                 recorded.ends_with(&alloc::format!("! reopen 0483:df11{written}\n")),
                 "{recorded}"
             );
-            // The recording reads back, and the same filter opens the device again.
-            let (_, mut again) = replay_usb(UsbTranscript::parse(&recorded).unwrap());
+            // The recording reads back to the same events, and the same filter opens the device
+            // again.
+            let parsed = UsbTranscript::parse(&recorded).unwrap();
+            assert_eq!(parsed, provider.transcript(), "{recorded}");
+            let (_, mut again) = replay_usb(parsed);
             block_on(again.open(&filter, TIMEOUT)).unwrap();
             again.finish().unwrap();
         }

@@ -466,8 +466,9 @@ fn open_within<H, T>(
             return Err(failure.unwrap_or_else(|| TransportError::NotFound {
                 filter: if near_miss {
                     format!(
-                        "{filter} (a device of this vendor is present, but its interfaces do not \
-                         match or cannot be read)"
+                        "{filter} (a device {} is present, but its interfaces do not match or \
+                         cannot be read)",
+                        filter.device
                     )
                 } else {
                     filter.to_string()
@@ -914,8 +915,8 @@ mod tests {
             Err(TransportError::NotFound { filter }) => {
                 assert_eq!(
                     filter,
-                    "0483:* with an interface of class 0xfe and subclass 0x01 (a device of this \
-                     vendor is present, but its interfaces do not match or cannot be read)"
+                    "0483:* with an interface of class 0xfe and subclass 0x01 (a device \
+                     0483:* is present, but its interfaces do not match or cannot be read)"
                 );
             }
             other => panic!("{other:?}"),
