@@ -544,6 +544,27 @@ impl Model {
         }
     }
 
+    /// Takes one failure of an open while the device is in the DFU mode.
+    pub(super) fn take_open_failure(&mut self) -> bool {
+        if self.bus != Bus::Dfu {
+            return false;
+        }
+        let Some(position) = self
+            .faults
+            .iter()
+            .position(|fault| matches!(fault, Fault::OpenFails(_)))
+        else {
+            return false;
+        };
+        if let Some(Fault::OpenFails(count)) = self.faults.get_mut(position) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.faults.remove(position);
+            }
+        }
+        true
+    }
+
     /// Takes one stall of a status request while the device is busy.
     fn take_busy_stall(&mut self) -> bool {
         let Some(position) = self
@@ -568,6 +589,19 @@ impl Model {
             && let Some(error) = self.silence()
         {
             return Err(error);
+        }
+        if matches!(self.state, MANIFEST_SYNC | MANIFEST)
+            && !self.is_dfuse()
+            && self.has_fault(&Fault::SilentInManifestation)
+        {
+            // The device enters `dfuMANIFEST` at the first request, and never answers in it.
+            if self.state == MANIFEST_SYNC {
+                self.state = MANIFEST;
+                self.busy_until = self.now.saturating_add(MANIFEST_MILLISECONDS);
+            }
+            return Err(TransportError::Io {
+                message: String::from("the request timed out"),
+            });
         }
         match self.state {
             DOWNLOAD_SYNC => {

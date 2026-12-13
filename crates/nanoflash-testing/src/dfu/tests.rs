@@ -873,6 +873,76 @@ fn a_device_can_answer_before_it_leaves() {
 }
 
 #[test]
+fn a_counting_fault_does_not_hide_a_later_failure_of_the_same_kind() {
+    // The first fault waits for two good erases. The second one fails the next erase.
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .with_fault(Fault::FailAfter {
+                target: Target::Erase,
+                successes: 2,
+                status: 0x04,
+            })
+            .with_fault(Fault::Fail {
+                target: Target::Erase,
+                status: 0x05,
+            }),
+    );
+    let mut device = simulator.device();
+    block_on(async {
+        // The `Fail` fires at once. The failed erase is not a success for the counting fault.
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
+            0x05
+        );
+        clear_status(&mut device).await;
+        // Two good erases, then the counting fault fires.
+        for _ in 0..2 {
+            assert_eq!(
+                command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
+                0
+            );
+        }
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
+            0x04
+        );
+    });
+}
+
+#[test]
+fn a_device_that_is_silent_from_the_first_request_in_dfumanifest_starts_at_the_reset() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::dfu_1_1()
+            .with_attributes(0x03)
+            .with_fault(Fault::SilentInManifestation),
+    );
+    let mut device = simulator.device();
+    block_on(async {
+        device
+            .control_out(class(1, 0), &[7; 64], TIMEOUT)
+            .await
+            .unwrap();
+        status(&mut device).await.unwrap();
+        device.sleep(Duration::from_millis(10)).await;
+        status(&mut device).await.unwrap();
+        device.control_out(class(1, 1), &[], TIMEOUT).await.unwrap();
+        // Every status request times out, also after the time of the manifestation.
+        assert!(matches!(
+            status(&mut device).await,
+            Err(TransportError::Io { .. })
+        ));
+        device.sleep(Duration::from_secs(1)).await;
+        assert!(matches!(
+            status(&mut device).await,
+            Err(TransportError::Io { .. })
+        ));
+        device.reset().await.unwrap();
+    });
+    assert!(simulator.flash()[..64].iter().all(|byte| *byte == 7));
+    assert!(simulator.application_started());
+}
+
+#[test]
 fn a_fault_fails_the_next_operation_of_its_kind_once() {
     let simulator = DfuSimulator::new(
         DfuConfiguration::stm32f411()

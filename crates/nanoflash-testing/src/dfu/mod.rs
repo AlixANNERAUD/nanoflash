@@ -57,11 +57,20 @@ pub enum Fault {
     /// The next status requests of this number stall while the device is busy, and the device
     /// stays in its busy state, not in `dfuERROR`. The STM32L4 does so while it erases.
     StallStatusWhileBusy(u32),
-    /// A device that is not manifestation tolerant does not answer a status request after the
-    /// manifestation: the request times out. A real device does so in `dfuMANIFEST`.
+    /// A device that is not manifestation tolerant answers the status requests while it
+    /// manifests, and when the manifestation ends it does not answer any more: the request that
+    /// would show `dfuMANIFEST-WAIT-RESET`, and every later one, time out.
     SilentAfterManifestation,
     /// Like `SilentAfterManifestation`, and the request stalls.
     StallAfterManifestation,
+    /// A device that is not manifestation tolerant does not answer from the first status request
+    /// after the empty block: it enters `dfuMANIFEST` and every status request times out. A bus
+    /// reset ends the manifestation and starts the firmware.
+    SilentInManifestation,
+    /// The next opens of a device by the provider fail with an error that is not `NotFound`, as
+    /// when a device has appeared and the host has no permission for it yet. It counts the opens
+    /// while the device is in the DFU mode.
+    OpenFails(u32),
     /// The device computes the address of a block from `wTransferSize`, not from the length of the
     /// request: `pointer + (block - 2) * wTransferSize`. AN3156 says the length of the request, and
     /// a host that numbers a short last block after the full ones (`dfu-core`) works only with a
@@ -94,8 +103,8 @@ pub enum Fault {
         status: u8,
     },
     /// The device is protected against reads: it stalls an upload and reports `errVENDOR`, and the
-    /// status of an erase and of a write is `errVENDOR`. The read unprotect command removes the protection and erases
-    /// the memories. It applies to a DfuSe device.
+    /// status of an erase and of a write is `errVENDOR`. The read unprotect command removes the
+    /// protection and erases the memories. It applies to a DfuSe device.
     ReadProtected,
     /// The status request after the leave command is answered before the device resets. Without
     /// the fault, it fails, because the device left.
@@ -581,6 +590,11 @@ impl UsbProvider for SimulatedProvider {
         filter: &UsbFilter,
         _timeout: Duration,
     ) -> Result<SimulatedDevice, TransportError> {
+        if self.model.borrow_mut().take_open_failure() {
+            return Err(TransportError::Io {
+                message: "permission denied".to_string(),
+            });
+        }
         let model = self.model.borrow();
         if model.bus == Bus::Runtime && model.has_fault(&Fault::OtherDeviceInDfuMode) {
             // The other device: a filter for the DFU mode finds it, and the handle is not usable.

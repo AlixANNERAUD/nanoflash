@@ -124,32 +124,34 @@ impl Model {
         self.memories.get_mut(usize::from(self.alternate))
     }
 
-    /// Takes the fault that fails this operation, and gives its status. A fault that waits for
-    /// `successes` operations counts this one.
+    /// Takes the fault that fails this operation, and gives its status. A `Fail`, and a
+    /// `FailAfter` with no success left, fire: the first of them goes. When none fires, the
+    /// operation is a success, and every `FailAfter` of this target counts it.
     fn take_failure(&mut self, target: Target) -> Option<u8> {
-        let mut found = None;
-        for (position, fault) in self.faults.iter_mut().enumerate() {
-            match fault {
-                Fault::Fail { target: known, .. } if *known == target => {
-                    found = Some(position);
-                    break;
-                }
-                Fault::FailAfter {
+        let firing = self.faults.iter().position(|fault| match fault {
+            Fault::Fail { target: known, .. } => *known == target,
+            Fault::FailAfter {
+                target: known,
+                successes,
+                ..
+            } => *known == target && *successes == 0,
+            _ => false,
+        });
+        let Some(position) = firing else {
+            for fault in &mut self.faults {
+                if let Fault::FailAfter {
                     target: known,
                     successes,
                     ..
-                } if *known == target => {
-                    if *successes == 0 {
-                        found = Some(position);
-                    } else {
-                        *successes = successes.saturating_sub(1);
-                    }
-                    break;
+                } = fault
+                    && *known == target
+                {
+                    *successes = successes.saturating_sub(1);
                 }
-                _ => {}
             }
-        }
-        match self.faults.remove(found?) {
+            return None;
+        };
+        match self.faults.remove(position) {
             Fault::Fail { status, .. } | Fault::FailAfter { status, .. } => Some(status),
             _ => None,
         }
