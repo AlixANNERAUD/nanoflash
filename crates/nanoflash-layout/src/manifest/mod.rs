@@ -992,8 +992,9 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         assert_eq!(Protocol::Dfu.to_string(), "dfu");
         let parsed: Protocol = serde_json::from_value("dfu".into()).unwrap();
         assert_eq!(parsed, Protocol::Dfu);
-        // The smallest page of a DfuSe layout is 1 KiB; the address of a DfuSe command is 32 bits.
-        assert_eq!(erase_unit(Protocol::Dfu), 0x400);
+        // The smallest page of a DfuSe layout is 128 bytes (STM32L0); the address of a DfuSe
+        // command is 32 bits.
+        assert_eq!(erase_unit(Protocol::Dfu), 0x80);
         assert_eq!(address_limit(Protocol::Dfu), 1 << 32);
         let manifest = Manifest::parse(
             "[[board]]\nidentifier = \"black-pill\"\nprotocol = \"dfu\"\nchip = \"stm32f411\"\nreset = \"dfu-detach\"\n",
