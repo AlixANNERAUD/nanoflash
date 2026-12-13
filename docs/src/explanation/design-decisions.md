@@ -13,7 +13,8 @@ choices.
 - One asynchronous code path for every backend, running natively and in WebAssembly over a
   transport trait.
 - Backends, in order: Espressif ROM loader, SAM-BA (with the Arduino dialect of bossac), the
-  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU, then CMSIS-DAP
+  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU (done, checked against
+  a simulator only), then CMSIS-DAP
   (in the command only) and Nordic serial DFU. UF2 bootloaders are a copy step, not a backend.
 - Binary, Intel HEX and ELF images for every backend.
 - A `build` feature, so that the `build.rs` of a firmware reads the same layout file: one source of
@@ -83,7 +84,7 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 | Intel HEX | `ihex` as a test-only dependency, to read the fixture back | A decoder of about 300 lines: `ihex` needs `std`. |
 | Espressif partition table | `md-5` | About 100 lines: 32-byte entries and the MD5 row. `esp-idf-part` (needs `std`, `regex`, `deku`) is a test-only dependency that reads the output back. |
 | MBR | none | About 50 lines: four 16-byte entries and the signature. `mbrman` is a test-only dependency. |
-| USB DFU (later) | `dfu-core` as a test-only reference, not at run time (see "USB devices" below) | The DFU 1.1 and DfuSe engine in its own `no_std` crate, over the USB transport traits. |
+| USB DFU | `dfu-core` as a test-only reference, not at run time (see "USB devices" below) | The DFU 1.1 and DfuSe engine in its own `no_std` crate, over the USB transport traits. |
 | UF2 | none: `uftwo` is MPL-2.0, its writer needs `std` and its functions can panic; `uf2_block` has one release, from 2020. `uf2-decode` is a test-only dependency that reads our files back. | Encoder, decoder, family table, `INFO_UF2.TXT` reader and drive traits in `nanoflash-uf2`. TinyUF2, the Adafruit nRF52 bootloader and the Pico SDK are behaviour references only. |
 | CMSIS-DAP (later) | `probe-rs` natively; none in the browser | Glue in the command. |
 
@@ -159,10 +160,12 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
   same page. On the STM32F411, the sector of 128 KiB at 0x20000 holds the end of an `application`
   partition of 0x20000 + 64 KiB and the start of a `storage` partition at 0x30000. The engine
   refuses an image that shares a page with another image (`check_plan`), and it cannot see the
-  partitions that have no image. The orchestration of `flash` (task B10) must check, after
-  `connect`, that every partition boundary of the layout lies on a page that the device reports,
-  or that the partition that starts inside the page is written in the same run. It must refuse a
-  layout that fails this check, and name the partitions and the page, before it erases anything.
+  partitions that have no image. The orchestration of `flash_usb` checks this after `connect`: it
+  asks the backend for the page that it erases for the last byte of each image (`erased_page_at`),
+  and refuses a layout in which a partition starts after the end of the image and inside that page.
+  The error names both partitions and the page, and nothing is erased before it. The check is a
+  private trait of `nanoflash-flash` (`Session`), not a method of `Backend`: only DFU has pages
+  that the host cannot choose, and `Backend` stays as it is. `--erase-all` skips the check.
 - UF2 stays outside the `Backend` trait, as the section "UF2 is an image format and a copy step"
   below says.
 
@@ -214,8 +217,9 @@ The work came in stacked deliverables, one pull request each:
    of the command on its GitHub release. Tested by dry runs of `binaries.yml`. The first real
    release has not happened yet.
 
-Next, in this order unless the order changes: the GPT writer and file system images, USB DFU,
-CMSIS-DAP, Nordic serial DFU. UF2 is done in the library and the command. In the browser it builds
+Next, in this order unless the order changes: the GPT writer and file system images, USB DFU in the
+browser (WebUSB), CMSIS-DAP, Nordic serial DFU. USB DFU is done in the library and the command, and
+checked against a simulator only. UF2 is done in the library and the command. In the browser it builds
 a file for a download. Writing it through the File System Access API (the user picks the drive
 once) needs tests on hardware first.
 

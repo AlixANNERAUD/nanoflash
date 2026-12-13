@@ -13,10 +13,11 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v1` (alias `arduino`) | `atmega328p` | Arduino Uno, Nano, Pro Mini (Optiboot, ATmegaBOOT) | Read-back | Binary, Intel HEX, ELF |
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
+| `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Checked against a simulator only | Read-back, when the device can upload | Binary, Intel HEX, ELF |
 | `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images only: its WebAssembly modules do not have
-the `elf` feature. The ESP8266 is not supported. USB DFU, CMSIS-DAP (in the command only) and Nordic serial DFU are planned.
+the `elf` feature. The ESP8266 is not supported. CMSIS-DAP (in the command only) and Nordic serial DFU are planned. The browser package has no `dfu` module yet.
 
 ## Espressif
 
@@ -51,6 +52,32 @@ the `elf` feature. The ESP8266 is not supported. USB DFU, CMSIS-DAP (in the comm
   secure download mode: the ROM refuses `MEM_BEGIN` and `SPI_FLASH_MD5`. The stub keeps running
   after a read, so the board needs a reset sequence to start the application again (see [Back up
   the flash](../how-to/back-up-the-flash.md)).
+
+## USB DFU (STM32 system bootloader)
+
+The system bootloader of an STM32 shows a USB device (`0483:df11`) that speaks DFU 1.1 with the
+DfuSe extension of STMicroelectronics. The guide [Flash a DFU board](../how-to/flash-a-dfu-board.md)
+has the steps. The backend is checked against a simulator and transcripts that the simulator made.
+It has not run on a real board.
+
+- The device is a USB device, found by its USB identity. The functions are `flash_usb`, `read_usb`
+  and `detect_usb` in the library, and `nanoflash flash`, `read` and `detect` call them for a board
+  with the protocol `dfu` (`--usb-device`). `run` refuses such a board.
+- The layout string of the memory (`@Internal Flash /0x08000000/04*016Kg,...`) tells the pages.
+  The backend erases whole pages, one command for each page, and never the command that erases
+  the whole chip. It erases the last page of an image whole.
+- **Partitions and pages.** After the connection `flash` refuses a layout in which a partition
+  starts after the end of an image and in the page that the backend erases for the end of that
+  image. The error names both partitions and the page. `--erase-all` skips this check. A DFU 1.1
+  device has no pages and no check.
+- **Verify.** `DFU_UPLOAD` reads the flash back. A device that cannot upload, or a DFU 1.1 device
+  that is not manifestation tolerant, is not verified (`not-verified-dfu`).
+- **Read protection.** nanoflash never sends the command that removes it: the chip would erase
+  its whole flash.
+- **Reset.** The leave command makes the chip start the application. When the board stays in its
+  bootloader after a good flash, the warning `reset-failed` tells to press the reset button.
+- **Detach.** A board with a run-time interface (protocol `0x01`) can be detached into the DFU
+  mode. Windows cannot reset the USB bus, so the error asks for the DFU mode by hand.
 
 ## UF2 (Raspberry Pi Pico, Feather nRF52840, TinyUF2)
 

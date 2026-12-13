@@ -44,8 +44,9 @@ The backends are:
 | STK500v1 | Arduino Uno, Nano, Pro Mini (Optiboot, ATmegaBOOT) |
 | STK500v2 | Arduino Mega 2560 (the wiring bootloader) |
 | AVR109 | Arduino Leonardo, Micro, Pro Micro (Caterina) |
+| USB DFU (DfuSe), over USB | STM32 system bootloader, such as the WeAct Black Pill F411 |
 
-USB DFU, UF2, CMSIS-DAP and Nordic serial DFU come later. See
+UF2 is a copy of one file to a drive. CMSIS-DAP and Nordic serial DFU come later. See
 [Design decisions](design-decisions.md) for the order.
 
 ## What a flash does

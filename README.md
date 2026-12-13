@@ -145,8 +145,9 @@ full example.
 | Arduino AVR | Mega 2560 (ATmega2560) | STK500v2 |
 | Arduino AVR | Leonardo, Micro, Pro Micro (ATmega32U4) | AVR109 |
 | UF2 | Raspberry Pi Pico (RP2040), Feather nRF52840, SAMD boards and ESP32 boards with TinyUF2 | Copy of a UF2 file to the drive (accepted, not verified) |
+| USB DFU | STM32 boards in the system bootloader, such as the WeAct Black Pill F411 | DfuSe over USB (checked against a simulator only, not on a board) |
 
-USB DFU, CMSIS-DAP and Nordic serial DFU come next. See [supported boards and
+CMSIS-DAP and Nordic serial DFU come next. See [supported boards and
 protocols](https://alixanneraud.github.io/nanoflash/reference/supported-boards.html).
 
 ## Flash from the browser

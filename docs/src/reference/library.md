@@ -29,7 +29,8 @@ No feature is enabled by default. Every feature only adds code.
 | `avr` | The STK500v1, STK500v2 and AVR109 backends of Arduino's AVR boards. Implies `flash`. | no |
 | `elf` | Reading the loadable segments of ELF images, over the `object` crate. Implies `flash`. | no |
 | `uf2` | The UF2 file format: an encoder and a decoder for UF2 files, the table of chip families, the information file of a UF2 bootloader and the traits of its drive. Image preparation reads UF2 images. Implies `flash`. | no |
-| `testing` | Transcript replay and recording transports, and `MemorySource`. | no |
+| `dfu` | The USB DFU engine (DFU 1.1 and DfuSe) and the orchestration over a USB device: `flash_usb`, `read_usb` and `detect_usb`. Implies `flash`. | no |
+| `testing` | Transcript replay and recording transports, and `MemorySource`. With `dfu`, the simulator of a DFU device. | no |
 | `native` | The host serial port over the `serialport` crate, and port listing. | yes |
 | `native-usb` | The USB transport of the host over the `nusb` crate (control transfers), and device listing. | yes |
 | `web` | The serial port of the browser over Web Serial, through hand-written `wasm-bindgen` bindings, without `web-sys`. No `web_sys_unstable_apis` flag is needed downstream. | no |
@@ -51,16 +52,16 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `manifest` | | `nanoflash-layout` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
 | `transport` | | `nanoflash-layout` | The `SerialPort`, `PortProvider`, `UsbDevice` and `UsbProvider` traits, `DeviceFilter`, transport errors. |
 | `backend`, `error` | `flash` | `nanoflash-backend`, `nanoflash-flash` | The `Backend` trait, progress events, the errors and their class. `Backends` is in `nanoflash-flash`. |
-| `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash, read and detect orchestration, `image_build`, and with `uf2`: UF2 images, `image_build_uf2` and `flash_uf2` (a UF2 drive, outside the `Backend` trait), `touch_for_volume`. |
+| `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash, read and detect orchestration, `image_build`, and with `uf2`: UF2 images, `image_build_uf2` and `flash_uf2` (a UF2 drive, outside the `Backend` trait), `touch_for_volume`; with `dfu`: `flash_usb`, `read_usb` and `detect_usb` (a USB device, with the partition-versus-page check after the connection). |
 | `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, reads, the loading of a flasher stub into RAM and the read through it (the stubs with `espressif-stub`). |
 | `samba` | `samba` | `nanoflash-samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
 | `uf2` | `uf2` | `nanoflash-uf2` | The UF2 file format: `encode` and `decode` for the blocks of a file, the table of chip families, `BootloaderInformation` (`INFO_UF2.TXT`), and the traits `Volume` and `VolumeProvider`. |
-| `dfu` | `dfu` | `nanoflash-dfu` | The USB DFU engine: the descriptors of a DFU device. |
+| `dfu` | `dfu` | `nanoflash-dfu` | The USB DFU engine over `UsbDevice` and `UsbProvider`: the descriptors, the DfuSe memory layout, the requests and `DfuBackend`, which implements `Backend`. |
 | `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
 | `native_usb` | `native-usb` | `nanoflash-native-usb` | The USB transport of the host over `nusb`: `NativeUsbDevice`, `NativeUsbProvider` and `list_devices`. |
 | `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |
-| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`). |
+| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording for serial and USB sessions, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`), `DfuSimulator` (with `dfu`). |
 | `build` | `build` | `nanoflash-build` | Constants and linker regions for a `build.rs`, from a layout file or from the board of the package, and a whole `memory.x`. See [Build and cargo features](build-and-cargo.md). |
 | `cargo` | `cargo` | `nanoflash-build` | Finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest. |
 

@@ -44,8 +44,10 @@ hexadecimal. The data of `out` uses the tokens of the serial format: bytes, quot
 `..N`. `replay_usb` in the `testing` feature gives a device and a provider that fail on any
 divergence. `record_usb` wraps a device and its provider and writes the transcript of the session.
 It writes the bytes that the host sent, not wildcards. It writes a transfer that fails with an
-`Io` error as `! timeout`, because the trait gives a timeout that error. No command records a USB
-session yet.
+`Io` error as `! timeout`, because the trait gives a timeout that error. `nanoflash flash`, `read`
+and `detect` record a USB session with `--record` and replay one with `--replay`, for a board with
+the protocol `dfu`. `detect --replay` needs `--protocol dfu`, because the file does not say whether
+it is a serial or a USB session.
 
 The unit tests are in the crate of each module. The integration tests of the library stay in the
 facade (`crates/nanoflash/tests`), with the transcripts, boards, layouts and images that the unit
@@ -57,6 +59,12 @@ tests of the other crates also read.
 - **arduino/BOSSA's SAM-BA emulator**, for SAM-BA.
 - **simavr** (GPL-3.0, installed or downloaded at test time, never committed or distributed)
   running Optiboot, ATmegaBOOT and the wiring bootloader of the Mega 2560 from ArduinoCore-avr.
+- **The DFU simulator** (`DfuSimulator` in the feature `dfu` of `nanoflash-testing`), a USB DFU
+  device in memory with its own memory model and a virtual clock. The USB transcripts in
+  `crates/nanoflash/tests/transcripts/dfu` come from it. Their first lines say that they were not
+  recorded on hardware: they show that the engine and the simulator agree, and they do not show
+  that a real STM32 answers the same. Set `NANOFLASH_UPDATE_TRANSCRIPTS=1` to write them again
+  with `cargo test -p nanoflash --features dfu,testing --test dfu_transcripts`.
 - **Recordings from real boards**, added as they are made.
 - **Hand-written transcripts** for error paths: timeouts, bad checksums, a wrong chip.
 

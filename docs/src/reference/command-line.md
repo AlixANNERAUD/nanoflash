@@ -6,9 +6,9 @@ the serial output of a board. It has these subcommands:
 ```text
 nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <manifest>] [--board-identifier <identifier>] [--flash-size <size>] [--json]
 nanoflash layout write <layout> --format espressif|mbr|linker|constants --output <file> [--flash-size <size>] [--json]
-nanoflash flash [--board <manifest>] [--port <port>] [--volume <directory>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
-nanoflash read [--board <manifest>] [--port <port>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
-nanoflash detect --port <port> [--protocol <protocol>] [--progress <format>] [--json]
+nanoflash flash [--board <manifest>] [--port <port>] [--volume <directory>] [--usb-device <device>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
+nanoflash read [--board <manifest>] [--port <port>] [--usb-device <device>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
+nanoflash detect (--port <port> | --usb-device <device>) [--protocol <protocol>] [--progress <format>] [--json]
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--format binary|uf2] [--fill] [--flash-size <size>] [--json]
 nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <identifier>] [--baud-rate <rate>] [--raw] [--reset] [--elf <file>] [--progress <format>] [--json]
 nanoflash run <image> [--board <manifest>] [--board-identifier <identifier>] [--port <port>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--no-monitor] [--raw] [--progress <format>] [--json]
@@ -122,6 +122,7 @@ Writes the images of a board to the device on a serial port.
 | `--board <manifest>` | The board manifest (TOML or JSON). By default the board of the Cargo package. |
 | `--port <port>` | The serial port. By default the only one that suits the board. For a UF2 board with the reset `uf2-touch-1200`, the port to touch at 1200 baud. |
 | `--volume <directory>` | The directory where the system mounted the drive of a UF2 bootloader. It makes `flash` write the images as one UF2 file to that drive. By default, for a manifest whose boards all have the protocol `uf2`, the FAT drive that has `INFO_UF2.TXT`. |
+| `--usb-device <device>` | The USB device of a board with the protocol `dfu`, as `VENDOR:PRODUCT` or `VENDOR:PRODUCT:SERIAL` with the numbers in hexadecimal, such as `0483:df11`. By default the only USB device that the board lists. When none matches, the error lists the USB devices that the host found. Excludes `--port` and `--volume`. |
 | `--board-identifier <identifier>` | The board of the manifest to flash, when the device cannot tell. By default the one that the Cargo package names. |
 | `--erase-all` | Erase the whole flash first, from the lowest offset that the bootloader writes to the end. A protected bootloader stays. On AVR, pages are programmed with `0xFF` up to where the bootloader starts. |
 | `--no-verify` | Do not check what was written (MD5, CRC-16 or read-back). |
@@ -160,6 +161,14 @@ is refused. When the reset is `uf2-touch-1200` and the board is known, `flash` c
 before it touches the port. `read` and `run` refuse a board with the protocol `uf2`, because it
 has no serial protocol. See [Flash a UF2 board](../how-to/flash-a-uf2-board.md).
 
+On a DFU board, `flash` writes through the USB device: it erases the pages of each image, writes
+the blocks, reads the flash back to verify when the device can upload, and sends the leave command.
+A device that cannot be read back gives the warning `not-verified-dfu`, and the report says `not
+verified (the device cannot send its flash back)`. `--erase-all` erases the first stretch of
+writable pages. After the connection, `flash` refuses a layout in which writing an image would
+erase the start of another partition in the same page. `run` refuses a board with the protocol
+`dfu`. See [Flash a DFU board](../how-to/flash-a-dfu-board.md).
+
 ## `nanoflash read`
 
 Reads the flash of the device on a serial port into a file. [Back up the
@@ -169,6 +178,7 @@ flash](../how-to/back-up-the-flash.md) tells which protocols can read.
 | --- | --- |
 | `--board <manifest>` | The board manifest (TOML or JSON). By default the board of the Cargo package. |
 | `--port <port>` | The serial port. By default the only one that suits the board. |
+| `--usb-device <device>` | The USB device of a board with the protocol `dfu`, as for `flash`. Excludes `--port`. |
 | `--board-identifier <identifier>` | The board of the manifest to read, when the device cannot tell. By default the one that the Cargo package names. |
 | `--partition <name>` | Read this partition of the layout of the board, placed for the flash of the chip. Excludes `--address`. |
 | `--address <offset>` | The flash offset to start at, such as `0x7e00`. Needs `--size`. |
@@ -208,8 +218,9 @@ Connects to a device and tells what chip it is.
 
 | Option | Meaning |
 | --- | --- |
-| `--port <port>` | The serial port. Required. |
-| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`) or `avr109`, when the USB identity of the device does not tell. |
+| `--port <port>` | The serial port. Required, unless `--usb-device` or `--protocol dfu` is given. |
+| `--usb-device <device>` | The USB device of the protocol `dfu`, as for `flash`. By default `--protocol dfu` looks for the only device `0483:df11`. |
+| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109` or `dfu`, when the USB identity of the device does not tell. `dfu` makes `detect` look for a USB device, not a serial port. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
 
@@ -223,7 +234,9 @@ secure download mode no
 ```
 
 On SAM-BA and AVR boards, the output also has the lines `writable from <offset>` and `writable to
-<offset>`, before the `usb` line. `detect` resets the board into its application at the end.
+<offset>`, before the `usb` line. `detect` resets the board into its application at the end. On a
+device of the protocol `dfu` the chip is `stm32`: DFU does not tell the chip, and the flash size is
+the size of the memory named `Flash`.
 
 ## `nanoflash image build`
 
