@@ -54,6 +54,18 @@ pub fn buffer(size: usize, what: &str) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
+/// An empty list with room for `count` entries. A count that the memory does not hold gives an
+/// error.
+pub fn buffer_for<T>(count: usize, what: &str) -> Result<Vec<T>, Error> {
+    let mut list = Vec::new();
+    list.try_reserve_exact(count)
+        .map_err(|_| Error::OutOfMemory {
+            what: what.into(),
+            size: u64::try_from(count).unwrap_or(u64::MAX),
+        })?;
+    Ok(list)
+}
+
 /// Reads the configuration descriptor and returns its DFU interfaces.
 pub async fn read_interfaces<D: UsbDevice>(device: &mut D) -> Result<Vec<DfuInterface>, Error> {
     let during =

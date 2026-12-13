@@ -1,6 +1,7 @@
 //! The DFU backend: DFU 1.1 and DfuSe over the control transfers of a USB device.
 
 mod connect;
+mod plan;
 #[cfg(test)]
 mod tests;
 
@@ -64,7 +65,8 @@ pub(crate) struct Memory {
 
 /// What `connect` found out, which the later commands need.
 #[derive(Debug, Clone)]
-// The fields are read by the commands of the next commits. TODO(B8): remove this allow.
+// `interface`, `alternate` and `functional` are read by the commands of the next commits.
+// TODO(B8): remove this allow.
 #[allow(dead_code)]
 pub(crate) struct Session {
     /// `bInterfaceNumber` of the DFU interface.
@@ -137,6 +139,12 @@ impl<'p, P: UsbProvider> DfuBackend<'p, P> {
     /// The device, or an error when it went away and did not come back.
     fn device(&mut self) -> Result<&mut P::Device, Error> {
         self.device.as_mut().ok_or_else(disconnected)
+    }
+    /// The session of the last successful `connect`.
+    fn session(&self) -> Result<&Session, Error> {
+        self.session.as_ref().ok_or(Error::NotConnected {
+            protocol: Protocol::Dfu,
+        })
     }
 }
 

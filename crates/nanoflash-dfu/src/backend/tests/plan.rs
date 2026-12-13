@@ -1,0 +1,191 @@
+use super::*;
+use nanoflash_backend::backend::{Region, Segment};
+
+/// A connected backend over `simulator`.
+fn connected<'p>(
+    simulator: &DfuSimulator,
+    provider: &'p mut nanoflash_testing::SimulatedProvider,
+) -> DfuBackend<'p, nanoflash_testing::SimulatedProvider> {
+    let mut backend =
+        DfuBackend::new(simulator.device(), provider, None, DfuOptions::default()).unwrap();
+    block_on(backend.connect(&mut ())).unwrap();
+    backend
+}
+
+fn segment<'a>(label: &'a str, offset: u64, data: &'a [u8]) -> Segment<'a> {
+    Segment {
+        label,
+        offset,
+        data,
+    }
+}
+
+#[test]
+fn the_plan_needs_a_connection() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let backend = DfuBackend::new(
+        simulator.device(),
+        &mut provider,
+        None,
+        DfuOptions::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        backend.check_plan(None, &[], &[]),
+        Err(Error::NotConnected {
+            protocol: Protocol::Dfu
+        })
+    ));
+}
+
+#[test]
+fn the_plan_of_a_dfuse_device_follows_the_pages() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let data = [0u8; 0x100];
+    let ok =
+        |erases: &[Region], segments: &[Segment<'_>]| backend.check_plan(None, erases, segments);
+    // An image on a page, one on the page of 64 KiB, and an erase of the three pages of 128 KiB.
+    assert!(
+        ok(
+            &[],
+            &[segment("a", 0, &data), segment("b", 0x1_0000, &data)]
+        )
+        .is_ok()
+    );
+    assert!(
+        ok(
+            &[Region {
+                offset: 0x2_0000,
+                size: 0x6_0000
+            }],
+            &[]
+        )
+        .is_ok()
+    );
+    // An image inside a page.
+    match ok(&[], &[segment("a", 0x100, &data)]) {
+        Err(Error::MisalignedImage {
+            offset, required, ..
+        }) => assert_eq!((offset, required), (0x100, 0x4000)),
+        other => panic!("{other:?}"),
+    }
+    // An erase that stops inside a page.
+    match ok(
+        &[Region {
+            offset: 0,
+            size: 0x2000,
+        }],
+        &[],
+    ) {
+        Err(Error::MisalignedErase { size, required, .. }) => {
+            assert_eq!((size, required), (0x2000, 0x4000));
+        }
+        other => panic!("{other:?}"),
+    }
+    // An image that ends after the memory.
+    let long = [0u8; 0x200];
+    assert!(matches!(
+        ok(&[], &[segment("a", 0x7_FF00, &long)]),
+        Err(Error::OutsideDetectedFlash { .. })
+    ));
+}
+
+#[test]
+fn two_images_do_not_share_a_page() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let first = [0u8; 0x4001];
+    let second = [0u8; 0x10];
+    // The first image ends in the page at 0x4000, which the second one starts on.
+    match backend.check_plan(
+        None,
+        &[],
+        &[
+            segment("second", 0x4000, &second),
+            segment("first", 0, &first),
+        ],
+    ) {
+        Err(Error::OverlappingImages {
+            first,
+            second,
+            first_end,
+            second_offset,
+        }) => {
+            assert_eq!((first.as_str(), second.as_str()), ("first", "second"));
+            assert_eq!((first_end, second_offset), (0x8000, 0x4000));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_plan_stays_in_the_pages_that_the_host_writes() {
+    let simulator = with_flash(vec![
+        run(2, 0x4000, 1),
+        run(4, 0x4000, 7),
+        run(1, 0x4000, 1),
+    ]);
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let data = [0u8; 0x10];
+    assert!(
+        backend
+            .check_plan(None, &[], &[segment("a", 0x8000, &data)])
+            .is_ok()
+    );
+    assert!(matches!(
+        backend.check_plan(None, &[], &[segment("a", 0x4000, &data)]),
+        Err(Error::BelowWritableFlash {
+            offset: 0x4000,
+            writable_from: 0x8000,
+            ..
+        })
+    ));
+    let region = Region {
+        offset: 0x14000,
+        size: 0x8000,
+    };
+    assert!(matches!(
+        backend.check_plan(None, &[region], &[]),
+        Err(Error::AboveWritableFlash {
+            end: 0x1c000,
+            writable_to: 0x18000,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn the_plan_of_a_dfu_1_1_device_is_one_image_at_zero() {
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1());
+    let mut provider = simulator.provider();
+    let backend = connected(&simulator, &mut provider);
+    let data = [0u8; 0x10];
+    assert!(
+        backend
+            .check_plan(None, &[], &[segment("a", 0, &data)])
+            .is_ok()
+    );
+    let error = backend
+        .check_plan(
+            None,
+            &[],
+            &[segment("a", 0, &data), segment("b", 0x100, &data)],
+        )
+        .unwrap_err();
+    assert!(message(&error).contains("takes one image"), "{error}");
+    let error = backend
+        .check_plan(None, &[], &[segment("a", 0x100, &data)])
+        .unwrap_err();
+    assert!(message(&error).contains("must start at 0"), "{error}");
+    let region = Region {
+        offset: 0,
+        size: 0x100,
+    };
+    let error = backend.check_plan(None, &[region], &[]).unwrap_err();
+    assert!(message(&error).contains("erases by itself"), "{error}");
+}
