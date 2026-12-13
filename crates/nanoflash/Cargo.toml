@@ -41,7 +41,7 @@ elf = ["flash", "nanoflash-flash/elf"]
 uf2 = ["flash", "dep:nanoflash-uf2", "nanoflash-flash/uf2", "nanoflash-native?/uf2", "nanoflash-testing?/uf2"]
 # The USB DFU backend: DFU 1.1 and DfuSe, the extension of STMicroelectronics (STM32 system
 # bootloaders), over the USB traits.
-dfu = ["flash", "dep:nanoflash-dfu", "nanoflash-testing?/dfu"]
+dfu = ["flash", "dep:nanoflash-dfu", "nanoflash-flash/dfu", "nanoflash-testing?/dfu"]
 # Replay and record serial sessions from transcripts.
 testing = ["dep:nanoflash-testing"]
 # The serial transport of the host, over the `serialport` crate (needs the standard library).
@@ -118,3 +118,7 @@ required-features = ["uf2", "testing"]
 [[test]]
 name = "usb"
 required-features = ["testing"]
+
+[[test]]
+name = "dfu"
+required-features = ["dfu", "testing"]

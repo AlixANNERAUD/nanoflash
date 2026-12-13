@@ -25,6 +25,8 @@ avr = ["dep:nanoflash-avr"]
 elf = ["nanoflash-backend/elf", "dep:object"]
 # Reading UF2 files as images, building them, and flashing through a UF2 drive.
 uf2 = ["dep:nanoflash-uf2", "nanoflash-backend/touch", "nanoflash-backend/uf2"]
+# Flashing, reading and detecting a board over USB DFU (DFU 1.1 and DfuSe), over the USB traits.
+dfu = ["dep:nanoflash-dfu"]
 
 # docs.rs builds the default features only, which are none: document every feature.
 [package.metadata.docs.rs]
@@ -33,6 +35,7 @@ all-features = true
 [dependencies]
 nanoflash-avr = { path = "../nanoflash-avr", version = "0.2.0", optional = true }
 nanoflash-backend = { path = "../nanoflash-backend", version = "0.2.0" }
+nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.2.0", optional = true }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.2.0", optional = true }
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0", features = ["toml", "table-espressif"] }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.2.0", optional = true }

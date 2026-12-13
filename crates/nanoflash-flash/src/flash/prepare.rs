@@ -105,6 +105,10 @@ pub enum Warning {
     /// that went away is the only sign that every block arrived.
     #[cfg(feature = "uf2")]
     NotVerifiedUf2,
+    /// A DFU device cannot send its flash back, or waits for a bus reset after the download and
+    /// then does not answer a read: what was written was not verified.
+    #[cfg(feature = "dfu")]
+    NotVerifiedDfu,
     /// The flush of the file to a UF2 drive failed after every byte was written and the drive went
     /// away: the bootloader restarted when it had the last block, so the file counts as accepted.
     #[cfg(feature = "uf2")]
@@ -198,6 +202,10 @@ impl fmt::Display for Warning {
             #[cfg(feature = "uf2")]
             Warning::NotVerifiedUf2 => formatter.write_str(
                 "a UF2 bootloader restarts after it takes the file, so nothing was read back: the drive went away, which means that the bootloader took every block",
+            ),
+            #[cfg(feature = "dfu")]
+            Warning::NotVerifiedDfu => formatter.write_str(
+                "the DFU device cannot send its flash back (it does not upload, or it waits for a bus reset after the download), so what was written was not verified",
             ),
             #[cfg(feature = "uf2")]
             Warning::Uf2WriteEndedWithError { message } => write!(

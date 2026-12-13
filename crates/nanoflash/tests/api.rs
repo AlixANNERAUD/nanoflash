@@ -102,6 +102,7 @@ mod feature_dfu {
         PROTOCOL_RUNTIME as _, Page as _, Run as _, VERSION_DFUSE as _, first_language as _,
         parse_configuration as _, parse_memory_layout as _, parse_string as _, total_length as _,
     };
+    use nanoflash::flash::{detect_usb as _, flash_usb as _, read_usb as _};
 }
 
 #[cfg(feature = "uf2")]

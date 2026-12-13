@@ -80,6 +80,11 @@ const ARDUINO_AVR: &[(u16, u16, Protocol)] = &[
 /// The protocol the USB identity speaks, when it is known: an AVR board of the table, else the
 /// protocol of its vendor.
 pub fn protocol_for_identity(identity: &UsbIdentity) -> Option<Protocol> {
+    // The system bootloader of every STM32 chip with USB speaks DfuSe. The other products of
+    // the vendor `0x0483` (serial bridges of ST-Link, virtual serial ports) do not.
+    if (identity.vendor, identity.product) == (0x0483, 0xdf11) {
+        return Some(Protocol::Dfu);
+    }
     if let Some((_, _, protocol)) = ARDUINO_AVR
         .iter()
         .find(|(vendor, product, _)| *vendor == identity.vendor && *product == identity.product)
@@ -419,7 +424,13 @@ path = "a.bin"
             protocol_for_identity(&identity(0x2341, 0x805a)),
             Some(Protocol::Samba)
         );
-        assert_eq!(protocol_for_identity(&identity(0x0483, 0xdf11)), None);
+        // The system bootloader of an STM32 chip speaks DfuSe. Other products of ST do not.
+        assert_eq!(
+            protocol_for_identity(&identity(0x0483, 0xdf11)),
+            Some(Protocol::Dfu)
+        );
+        assert_eq!(protocol_for_identity(&identity(0x0483, 0x5740)), None);
+        assert_eq!(protocol_for_identity(&identity(0x0483, 0x374b)), None);
     }
 
     #[test]
