@@ -1,0 +1,25 @@
+[package]
+name = "nanoflash-usb-gadget"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A software USB DFU device for the Linux kernel: it serves the DFU simulator of nanoflash-testing through FunctionFS, so that the nanoflash command meets a real USB stack in a test."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+publish = false
+
+[[bin]]
+name = "nanoflash-usb-gadget"
+path = "src/main.rs"
+
+[dependencies]
+ctrlc = { version = "3", features = ["termination"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.2.0" }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.2.0", features = ["dfu"] }
+pollster = "1"
+
+[lints]
+workspace = true

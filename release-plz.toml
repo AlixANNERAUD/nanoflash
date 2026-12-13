@@ -206,3 +206,9 @@ release = false
 [[package]]
 name = "nanoflash-server"
 release = false
+
+# The software USB DFU device of the gadget test is not published (publish = false). It is excluded
+# for the same reason as nanoflash-web.
+[[package]]
+name = "nanoflash-usb-gadget"
+release = false

@@ -1783,6 +1783,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanoflash-usb-gadget"
+version = "0.1.0"
+dependencies = [
+ "ctrlc",
+ "nanoflash-layout",
+ "nanoflash-testing",
+ "pollster",
+]
+
+[[package]]
 name = "nanoflash-web"
 version = "0.1.0"
 dependencies = [
