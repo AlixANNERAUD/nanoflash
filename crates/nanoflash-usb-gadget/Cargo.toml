@@ -2,7 +2,8 @@
 name = "nanoflash-usb-gadget"
 version = "0.1.0"
 edition.workspace = true
-rust-version.workspace = true
+# The same minimum supported Rust version as the command, so that one toolchain builds both.
+rust-version = "1.95"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true

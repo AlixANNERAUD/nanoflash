@@ -4,7 +4,10 @@ members = ["crates/*"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.95"
+# The minimum supported Rust version of the library crates. The command and the packages that
+# are not published declare a higher one in their own Cargo.toml. See
+# docs/src/explanation/design-decisions.md.
+rust-version = "1.88"
 authors = ["Alix ANNERAUD <alix@anneraud.fr>"]
 repository = "https://github.com/AlixANNERAUD/nanoflash"
 license = "MIT OR Apache-2.0"
