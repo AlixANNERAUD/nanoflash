@@ -401,13 +401,17 @@ fn keep(failure: &mut Option<TransportError>, error: TransportError) {
     }
 }
 
-/// The class and the subclass of each interface of the active configuration of a device.
+/// The class, the subclass and the protocol of each interface of the active configuration of a
+/// device, as `nusb` gives them: the current alternate setting on Linux, the first on Windows.
 fn interfaces_of(information: &nusb::DeviceInfo) -> Vec<UsbInterface> {
     information
         .interfaces()
-        .map(|interface| UsbInterface {
-            class: interface.class(),
-            subclass: interface.subclass(),
+        .map(|interface| {
+            UsbInterface::new(
+                interface.class(),
+                interface.subclass(),
+                interface.protocol(),
+            )
         })
         .collect()
 }
@@ -847,24 +851,15 @@ mod tests {
     #[test]
     fn a_device_without_the_interface_is_skipped_for_the_next_one() {
         // The ST-Link comes first and has the vendor of the DFU device, but no DFU interface.
-        let interface = |class, subclass| UsbInterface { class, subclass };
+        let interface = |class, subclass| UsbInterface::new(class, subclass, 0);
         let devices = || {
             Ok(vec![
                 (identity(0x0483, 0x374b), vec![interface(0x08, 0x06)], 1),
                 (identity(0x0483, 0xdf11), vec![interface(0xfe, 0x01)], 2),
             ])
         };
-        let dfu = UsbFilter {
-            device: DeviceFilter {
-                vendor: 0x0483,
-                product: None,
-                serial_number: None,
-            },
-            interface: Some(InterfaceFilter {
-                class: 0xfe,
-                subclass: Some(0x01),
-            }),
-        };
+        let dfu =
+            filter(0x0483, None).with_interface(InterfaceFilter::new(0xfe).with_subclass(0x01));
         let run = Run::new();
         let tried = RefCell::new(Vec::new());
         let result = run.open(
@@ -910,6 +905,40 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_protocol_tells_the_runtime_interface_from_the_dfu_mode() {
+        // After a detach, the device can stay listed with its runtime interface for a while.
+        let run = Run::new();
+        let dfu_mode = filter(0x0483, Some(0xdf11)).with_interface(
+            InterfaceFilter::new(0xfe)
+                .with_subclass(0x01)
+                .with_protocol(0x02),
+        );
+        let attempts = Cell::new(0);
+        let tried = RefCell::new(Vec::new());
+        let result = run.open(
+            &dfu_mode,
+            Duration::from_millis(1000),
+            |_| {
+                attempts.set(attempts.get() + 1);
+                let protocol = if attempts.get() < 3 { 1 } else { 2 };
+                Ok(vec![(
+                    identity(0x0483, 0xdf11),
+                    vec![UsbInterface::new(0xfe, 0x01, protocol)],
+                    7,
+                )])
+            },
+            |handle| {
+                tried.borrow_mut().push(attempts.get());
+                Ok(handle)
+            },
+        );
+        // The first two attempts see the runtime interface and skip it. The third sees the DFU
+        // mode and opens.
+        assert_eq!(result, Ok(7));
+        assert_eq!(*tried.borrow(), [3]);
     }
 
     #[test]

@@ -66,14 +66,10 @@ async fn run_session<P: UsbProvider>(mut device: P::Device, provider: &mut P) {
         Err(TransportError::Disconnected)
     );
     device.reset().await.unwrap();
-    // The device is the DFU mode of the board: an interface of class 0xfe and subclass 0x01.
-    let filter = UsbFilter {
-        device: DeviceFilter::exact(&identity),
-        interface: Some(InterfaceFilter {
-            class: 0xfe,
-            subclass: Some(1),
-        }),
-    };
+    // The device is the DFU mode of the board: an interface of class 0xfe, subclass 0x01 and
+    // protocol 0x02. The runtime interface of the application has the protocol 0x01.
+    let filter = UsbFilter::new(DeviceFilter::exact(&identity))
+        .with_interface(InterfaceFilter::new(0xfe).with_subclass(1).with_protocol(2));
     let mut device = provider.open(&filter, TIMEOUT).await.unwrap();
     device
         .control_in(dfu(5, 0), &mut byte, TIMEOUT)

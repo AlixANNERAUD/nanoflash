@@ -22,8 +22,12 @@
 //! valid answer), `! stall`, `! timeout` or `! disconnect`. After `> out`, `> select` and
 //! `> reset`, the same three directives make the call fail. Without one, the call succeeds.
 //!
-//! `! reopen` ends with the class and the subclass of each interface of the device, as `class=fe/01`.
-//! A provider that has an interface in its filter opens only a device that has the interface.
+//! `! reopen` ends with the interfaces of the device. Each one is a word `class=fe/01/02`: the
+//! class, the subclass and the protocol, in hexadecimal. The subclass and the protocol are
+//! optional (`class=fe/01`, `class=fe`), because a recording writes only the parts that the filter
+//! has. A part that the word does not write counts as 0 in a replay. The words come after the
+//! identity and the serial number. A provider that has an interface in its filter opens only a
+//! device that has the interface.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -35,7 +39,7 @@ use super::transcript::{
     pieces, tokens_from, write_identity,
 };
 use nanoflash_layout::transport::{
-    ControlRequest, Duration, Recipient, RequestKind, UsbIdentity, UsbInterface,
+    ControlRequest, Duration, InterfaceFilter, Recipient, RequestKind, UsbIdentity,
 };
 
 /// One thing that happened on the device.
@@ -79,8 +83,8 @@ pub enum UsbEvent {
     Reopen {
         /// The vendor, the product and the serial number of the device.
         identity: UsbIdentity,
-        /// The class and the subclass of each interface that the device has.
-        interfaces: Vec<UsbInterface>,
+        /// The interfaces that the device has, with the parts that the transcript writes.
+        interfaces: Vec<InterfaceFilter>,
     },
     /// The next `UsbProvider::open` fails like this.
     OpenFails(OpenFailure),
@@ -259,23 +263,44 @@ fn parse_identity_directive(arguments: &[&str]) -> Result<UsbIdentity, String> {
     parse_identity(arguments)
 }
 
-/// `0483:df11`, an optional serial number and the interfaces as `class=fe/01`.
+/// `0483:df11`, an optional serial number and the interfaces as `class=fe/01/02`.
 fn parse_reopen(arguments: &[&str]) -> Result<UsbEvent, String> {
-    let (interfaces, words): (Vec<&str>, Vec<&str>) = arguments
+    let split = arguments
         .iter()
-        .partition(|word| word.starts_with("class="));
-    let identity = parse_identity_directive(&words)?;
+        .position(|word| word.starts_with("class="))
+        .unwrap_or(arguments.len());
+    let (identity_words, interface_words) = arguments.split_at(split);
+    let identity = parse_identity_directive(identity_words)?;
     let mut found = Vec::new();
-    for word in interfaces {
-        let invalid = || format!("`{word}` is not an interface like class=fe/01");
-        let (class, subclass) = word
+    for word in interface_words {
+        let invalid = || {
+            format!(
+                "`{word}` is not an interface like class=fe, class=fe/01 or class=fe/01/02, \
+                 after the identity and the serial number"
+            )
+        };
+        let parts: Vec<&str> = word
             .strip_prefix("class=")
-            .and_then(|pair| pair.split_once('/'))
-            .ok_or_else(invalid)?;
-        found.push(UsbInterface {
-            class: parse_byte(class).map_err(|_| invalid())?,
-            subclass: parse_byte(subclass).map_err(|_| invalid())?,
-        });
+            .ok_or_else(invalid)?
+            .split('/')
+            .collect();
+        let mut interface = match parts.first() {
+            Some(class) => InterfaceFilter::new(parse_byte(class).map_err(|_| invalid())?),
+            None => return Err(invalid()),
+        };
+        match parts.get(1..) {
+            Some([]) => {}
+            Some([subclass]) => {
+                interface = interface.with_subclass(parse_byte(subclass).map_err(|_| invalid())?);
+            }
+            Some([subclass, protocol]) => {
+                interface = interface
+                    .with_subclass(parse_byte(subclass).map_err(|_| invalid())?)
+                    .with_protocol(parse_byte(protocol).map_err(|_| invalid())?);
+            }
+            _ => return Err(invalid()),
+        }
+        found.push(interface);
     }
     Ok(UsbEvent::Reopen {
         identity,
@@ -420,11 +445,17 @@ impl fmt::Display for UsbEvent {
                 formatter.write_str("! reopen ")?;
                 write_identity(formatter, identity)?;
                 for interface in interfaces {
-                    write!(
-                        formatter,
-                        " class={:02x}/{:02x}",
-                        interface.class, interface.subclass
-                    )?;
+                    write!(formatter, " class={:02x}", interface.class)?;
+                    // A protocol without a subclass writes the subclass 00, which a replay
+                    // counts for the missing subclass anyway.
+                    match (interface.subclass, interface.protocol) {
+                        (Some(subclass), Some(protocol)) => {
+                            write!(formatter, "/{subclass:02x}/{protocol:02x}")?
+                        }
+                        (Some(subclass), None) => write!(formatter, "/{subclass:02x}")?,
+                        (None, Some(protocol)) => write!(formatter, "/00/{protocol:02x}")?,
+                        (None, None) => {}
+                    }
                 }
                 Ok(())
             }
@@ -468,7 +499,7 @@ mod tests {
         ! timeout\n\
         > reset\n\
         ! disconnect\n\
-        ! reopen 0483:df11 abc class=03/00 class=fe/01\n\
+        ! reopen 0483:df11 abc class=03 class=fe/01 class=fe/01/02\n\
         ! open-fails not-found\n\
         ! open-fails not-granted\n";
 
@@ -529,8 +560,14 @@ mod tests {
                 interfaces,
             } => {
                 assert_eq!(identity.serial_number.as_deref(), Some("abc"));
-                assert_eq!(interfaces.len(), 2);
-                assert_eq!((interfaces[1].class, interfaces[1].subclass), (0xfe, 1));
+                assert_eq!(
+                    *interfaces,
+                    [
+                        InterfaceFilter::new(3),
+                        InterfaceFilter::new(0xfe).with_subclass(1),
+                        InterfaceFilter::new(0xfe).with_subclass(1).with_protocol(2),
+                    ]
+                );
             }
             other => panic!("{other:?}"),
         }
@@ -582,9 +619,18 @@ mod tests {
             ("! sleep fast", "milliseconds"),
             ("! identity 0483:df11", "first line"),
             ("! stall now", "takes no argument"),
-            ("! reopen 0483:df11 class=fe", "not an interface"),
             ("! reopen 0483:df11 class=fe/1", "not an interface"),
+            ("! reopen 0483:df11 class=fe/01/02/03", "not an interface"),
+            ("! reopen 0483:df11 class=", "not an interface"),
+            ("! reopen 0483:df11 class=fe//02", "not an interface"),
+            ("! reopen 0483:df11 class=fe/01 abc", "not an interface"),
             ("! reopen class=fe/01", "expected `identity"),
+            ("! reopen class=fe/01 0483:df11 abc", "expected `identity"),
+            ("! reopen 0483:df11 class=abc", "not an interface"),
+            (
+                "! reopen 0483:df11 class=fe/01 class=zz",
+                "not an interface",
+            ),
             ("! explode", "unknown directive"),
             ("hello", "starts with"),
         ];

@@ -20,6 +20,6 @@
 > in class interface 05 0000 0000 len 1
 ! disconnect
 > reset
-! reopen 0483:df11 377A35643238 class=fe/01
+! reopen 0483:df11 377A35643238 class=fe/01/02
 > in class interface 05 0000 0000 len 1
 < 02

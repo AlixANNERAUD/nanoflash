@@ -121,10 +121,18 @@ pub trait UsbProvider {
 }
 ```
 
-`UsbFilter` is a `DeviceFilter` and, optionally, an `InterfaceFilter` (a class and a subclass).
-A vendor has devices of several kinds, so the provider skips a device that has no such interface:
-an ST-Link and the DFU mode of an STM32 chip have the vendor `0x0483`, and DFU is the class `0xfe`
-with the subclass `0x01`.
+`UsbFilter` is a `DeviceFilter` and, optionally, an `InterfaceFilter`: a class, and a subclass and
+a protocol when they are set. Build them with `UsbFilter::new(device).with_interface(...)` and
+`InterfaceFilter::new(class).with_subclass(...).with_protocol(...)`. The three types
+`UsbInterface`, `InterfaceFilter` and `UsbFilter` are `#[non_exhaustive]`, so that a later field
+does not break a caller. A vendor has devices of several kinds, so the provider skips a device
+that has no such interface: an ST-Link and the DFU mode of an STM32 chip have the vendor `0x0483`,
+and DFU is the class `0xfe` with the subclass `0x01`. The protocol tells the runtime interface of
+an application (`0x01`) from the interface of the DFU mode (`0x02`), which can be listed with the
+same identity for a short time after a detach. The interfaces of a device are those of its active
+configuration, with the first alternate setting of each, as `nusb` gives them (Linux: the sysfs
+tree, with the current alternate setting; Windows: the configuration descriptor; macOS: the
+interface children in IOKit).
 
 `ControlRequest` holds the kind (`Standard`, `Class` or `Vendor`), the recipient (`Device`,
 `Interface`, `Endpoint` or `Other`), `request`, `value` and `index`. The direction is the function

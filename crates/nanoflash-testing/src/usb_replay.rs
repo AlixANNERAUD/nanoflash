@@ -10,7 +10,8 @@ use super::replay::step;
 use super::transcript::{HostToken, OpenFailure};
 use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
 use nanoflash_layout::transport::{
-    ControlRequest, Duration, TransportError, UsbDevice, UsbFilter, UsbIdentity, UsbProvider,
+    ControlRequest, Duration, InterfaceFilter, TransportError, UsbDevice, UsbFilter, UsbIdentity,
+    UsbInterface, UsbProvider,
 };
 
 /// How many bytes of a write that does not match the message of a divergence shows.
@@ -256,6 +257,20 @@ impl UsbDevice for UsbReplayDevice {
     }
 }
 
+/// The interfaces that a `! reopen` line gives. A part that the line does not write counts as 0.
+fn device_interfaces(written: &[InterfaceFilter]) -> Vec<UsbInterface> {
+    written
+        .iter()
+        .map(|interface| {
+            UsbInterface::new(
+                interface.class,
+                interface.subclass.unwrap_or(0),
+                interface.protocol.unwrap_or(0),
+            )
+        })
+        .collect()
+}
+
 impl UsbProvider for UsbReplayProvider {
     type Device = UsbReplayDevice;
 
@@ -279,7 +294,7 @@ impl UsbProvider for UsbReplayProvider {
             Some(UsbEvent::Reopen {
                 identity,
                 interfaces,
-            }) if filter.matches(identity, interfaces) => identity.clone(),
+            }) if filter.matches(identity, &device_interfaces(interfaces)) => identity.clone(),
             _ => return Err(state.unexpected(&format!("an open of {filter}"))),
         };
         state.next += 1;
@@ -294,7 +309,7 @@ impl UsbProvider for UsbReplayProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nanoflash_layout::transport::{DeviceFilter, InterfaceFilter, Recipient, RequestKind};
+    use nanoflash_layout::transport::{DeviceFilter, Recipient, RequestKind};
     use pollster::block_on;
 
     const TIMEOUT: Duration = Duration::from_millis(100);
@@ -453,20 +468,17 @@ mod tests {
 
     #[test]
     fn a_reopen_needs_the_interface_of_the_filter() {
-        let with_class = |subclass| UsbFilter {
-            device: DeviceFilter {
+        let vendor = || {
+            UsbFilter::new(DeviceFilter {
                 vendor: 0x0483,
                 product: None,
                 serial_number: None,
-            },
-            interface: Some(InterfaceFilter {
-                class: 0xfe,
-                subclass,
-            }),
+            })
         };
+        let with_subclass = vendor().with_interface(InterfaceFilter::new(0xfe).with_subclass(1));
         let (_, mut provider) = self::device("! reopen 0483:374b class=03/00 class=fe/01\n");
         // The device has the interface, so the filter selects it.
-        block_on(provider.open(&with_class(Some(1)), TIMEOUT)).unwrap();
+        block_on(provider.open(&with_subclass, TIMEOUT)).unwrap();
         provider.finish().unwrap();
         // A device without the interface, or with another subclass, is a divergence.
         for text in [
@@ -474,7 +486,7 @@ mod tests {
             "! reopen 0483:374b class=fe/02\n",
         ] {
             let (_, mut provider) = self::device(text);
-            match block_on(provider.open(&with_class(Some(1)), TIMEOUT)) {
+            match block_on(provider.open(&with_subclass, TIMEOUT)) {
                 Err(TransportError::Replay { line: 2, message }) => {
                     assert!(
                         message.contains("with an interface of class 0xfe"),
@@ -484,8 +496,31 @@ mod tests {
                 other => panic!("{:?}", other.err()),
             }
         }
+        let any_subclass = vendor().with_interface(InterfaceFilter::new(0xfe));
         let (_, mut provider) = self::device("! reopen 0483:374b class=fe/02\n");
-        assert!(block_on(provider.open(&with_class(None), TIMEOUT)).is_ok());
+        assert!(block_on(provider.open(&any_subclass, TIMEOUT)).is_ok());
+    }
+
+    #[test]
+    fn the_protocol_tells_the_runtime_interface_from_the_dfu_mode() {
+        let dfu_mode = UsbFilter::new(DeviceFilter {
+            vendor: 0x0483,
+            product: Some(0xdf11),
+            serial_number: None,
+        })
+        .with_interface(InterfaceFilter::new(0xfe).with_subclass(1).with_protocol(2));
+        // The same identity: the runtime interface of the application does not match.
+        let (_, mut provider) = self::device("! reopen 0483:df11 class=fe/01/01\n");
+        assert!(matches!(
+            block_on(provider.open(&dfu_mode, TIMEOUT)),
+            Err(TransportError::Replay { line: 2, .. })
+        ));
+        let (_, mut provider) = self::device("! reopen 0483:df11 class=fe/01/02\n");
+        block_on(provider.open(&dfu_mode, TIMEOUT)).unwrap();
+        provider.finish().unwrap();
+        // A line that does not write the protocol counts it as 0.
+        let (_, mut provider) = self::device("! reopen 0483:df11 class=fe/01\n");
+        assert!(block_on(provider.open(&dfu_mode, TIMEOUT)).is_err());
     }
 
     #[test]

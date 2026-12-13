@@ -293,24 +293,82 @@ impl ControlRequest {
     }
 }
 
-/// The class and the subclass of one interface of a USB device.
+/// The class, the subclass and the protocol of one interface of a USB device.
+///
+/// The interfaces of a device are those of its active configuration, with the first alternate
+/// setting of each. Every transport gives them with this meaning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UsbInterface {
     /// `bInterfaceClass`.
     pub class: u8,
     /// `bInterfaceSubClass`.
     pub subclass: u8,
+    /// `bInterfaceProtocol`.
+    pub protocol: u8,
 }
 
-/// Selects the devices that have an interface of this class, and of this subclass when it is set.
+impl UsbInterface {
+    /// An interface with this class, subclass and protocol.
+    pub fn new(class: u8, subclass: u8, protocol: u8) -> UsbInterface {
+        UsbInterface {
+            class,
+            subclass,
+            protocol,
+        }
+    }
+}
+
+/// Selects the devices that have an interface of this class, and of this subclass and this
+/// protocol when they are set.
 ///
-/// DFU uses the class `0xfe` and the subclass `0x01`.
+/// DFU uses the class `0xfe` and the subclass `0x01`. The protocol tells the runtime interface of
+/// an application (`0x01`) from the interface of the DFU mode (`0x02`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct InterfaceFilter {
     /// `bInterfaceClass`.
     pub class: u8,
     /// `bInterfaceSubClass`; any subclass when `None`.
     pub subclass: Option<u8>,
+    /// `bInterfaceProtocol`; any protocol when `None`.
+    pub protocol: Option<u8>,
+}
+
+impl InterfaceFilter {
+    /// Selects the interfaces of this class, of any subclass and any protocol.
+    pub fn new(class: u8) -> InterfaceFilter {
+        InterfaceFilter {
+            class,
+            subclass: None,
+            protocol: None,
+        }
+    }
+
+    /// Selects only this subclass.
+    #[must_use]
+    pub fn with_subclass(mut self, subclass: u8) -> InterfaceFilter {
+        self.subclass = Some(subclass);
+        self
+    }
+
+    /// Selects only this protocol.
+    #[must_use]
+    pub fn with_protocol(mut self, protocol: u8) -> InterfaceFilter {
+        self.protocol = Some(protocol);
+        self
+    }
+
+    /// Whether `interface` is selected.
+    pub fn matches(&self, interface: &UsbInterface) -> bool {
+        interface.class == self.class
+            && self
+                .subclass
+                .is_none_or(|subclass| subclass == interface.subclass)
+            && self
+                .protocol
+                .is_none_or(|protocol| protocol == interface.protocol)
+    }
 }
 
 /// Selects the USB devices that a [`UsbProvider`] may open: a [`DeviceFilter`] and, optionally,
@@ -319,6 +377,7 @@ pub struct InterfaceFilter {
 /// A vendor holds devices of several kinds: an ST-Link and the DFU mode of an STM32 chip share the
 /// vendor `0x0483`. The interface tells them apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct UsbFilter {
     /// The vendor, the product and the serial number.
     pub device: DeviceFilter,
@@ -326,27 +385,35 @@ pub struct UsbFilter {
     pub interface: Option<InterfaceFilter>,
 }
 
-impl From<DeviceFilter> for UsbFilter {
-    fn from(device: DeviceFilter) -> UsbFilter {
+impl UsbFilter {
+    /// Selects the devices of `device`, whatever their interfaces.
+    pub fn new(device: DeviceFilter) -> UsbFilter {
         UsbFilter {
             device,
             interface: None,
         }
     }
-}
 
-impl UsbFilter {
-    /// Whether a device with this identity and these interfaces is selected.
+    /// Selects only the devices that have an interface that `interface` selects.
+    #[must_use]
+    pub fn with_interface(mut self, interface: InterfaceFilter) -> UsbFilter {
+        self.interface = Some(interface);
+        self
+    }
+
+    /// Whether a device with this identity and these interfaces is selected. `interfaces` are
+    /// those of the active configuration of the device, as [`UsbInterface`] tells.
     pub fn matches(&self, identity: &UsbIdentity, interfaces: &[UsbInterface]) -> bool {
         self.device.matches(identity)
-            && self.interface.is_none_or(|wanted| {
-                interfaces.iter().any(|interface| {
-                    interface.class == wanted.class
-                        && wanted
-                            .subclass
-                            .is_none_or(|subclass| subclass == interface.subclass)
-                })
-            })
+            && self
+                .interface
+                .is_none_or(|wanted| interfaces.iter().any(|interface| wanted.matches(interface)))
+    }
+}
+
+impl From<DeviceFilter> for UsbFilter {
+    fn from(device: DeviceFilter) -> UsbFilter {
+        UsbFilter::new(device)
     }
 }
 
@@ -359,8 +426,14 @@ impl fmt::Display for UsbFilter {
                 " with an interface of class 0x{:02x}",
                 interface.class
             )?;
-            if let Some(subclass) = interface.subclass {
-                write!(formatter, " and subclass 0x{subclass:02x}")?;
+            match (interface.subclass, interface.protocol) {
+                (Some(subclass), Some(protocol)) => write!(
+                    formatter,
+                    ", subclass 0x{subclass:02x} and protocol 0x{protocol:02x}"
+                )?,
+                (Some(subclass), None) => write!(formatter, " and subclass 0x{subclass:02x}")?,
+                (None, Some(protocol)) => write!(formatter, " and protocol 0x{protocol:02x}")?,
+                (None, None) => {}
             }
         }
         Ok(())
@@ -436,6 +509,12 @@ pub trait UsbProvider {
 
     /// Opens a device matching `filter`, waiting up to `timeout` for it to appear. A device
     /// that has the vendor and the product but not the interface of the filter is skipped.
+    ///
+    /// The interfaces of a device are those of its active configuration, with the first alternate
+    /// setting of each. The native transport reads them from the operating system as `nusb` 0.2
+    /// gives them: the sysfs tree on Linux (the current alternate setting), the configuration
+    /// descriptor on Windows (the first alternate setting) and the interface children of the
+    /// device in IOKit on macOS. A transport for the browser must give the same meaning.
     async fn open(
         &mut self,
         filter: &UsbFilter,
@@ -518,44 +597,22 @@ mod tests {
             product: 0xdf11,
             ..identity(None)
         };
-        let filter = UsbFilter {
-            device: DeviceFilter {
-                vendor: 0x303a,
-                product: None,
-                serial_number: None,
-            },
-            interface: Some(InterfaceFilter {
-                class: 0xfe,
-                subclass: Some(0x01),
-            }),
+        let vendor = DeviceFilter {
+            vendor: 0x303a,
+            product: None,
+            serial_number: None,
         };
-        let hid = [UsbInterface {
-            class: 3,
-            subclass: 0,
-        }];
-        let dfu_interfaces = [
-            hid[0],
-            UsbInterface {
-                class: 0xfe,
-                subclass: 1,
-            },
-        ];
+        let filter = UsbFilter::new(vendor.clone())
+            .with_interface(InterfaceFilter::new(0xfe).with_subclass(0x01));
+        let hid = [UsbInterface::new(3, 0, 0)];
+        let dfu_interfaces = [hid[0], UsbInterface::new(0xfe, 1, 2)];
         assert!(!filter.matches(&programmer, &hid));
         assert!(!filter.matches(&dfu, &[]));
         assert!(filter.matches(&dfu, &dfu_interfaces));
         // The subclass counts when the filter has one.
-        let other_subclass = [UsbInterface {
-            class: 0xfe,
-            subclass: 2,
-        }];
+        let other_subclass = [UsbInterface::new(0xfe, 2, 0)];
         assert!(!filter.matches(&dfu, &other_subclass));
-        let any_subclass = UsbFilter {
-            interface: Some(InterfaceFilter {
-                class: 0xfe,
-                subclass: None,
-            }),
-            ..filter.clone()
-        };
+        let any_subclass = UsbFilter::new(vendor).with_interface(InterfaceFilter::new(0xfe));
         assert!(any_subclass.matches(&dfu, &other_subclass));
         // The device filter still applies, and no interface in the filter means any interface.
         assert!(!any_subclass.matches(
@@ -575,6 +632,35 @@ mod tests {
         assert_eq!(
             filter.to_string(),
             "303a:* with an interface of class 0xfe and subclass 0x01"
+        );
+    }
+
+    #[test]
+    fn the_protocol_tells_the_runtime_interface_from_the_dfu_mode() {
+        let device = identity(None);
+        let runtime = [UsbInterface::new(0xfe, 1, 1)];
+        let dfu_mode = [UsbInterface::new(0xfe, 1, 2)];
+        let filter = UsbFilter::new(DeviceFilter::exact(&device)).with_interface(
+            InterfaceFilter::new(0xfe)
+                .with_subclass(0x01)
+                .with_protocol(0x02),
+        );
+        assert!(!filter.matches(&device, &runtime));
+        assert!(filter.matches(&device, &dfu_mode));
+        // Without a protocol, both match.
+        let any_protocol = UsbFilter::new(DeviceFilter::exact(&device))
+            .with_interface(InterfaceFilter::new(0xfe).with_subclass(0x01));
+        assert!(any_protocol.matches(&device, &runtime));
+        assert!(any_protocol.matches(&device, &dfu_mode));
+        assert_eq!(
+            filter.to_string(),
+            "303a:1001 with an interface of class 0xfe, subclass 0x01 and protocol 0x02"
+        );
+        let protocol_only = UsbFilter::new(DeviceFilter::exact(&device))
+            .with_interface(InterfaceFilter::new(0xfe).with_protocol(2));
+        assert_eq!(
+            protocol_only.to_string(),
+            "303a:1001 with an interface of class 0xfe and protocol 0x02"
         );
     }
 

@@ -10,8 +10,8 @@ use core::cell::RefCell;
 use super::transcript::{HostToken, OpenFailure};
 use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
 use nanoflash_layout::transport::{
-    ControlRequest, Duration, TransportError, UsbDevice, UsbFilter, UsbIdentity, UsbInterface,
-    UsbProvider, check_control_length,
+    ControlRequest, Duration, TransportError, UsbDevice, UsbFilter, UsbIdentity, UsbProvider,
+    check_control_length,
 };
 
 struct Recording {
@@ -200,16 +200,9 @@ impl<P: UsbProvider> UsbProvider for UsbRecordingProvider<P> {
         };
         self.recording.borrow_mut().events.push(UsbEvent::Reopen {
             identity: device.identity(),
-            // A device that the provider opened has the interface of the filter. A filter
-            // without a subclass accepts any, so the recording writes 0.
-            interfaces: filter
-                .interface
-                .map(|interface| UsbInterface {
-                    class: interface.class,
-                    subclass: interface.subclass.unwrap_or(0),
-                })
-                .into_iter()
-                .collect(),
+            // A device that the provider opened has the interface of the filter. The recording
+            // writes only the parts that the filter has: it does not know the others.
+            interfaces: filter.interface.into_iter().collect(),
         });
         Ok(UsbRecordingDevice {
             inner: device,
@@ -222,6 +215,7 @@ impl<P: UsbProvider> UsbProvider for UsbRecordingProvider<P> {
 mod tests {
     use super::*;
     use crate::replay_usb;
+    use alloc::string::ToString;
     use nanoflash_layout::transport::{DeviceFilter, InterfaceFilter, Recipient, RequestKind};
     use pollster::block_on;
 
@@ -265,17 +259,12 @@ mod tests {
         let (device, provider) = replay_usb(transcript.clone());
         let (mut device, mut provider) = record_usb(device, provider);
         // The recording writes the interface of the filter into the reopen line.
-        let filter = UsbFilter {
-            device: DeviceFilter {
-                vendor: 0x0483,
-                product: None,
-                serial_number: None,
-            },
-            interface: Some(InterfaceFilter {
-                class: 0xfe,
-                subclass: Some(1),
-            }),
-        };
+        let filter = UsbFilter::new(DeviceFilter {
+            vendor: 0x0483,
+            product: None,
+            serial_number: None,
+        })
+        .with_interface(InterfaceFilter::new(0xfe).with_subclass(1));
         block_on(async {
             let mut buffer = [0u8; 6];
             assert_eq!(
@@ -340,6 +329,54 @@ mod tests {
         let again = UsbTranscript::parse(&text).unwrap();
         assert_eq!(again, recorded);
         provider.inner().finish().unwrap();
+    }
+
+    #[test]
+    fn a_reopen_line_has_only_the_parts_of_the_filter() {
+        let vendor = || {
+            UsbFilter::new(DeviceFilter {
+                vendor: 0x0483,
+                product: None,
+                serial_number: None,
+            })
+        };
+        let cases = [
+            (vendor(), ""),
+            (
+                vendor().with_interface(InterfaceFilter::new(0xfe)),
+                " class=fe",
+            ),
+            (
+                vendor().with_interface(InterfaceFilter::new(0xfe).with_subclass(1)),
+                " class=fe/01",
+            ),
+            (
+                vendor()
+                    .with_interface(InterfaceFilter::new(0xfe).with_subclass(1).with_protocol(2)),
+                " class=fe/01/02",
+            ),
+            // A protocol without a subclass: the subclass is written as 00, which a replay counts
+            // for a missing subclass anyway.
+            (
+                vendor().with_interface(InterfaceFilter::new(0xfe).with_protocol(2)),
+                " class=fe/00/02",
+            ),
+        ];
+        for (filter, written) in cases {
+            let text = alloc::format!("! identity 0483:df11\n! reopen 0483:df11{written}\n");
+            let (device, provider) = replay_usb(UsbTranscript::parse(&text).unwrap());
+            let (_, mut provider) = record_usb(device, provider);
+            block_on(provider.open(&filter, TIMEOUT)).unwrap();
+            let recorded = provider.transcript().to_string();
+            assert!(
+                recorded.ends_with(&alloc::format!("! reopen 0483:df11{written}\n")),
+                "{recorded}"
+            );
+            // The recording reads back, and the same filter opens the device again.
+            let (_, mut again) = replay_usb(UsbTranscript::parse(&recorded).unwrap());
+            block_on(again.open(&filter, TIMEOUT)).unwrap();
+            again.finish().unwrap();
+        }
     }
 
     #[test]
