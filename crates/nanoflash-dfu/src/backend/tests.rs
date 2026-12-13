@@ -1,0 +1,395 @@
+use super::*;
+use alloc::string::ToString;
+use alloc::vec;
+use nanoflash_backend::backend::ChipInformation;
+use nanoflash_backend::backend::Progress;
+use nanoflash_testing::{
+    AlternateSetting, DfuConfiguration, DfuSimulator, Fault, MemoryMap, Operation, PageRun,
+};
+use pollster::block_on;
+
+fn filter(vendor: u16, product: u16) -> DeviceFilter {
+    DeviceFilter {
+        vendor,
+        product: Some(product),
+        serial_number: None,
+    }
+}
+
+/// Connects a backend to `simulator`; returns what `connect` says and the messages.
+fn connect(
+    simulator: &DfuSimulator,
+    reset: Option<ResetSequence>,
+    options: DfuOptions,
+) -> (Result<ChipInformation, Error>, Vec<String>) {
+    let mut provider = simulator.provider();
+    let mut backend = DfuBackend::new(simulator.device(), &mut provider, reset, options).unwrap();
+    let mut messages: Vec<String> = Vec::new();
+    let mut progress = Messages(&mut messages);
+    let result = block_on(backend.connect(&mut progress));
+    (result, messages)
+}
+
+struct Messages<'a>(&'a mut Vec<String>);
+
+impl Progress for Messages<'_> {
+    fn report(&mut self, _event: nanoflash_backend::backend::ProgressEvent) {}
+
+    fn message(&mut self, text: &str) {
+        self.0.push(text.to_string());
+    }
+}
+
+fn message(error: &Error) -> String {
+    error.to_string()
+}
+
+fn run(count: u32, size: u32, attributes: u8) -> PageRun {
+    PageRun {
+        count,
+        size,
+        attributes,
+    }
+}
+
+/// A DfuSe device with one memory at 0x08000000.
+fn with_flash(runs: Vec<PageRun>) -> DfuSimulator {
+    let mut configuration = DfuConfiguration::stm32f411();
+    configuration.alternates = vec![AlternateSetting::for_memory(
+        "Internal Flash",
+        MemoryMap {
+            address: 0x0800_0000,
+            runs,
+        },
+    )];
+    DfuSimulator::new(configuration)
+}
+
+#[test]
+fn connects_to_a_dfuse_device_in_the_dfu_mode() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let (result, messages) = connect(&simulator, None, DfuOptions::default());
+    let information = result.unwrap();
+    assert_eq!(information.protocol, Protocol::Dfu);
+    assert_eq!(information.chip, "stm32");
+    assert_eq!(information.flash_size, Some(0x8_0000));
+    assert_eq!(information.writable_from, None);
+    assert_eq!(information.writable_to, None);
+    assert!(!information.erases_to_end);
+    let usb = information.usb.unwrap();
+    assert_eq!((usb.vendor, usb.product), (0x0483, 0xdf11));
+    assert!(messages.is_empty());
+    assert!(simulator.operations().contains(&Operation::Select {
+        interface: 0,
+        alternate: 0
+    }));
+}
+
+#[test]
+fn reports_the_chip_of_the_manifest() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let options = DfuOptions {
+        expected_chip: Some("stm32f411".into()),
+        ..DfuOptions::default()
+    };
+    let (result, _) = connect(&simulator, None, options);
+    assert_eq!(result.unwrap().chip, "stm32f411");
+}
+
+#[test]
+fn selects_an_alternate_setting_by_number_and_by_name() {
+    for (selector, alternate, size) in [
+        (AlternateSelector::Setting(1), 1, 16),
+        (AlternateSelector::Name("option".into()), 1, 16),
+        (AlternateSelector::Name("OTP".into()), 2, 512 + 16),
+    ] {
+        let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+        let options = DfuOptions {
+            alternate: Some(selector.clone()),
+            ..DfuOptions::default()
+        };
+        let (result, _) = connect(&simulator, None, options);
+        assert_eq!(result.unwrap().flash_size, Some(size), "{selector:?}");
+        assert!(simulator.operations().contains(&Operation::Select {
+            interface: 0,
+            alternate
+        }));
+    }
+}
+
+#[test]
+fn refuses_an_alternate_setting_that_is_not_there_or_not_one() {
+    for (selector, expected) in [
+        (AlternateSelector::Setting(9), "no alternate setting 9"),
+        (
+            AlternateSelector::Name("zzz".into()),
+            "no alternate setting has \"zzz\"",
+        ),
+        // Every name of the device has a "t".
+        (
+            AlternateSelector::Name("t".into()),
+            "more than one alternate setting",
+        ),
+    ] {
+        let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+        let options = DfuOptions {
+            alternate: Some(selector),
+            ..DfuOptions::default()
+        };
+        let error = connect(&simulator, None, options).0.unwrap_err();
+        assert!(message(&error).contains(expected), "{error}");
+        // The message lists what the device has.
+        assert!(message(&error).contains("Internal Flash"), "{error}");
+    }
+}
+
+#[test]
+fn the_base_address_picks_the_region_and_must_be_its_start() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let options = DfuOptions {
+        base_address: Some(0x0800_0000),
+        ..DfuOptions::default()
+    };
+    assert!(connect(&simulator, None, options).0.is_ok());
+    let options = DfuOptions {
+        base_address: Some(0x0800_4000),
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, None, options).0.unwrap_err();
+    assert!(
+        message(&error).contains("starts at 0x8004000 in the layout"),
+        "{error}"
+    );
+    assert!(message(&error).contains("starts at 0x8000000"), "{error}");
+    let options = DfuOptions {
+        base_address: Some(0x2000_0000),
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, None, options).0.unwrap_err();
+    assert!(message(&error).contains("no alternate setting is a flash at 0x20000000"));
+}
+
+#[test]
+fn reports_the_pages_that_the_host_cannot_write() {
+    // Two pages that the host only reads, then pages that it writes, then a page that it reads.
+    let simulator = with_flash(vec![
+        run(2, 0x4000, 1),
+        run(4, 0x4000, 7),
+        run(1, 0x4000, 1),
+    ]);
+    let information = connect(&simulator, None, DfuOptions::default()).0.unwrap();
+    assert_eq!(information.flash_size, Some(0x1_C000));
+    assert_eq!(information.writable_from, Some(0x8000));
+    assert_eq!(information.writable_to, Some(0x18000));
+    let simulator = with_flash(vec![run(2, 0x4000, 1)]);
+    let error = connect(&simulator, None, DfuOptions::default())
+        .0
+        .unwrap_err();
+    assert!(message(&error).contains("no page"), "{error}");
+}
+
+#[test]
+fn refuses_a_layout_string_that_is_not_valid() {
+    let mut configuration = DfuConfiguration::stm32f411();
+    configuration.alternates = vec![AlternateSetting::named(
+        "@Internal Flash /0x08000000/zz*016Kg",
+    )];
+    let simulator = DfuSimulator::new(configuration);
+    let error = connect(&simulator, None, DfuOptions::default())
+        .0
+        .unwrap_err();
+    assert!(
+        message(&error).contains("no alternate setting is a flash"),
+        "{error}"
+    );
+    let options = DfuOptions {
+        alternate: Some(AlternateSelector::Setting(0)),
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, None, options).0.unwrap_err();
+    assert!(
+        message(&error).contains("layout string of the alternate setting 0"),
+        "{error}"
+    );
+    assert!(
+        message(&error).contains("number that is not valid"),
+        "{error}"
+    );
+}
+
+#[test]
+fn refuses_a_device_that_takes_no_download() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411().with_attributes(0x0a));
+    let error = connect(&simulator, None, DfuOptions::default())
+        .0
+        .unwrap_err();
+    assert!(
+        message(&error).contains("does not accept a download"),
+        "{error}"
+    );
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411().with_transfer_size(0));
+    let error = connect(&simulator, None, DfuOptions::default())
+        .0
+        .unwrap_err();
+    assert!(message(&error).contains("transfer size of 0"), "{error}");
+}
+
+#[test]
+fn connects_to_a_dfu_1_1_device() {
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1());
+    let information = connect(&simulator, None, DfuOptions::default()).0.unwrap();
+    assert_eq!(information.chip, "dfu");
+    assert_eq!(information.flash_size, None);
+    assert_eq!(information.writable_from, None);
+    assert_eq!(information.writable_to, None);
+}
+
+#[test]
+fn detaches_an_application_that_detaches_itself() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411().in_runtime_mode());
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let (result, messages) = connect(&simulator, Some(ResetSequence::DfuDetach), options);
+    assert_eq!(result.unwrap().protocol, Protocol::Dfu);
+    // The device lists 255 ms, which is under the limit.
+    assert!(
+        simulator
+            .operations()
+            .contains(&Operation::Detach { timeout: 255 })
+    );
+    // `bitWillDetach`: the host does not reset the bus.
+    assert!(!simulator.operations().contains(&Operation::Reset));
+    assert!(simulator.is_in_dfu_mode());
+    assert_eq!(messages.len(), 1);
+}
+
+#[test]
+fn resets_the_bus_after_a_detach_when_the_device_does_not_detach_itself() {
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1().in_runtime_mode());
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x1209, 0x0002)],
+        ..DfuOptions::default()
+    };
+    let result = connect(&simulator, None, options).0;
+    assert!(result.is_ok(), "{result:?}");
+    let operations = simulator.operations();
+    assert!(operations.contains(&Operation::Detach { timeout: 1000 }));
+    assert!(operations.contains(&Operation::Reset));
+    assert!(simulator.is_in_dfu_mode());
+}
+
+#[test]
+fn limits_the_detach_timeout_that_the_device_lists() {
+    let mut configuration = DfuConfiguration::dfu_1_1().in_runtime_mode();
+    configuration.detach_timeout = 60_000;
+    let simulator = DfuSimulator::new(configuration);
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x1209, 0x0002)],
+        ..DfuOptions::default()
+    };
+    assert!(connect(&simulator, None, options).0.is_ok());
+    assert!(
+        simulator
+            .operations()
+            .contains(&Operation::Detach { timeout: 1000 })
+    );
+}
+
+#[test]
+fn waits_for_the_vendor_and_the_product_of_the_application_by_default() {
+    // The simulated application and its DFU mode have different products: without
+    // "bootloader-devices" the backend does not find the DFU mode and says what it waited for.
+    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1().in_runtime_mode());
+    let error = connect(&simulator, None, DfuOptions::default())
+        .0
+        .unwrap_err();
+    assert!(message(&error).contains("1209:0001"), "{error}");
+    assert!(message(&error).contains("bootloader-devices"), "{error}");
+}
+
+#[test]
+fn a_host_that_cannot_reset_the_bus_asks_for_the_dfu_mode_by_hand() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::dfu_1_1()
+            .in_runtime_mode()
+            .without_reset(),
+    );
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x1209, 0x0002)],
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, None, options).0.unwrap_err();
+    assert!(message(&error).contains("cannot send it"), "{error}");
+    assert!(message(&error).contains("by hand"), "{error}");
+    // One detach, no loop.
+    let detaches = simulator
+        .operations()
+        .into_iter()
+        .filter(|operation| matches!(operation, Operation::Detach { .. }))
+        .count();
+    assert_eq!(detaches, 1);
+}
+
+#[test]
+fn a_device_that_does_not_appear_gives_an_error_with_the_time_waited() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .in_runtime_mode()
+            .with_fault(Fault::NeverReappears),
+    );
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, None, options).0.unwrap_err();
+    assert!(
+        message(&error).contains("within 10 s after DFU_DETACH"),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_reset_none_does_not_detach() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411().in_runtime_mode());
+    let error = connect(&simulator, Some(ResetSequence::None), DfuOptions::default())
+        .0
+        .unwrap_err();
+    assert!(
+        message(&error).contains("put it in the DFU mode"),
+        "{error}"
+    );
+    assert!(simulator.operations().is_empty());
+    // A device in the DFU mode needs no detach, whatever the reset.
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let result = connect(
+        &simulator,
+        Some(ResetSequence::DfuDetach),
+        DfuOptions::default(),
+    )
+    .0;
+    assert!(result.is_ok());
+    assert!(!simulator.operations().contains(&Operation::Reset));
+}
+
+#[test]
+fn refuses_the_reset_sequences_that_do_not_apply() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    for reset in [ResetSequence::Touch1200, ResetSequence::Uf2Touch1200] {
+        let mut provider = simulator.provider();
+        let result = DfuBackend::new(
+            simulator.device(),
+            &mut provider,
+            Some(reset),
+            DfuOptions::default(),
+        );
+        assert!(matches!(
+            result,
+            Err(Error::UnsupportedReset {
+                protocol: Protocol::Dfu,
+                ..
+            })
+        ));
+    }
+}

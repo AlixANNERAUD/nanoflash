@@ -95,12 +95,12 @@ mod feature_espressif_stub {
 mod feature_dfu {
     use nanoflash::dfu as _;
     use nanoflash::dfu::{
-        Alternate as _, Attributes as _, DFU_CLASS as _, DFU_SUBCLASS as _, DescriptorError as _,
-        DfuInterface as _, Functional as _, LayoutError as _, MAXIMUM_ALTERNATES as _,
-        MAXIMUM_INTERFACES as _, MAXIMUM_REGIONS as _, MAXIMUM_RUNS as _, MemoryLayout as _,
-        MemoryRegion as _, PROTOCOL_DFU_MODE as _, PROTOCOL_RUNTIME as _, Page as _, Run as _,
-        VERSION_DFUSE as _, first_language as _, parse_configuration as _,
-        parse_memory_layout as _, parse_string as _, total_length as _,
+        Alternate as _, AlternateSelector as _, Attributes as _, DFU_CLASS as _, DFU_SUBCLASS as _,
+        DescriptorError as _, DfuBackend as _, DfuInterface as _, DfuOptions as _, Functional as _,
+        LayoutError as _, MAXIMUM_ALTERNATES as _, MAXIMUM_INTERFACES as _, MAXIMUM_REGIONS as _,
+        MAXIMUM_RUNS as _, MemoryLayout as _, MemoryRegion as _, PROTOCOL_DFU_MODE as _,
+        PROTOCOL_RUNTIME as _, Page as _, Run as _, VERSION_DFUSE as _, first_language as _,
+        parse_configuration as _, parse_memory_layout as _, parse_string as _, total_length as _,
     };
 }
 

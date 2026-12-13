@@ -17,12 +17,15 @@
 
 extern crate alloc;
 
+mod backend;
 mod descriptor;
+mod fetch;
 mod layout;
 // The backend uses the requests from the next commits. TODO(B9): remove this allow.
 #[allow(dead_code)]
 mod request;
 
+pub use backend::{AlternateSelector, DfuBackend, DfuOptions};
 pub use descriptor::{
     Alternate, DFU_CLASS, DFU_SUBCLASS, DescriptorError, DfuInterface, Functional,
     MAXIMUM_ALTERNATES, MAXIMUM_INTERFACES, PROTOCOL_DFU_MODE, PROTOCOL_RUNTIME, VERSION_DFUSE,

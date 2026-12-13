@@ -1,0 +1,319 @@
+//! Connecting: the detach of an application, the choice of the alternate setting and the memory
+//! that the session writes.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use nanoflash_backend::backend::{ChipInformation, Progress};
+use nanoflash_backend::error::Error;
+use nanoflash_layout::manifest::{Protocol, ResetSequence};
+use nanoflash_layout::transport::TransportError;
+use nanoflash_layout::transport::{
+    DeviceFilter, InterfaceFilter, UsbDevice, UsbFilter, UsbProvider,
+};
+
+use super::{
+    AlternateSelector, DEFAULT_FLASH_ADDRESS, DETACH_LIMIT, DfuBackend, Memory, REAPPEAR_TIMEOUT,
+    Session, contains_ignoring_case, input_error,
+};
+use crate::descriptor::{DFU_CLASS, DFU_SUBCLASS, DfuInterface, PROTOCOL_DFU_MODE};
+use crate::fetch::{read_interfaces, read_language, read_name};
+use crate::layout::{LayoutError, MemoryLayout, MemoryRegion, parse_memory_layout};
+use crate::request::{detach, device_error, to_idle, transport_error};
+
+/// One alternate setting with its name and, on a DfuSe device, its memory layout.
+struct Candidate {
+    setting: u8,
+    name: Option<String>,
+    /// `None` on a DFU 1.1 device.
+    layout: Option<Result<MemoryLayout, LayoutError>>,
+}
+
+impl Candidate {
+    fn describe(&self) -> String {
+        match &self.name {
+            Some(name) => format!("{} \"{name}\"", self.setting),
+            None => format!("{}", self.setting),
+        }
+    }
+}
+
+/// The alternate settings for a message: `0 "Internal Flash", 1 "Option Bytes"`.
+fn list(candidates: &[Candidate]) -> String {
+    let mut text = String::new();
+    for (index, candidate) in candidates.iter().enumerate() {
+        if index > 0 {
+            text.push_str(", ");
+        }
+        text.push_str(&candidate.describe());
+    }
+    text
+}
+
+impl<P: UsbProvider> DfuBackend<'_, P> {
+    /// Brings the device to the DFU mode, picks the alternate setting and reads the memory. An
+    /// application with a DFU run-time interface gets `DFU_DETACH`, then a bus reset when it does
+    /// not detach by itself, and the backend waits for the device in the DFU mode.
+    pub async fn connect(&mut self, progress: &mut dyn Progress) -> Result<ChipInformation, Error> {
+        self.session = None;
+        let mut interfaces = read_interfaces(self.device()?).await?;
+        if !interfaces.iter().any(DfuInterface::is_dfu_mode) {
+            let runtime = interfaces
+                .iter()
+                .find(|interface| interface.is_runtime())
+                .cloned()
+                .ok_or_else(|| device_error("the device has no DFU interface".into()))?;
+            if self.reset == Some(ResetSequence::None) {
+                return Err(device_error(
+                    "the device runs its application, and the reset of the board is none: put it in the DFU mode"
+                        .into(),
+                ));
+            }
+            progress.message("the device runs its application: detaching it into the DFU mode");
+            self.detach_application(&runtime).await?;
+            interfaces = read_interfaces(self.device()?).await?;
+        }
+        let interface = interfaces
+            .into_iter()
+            .find(DfuInterface::is_dfu_mode)
+            .ok_or_else(|| {
+                device_error("the device has no DFU interface in the DFU mode".into())
+            })?;
+        let functional = interface.functional;
+        if !functional.can_download() {
+            return Err(device_error("the device does not accept a download".into()));
+        }
+        if functional.transfer_size == 0 {
+            return Err(device_error(
+                "the device has a transfer size of 0 bytes".into(),
+            ));
+        }
+        let candidates = self.read_candidates(&interface).await?;
+        let chosen = self.choose(&candidates, functional.is_dfuse())?;
+        let memory = match &chosen.layout {
+            Some(Ok(layout)) => Some(self.memory(chosen, layout)?),
+            Some(Err(error)) => {
+                return Err(device_error(format!(
+                    "the layout string of the alternate setting {} {error}",
+                    chosen.describe()
+                )));
+            }
+            None => None,
+        };
+        let device = self.device()?;
+        device
+            .select_interface(interface.number, chosen.setting)
+            .await
+            .map_err(|error| transport_error(error, "selecting the alternate setting"))?;
+        to_idle(device, interface.number).await?;
+        let usb = Some(device.identity());
+        let chip = self
+            .options
+            .expected_chip
+            .clone()
+            .unwrap_or_else(|| String::from(if memory.is_some() { "stm32" } else { "dfu" }));
+        let (flash_size, writable_from, writable_to) = match &memory {
+            Some(memory) => {
+                let start = memory.region.address;
+                let size = memory.region.size();
+                let from = memory.writable_from.saturating_sub(start);
+                let to = memory.writable_to.saturating_sub(start);
+                (
+                    Some(size),
+                    (from > 0).then_some(from),
+                    (to < size).then_some(to),
+                )
+            }
+            None => (None, None, None),
+        };
+        self.session = Some(Session {
+            interface: interface.number,
+            alternate: chosen.setting,
+            functional,
+            memory,
+        });
+        Ok(ChipInformation {
+            protocol: Protocol::Dfu,
+            chip,
+            flash_size,
+            secure_download_mode: false,
+            usb,
+            writable_from,
+            writable_to,
+            erases_to_end: false,
+        })
+    }
+
+    /// Sends `DFU_DETACH` and opens the device again in the DFU mode.
+    ///
+    /// A device without `bitWillDetach` needs a bus reset from the host. A host that cannot send
+    /// one (Windows) gets an error that asks for a manual start of the DFU mode: the backend never
+    /// loops on it.
+    async fn detach_application(&mut self, runtime: &DfuInterface) -> Result<(), Error> {
+        let device = self.device()?;
+        let identity = device.identity();
+        let timeout = runtime.functional.detach_timeout.min(DETACH_LIMIT);
+        detach(device, runtime.number, timeout).await?;
+        if !runtime.functional.will_detach() {
+            device.reset().await.map_err(|error| {
+                device_error(format!(
+                    "the application needs a bus reset after DFU_DETACH, and the host cannot send it ({error}): put the board in the DFU mode by hand, then flash again"
+                ))
+            })?;
+        }
+        // The handle is of the application, which is away now.
+        self.device = None;
+        let device_filter = self
+            .options
+            .bootloader_devices
+            .iter()
+            .find(|filter| filter.vendor == identity.vendor)
+            .or(self.options.bootloader_devices.first())
+            .cloned()
+            .unwrap_or(DeviceFilter {
+                vendor: identity.vendor,
+                product: Some(identity.product),
+                serial_number: None,
+            });
+        let filter = UsbFilter::new(device_filter).with_interface(
+            InterfaceFilter::new(DFU_CLASS)
+                .with_subclass(DFU_SUBCLASS)
+                .with_protocol(PROTOCOL_DFU_MODE),
+        );
+        match self.provider.open(&filter, REAPPEAR_TIMEOUT).await {
+            Ok(device) => {
+                self.device = Some(device);
+                Ok(())
+            }
+            Err(TransportError::NotFound { .. }) => Err(device_error(format!(
+                "no DFU device matching {filter} appeared within {} s after DFU_DETACH: list its USB identity in \"bootloader-devices\" of the board",
+                REAPPEAR_TIMEOUT.as_secs()
+            ))),
+            Err(error) => Err(transport_error(error, "waiting for the DFU device")),
+        }
+    }
+
+    /// The alternate settings of the interface, with their names and their layouts.
+    async fn read_candidates(&mut self, interface: &DfuInterface) -> Result<Vec<Candidate>, Error> {
+        let dfuse = interface.functional.is_dfuse();
+        let device = self.device()?;
+        let language = read_language(device).await?;
+        let mut candidates = Vec::new();
+        for alternate in &interface.alternates {
+            let name = read_name(device, language, alternate.name_index).await?;
+            let layout = dfuse.then(|| match &name {
+                Some(text) => parse_memory_layout(text),
+                None => Err(LayoutError::NoPrefix),
+            });
+            candidates.push(Candidate {
+                setting: alternate.setting,
+                name,
+                layout,
+            });
+        }
+        Ok(candidates)
+    }
+
+    /// The region of a DfuSe memory that the flash offsets start in.
+    fn flash_region<'a>(&self, layout: &'a MemoryLayout) -> Option<&'a MemoryRegion> {
+        match self.options.base_address {
+            Some(address) => layout.region_at(address),
+            None => layout
+                .region_at(DEFAULT_FLASH_ADDRESS)
+                .or_else(|| layout.regions.first()),
+        }
+    }
+
+    /// Picks the alternate setting: the one that the options name, else the first flash of a
+    /// DfuSe device that holds the base address, else the first setting of a DFU 1.1 device.
+    fn choose<'a>(&self, candidates: &'a [Candidate], dfuse: bool) -> Result<&'a Candidate, Error> {
+        let none = || {
+            input_error(format!(
+                "the device has no alternate setting: {}",
+                list(candidates)
+            ))
+        };
+        match &self.options.alternate {
+            Some(AlternateSelector::Setting(number)) => candidates
+                .iter()
+                .find(|candidate| candidate.setting == *number)
+                .ok_or_else(|| {
+                    input_error(format!(
+                        "the device has no alternate setting {number}; it has {}",
+                        list(candidates)
+                    ))
+                }),
+            Some(AlternateSelector::Name(text)) => {
+                let mut named = candidates.iter().filter(|candidate| {
+                    candidate
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| contains_ignoring_case(name, text))
+                });
+                match (named.next(), named.next()) {
+                    (Some(candidate), None) => Ok(candidate),
+                    (None, _) => Err(input_error(format!(
+                        "no alternate setting has \"{text}\" in its name; the device has {}",
+                        list(candidates)
+                    ))),
+                    (Some(_), Some(_)) => Err(input_error(format!(
+                        "more than one alternate setting has \"{text}\" in its name; the device has {}",
+                        list(candidates)
+                    ))),
+                }
+            }
+            None if dfuse => candidates
+                .iter()
+                .find(|candidate| {
+                    let flash = candidate
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| contains_ignoring_case(name, "flash"));
+                    let held = matches!(&candidate.layout, Some(Ok(layout)) if self.flash_region(layout).is_some());
+                    flash && held
+                })
+                .ok_or_else(|| {
+                    input_error(format!(
+                        "no alternate setting is a flash at 0x{:x}: choose one of {}",
+                        self.options.base_address.unwrap_or(DEFAULT_FLASH_ADDRESS),
+                        list(candidates)
+                    ))
+                }),
+            None => candidates.first().ok_or_else(none),
+        }
+    }
+
+    /// The memory of the chosen setting: its flash region, and the first stretch of pages that the
+    /// host writes.
+    fn memory(&self, chosen: &Candidate, layout: &MemoryLayout) -> Result<Memory, Error> {
+        let region = self.flash_region(layout).ok_or_else(|| {
+            input_error(format!(
+                "the alternate setting {} has no region at 0x{:x}",
+                chosen.describe(),
+                self.options.base_address.unwrap_or(DEFAULT_FLASH_ADDRESS)
+            ))
+        })?;
+        if let Some(address) = self.options.base_address
+            && region.address != address
+        {
+            return Err(input_error(format!(
+                "the flash starts at 0x{address:x} in the layout, and the region of the alternate setting {} starts at 0x{:x}: set the base address of the layout to 0x{:x}",
+                chosen.describe(),
+                region.address,
+                region.address
+            )));
+        }
+        let (writable_from, writable_to) = region.first_writable_stretch().ok_or_else(|| {
+            device_error(format!(
+                "no page of the alternate setting {} can be written",
+                chosen.describe()
+            ))
+        })?;
+        Ok(Memory {
+            region: region.clone(),
+            writable_from,
+            writable_to,
+        })
+    }
+}
