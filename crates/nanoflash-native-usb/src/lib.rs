@@ -89,7 +89,9 @@ fn classify(kind: ErrorKind, context: &str, message: &str) -> TransportError {
 }
 
 /// The error code that the operating system gives a stalled control request. `nusb` has no kind
-/// for it when it selects an alternate setting, so the code tells.
+/// for it when it selects an alternate setting, so the code tells. The Windows code 31 is
+/// `ERROR_GEN_FAILURE`, a general failure: any general failure of `set_alt_setting` on Windows
+/// becomes `Stall`, because the driver gives no more detail.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 const STALL_CODE: u32 = 32;
 #[cfg(target_os = "macos")]
@@ -424,7 +426,8 @@ fn interfaces_of(information: &nusb::DeviceInfo) -> Vec<UsbInterface> {
 /// The error of a device that is selected and does not open (no permission, for example) is
 /// kept, and the wait ends with it if the device stays. When no device is selected, the device is
 /// gone: the wait then ends with `NotFound`, not with the error of a device that is no longer
-/// there.
+/// there. When a device of the vendor and the product is there but its interfaces do not match
+/// the filter, or the system gave none, the `NotFound` error says so.
 fn open_within<H, T>(
     filter: &UsbFilter,
     timeout: Duration,
@@ -434,13 +437,16 @@ fn open_within<H, T>(
     mut open: impl FnMut(H) -> Result<T, TransportError>,
 ) -> Result<T, TransportError> {
     let mut failure = None;
+    let mut near_miss = false;
     loop {
         // Listing and opening errors are retried: the device may still be appearing.
         match list() {
             Ok(devices) => {
                 let mut selected = false;
+                near_miss = false;
                 for (identity, interfaces, handle) in devices {
                     if !filter.matches(&identity, &interfaces) {
+                        near_miss |= filter.device.matches(&identity);
                         continue;
                     }
                     selected = true;
@@ -458,7 +464,14 @@ fn open_within<H, T>(
         let elapsed = clock();
         if elapsed >= timeout {
             return Err(failure.unwrap_or_else(|| TransportError::NotFound {
-                filter: filter.to_string(),
+                filter: if near_miss {
+                    format!(
+                        "{filter} (a device of this vendor is present, but its interfaces do not \
+                         match or cannot be read)"
+                    )
+                } else {
+                    filter.to_string()
+                },
             }));
         }
         pause(POLL_INTERVAL.min(timeout - elapsed));
@@ -882,7 +895,8 @@ mod tests {
             Ok,
         );
         assert_eq!(result, Ok(1));
-        // When no device has the interface, the wait ends with NotFound and names it.
+        // When no device has the interface, the wait ends with NotFound. It names the interface
+        // and says that a device of the vendor is there.
         let run = Run::new();
         let result = run.open(
             &dfu,
@@ -900,10 +914,34 @@ mod tests {
             Err(TransportError::NotFound { filter }) => {
                 assert_eq!(
                     filter,
-                    "0483:* with an interface of class 0xfe and subclass 0x01"
+                    "0483:* with an interface of class 0xfe and subclass 0x01 (a device of this \
+                     vendor is present, but its interfaces do not match or cannot be read)"
                 );
             }
             other => panic!("{other:?}"),
+        }
+        // A device of another vendor is not a near miss, and a device without interfaces is.
+        for (devices, near) in [
+            (
+                vec![(identity(0x1209, 1), vec![interface(0x08, 0x06)], 1)],
+                false,
+            ),
+            (vec![(identity(0x0483, 1), vec![], 1)], true),
+            (vec![], false),
+        ] {
+            let run = Run::new();
+            let result = run.open(
+                &dfu,
+                Duration::from_millis(100),
+                |_| Ok(devices.clone()),
+                |_| panic!("no device has the interface"),
+            );
+            match result {
+                Err(TransportError::NotFound { filter }) => {
+                    assert_eq!(filter.contains("is present"), near, "{filter}");
+                }
+                other => panic!("{other:?}"),
+            }
         }
     }
 
