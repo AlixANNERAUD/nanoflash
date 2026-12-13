@@ -3,8 +3,8 @@
 //! The program builds a gadget with one configuration and one FunctionFS function, mounts
 //! FunctionFS, writes the descriptors and the strings of the function to `ep0`, and then binds the
 //! gadget to the controller. The kernel then shows the device to the host. `Gadget::remove` undoes
-//! this in the opposite order. A device that appears again after a detach is a new gadget: FunctionFS
-//! cannot change the descriptors of a function that exists.
+//! this in the opposite order. A device that appears again after a detach is a new gadget:
+//! FunctionFS cannot change the descriptors of a function that exists.
 //!
 //! The directories and the files are those of `Documentation/usb/gadget_configfs.rst` and
 //! `Documentation/usb/functionfs.rst` of the kernel. The mount is made by the program `mount`,
