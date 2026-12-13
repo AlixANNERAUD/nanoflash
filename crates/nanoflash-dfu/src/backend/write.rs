@@ -163,7 +163,15 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         let Some(memory) = session.memory.clone() else {
             // `check_plan` allows one image.
             return match segments.iter().find(|segment| !segment.data.is_empty()) {
-                Some(segment) => download_image(device, session, segment, progress).await,
+                Some(segment) => {
+                    let result = download_image(device, session, segment, progress).await;
+                    if result.is_ok()
+                        && let Some(session) = self.session.as_mut()
+                    {
+                        session.downloaded = true;
+                    }
+                    result
+                }
                 None => Ok(()),
             };
         };

@@ -304,6 +304,51 @@ fn a_detached_device_that_the_options_do_not_suit_is_sent_back_to_its_applicatio
     assert_eq!(messages.len(), 1, "{messages:?}");
 }
 
+/// A DFU 1.1 application that detaches itself (`bitWillDetach`) and is not manifestation tolerant.
+fn detaching_application() -> DfuConfiguration {
+    DfuConfiguration::dfu_1_1()
+        .in_runtime_mode()
+        .with_attributes(0x0b)
+}
+
+fn missing_setting() -> DfuOptions {
+    DfuOptions {
+        alternate: Some(AlternateSelector::Setting(9)),
+        bootloader_devices: vec![filter(0x1209, 0x0002)],
+        ..DfuOptions::default()
+    }
+}
+
+#[test]
+fn a_dfu_1_1_device_that_detaches_itself_gets_the_bus_reset_when_connect_fails() {
+    // Before a download the device does not detach by itself: it waits for a bus reset.
+    let simulator = DfuSimulator::new(detaching_application());
+    let (result, messages) = connect(&simulator, None, missing_setting());
+    assert!(message(&result.unwrap_err()).contains("no alternate setting 9"));
+    let resets = simulator
+        .operations()
+        .iter()
+        .filter(|operation| **operation == Operation::Reset)
+        .count();
+    // The simulator keeps a device that gets a bus reset without a download in its bootloader,
+    // so only the request is checked.
+    assert_eq!(resets, 1);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+}
+
+#[test]
+fn a_host_that_cannot_reset_the_bus_is_asked_to_unplug_the_board_when_connect_fails() {
+    let simulator = DfuSimulator::new(detaching_application().without_reset());
+    let (result, messages) = connect(&simulator, None, missing_setting());
+    assert!(message(&result.unwrap_err()).contains("no alternate setting 9"));
+    assert!(
+        messages
+            .iter()
+            .any(|text| text.contains("unplug the board and plug it in again")),
+        "{messages:?}"
+    );
+}
+
 #[test]
 fn a_device_that_was_in_the_dfu_mode_stays_there_when_the_options_do_not_suit_it() {
     let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());

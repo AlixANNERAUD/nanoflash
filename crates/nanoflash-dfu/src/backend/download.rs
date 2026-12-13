@@ -90,10 +90,12 @@ pub async fn download_image<D: UsbDevice>(
     }
 }
 
-/// Starts the new firmware: a bus reset, unless the device resets by itself.
+/// Starts the new firmware: a bus reset, unless the device resets by itself. A device that is not
+/// manifestation tolerant and has `bitWillDetach` resets by itself after a download only: without
+/// one it waits for the bus reset like any other.
 pub async fn leave<D: UsbDevice>(device: &mut D, session: &Session) -> Result<(), Error> {
     let functional = session.functional;
-    if !functional.manifestation_tolerant() && functional.will_detach() {
+    if session.downloaded && !functional.manifestation_tolerant() && functional.will_detach() {
         return Ok(());
     }
     device.reset().await.map_err(|error| {

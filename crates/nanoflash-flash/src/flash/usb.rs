@@ -343,7 +343,9 @@ mod tests {
         }
     }
 
-    fn layout(second_offset: &str) -> String {
+    /// The partition `application` at 0x20000 with the size `size`, then `storage` at
+    /// `second_offset`.
+    fn layout(size: &str, second_offset: &str) -> String {
         alloc::format!(
             r#"
 [flash]
@@ -355,7 +357,7 @@ base-address = 0x0800_0000
 name = "application"
 role = "firmware"
 offset = 0x20000
-size = "64 KiB"
+size = "{size}"
 
 [[partition]]
 name = "storage"
@@ -366,11 +368,20 @@ size = "64 KiB"
         )
     }
 
+    fn image(length: usize) -> Prepared {
+        prepared(None, &[("application", 0x2_0000, length)])
+    }
+
+    /// `text` as the layout, with an image of `length` bytes at the start of `application`.
+    fn with_layout(text: &str, length: usize) -> Prepared {
+        prepared(Some(text), &[("application", 0x2_0000, length)])
+    }
+
     #[test]
     fn a_partition_that_starts_in_the_page_of_the_end_of_an_image_is_refused() {
-        let text = layout("0x30000");
-        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x1_0000)]);
-        let error = check_pages(&prepared, page).unwrap_err();
+        // The image is half of its partition: it ends at 0x28000, and the page ends at 0x40000.
+        let text = layout("64 KiB", "0x30000");
+        let error = check_pages(&with_layout(&text, 0x8000), page).unwrap_err();
         assert_eq!(error.class(), ErrorClass::Input);
         let message = error.to_string();
         assert!(message.contains("\"application\""), "{message}");
@@ -380,56 +391,43 @@ size = "64 KiB"
     }
 
     #[test]
-    fn an_image_that_ends_at_the_end_of_a_page_hurts_nothing() {
-        let text = layout("0x40000");
-        // The last byte is at 0x3ffff, in the page 0x20000..0x40000, which ends where the next
-        // partition starts.
-        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x2_0000)]);
-        assert!(check_pages(&prepared, page).is_ok());
+    fn an_image_that_fills_its_partition_in_a_shared_page_is_refused() {
+        // The image ends at 0x30000, where `storage` starts, in the middle of the page.
+        let text = layout("64 KiB", "0x30000");
+        assert!(check_pages(&with_layout(&text, 0x1_0000), page).is_err());
     }
 
     #[test]
-    fn an_image_that_fills_its_partition_in_a_shared_page_is_refused() {
-        // The partition is 64 KiB, so the image ends at 0x30000, where the next partition
-        // starts, in the middle of the page.
-        let text = layout("0x30000");
-        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x1_0000)]);
-        assert!(check_pages(&prepared, page).is_err());
+    fn an_image_that_ends_at_the_end_of_a_page_hurts_nothing() {
+        // The partition is the whole page 0x20000..0x40000, and `storage` starts at its end.
+        let text = layout("128 KiB", "0x40000");
+        assert!(check_pages(&with_layout(&text, 0x2_0000), page).is_ok());
     }
 
     #[test]
     fn a_gap_before_the_next_partition_does_not_protect_it() {
-        let text = layout("0x30000");
         // The image is short, and 0x30000 is still in the page that the end of the image erases.
-        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x100)]);
-        assert!(check_pages(&prepared, page).is_err());
+        let text = layout("64 KiB", "0x30000");
+        assert!(check_pages(&with_layout(&text, 0x100), page).is_err());
         // A partition on the next page is safe, however short the image.
-        let text = layout("0x40000");
-        let prepared = prepared_for(&text);
-        assert!(check_pages(&prepared, page).is_ok());
-    }
-
-    fn prepared_for(text: &str) -> Prepared {
-        prepared(Some(text), &[("application", 0x2_0000, 0x100)])
+        let text = layout("128 KiB", "0x40000");
+        assert!(check_pages(&with_layout(&text, 0x100), page).is_ok());
     }
 
     #[test]
     fn a_page_that_is_not_erased_gives_no_check() {
-        let text = layout("0x30000");
-        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x1_0000)]);
-        assert!(check_pages(&prepared, |_| None).is_ok());
+        let text = layout("64 KiB", "0x30000");
+        assert!(check_pages(&with_layout(&text, 0x1_0000), |_| None).is_ok());
     }
 
     #[test]
     fn no_layout_gives_no_check() {
-        let prepared = prepared(None, &[("application", 0x2_0000, 0x1_0000)]);
-        assert!(check_pages(&prepared, page).is_ok());
+        assert!(check_pages(&image(0x1_0000), page).is_ok());
     }
 
     #[test]
     fn an_empty_image_is_not_checked() {
-        let text = layout("0x30000");
-        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0)]);
-        assert!(check_pages(&prepared, page).is_ok());
+        let text = layout("64 KiB", "0x30000");
+        assert!(check_pages(&with_layout(&text, 0), page).is_ok());
     }
 }

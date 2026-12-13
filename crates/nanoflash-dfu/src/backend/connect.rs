@@ -138,6 +138,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             memory,
             blank: Default::default(),
             detached,
+            downloaded: false,
         });
         Ok(ChipInformation {
             protocol: Protocol::Dfu,
@@ -195,15 +196,25 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         interface: &DfuInterface,
         candidates: &[Candidate],
     ) -> Result<(), Error> {
-        let start = candidates
-            .iter()
-            .find_map(|candidate| match &candidate.layout {
-                Some(Ok(layout)) => layout
-                    .regions
-                    .first()
-                    .map(|region| (candidate.setting, region.address)),
-                _ => None,
-            });
+        // The memory named `Flash`, as `choose` looks for it, without the base address that the
+        // options gave and no memory holds. A device whose memories have no such name gets its
+        // first memory.
+        let first = |named: bool| {
+            candidates.iter().find_map(|candidate| {
+                let flash = candidate
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| contains_ignoring_case(name, "flash"));
+                match &candidate.layout {
+                    Some(Ok(layout)) if flash || !named => layout
+                        .regions
+                        .first()
+                        .map(|region| (candidate.setting, region.address)),
+                    _ => None,
+                }
+            })
+        };
+        let start = first(true).or_else(|| first(false));
         let device = self.device()?;
         let Some((setting, address)) = start else {
             let session = Session {
@@ -212,6 +223,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
                 memory: None,
                 blank: Default::default(),
                 detached: true,
+                downloaded: false,
             };
             return leave(device, &session).await;
         };

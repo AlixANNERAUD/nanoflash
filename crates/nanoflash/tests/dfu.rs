@@ -546,13 +546,21 @@ fn detects_a_device_in_the_dfu_mode() {
 fn detect_application(
     configuration: DfuConfiguration,
 ) -> (Result<ChipInformation, Error>, DfuSimulator, Recorder) {
+    detect_application_as(configuration, 0x0483, 0xdf11)
+}
+
+fn detect_application_as(
+    configuration: DfuConfiguration,
+    vendor: u16,
+    product: u16,
+) -> (Result<ChipInformation, Error>, DfuSimulator, Recorder) {
     let simulator = DfuSimulator::new(configuration.in_runtime_mode());
     let mut provider = simulator.provider();
     let mut recorder = Recorder::default();
     let options = BackendOptions {
         bootloader_devices: vec![DeviceFilter {
-            vendor: 0x0483,
-            product: Some(0xdf11),
+            vendor,
+            product: Some(product),
             serial_number: None,
         }],
         ..BackendOptions::default()
@@ -578,6 +586,39 @@ fn detects_an_application_and_resets_it_into_its_application_again() {
             .messages
             .iter()
             .all(|text| !text.contains("could not reset"))
+    );
+}
+
+#[test]
+fn a_dfu_1_1_device_that_detaches_itself_gets_the_bus_reset_after_a_detect() {
+    // `bitWillDetach` and not manifestation tolerant: the device detaches by itself after a
+    // download only. After a detect it waits for the bus reset.
+    let (result, simulator, _) = detect_application_as(
+        DfuConfiguration::dfu_1_1().with_attributes(0x0b),
+        0x1209,
+        0x0002,
+    );
+    assert_eq!(result.unwrap().chip, "dfu");
+    assert!(simulator.operations().contains(&DeviceOperation::Reset));
+}
+
+#[test]
+fn a_host_that_cannot_reset_the_bus_keeps_the_chip_and_asks_to_unplug_the_board() {
+    let (result, _, recorder) = detect_application_as(
+        DfuConfiguration::dfu_1_1()
+            .with_attributes(0x0b)
+            .without_reset(),
+        0x1209,
+        0x0002,
+    );
+    assert_eq!(result.unwrap().chip, "dfu");
+    assert!(
+        recorder
+            .messages
+            .iter()
+            .any(|text| text.contains("unplug the board and plug it in again")),
+        "{:?}",
+        recorder.messages
     );
 }
 

@@ -84,6 +84,10 @@ pub(crate) struct Session {
     pub blank: write::Blank,
     /// Whether `connect` detached an application: the device was not in the DFU mode before.
     pub detached: bool,
+    /// Whether a download of a DFU 1.1 device ended in this session. Only then a device that is
+    /// not manifestation tolerant and has `bitWillDetach` detaches by itself; before, it waits for
+    /// a bus reset.
+    pub downloaded: bool,
 }
 
 /// A connection to the DFU interface of a USB device.
