@@ -157,6 +157,18 @@ fn a_read_protected_device_explains_the_refusal() {
 }
 
 #[test]
+fn a_stall_of_an_upload_is_not_always_a_read_protection() {
+    let simulator =
+        DfuSimulator::new(DfuConfiguration::stm32f411().with_fault(Fault::Stall { request: 2 }));
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let data = image(100);
+    let error = block_on(backend.verify(&[segment("a", 0, &data)], &mut ())).unwrap_err();
+    assert!(message(&error).contains("stalled the request"), "{error}");
+    assert!(!message(&error).contains("read protection"), "{error}");
+}
+
+#[test]
 fn reads_a_range_of_a_dfuse_memory() {
     let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
     let mut provider = simulator.provider();

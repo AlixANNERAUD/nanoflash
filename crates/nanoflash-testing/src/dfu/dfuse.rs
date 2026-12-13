@@ -14,9 +14,7 @@ use alloc::vec::Vec;
 
 use nanoflash_layout::transport::TransportError;
 
-use super::model::{
-    ERR_ADDRESS, ERR_TARGET, ERR_UNKNOWN, ERR_VENDOR, ERR_VERIFY, ERR_WRITE, MANIFEST, Model,
-};
+use super::model::{ERR_TARGET, ERR_UNKNOWN, ERR_VENDOR, ERR_VERIFY, ERR_WRITE, MANIFEST, Model};
 use super::{Fault, MemoryMap, Operation, Target};
 
 const GET_COMMANDS: u8 = 0x00;
@@ -86,6 +84,14 @@ impl Model {
             pages.push(page);
         }
         Some(pages)
+    }
+
+    /// Whether a [`Fault::WriteProtected`] covers `page`.
+    fn is_write_protected(&self, page: &Page) -> bool {
+        self.faults.iter().any(|fault| {
+            matches!(fault, Fault::WriteProtected(address)
+                if (page.start..page.end()).contains(address))
+        })
     }
 
     fn offset(&self, address: u32) -> Option<usize> {
@@ -161,7 +167,7 @@ impl Model {
         if let Some(status) = self.take_failure(Target::SetPointer) {
             self.status = status;
         } else if self.page_at(address).is_none() {
-            self.status = ERR_ADDRESS;
+            self.status = ERR_TARGET;
         } else {
             self.pointer = address;
         }
@@ -171,7 +177,7 @@ impl Model {
     fn erase_page(&mut self, address: u32) -> u64 {
         self.operations.push(Operation::Erase(address));
         let Some(page) = self.page_at(address) else {
-            self.status = ERR_ADDRESS;
+            self.status = ERR_TARGET;
             return 2;
         };
         let milliseconds = u64::from(page.size / 1024 * 8).max(8);
@@ -181,6 +187,8 @@ impl Model {
             self.status = ERR_VENDOR;
         } else if page.attributes & 0b010 == 0 {
             self.status = ERR_TARGET;
+        } else if self.is_write_protected(&page) {
+            // The device answers that it erased the page, and does nothing.
         } else if let Some(start) = self.offset(page.start) {
             let end = start.saturating_add(usize::try_from(page.size).unwrap_or(0));
             if let Some(bytes) = self
@@ -209,7 +217,7 @@ impl Model {
             .checked_mul(size)
             .and_then(|offset| self.pointer.checked_add(offset));
         let Some(address) = address else {
-            self.status = ERR_ADDRESS;
+            self.status = ERR_TARGET;
             return 0;
         };
         self.operations.push(Operation::Write {
@@ -225,15 +233,19 @@ impl Model {
             return 5;
         }
         let Some(pages) = self.pages_in(address, data.len()) else {
-            self.status = ERR_ADDRESS;
+            self.status = ERR_TARGET;
             return 5;
         };
         if pages.iter().any(|page| page.attributes & 0b100 == 0) {
             self.status = ERR_TARGET;
             return 5;
         }
+        if pages.iter().any(|page| self.is_write_protected(page)) {
+            // The device takes the block, reports no error and writes nothing.
+            return 5;
+        }
         let Some(start) = self.offset(address) else {
-            self.status = ERR_ADDRESS;
+            self.status = ERR_TARGET;
             return 5;
         };
         let Some(target) = self
@@ -267,7 +279,11 @@ impl Model {
                 .take(length)
                 .collect());
         }
-        if block == 1 || self.has_fault(&Fault::ReadProtected) {
+        if self.has_fault(&Fault::ReadProtected) {
+            // The request stalls, and the status says why.
+            return Err(self.stall_with(ERR_VENDOR));
+        }
+        if block == 1 {
             return Err(self.stall());
         }
         if !(MINIMUM_BLOCK..=MAXIMUM_BLOCK).contains(&length) {

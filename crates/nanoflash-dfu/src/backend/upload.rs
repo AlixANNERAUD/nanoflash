@@ -17,7 +17,7 @@ use nanoflash_layout::transport::{TransportError, UsbDevice};
 use super::dfuse::{FIRST_BLOCK, MINIMUM_BLOCK, read_pair, set_pointer};
 use super::{DfuBackend, Session, input_error};
 use crate::fetch::buffer;
-use crate::request::{abort, device_error, to_idle, upload};
+use crate::request::{Status, abort, device_error, get_status, to_idle, upload};
 
 /// Takes the bytes that arrive: their offset from the start of the range, and the bytes.
 type Chunks<'a> = &'a mut dyn FnMut(u64, &[u8]) -> Result<(), Error>;
@@ -32,7 +32,8 @@ fn not_supported(range: Option<(u64, u64)>) -> Error {
     }
 }
 
-/// `DFU_UPLOAD`, with an explanation for a device that stalls: a read-protected device does.
+/// `DFU_UPLOAD`, with an explanation for a device that stalls. A read-protected device stalls and
+/// reports `errVENDOR` in its status: the status tells that case from any other stall.
 async fn upload_block<D: UsbDevice>(
     device: &mut D,
     interface: u8,
@@ -44,9 +45,21 @@ async fn upload_block<D: UsbDevice>(
         Err(Error::Transport {
             error: TransportError::Stall,
             ..
-        }) => Err(device_error(format!(
-            "the device refused to send the block {block} (the memory at 0x{address:08x}): its read protection may be on, and only the tool of the maker of the chip removes it, for example STM32CubeProgrammer"
-        ))),
+        }) => {
+            let protected = matches!(
+                get_status(device, interface).await,
+                Ok(report) if report.status == Status::Vendor
+            );
+            Err(device_error(if protected {
+                format!(
+                    "the device refused to send the block {block} (the memory at 0x{address:08x}): its read protection may be on, and only the tool of the maker of the chip removes it, for example STM32CubeProgrammer"
+                )
+            } else {
+                format!(
+                    "the device stalled the request for the block {block} (the memory at 0x{address:08x})"
+                )
+            }))
+        }
         other => other,
     }
 }

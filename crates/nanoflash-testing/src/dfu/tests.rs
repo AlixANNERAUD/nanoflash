@@ -719,17 +719,17 @@ fn a_command_with_a_bad_address_is_an_error() {
         // An address outside the memory.
         assert_eq!(
             command(&mut device, &address_command(0x21, 0x2000_0000)).await[0],
-            0x08
+            0x01
         );
         device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
         assert_eq!(
             command(&mut device, &address_command(0x41, 0x0900_0000)).await[0],
-            0x08
+            0x01
         );
         device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
         // A write that ends after the memory: the flash ends at 0x08080000.
         command(&mut device, &address_command(0x21, 0x0807_f800)).await;
-        assert_eq!(write_block(&mut device, 3, &[0; 2048]).await[0], 0x08);
+        assert_eq!(write_block(&mut device, 3, &[0; 2048]).await[0], 0x01);
         device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
         // A command that DfuSe does not have.
         assert_eq!(command(&mut device, &[0x55]).await[0], 0x0e);
@@ -755,7 +755,7 @@ fn a_page_that_cannot_be_erased_or_written_is_refused() {
         // The flash is not in this memory.
         assert_eq!(
             command(&mut device, &address_command(0x21, 0x0800_0000)).await[0],
-            0x08
+            0x01
         );
     });
 }
@@ -877,6 +877,8 @@ fn a_protected_device_refuses_reads_writes_and_erases() {
             device.control_in(class(2, 2), &mut block, TIMEOUT).await,
             Err(TransportError::Stall)
         );
+        // The request stalled, and the status says errVENDOR, not errSTALLEDPKT.
+        assert_eq!(status(&mut device).await.unwrap()[0], 0x0b);
         device.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
         assert_eq!(
             command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
@@ -893,6 +895,29 @@ fn a_protected_device_refuses_reads_writes_and_erases() {
         );
     });
     assert!(simulator.operations().contains(&Operation::ReadUnprotect));
+}
+
+#[test]
+fn a_write_protected_page_takes_an_erase_and_a_write_and_does_nothing() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411().with_fault(Fault::WriteProtected(0x0800_0000)),
+    );
+    let mut device = simulator.device();
+    block_on(async {
+        command(&mut device, &address_command(0x21, 0x0800_0000)).await;
+        // No error, and the flash does not change.
+        assert_eq!(write_block(&mut device, 2, &[0x12; 16]).await[0], 0);
+        assert_eq!(
+            command(&mut device, &address_command(0x41, 0x0800_0000)).await[0],
+            0
+        );
+        // The next page is not protected.
+        command(&mut device, &address_command(0x21, 0x0800_4000)).await;
+        assert_eq!(write_block(&mut device, 2, &[0x12; 16]).await[0], 0);
+    });
+    let flash = simulator.flash();
+    assert!(flash[..16].iter().all(|byte| *byte == 0xff));
+    assert!(flash[0x4000..0x4010].iter().all(|byte| *byte == 0x12));
 }
 
 #[test]

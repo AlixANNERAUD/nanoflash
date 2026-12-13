@@ -424,3 +424,20 @@ fn writes_two_images_on_two_pages() {
     block_on(backend.write(&segments, &mut ())).unwrap();
     assert_eq!(&simulator.flash()[0x4000..0x4000 + 100], data.as_slice());
 }
+
+#[test]
+fn a_write_protected_page_is_found_by_the_read_back() {
+    // The device takes the erase and the write without an error, and keeps the old bytes.
+    let configuration =
+        DfuConfiguration::stm32f411().with_fault(Fault::WriteProtected(0x0800_0000));
+    let simulator = DfuSimulator::new(configuration);
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let data = image(100);
+    let segments = [segment("application", 0, &data)];
+    block_on(backend.write(&segments, &mut ())).unwrap();
+    match block_on(backend.verify(&segments, &mut ())).unwrap_err() {
+        Error::ReadBackDiffers { offset, .. } => assert_eq!(offset, 0),
+        other => panic!("{other}"),
+    }
+}

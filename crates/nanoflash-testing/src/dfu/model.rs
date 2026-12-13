@@ -252,9 +252,14 @@ impl Model {
     }
 
     pub(super) fn stall(&mut self) -> TransportError {
+        self.stall_with(ERR_STALLED_PACKET)
+    }
+
+    /// A stall that leaves the device in `dfuERROR` with this status.
+    pub(super) fn stall_with(&mut self, status: u8) -> TransportError {
         if self.bus == Bus::Dfu {
             self.state = ERROR;
-            self.status = ERR_STALLED_PACKET;
+            self.status = status;
         }
         TransportError::Stall
     }

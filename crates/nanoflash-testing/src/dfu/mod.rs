@@ -56,6 +56,9 @@ pub enum Fault {
     SilentAfterManifestation,
     /// Like `SilentAfterManifestation`, and the request stalls.
     StallAfterManifestation,
+    /// The page that holds this address is write protected. The device answers that it erased it
+    /// and wrote it, with no error, and changes nothing. The flash chips of the STM32 do this.
+    WriteProtected(u32),
     /// The device resets while it takes `DFU_DETACH`, and the request fails with `Disconnected`.
     /// A device with `bitWillDetach` does this.
     DetachDropsDevice,
@@ -79,8 +82,8 @@ pub enum Fault {
         /// `bStatus`.
         status: u8,
     },
-    /// The device is protected against reads: it stalls an upload, and the status of an erase and
-    /// of a write is `errVENDOR`. The read unprotect command removes the protection and erases
+    /// The device is protected against reads: it stalls an upload and reports `errVENDOR`, and the
+    /// status of an erase and of a write is `errVENDOR`. The read unprotect command removes the protection and erases
     /// the memories. It applies to a DfuSe device.
     ReadProtected,
     /// The status request after the leave command is answered before the device resets. Without
