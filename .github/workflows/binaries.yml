@@ -89,7 +89,7 @@ jobs:
           fi
 
       # `stable` is a branch of the action that installs the stable toolchain. The stable
-      # toolchain is never older than the minimum supported version of the workspace (1.95).
+      # toolchain is never older than the minimum supported version of the command (1.95).
       # The jobs use no build cache, so that a cache entry cannot change a published binary.
       - uses: dtolnay/rust-toolchain@stable
         with:

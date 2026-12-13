@@ -20,7 +20,7 @@ Other tasks:
 
 | Task | Role |
 | --- | --- |
-| `mise run msrv` | Builds the workspace with the minimum supported Rust version (1.95). |
+| `mise run msrv` | Updates a copy of the lockfile to the newest dependencies, then builds the library crates with Rust 1.88 (also for Cortex-M4F and WebAssembly) and the command and the unpublished packages with Rust 1.95. |
 | `mise run features` | Tests the library with each feature combination that matters, then each crate of the library alone with each of its features. |
 | `mise run coverage` | Writes the coverage of the workspace to `coverage.lcov`. |
 | `mise run package` | Packages every crate as crates.io would, and builds each one from its package. |

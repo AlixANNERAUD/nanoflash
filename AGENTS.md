@@ -118,6 +118,12 @@ of the simulator against the flashed images and undoes every change), and
 ## Invariants
 
 - Licence `MIT OR Apache-2.0` on every crate; authors `Alix ANNERAUD <alix@anneraud.fr>`.
+- The library crates declare `rust-version = "1.88"` in `[workspace.package]`. `nanoflash-cli`,
+  `nanoflash-server`, `nanoflash-web`, `nanoflash-usb-gadget` and `examples/nano33ble` declare
+  1.95 in their own manifests. Library code uses no API or syntax that Rust 1.88 lacks. The
+  minimum follows the newest dependencies: never pin an old release to lower it.
+  `.cargo/config.toml` sets `incompatible-rust-versions = "allow"` for that reason, and
+  `mise run msrv` checks both versions against the newest releases in a copy of the lockfile.
 - `crates/nanoflash` and every crate of the library except `nanoflash-native`,
   `nanoflash-native-usb` and `nanoflash-build` are `#![no_std]`. Each of these crates except the
   facade, which only re-exports, has `extern crate alloc`. Only the `build`, `cargo`, `native`

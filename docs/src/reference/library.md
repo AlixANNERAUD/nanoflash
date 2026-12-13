@@ -3,8 +3,8 @@
 The crate `nanoflash` is the library behind the command and the browser package. It is `no_std`
 with `alloc`, and it builds for `thumbv7em-none-eabihf` and `wasm32-unknown-unknown` with every
 `no_std` feature. It is a facade over the crates of the library (see "Crates" below): depend on
-`nanoflash` only. The API documentation is on [docs.rs](https://docs.rs/nanoflash). Add the crate
-from crates.io:
+`nanoflash` only. The API documentation is on [docs.rs](https://docs.rs/nanoflash). The library
+builds with Rust 1.88 or later. Add the crate from crates.io:
 
 ```toml
 [dependencies]
