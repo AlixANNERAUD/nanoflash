@@ -12,7 +12,10 @@
 //! checks them against what it flashed. With `--replug` the device then appears again, in the
 //! mode that it started in, with the memory that it had.
 
+// The descriptors and the function serve the Linux gadget only. The tests run on any host.
+#[cfg(any(target_os = "linux", test))]
 mod descriptors;
+#[cfg(any(target_os = "linux", test))]
 mod function;
 #[cfg(target_os = "linux")]
 mod gadget;
