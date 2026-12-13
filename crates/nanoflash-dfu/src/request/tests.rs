@@ -181,37 +181,59 @@ fn the_cap_of_one_sleep_is_five_seconds() {
 }
 
 #[test]
-fn a_busy_device_that_asks_for_no_wait_is_asked_a_bounded_number_of_times() {
-    // The device says 0 ms. The host sleeps 5 ms between two requests and stops at the 64th.
-    let polls = Budget::BLOCK.polls;
+fn a_busy_device_that_asks_for_no_wait_is_asked_until_the_time_is_over() {
+    // The device says 0 ms. The host sleeps 5 ms between two requests: 20 sleeps fill 100 ms.
+    let budget = Budget {
+        time: Duration::from_millis(100),
+    };
     let mut text = String::new();
-    for poll in 0..polls {
+    for _ in 0..20 {
         text.push_str(&status("00 00 00 00 04 00"));
-        if poll + 1 < polls {
-            text.push_str("! sleep 5\n");
-        }
+        text.push_str("! sleep 5\n");
     }
+    text.push_str(&status("00 00 00 00 04 00"));
     let (mut device, provider) = session(&text);
     let error = block_on(wait_for(
         &mut device,
         0,
         &[State::DownloadIdle],
-        Budget::BLOCK,
+        budget,
         WHAT,
     ))
     .unwrap_err();
     assert!(
-        message(&error).contains("stayed busy for 315 ms and 64 requests"),
+        message(&error).contains("stayed busy for 100 ms and 21 requests"),
         "{error}"
     );
     provider.finish().unwrap();
 }
 
 #[test]
-fn stops_after_the_number_of_polls_of_the_budget() {
+fn a_device_that_says_zero_ms_for_three_seconds_is_waited_for() {
+    // An erase of a sector of 128 KiB that reports 0 ms: 600 requests, 5 ms apart. A limit of 256
+    // requests would stop it at 1.3 seconds.
+    let mut text = String::new();
+    for _ in 0..600 {
+        text.push_str(&status("00 00 00 00 04 00"));
+        text.push_str("! sleep 5\n");
+    }
+    text.push_str(&status("00 00 00 00 05 00"));
+    let (mut device, provider) = session(&text);
+    block_on(wait_for(
+        &mut device,
+        0,
+        &[State::DownloadIdle],
+        Budget::ERASE,
+        WHAT,
+    ))
+    .unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn stops_when_the_time_of_the_budget_is_over() {
     let budget = Budget {
-        time: Duration::from_secs(60),
-        polls: 3,
+        time: Duration::from_millis(20),
     };
     let (mut device, provider) = session(&format!(
         "{}! sleep 10\n{}! sleep 10\n{}",
@@ -232,6 +254,98 @@ fn stops_after_the_number_of_polls_of_the_budget() {
         "{error}"
     );
     provider.finish().unwrap();
+}
+
+#[test]
+fn a_stall_while_the_device_is_busy_is_a_busy_answer() {
+    // The STM32L4 stalls the status request while it erases. The host waits the poll timeout of
+    // the last answer and asks again.
+    let stall = "> in class interface 03 0000 0000 len 6\n! stall\n";
+    let (mut device, provider) = session(&format!(
+        "{}! sleep 10\n{stall}! sleep 10\n{stall}! sleep 10\n{}",
+        status("00 0a 00 00 04 00"),
+        status("00 00 00 00 05 00"),
+    ));
+    block_on(wait_for(
+        &mut device,
+        0,
+        &[State::DownloadIdle],
+        Budget::BLOCK,
+        WHAT,
+    ))
+    .unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_stall_is_an_error_when_the_device_did_not_say_busy_or_stalls_too_often() {
+    let stall = "> in class interface 03 0000 0000 len 6\n! stall\n";
+    // No busy answer before: the stall is the answer.
+    let (mut device, _) = session(stall);
+    let error = block_on(wait_for(
+        &mut device,
+        0,
+        &[State::DownloadIdle],
+        Budget::BLOCK,
+        WHAT,
+    ))
+    .unwrap_err();
+    assert!(matches!(error, Error::Transport { .. }), "{error}");
+    // The last answer said 0 ms.
+    let (mut device, _) = session(&format!(
+        "{}! sleep 5\n{stall}",
+        status("00 00 00 00 04 00")
+    ));
+    assert!(
+        block_on(wait_for(
+            &mut device,
+            0,
+            &[State::DownloadIdle],
+            Budget::BLOCK,
+            WHAT
+        ))
+        .is_err()
+    );
+    // Four stalls in a row.
+    let mut text = status("00 0a 00 00 04 00");
+    for index in 0..4 {
+        if index < 3 {
+            text.push_str("! sleep 10\n");
+        }
+        text.push_str(stall);
+    }
+    let (mut device, _) = session(&text);
+    let error = block_on(wait_for(
+        &mut device,
+        0,
+        &[State::DownloadIdle],
+        Budget::BLOCK,
+        WHAT,
+    ))
+    .unwrap_err();
+    assert!(matches!(error, Error::Transport { .. }), "{error}");
+}
+
+#[test]
+fn a_status_that_dfu_does_not_define_in_dfu_error_can_be_cleared() {
+    let (mut device, provider) = session(&format!(
+        "{}> out class interface 04 0000 0000\n{}",
+        status("a5 00 00 00 0a 00"),
+        status("00 00 00 00 02 00"),
+    ));
+    block_on(to_idle(&mut device, 0)).unwrap();
+    provider.finish().unwrap();
+    // The message names the code.
+    let (mut device, _) = session(&status("a5 00 00 00 0a 00"));
+    let error = block_on(wait_for(
+        &mut device,
+        0,
+        &[State::DownloadIdle],
+        Budget::BLOCK,
+        WHAT,
+    ))
+    .unwrap_err();
+    assert!(message(&error).contains("0xa5"), "{error}");
 }
 
 #[test]

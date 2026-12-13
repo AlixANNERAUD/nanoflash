@@ -524,6 +524,24 @@ impl Model {
         }
     }
 
+    /// Takes one stall of a status request while the device is busy.
+    fn take_busy_stall(&mut self) -> bool {
+        let Some(position) = self
+            .faults
+            .iter()
+            .position(|fault| matches!(fault, Fault::StallStatusWhileBusy(_)))
+        else {
+            return false;
+        };
+        if let Some(Fault::StallStatusWhileBusy(count)) = self.faults.get_mut(position) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.faults.remove(position);
+            }
+        }
+        true
+    }
+
     fn get_status(&mut self) -> Result<Vec<u8>, TransportError> {
         self.operations.push(Operation::Status);
         if self.state == MANIFEST_WAIT_RESET
@@ -549,6 +567,9 @@ impl Model {
                 Ok(self.status_bytes(duration))
             }
             DOWNLOAD_BUSY => {
+                if self.now < self.busy_until && self.take_busy_stall() {
+                    return Err(TransportError::Stall);
+                }
                 if self.now >= self.busy_until {
                     self.end_work();
                     Ok(self.status_bytes(0))

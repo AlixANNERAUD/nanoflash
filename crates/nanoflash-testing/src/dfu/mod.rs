@@ -48,6 +48,9 @@ pub enum Fault {
     ShortStatus,
     /// The DFU device does not appear after a detach request or a bus reset.
     NeverReappears,
+    /// The next status requests of this number stall while the device is busy, and the device
+    /// stays in its busy state, not in `dfuERROR`. The STM32L4 does so while it erases.
+    StallStatusWhileBusy(u32),
     /// A device that is not manifestation tolerant does not answer a status request after the
     /// manifestation: the request times out. A real device does so in `dfuMANIFEST`.
     SilentAfterManifestation,

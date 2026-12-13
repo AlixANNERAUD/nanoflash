@@ -1,6 +1,6 @@
 use super::*;
 use nanoflash_backend::backend::{ProgressEvent, Region, Stage};
-use nanoflash_testing::Target;
+use nanoflash_testing::{Fault, Target};
 
 struct Events(Vec<ProgressEvent>);
 
@@ -255,4 +255,29 @@ fn an_erase_needs_a_connection() {
     };
     let error = block_on(backend.erase(region, &mut ())).unwrap_err();
     assert!(matches!(error, Error::NotConnected { .. }), "{error}");
+}
+
+#[test]
+fn a_device_that_stalls_the_status_while_it_erases_is_waited_for() {
+    // The device says 10 ms, and stalls the next requests while it works, like an STM32L4.
+    let region = Region {
+        offset: 0,
+        size: 0x4000,
+    };
+    let device = |stalls| {
+        DfuConfiguration::stm32f411()
+            .with_fault(Fault::PollTimeout(10))
+            .with_fault(Fault::StallStatusWhileBusy(stalls))
+    };
+    let simulator = DfuSimulator::new(device(3));
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    block_on(backend.erase(region, &mut ())).unwrap();
+    assert_eq!(erased(&simulator), [0x0800_0000]);
+    // Four stalls in a row are an error, and the stall is not an error of the device state.
+    let simulator = DfuSimulator::new(device(4));
+    let mut provider = simulator.provider();
+    let mut backend = connected(&simulator, &mut provider);
+    let error = block_on(backend.erase(region, &mut ())).unwrap_err();
+    assert!(matches!(error, Error::Transport { .. }), "{error}");
 }

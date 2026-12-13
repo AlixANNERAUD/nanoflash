@@ -31,34 +31,31 @@ const GET_STATUS: u8 = 3;
 const CLEAR_STATUS: u8 = 4;
 const ABORT: u8 = 6;
 
-/// How long an operation may wait for a device that is busy: the sum of its sleeps and the
-/// number of times that it asks for the status.
+/// How long an operation may wait for a device that is busy: the sum of its sleeps.
+///
+/// The time bounds the number of status requests too, because a sleep is never under
+/// [`MINIMUM_POLL`]. A count of requests would cut the time of a device that reports 0 ms while it
+/// works: an erase of a sector of 128 KiB takes 1 to 4 seconds on an STM32F4.
 ///
 /// The values are above the worst times that the system bootloaders of the STM32 chips need.
-/// Erasing a sector of 128 KiB takes 1 to 4 seconds on an STM32F4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
     /// The total time to sleep.
     pub time: Duration,
-    /// The number of requests for the status.
-    pub polls: u32,
 }
 
 impl Budget {
     /// One block of a download, and one DfuSe command that is not an erase.
     pub const BLOCK: Budget = Budget {
         time: Duration::from_secs(2),
-        polls: 64,
     };
     /// The erase of one page of a DfuSe device.
     pub const ERASE: Budget = Budget {
         time: Duration::from_secs(30),
-        polls: 256,
     };
     /// The manifestation of a firmware after the last block.
     pub const MANIFESTATION: Budget = Budget {
         time: Duration::from_secs(10),
-        polls: 64,
     };
 }
 
@@ -98,6 +95,9 @@ pub enum Status {
     Unknown,
     /// The device stalled a request that it could not accept in its state.
     StalledPacket,
+    /// A code that DFU does not define. A device in `dfuERROR` may report one, and the host can
+    /// still clear the error.
+    Other(u8),
 }
 
 impl Status {
@@ -124,8 +124,11 @@ impl Status {
     }
 
     /// The name of the status in the DFU specification, such as `errVERIFY`, with what it means.
-    pub fn description(&self) -> &'static str {
-        match self {
+    pub fn description(&self) -> String {
+        if let Status::Other(code) = self {
+            return format!("the status 0x{code:02x}, which DFU does not define");
+        }
+        String::from(match self {
             Status::Ok => "OK",
             Status::Target => "errTARGET (the file is not for this device)",
             Status::File => "errFILE (the file fails a check of the device)",
@@ -142,7 +145,8 @@ impl Status {
             Status::PowerOnReset => "errPOR (the device left after a power-on reset)",
             Status::Unknown => "errUNKNOWN",
             Status::StalledPacket => "errSTALLEDPKT (the device stalled a request)",
-        }
+            Status::Other(_) => "",
+        })
     }
 }
 
@@ -273,16 +277,21 @@ pub async fn get_status<D: UsbDevice>(
         )));
     }
     let [status, low, middle, high, state, _string_index] = buffer;
-    let status = Status::from_code(status).ok_or_else(|| {
-        device_error(format!(
-            "the device reports the unknown DFU status 0x{status:02x}"
-        ))
-    })?;
     let state = State::from_code(state).ok_or_else(|| {
         device_error(format!(
             "the device reports the unknown DFU state 0x{state:02x}"
         ))
     })?;
+    // The state comes first: a device in `dfuERROR` with a status of its vendor can be cleared.
+    let status = match Status::from_code(status) {
+        Some(status) => status,
+        None if state == State::Error => Status::Other(status),
+        None => {
+            return Err(device_error(format!(
+                "the device reports the unknown DFU status 0x{status:02x}"
+            )));
+        }
+    };
     Ok(StatusReport {
         status,
         poll_timeout: u32::from_le_bytes([low, middle, high, 0]),
@@ -355,12 +364,18 @@ fn poll_sleep(poll_timeout: u32, left: Duration) -> Duration {
         .min(left)
 }
 
+/// The number of status requests that a device may stall while it is busy.
+const BUSY_STALLS: u8 = 3;
+
 /// Asks for the status until the device is in one of the `expected` states. `what` says what the
 /// device was doing, for the messages.
 ///
 /// A device that reports an error, or a state that cannot follow a request, gives an error. So
-/// does a device that is still busy after the `budget`: its sleeps add up to `budget.time`, or
-/// its status was asked `budget.polls` times.
+/// does a device that is still busy after the `budget`: its sleeps add up to `budget.time`.
+///
+/// Some devices (the STM32L4) stall the status request while they write or erase, and go on when
+/// they end. A stall counts as a busy answer, at most `BUSY_STALLS` times in a row, when the last
+/// answer was busy with a poll timeout above 0.
 pub async fn wait_for<D: UsbDevice>(
     device: &mut D,
     interface: u8,
@@ -368,9 +383,28 @@ pub async fn wait_for<D: UsbDevice>(
     budget: Budget,
     what: &dyn Fn() -> String,
 ) -> Result<StatusReport, Error> {
-    let (mut left, mut polls) = (budget.time, budget.polls);
+    let mut left = budget.time;
+    let (mut polls, mut stalls, mut last_timeout) = (0u32, 0u8, 0u32);
     loop {
-        let report = get_status(device, interface).await?;
+        polls = polls.saturating_add(1);
+        let report = match get_status(device, interface).await {
+            Ok(report) => report,
+            Err(Error::Transport {
+                error: TransportError::Stall,
+                ..
+            }) if last_timeout > 0 && stalls < BUSY_STALLS => {
+                stalls = stalls.saturating_add(1);
+                let sleep = poll_sleep(last_timeout, left);
+                if sleep.is_zero() {
+                    return Err(busy_error(budget, left, polls, what));
+                }
+                device.sleep(sleep).await;
+                left = left.saturating_sub(sleep);
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        stalls = 0;
         if report.status != Status::Ok {
             return Err(device_error(format!(
                 "the device reported {} while {}",
@@ -388,19 +422,22 @@ pub async fn wait_for<D: UsbDevice>(
                 what()
             )));
         }
-        polls = polls.saturating_sub(1);
+        last_timeout = report.poll_timeout;
         let sleep = poll_sleep(report.poll_timeout, left);
-        if polls == 0 || sleep.is_zero() {
-            return Err(device_error(format!(
-                "the device stayed busy for {} ms and {} requests while {}",
-                budget.time.saturating_sub(left).as_millis(),
-                budget.polls,
-                what()
-            )));
+        if sleep.is_zero() {
+            return Err(busy_error(budget, left, polls, what));
         }
         device.sleep(sleep).await;
         left = left.saturating_sub(sleep);
     }
+}
+
+fn busy_error(budget: Budget, left: Duration, polls: u32, what: &dyn Fn() -> String) -> Error {
+    device_error(format!(
+        "the device stayed busy for {} ms and {polls} requests while {}",
+        budget.time.saturating_sub(left).as_millis(),
+        what()
+    ))
 }
 
 /// The number of attempts that [`to_idle`] makes.
