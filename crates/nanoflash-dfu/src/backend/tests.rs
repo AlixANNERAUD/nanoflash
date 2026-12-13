@@ -346,6 +346,45 @@ fn refuses_to_detach_when_another_device_is_in_the_dfu_mode() {
 }
 
 #[test]
+fn an_open_that_fails_once_does_not_end_the_wait_for_the_dfu_device() {
+    // A device that appeared and has no permission yet: the next open works. This holds with
+    // one filter and with two.
+    for filters in [
+        vec![filter(0x0483, 0xdf11)],
+        vec![filter(0x0483, 0xdf12), filter(0x0483, 0xdf11)],
+    ] {
+        let simulator = DfuSimulator::new(
+            DfuConfiguration::stm32f411()
+                .in_runtime_mode()
+                .with_fault(Fault::OpenFails(1)),
+        );
+        let options = DfuOptions {
+            bootloader_devices: filters,
+            ..DfuOptions::default()
+        };
+        let result = connect(&simulator, Some(ResetSequence::DfuDetach), options).0;
+        assert!(result.is_ok(), "{result:?}");
+    }
+}
+
+#[test]
+fn an_open_that_always_fails_gives_its_error_at_the_end() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .in_runtime_mode()
+            .with_fault(Fault::OpenFails(1000)),
+    );
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, Some(ResetSequence::DfuDetach), options)
+        .0
+        .unwrap_err();
+    assert!(message(&error).contains("permission denied"), "{error}");
+}
+
+#[test]
 fn waits_for_any_of_the_bootloader_devices() {
     let simulator = DfuSimulator::new(DfuConfiguration::stm32f411().in_runtime_mode());
     let options = DfuOptions {

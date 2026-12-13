@@ -18,7 +18,7 @@ use super::{
     REOPEN_STEP, Session, contains_ignoring_case, input_error,
 };
 use crate::descriptor::{DFU_CLASS, DFU_SUBCLASS, DfuInterface, PROTOCOL_DFU_MODE};
-use crate::fetch::{read_interfaces, read_language, read_name};
+use crate::fetch::{buffer_for, read_interfaces, read_language, read_name};
 use crate::layout::{LayoutError, MemoryLayout, MemoryRegion, parse_memory_layout};
 use crate::request::{detach, device_error, to_idle, transport_error};
 
@@ -155,7 +155,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
     /// that matches is in the DFU mode already: it could open that device instead of the board.
     async fn detach_application(&mut self, runtime: &DfuInterface) -> Result<(), Error> {
         let identity = self.device()?.identity();
-        let filters = self.bootloader_filters(&identity);
+        let filters = self.bootloader_filters(&identity)?;
         for filter in &filters {
             if let Ok(other) = self.provider.open(filter, Duration::ZERO).await {
                 let found = other.identity();
@@ -191,51 +191,61 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
 
     /// The filters of the device in the DFU mode: the `bootloader_devices` of the board, else the
     /// identity of the application. The interface is the DFU mode of DFU 1.1.
-    fn bootloader_filters(&self, identity: &UsbIdentity) -> Vec<UsbFilter> {
-        let devices = if self.options.bootloader_devices.is_empty() {
-            alloc::vec![DeviceFilter {
-                vendor: identity.vendor,
-                product: Some(identity.product),
-                serial_number: None,
-            }]
-        } else {
-            self.options.bootloader_devices.clone()
+    fn bootloader_filters(&self, identity: &UsbIdentity) -> Result<Vec<UsbFilter>, Error> {
+        let fallback = DeviceFilter {
+            vendor: identity.vendor,
+            product: Some(identity.product),
+            serial_number: None,
         };
-        devices
-            .into_iter()
-            .map(|device| {
-                UsbFilter::new(device).with_interface(
+        let listed = self.options.bootloader_devices.as_slice();
+        let devices = if listed.is_empty() {
+            core::slice::from_ref(&fallback)
+        } else {
+            listed
+        };
+        // The list comes from the manifest: the allocation can fail.
+        let mut filters = buffer_for(devices.len(), "bootloader devices")?;
+        for device in devices {
+            filters.push(
+                UsbFilter::new(device.clone()).with_interface(
                     InterfaceFilter::new(DFU_CLASS)
                         .with_subclass(DFU_SUBCLASS)
                         .with_protocol(PROTOCOL_DFU_MODE),
-                )
-            })
-            .collect()
+                ),
+            );
+        }
+        Ok(filters)
     }
 
-    /// Waits for a device that one of the `filters` selects, up to `REAPPEAR_TIMEOUT`. With more
-    /// than one filter it asks each of them for `REOPEN_STEP` in turn.
+    /// Waits for a device that one of the `filters` selects. The wait has one deadline of
+    /// `REAPPEAR_TIMEOUT` for all the filters together: each call of `open` waits for
+    /// `REOPEN_STEP` at most and counts for that time, and the filters take turns.
+    ///
+    /// An error other than `NotFound` (a device that appeared and has no permission yet, as on
+    /// Linux before udev has finished) is kept, and the wait goes on: the next call can succeed.
+    /// The transport paces itself, because it retries inside `open` until the step is over.
     async fn reopen(&mut self, filters: &[UsbFilter]) -> Result<(), Error> {
-        let rounds = match filters {
-            [_] => 1,
-            _ => REAPPEAR_TIMEOUT.as_millis() / REOPEN_STEP.as_millis().max(1),
-        };
-        let step = if filters.len() == 1 {
-            REAPPEAR_TIMEOUT
-        } else {
-            REOPEN_STEP
-        };
-        for _ in 0..rounds {
+        let mut left = REAPPEAR_TIMEOUT;
+        let mut failure = None;
+        while !left.is_zero() && !filters.is_empty() {
             for filter in filters {
+                let step = REOPEN_STEP.min(left);
+                if step.is_zero() {
+                    break;
+                }
                 match self.provider.open(filter, step).await {
                     Ok(device) => {
                         self.device = Some(device);
                         return Ok(());
                     }
                     Err(TransportError::NotFound { .. }) => {}
-                    Err(error) => return Err(transport_error(error, "waiting for the DFU device")),
+                    Err(error) => failure = Some(error),
                 }
+                left = left.saturating_sub(step);
             }
+        }
+        if let Some(error) = failure {
+            return Err(transport_error(error, "waiting for the DFU device"));
         }
         let mut wanted = String::new();
         for (index, filter) in filters.iter().enumerate() {
