@@ -200,9 +200,10 @@ removes what it finds by name):
 - It creates the gadget `nanoflash-dfu` in configfs, and it mounts FunctionFS in
   `target/usb-gadget/<scenario>/functionfs`. The gadget program makes both, and removes both each
   time the device goes away. The script removes what the program left, by name.
-- It writes files in `target/usb-gadget` (or `$USB_GADGET_DIRECTORY`): the images, the logs, the
-  memory of the device and the requests that it saw. At the end, `chown` gives the directory back
-  to your user. The script does not delete it, so that you can read the logs.
+- It deletes `target/usb-gadget` at the start, as root, and writes files in it: the images, the
+  logs, the memory of the device and the requests that it saw. The path is fixed and no variable
+  changes it. At the end, `chown` gives the directory back to your user and the script keeps it, so
+  that you can read the logs. The next run deletes it.
 
 The script refuses to run when another gadget or a legacy gadget driver uses the dummy device
 controller. It never touches a real USB device.

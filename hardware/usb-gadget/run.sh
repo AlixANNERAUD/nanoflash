@@ -22,8 +22,8 @@
 #   - creates the gadget "nanoflash-dfu" in configfs and mounts FunctionFS below the work
 #     directory, both removed when the gadget ends (the program makes them, and the script removes
 #     what the program left),
-#   - writes below the work directory target/usb-gadget (or $USB_GADGET_DIRECTORY), which belongs
-#     to the user again at the end.
+#   - deletes and makes the work directory target/usb-gadget again, and writes below it. It
+#     belongs to the user again at the end. The path is fixed: the script deletes it as root.
 # The script refuses to run when another gadget uses the dummy device controller.
 set -eu
 
@@ -62,7 +62,7 @@ if [ ! -x "$nanoflash" ] || [ ! -x "$gadget" ]; then
 fi
 
 configfs=/sys/kernel/config
-work=${USB_GADGET_DIRECTORY:-$root/target/usb-gadget}
+work=$root/target/usb-gadget
 gadget_name="nanoflash-dfu"
 gadget_pid=
 configfs_mounted=
