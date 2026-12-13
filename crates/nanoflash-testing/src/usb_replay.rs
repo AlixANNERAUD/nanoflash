@@ -13,6 +13,9 @@ use nanoflash_layout::transport::{
     ControlRequest, Duration, TransportError, UsbDevice, UsbFilter, UsbIdentity, UsbProvider,
 };
 
+/// How many bytes of a write that does not match the message of a divergence shows.
+const MAXIMUM_SHOWN: usize = 64;
+
 struct State {
     events: Vec<UsbEntry>,
     /// The index of the next event.
@@ -133,11 +136,26 @@ impl State {
                     .map_err(|message| TransportError::Replay { line, message })?;
             }
             _ => {
+                // A long write is not printed whole: the first bytes and the length tell enough.
+                let shown = data.len().min(MAXIMUM_SHOWN);
                 let got = UsbEvent::Out {
                     request,
-                    data: data.iter().map(|byte| HostToken::Byte(*byte)).collect(),
+                    data: data
+                        .iter()
+                        .take(shown)
+                        .map(|byte| HostToken::Byte(*byte))
+                        .collect(),
                 };
-                return Err(self.unexpected(&got.to_string()));
+                let more = if shown < data.len() {
+                    format!(
+                        " and {} more bytes ({} in all)",
+                        data.len() - shown,
+                        data.len()
+                    )
+                } else {
+                    String::new()
+                };
+                return Err(self.unexpected(&format!("{got}{more}")));
             }
         }
         self.next += 1;
@@ -224,7 +242,11 @@ impl UsbDevice for UsbReplayDevice {
         // The trait gives a sleep no way to fail; a divergence surfaces at the next fallible
         // call or at `finish`, because the event is left unconsumed.
         let mut state = self.state.borrow_mut();
-        if state.event() == Some(&UsbEvent::Sleep(duration)) {
+        // The text of a transcript has whole milliseconds, so the comparison has them too: a
+        // recorded sleep of 1.5 ms is written `! sleep 1`.
+        let milliseconds = duration.as_millis();
+        if matches!(state.event(), Some(UsbEvent::Sleep(expected)) if expected.as_millis() == milliseconds)
+        {
             state.next += 1;
         }
     }
@@ -464,6 +486,34 @@ mod tests {
         }
         let (_, mut provider) = self::device("! reopen 0483:374b class=fe/02\n");
         assert!(block_on(provider.open(&with_class(None), TIMEOUT)).is_ok());
+    }
+
+    #[test]
+    fn a_sleep_matches_in_whole_milliseconds() {
+        let (mut device, provider) = device("! sleep 1\n");
+        block_on(device.sleep(Duration::from_micros(1500)));
+        provider.finish().unwrap();
+        let (mut device, provider) = self::device("! sleep 2\n");
+        block_on(device.sleep(Duration::from_micros(1500)));
+        assert!(provider.finish().is_err());
+    }
+
+    #[test]
+    fn a_long_write_that_does_not_match_is_shortened_in_the_message() {
+        let (mut device, _) = device("> out class interface 01 0000 0000 00\n");
+        let data = [0xabu8; 2048];
+        // Another request: the message shows the call that the host made.
+        match block_on(device.control_out(dfu(2, 0), &data, TIMEOUT)) {
+            Err(TransportError::Replay { message, .. }) => {
+                assert!(message.len() < 600, "{} bytes of message", message.len());
+                assert!(
+                    message.contains("and 1984 more bytes (2048 in all)"),
+                    "{message}"
+                );
+                assert_eq!(message.matches("ab").count(), 64);
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

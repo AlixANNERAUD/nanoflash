@@ -33,7 +33,7 @@ The other lines are:
 | `<` and bytes | The answer to the transfer before it. It can have no byte. |
 | `> select <interface> <alternate>` | The claim of an interface and the choice of its alternate setting. |
 | `> reset` | A reset of the device on the bus. |
-| `! stall`, `! timeout`, `! disconnect` | The transfer before the line fails. |
+| `! stall`, `! timeout`, `! disconnect` | The call before the line fails: a transfer, a selection or a reset. |
 | `! sleep <milliseconds>` | A wait. |
 | `! reopen <vendor>:<product> [serial] [class=<class>/<subclass> ...]` | The next open of the provider gives this device, with these interfaces. The device must match the filter of the open, interface included. |
 | `! open-fails not-found`, `! open-fails not-granted` | The next open fails. |
