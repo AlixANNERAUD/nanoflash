@@ -11,7 +11,7 @@ use super::transcript::{HostToken, OpenFailure};
 use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
 use nanoflash_layout::transport::{
     ControlRequest, Duration, InterfaceFilter, TransportError, UsbDevice, UsbFilter, UsbIdentity,
-    UsbInterface, UsbProvider,
+    UsbInterface, UsbProvider, check_control_length,
 };
 
 /// How many bytes of a write that does not match the message of a divergence shows.
@@ -91,6 +91,8 @@ impl State {
         request: ControlRequest,
         buffer: &mut [u8],
     ) -> Result<usize, TransportError> {
+        // The same refusal as the native device and the recorder, before the transcript is read.
+        check_control_length(buffer.len())?;
         let expected = UsbEvent::In {
             request,
             length: buffer.len(),
@@ -127,6 +129,7 @@ impl State {
     }
 
     fn control_out(&mut self, request: ControlRequest, data: &[u8]) -> Result<(), TransportError> {
+        check_control_length(data.len())?;
         let line = self.line();
         match self.event() {
             Some(UsbEvent::Out {
@@ -245,9 +248,11 @@ impl UsbDevice for UsbReplayDevice {
         let mut state = self.state.borrow_mut();
         // The text of a transcript has whole milliseconds, so the comparison has them too: a
         // recorded sleep of 1.5 ms is written `! sleep 1`.
-        let milliseconds = duration.as_millis();
-        if matches!(state.event(), Some(UsbEvent::Sleep(expected)) if expected.as_millis() == milliseconds)
-        {
+        let matches = match state.event() {
+            Some(UsbEvent::Sleep(expected)) => expected.as_millis() == duration.as_millis(),
+            _ => false,
+        };
+        if matches {
             state.next += 1;
         }
     }
@@ -521,6 +526,27 @@ mod tests {
         // A line that does not write the protocol counts it as 0.
         let (_, mut provider) = self::device("! reopen 0483:df11 class=fe/01\n");
         assert!(block_on(provider.open(&dfu_mode, TIMEOUT)).is_err());
+    }
+
+    #[test]
+    fn a_request_above_65535_bytes_is_refused_before_the_transcript() {
+        let (mut device, provider) = device("> reset\n");
+        let mut buffer = alloc::vec![0u8; 65536];
+        for error in [
+            block_on(device.control_in(dfu(3, 0), &mut buffer, TIMEOUT)).unwrap_err(),
+            block_on(device.control_out(dfu(1, 0), &buffer, TIMEOUT)).unwrap_err(),
+        ] {
+            match error {
+                TransportError::Io { message } => {
+                    assert!(message.contains("at most 65535 bytes"), "{message}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        // The refusals consumed nothing: the transcript still expects its first call.
+        assert!(provider.finish().is_err());
+        block_on(device.reset()).unwrap();
+        provider.finish().unwrap();
     }
 
     #[test]
