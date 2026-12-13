@@ -1,24 +1,5 @@
 use super::*;
-use nanoflash_backend::backend::{Region, Segment};
-
-/// A connected backend over `simulator`.
-fn connected<'p>(
-    simulator: &DfuSimulator,
-    provider: &'p mut nanoflash_testing::SimulatedProvider,
-) -> DfuBackend<'p, nanoflash_testing::SimulatedProvider> {
-    let mut backend =
-        DfuBackend::new(simulator.device(), provider, None, DfuOptions::default()).unwrap();
-    block_on(backend.connect(&mut ())).unwrap();
-    backend
-}
-
-fn segment<'a>(label: &'a str, offset: u64, data: &'a [u8]) -> Segment<'a> {
-    Segment {
-        label,
-        offset,
-        data,
-    }
-}
+use nanoflash_backend::backend::Region;
 
 #[test]
 fn the_plan_needs_a_connection() {

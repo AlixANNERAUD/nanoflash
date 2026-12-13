@@ -1,8 +1,7 @@
 use super::*;
 use alloc::string::ToString;
 use alloc::vec;
-use nanoflash_backend::backend::ChipInformation;
-use nanoflash_backend::backend::Progress;
+use nanoflash_backend::backend::{ChipInformation, Progress, Segment};
 use nanoflash_testing::{
     AlternateSetting, DfuConfiguration, DfuSimulator, Fault, MemoryMap, Operation, PageRun,
 };
@@ -54,6 +53,10 @@ fn run(count: u32, size: u32, attributes: u8) -> PageRun {
 
 /// A DfuSe device with one memory at 0x08000000.
 fn with_flash(runs: Vec<PageRun>) -> DfuSimulator {
+    DfuSimulator::new(flash_configuration(runs))
+}
+
+fn flash_configuration(runs: Vec<PageRun>) -> DfuConfiguration {
     let mut configuration = DfuConfiguration::stm32f411();
     configuration.alternates = vec![AlternateSetting::for_memory(
         "Internal Flash",
@@ -62,7 +65,7 @@ fn with_flash(runs: Vec<PageRun>) -> DfuSimulator {
             runs,
         },
     )];
-    DfuSimulator::new(configuration)
+    configuration
 }
 
 #[test]
@@ -393,5 +396,24 @@ fn refuses_the_reset_sequences_that_do_not_apply() {
         ));
     }
 }
+/// A connected backend over `simulator`.
+fn connected<'p>(
+    simulator: &DfuSimulator,
+    provider: &'p mut nanoflash_testing::SimulatedProvider,
+) -> DfuBackend<'p, nanoflash_testing::SimulatedProvider> {
+    let mut backend =
+        DfuBackend::new(simulator.device(), provider, None, DfuOptions::default()).unwrap();
+    block_on(backend.connect(&mut ())).unwrap();
+    backend
+}
 
+fn segment<'a>(label: &'a str, offset: u64, data: &'a [u8]) -> Segment<'a> {
+    Segment {
+        label,
+        offset,
+        data,
+    }
+}
+
+mod erase;
 mod plan;

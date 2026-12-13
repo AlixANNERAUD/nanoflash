@@ -132,6 +132,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             alternate: chosen.setting,
             functional,
             memory,
+            blank: Default::default(),
         });
         Ok(ChipInformation {
             protocol: Protocol::Dfu,

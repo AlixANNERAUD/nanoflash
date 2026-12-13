@@ -1,9 +1,11 @@
 //! The DFU backend: DFU 1.1 and DfuSe over the control transfers of a USB device.
 
 mod connect;
+mod dfuse;
 mod plan;
 #[cfg(test)]
 mod tests;
+mod write;
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -65,8 +67,7 @@ pub(crate) struct Memory {
 
 /// What `connect` found out, which the later commands need.
 #[derive(Debug, Clone)]
-// `interface`, `alternate` and `functional` are read by the commands of the next commits.
-// TODO(B8): remove this allow.
+// `alternate` is read by the commands of the next commits. TODO(B9): remove this allow.
 #[allow(dead_code)]
 pub(crate) struct Session {
     /// `bInterfaceNumber` of the DFU interface.
@@ -77,6 +78,8 @@ pub(crate) struct Session {
     pub functional: Functional,
     /// The memory, on a DfuSe device.
     pub memory: Option<Memory>,
+    /// The pages that this session erased and did not write.
+    pub blank: write::Blank,
 }
 
 /// A connection to the DFU interface of a USB device.

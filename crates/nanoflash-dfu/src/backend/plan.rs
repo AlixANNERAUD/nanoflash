@@ -120,7 +120,7 @@ fn check_bounds(memory: &Memory, what: &str, start: u64, end: u64) -> Result<(),
     Ok(())
 }
 
-fn check_erase(memory: &Memory, what: &str, region: Region) -> Result<(), Error> {
+pub(super) fn check_erase(memory: &Memory, what: &str, region: Region) -> Result<(), Error> {
     let end_offset = region.offset.saturating_add(region.size);
     let (Some(start), Some(end)) = (address(memory, region.offset), address(memory, end_offset))
     else {
