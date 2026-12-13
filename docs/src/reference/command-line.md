@@ -8,7 +8,7 @@ nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <m
 nanoflash layout write <layout> --format espressif|mbr|linker|constants --output <file> [--flash-size <size>] [--json]
 nanoflash flash [--board <manifest>] [--port <port>] [--volume <directory>] [--usb-device <device>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
 nanoflash read [--board <manifest>] [--port <port>] [--usb-device <device>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
-nanoflash detect (--port <port> | --usb-device <device>) [--protocol <protocol>] [--progress <format>] [--json]
+nanoflash detect [--port <port> | --usb-device <device>] [--protocol <protocol>] [--progress <format>] [--json]
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--format binary|uf2] [--fill] [--flash-size <size>] [--json]
 nanoflash monitor [--port <port>] [--board <manifest>] [--board-identifier <identifier>] [--baud-rate <rate>] [--raw] [--reset] [--elf <file>] [--progress <format>] [--json]
 nanoflash run <image> [--board <manifest>] [--board-identifier <identifier>] [--port <port>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--flash-baud-rate <rate>] [--no-monitor] [--raw] [--progress <format>] [--json]
@@ -167,7 +167,12 @@ A device that cannot be read back gives the warning `not-verified-dfu`, and the 
 verified (the device cannot send its flash back)`. `--erase-all` erases the first stretch of
 writable pages. After the connection, `flash` refuses a layout in which writing an image would
 erase the start of another partition in the same page. `run` refuses a board with the protocol
-`dfu`. See [Flash a DFU board](../how-to/flash-a-dfu-board.md).
+`dfu`. `--baud-rate` is refused for a DFU board, and `--baud-rate` and `--no-stub` are refused by
+`read`. When the manifest has a DFU board and other boards, `flash` and `read` ask for
+`--board-identifier`, unless `--port` or a serial transcript says that the device is a serial
+port. `--replay` checks the kind of the transcript: a USB transcript
+for a serial board, and a serial transcript for a DFU board, are refused with a message that says
+so. See [Flash a DFU board](../how-to/flash-a-dfu-board.md).
 
 ## `nanoflash read`
 
@@ -218,9 +223,9 @@ Connects to a device and tells what chip it is.
 
 | Option | Meaning |
 | --- | --- |
-| `--port <port>` | The serial port. Required, unless `--usb-device` or `--protocol dfu` is given. |
+| `--port <port>` | The serial port. Required, unless `--usb-device`, `--protocol dfu` or `--replay` is given. |
 | `--usb-device <device>` | The USB device of the protocol `dfu`, as for `flash`. By default `--protocol dfu` looks for the only device `0483:df11`. |
-| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109` or `dfu`, when the USB identity of the device does not tell. `dfu` makes `detect` look for a USB device, not a serial port. |
+| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109` or `dfu`, when the USB identity of the device does not tell. `dfu` makes `detect` look for a USB device, not a serial port. `--replay` of a USB transcript also takes the USB path, without `--protocol dfu`. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
 
@@ -236,7 +241,9 @@ secure download mode no
 On SAM-BA and AVR boards, the output also has the lines `writable from <offset>` and `writable to
 <offset>`, before the `usb` line. `detect` resets the board into its application at the end. On a
 device of the protocol `dfu` the chip is `stm32`: DFU does not tell the chip, and the flash size is
-the size of the memory named `Flash`.
+the size of the memory named `Flash`. There is no line `secure download mode`. `detect` resets a
+DFU device into its application only when it detached the application to identify it: a board in
+the DFU mode stays in the DFU mode.
 
 ## `nanoflash image build`
 

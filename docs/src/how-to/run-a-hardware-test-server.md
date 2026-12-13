@@ -5,7 +5,8 @@ are plugged into another machine. `nanoflash-server` runs on that machine. It ta
 image over HTTP, runs it on one board with `nanoflash run`, and keeps the output and the result
 for the client to read.
 
-The client is `nanoflash run --remote`.
+The client is `nanoflash run --remote`. A board with the protocol `dfu` or `uf2` cannot be a
+target of the server yet: `nanoflash run` refuses it, because the board has no serial port to watch.
 
 ## What the server does
 

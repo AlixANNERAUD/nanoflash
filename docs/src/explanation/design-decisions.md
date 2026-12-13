@@ -162,10 +162,17 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
   refuses an image that shares a page with another image (`check_plan`), and it cannot see the
   partitions that have no image. The orchestration of `flash_usb` checks this after `connect`: it
   asks the backend for the page that it erases for the last byte of each image (`erased_page_at`),
-  and refuses a layout in which a partition starts after the end of the image and inside that page.
-  The error names both partitions and the page, and nothing is erased before it. The check is a
-  private trait of `nanoflash-flash` (`Session`), not a method of `Backend`: only DFU has pages
-  that the host cannot choose, and `Backend` stays as it is. `--erase-all` skips the check.
+  and refuses a layout in which a partition starts at or after the end of the image and before the
+  end of that page, because writing the image erases that start. The error names both partitions,
+  the page and its addresses, and nothing is erased before it. A partition that starts at the end
+  of the page is safe. The check is a private trait of `nanoflash-flash` (`Session`), not a method
+  of `Backend`: only DFU has pages that the host cannot choose, and `Backend` stays as it is.
+  `--erase-all` skips the check, because it erases every writable page.
+- `detect_usb` resets a device into its application only when it detached the application to
+  identify it. A board that the user put in the DFU mode (the button BOOT0) stays there. When
+  `connect` detached an application and then cannot use the device (for example, the layout has no
+  flash at its `base-address`), it tries once to start the application again, and the failure of
+  that attempt is a message.
 - UF2 stays outside the `Backend` trait, as the section "UF2 is an image format and a copy step"
   below says.
 
@@ -219,9 +226,9 @@ The work came in stacked deliverables, one pull request each:
 
 Next, in this order unless the order changes: the GPT writer and file system images, USB DFU in the
 browser (WebUSB), CMSIS-DAP, Nordic serial DFU. USB DFU is done in the library and the command, and
-checked against a simulator only. UF2 is done in the library and the command. In the browser it builds
-a file for a download. Writing it through the File System Access API (the user picks the drive
-once) needs tests on hardware first.
+checked against a simulator only. UF2 is done in the library and the command. In the browser it
+builds a file for a download. Writing it through the File System Access API (the user picks the
+drive once) needs tests on hardware first.
 
 ### UF2 is an image format and a copy step
 

@@ -29,8 +29,8 @@ application.
 ## Write the manifest and the layout
 
 Give the board the protocol `dfu` and the chip of the board. The
-[examples](https://github.com/AlixANNERAUD/nanoflash/tree/main/examples/dfu-boards) hold the manifest
-and the layout of the Black Pill.
+[examples](https://github.com/AlixANNERAUD/nanoflash/tree/main/examples/dfu-boards) hold the
+manifest and the layout of the Black Pill.
 
 ```toml
 [[board]]
@@ -58,11 +58,15 @@ path = "firmware.bin"
   the STM32F411). nanoflash refuses an image that does not start on a page before it erases
   anything.
 - Put each partition on whole pages. The STM32F411 has sectors of 16 KiB (0x00000 to 0x10000),
-  64 KiB (0x10000 to 0x20000) and 128 KiB (0x20000 to 0x80000). A partition `application` of
-  `0x20000` plus 64 KiB and a partition `storage` at `0x30000` share the sector `0x20000` to
-  `0x40000`. Flashing the application would erase the start of `storage`, so nanoflash refuses it
-  and names both partitions and the page. Start `storage` at the next sector instead. With
+  64 KiB (0x10000 to 0x20000) and 128 KiB (0x20000 to 0x80000). A partition `application`
+  from `0x20000` to `0x30000` and a partition `storage` at `0x30000` share the sector `0x20000`
+  to `0x40000`. Flashing the application would erase the start of `storage`, so nanoflash refuses
+  it and names both partitions and the page. Start `storage` at the next sector instead. With
   `--erase-all` nanoflash does not make this check, because every partition is erased anyway.
+- The layout must have the flash at the address that the device reports. When it has not (the
+  `base-address` is missing, so it is 0), the error says which `base-address` to set, and
+  nanoflash starts the application again if it had detached it.
+- A manifest with a DFU board and other boards needs `--board-identifier`.
 - The reset `none` means that the board is in the DFU mode already. nanoflash can also detach an
   application that has a DFU run-time interface (the protocol `0x01`): it sends `DFU_DETACH`,
   resets the bus and waits up to 10 seconds for a device with `bootloader-devices` or with the
@@ -81,18 +85,17 @@ Check that the host sees the device:
 ```console
 $ nanoflash detect --usb-device 0483:df11
 connecting
-resetting
 protocol dfu
 chip stm32
 flash 512 KiB
 usb 0483:df11
-secure download mode no
 ```
 
 `detect` shows the size of the flash that the device reports. DFU does not give the chip
-identifier, so the chip is `stm32`. The command also leaves the DFU mode: the board restarts its
-application, and you enter the DFU mode again to flash. `--protocol dfu` without `--usb-device`
-looks for the only device `0483:df11`.
+identifier, so the chip is `stm32`, and it prints no line about the secure download mode. A board
+that is in the DFU mode stays there, so you can flash it next. A device that runs an application
+with a DFU run-time interface is detached to be identified, and `detect` then starts its
+application again. `--protocol dfu` without `--usb-device` looks for the only device `0483:df11`.
 
 ## Flash
 
@@ -155,7 +158,8 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="df11", TAG+="uacce
 
 Reload the rules with `sudo udevadm control --reload-rules && sudo udevadm trigger`, then unplug
 the board and plug it in again. With a system that has no `uaccess` support, use
-`MODE="0660", GROUP="plugdev"` and put yourself in the group. nanoflash never detaches a kernel
+`MODE="0660", GROUP="<group>"` with a group that you are in (the name differs between
+distributions: `plugdev` on Debian, `uucp` on Arch, and so on). nanoflash never detaches a kernel
 driver.
 
 ## Windows: WinUSB driver
@@ -164,13 +168,15 @@ Windows has no driver for the system bootloader of an STM32 that nanoflash can u
 WinUSB driver for the device `0483:df11` with [Zadig](https://zadig.akeo.ie/): enter the DFU mode,
 open Zadig, choose the device `STM32 BOOTLOADER` (use "List all devices" if it is missing), choose
 `WinUSB` and press "Replace Driver". This replaces the driver of the DFU mode only. It does not
-change the driver of an ST-Link, which has another product identifier.
+change the driver of an ST-Link, which has another product identifier. The WinUSB driver replaces
+the driver that STM32CubeProgrammer uses for DFU: that tool stops working with the device until you
+restore its driver in the Device Manager.
 
 Windows needs one more rule: **unplug the board and plug it in again** when nanoflash asks for it.
 The host cannot reset the USB bus on Windows. nanoflash needs that reset after it detaches an
-application that has no `bitWillDetach`, and after a DFU 1.1 device that is not manifestation
-tolerant. In both cases the error asks you to enter the DFU mode by hand or to unplug the board,
-and nanoflash never loops.
+application that has no `bitWillDetach`, and after a download to a DFU 1.1 device that is not
+manifestation tolerant. In both cases the error asks you to enter the DFU mode by hand or to
+unplug the board, and nanoflash never loops.
 
 ## macOS
 

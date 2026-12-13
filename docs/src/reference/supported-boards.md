@@ -17,7 +17,8 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images only: its WebAssembly modules do not have
-the `elf` feature. The ESP8266 is not supported. CMSIS-DAP (in the command only) and Nordic serial DFU are planned. The browser package has no `dfu` module yet.
+the `elf` feature. The ESP8266 is not supported. CMSIS-DAP (in the command only) and Nordic serial
+DFU are planned. The browser package has no `dfu` module yet.
 
 ## Espressif
 
