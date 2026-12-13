@@ -52,7 +52,7 @@ mod linux {
 
     use crate::descriptors::describe;
     use crate::function::{Exit, Function, Mode};
-    use crate::gadget::{Gadget, Settings, unbind};
+    use crate::gadget::{Gadget, Settings, check_controller, unbind};
 
     /// How long the device is away before it appears again, with `--replug`.
     const REPLUG_DELAY: Duration = Duration::from_millis(1500);
@@ -109,6 +109,7 @@ mod linux {
         }
         let directory = directory.ok_or_else(|| format!("--directory is required\n{USAGE}"))?;
         let udc = udc.ok_or_else(|| format!("--udc is required\n{USAGE}"))?;
+        check_controller(&udc)?;
         Ok(Arguments {
             settings: Settings {
                 configfs,
@@ -291,9 +292,9 @@ mod linux {
             assert!(arguments(&[]).is_err());
             assert!(arguments(&["--directory", "a"]).is_err());
             assert!(arguments(&["--udc", "dummy_udc.0"]).is_err());
-            assert!(arguments(&["--directory", "a", "--udc", "b", "--other"]).is_err());
+            assert!(arguments(&["--directory", "a", "--udc", "dummy_udc.0", "--other"]).is_err());
             assert!(arguments(&["--directory"]).is_err());
-            let parsed = arguments(&["--directory", "a", "--udc", "b"]).unwrap();
+            let parsed = arguments(&["--directory", "a", "--udc", "dummy_udc.0"]).unwrap();
             assert_eq!(
                 parsed.settings.configfs,
                 PathBuf::from("/sys/kernel/config")
@@ -302,12 +303,29 @@ mod linux {
         }
 
         #[test]
+        fn only_a_virtual_controller_is_accepted() {
+            for name in [
+                "fe980000.usb",
+                "dummy_udc.",
+                "dummy_udc.x",
+                "dummy_udc.0/..",
+                "dummy_udc",
+            ] {
+                assert!(
+                    arguments(&["--directory", "a", "--udc", name]).is_err(),
+                    "{name}"
+                );
+            }
+            assert!(arguments(&["--directory", "a", "--udc", "dummy_udc.12"]).is_ok());
+        }
+
+        #[test]
         fn the_options_change_the_configuration() {
             let parsed = arguments(&[
                 "--directory",
                 "a",
                 "--udc",
-                "b",
+                "dummy_udc.0",
                 "--runtime",
                 "--without-will-detach",
                 "--replug",
@@ -321,14 +339,21 @@ mod linux {
                 "--directory",
                 "a",
                 "--udc",
-                "b",
+                "dummy_udc.0",
                 "--configuration",
                 "dfu-1-1",
             ])
             .unwrap();
             assert_eq!(configuration_of(&parsed).unwrap().transfer_size, 64);
-            let parsed =
-                arguments(&["--directory", "a", "--udc", "b", "--configuration", "none"]).unwrap();
+            let parsed = arguments(&[
+                "--directory",
+                "a",
+                "--udc",
+                "dummy_udc.0",
+                "--configuration",
+                "none",
+            ])
+            .unwrap();
             assert!(configuration_of(&parsed).is_err());
         }
 

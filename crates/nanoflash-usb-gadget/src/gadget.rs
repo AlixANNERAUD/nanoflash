@@ -58,6 +58,22 @@ impl Settings {
     }
 }
 
+/// The prefix of the name of a controller that this program binds to. The program refuses any
+/// other controller, because the gadget of a real controller would reach a real USB bus.
+const CONTROLLER_PREFIX: &str = "dummy_udc.";
+
+/// Checks the name of the controller: `dummy_udc.` and a number, as `dummy_hcd` makes it.
+pub fn check_controller(name: &str) -> Result<(), String> {
+    let number = name.strip_prefix(CONTROLLER_PREFIX).unwrap_or_default();
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!(
+            "the controller {name:?} is not one of dummy_hcd (dummy_udc.<number>): the program \
+             binds only to a virtual controller"
+        ));
+    }
+    Ok(())
+}
+
 /// Unbinds the gadget from its controller. A program that waits on `ep0` then reads the event
 /// `UNBIND`. The signal handler uses it. Any error is ignored: the gadget may not exist.
 pub fn unbind(settings: &Settings) {
@@ -153,6 +169,8 @@ pub struct Gadget {
 impl Gadget {
     /// Builds the gadget for a device and binds it to the controller.
     pub fn create(settings: &Settings, description: &Description) -> io::Result<Gadget> {
+        check_controller(&settings.udc)
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
         let mut gadget = Gadget {
             settings: settings.clone(),
             endpoint: None,
