@@ -18,11 +18,17 @@
 extern crate alloc;
 
 mod descriptor;
+mod layout;
 
 pub use descriptor::{
     Alternate, DFU_CLASS, DFU_SUBCLASS, DescriptorError, DfuInterface, Functional,
     MAXIMUM_ALTERNATES, MAXIMUM_INTERFACES, PROTOCOL_DFU_MODE, PROTOCOL_RUNTIME, VERSION_DFUSE,
     first_language, parse_configuration, parse_string, total_length,
+};
+
+pub use layout::{
+    Attributes, LayoutError, MAXIMUM_REGIONS, MAXIMUM_RUNS, MemoryLayout, MemoryRegion, Page, Run,
+    parse_memory_layout,
 };
 
 #[cfg(test)]

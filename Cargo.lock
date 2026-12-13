@@ -1625,6 +1625,9 @@ dependencies = [
 [[package]]
 name = "nanoflash-dfu"
 version = "0.2.0"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "nanoflash-espressif"

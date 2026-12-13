@@ -19,3 +19,6 @@ all-features = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+proptest = "1.12"
