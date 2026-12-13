@@ -20,7 +20,7 @@ Other tasks:
 
 | Task | Role |
 | --- | --- |
-| `mise run msrv` | Updates a copy of the lockfile to the newest dependencies, then builds the library crates with Rust 1.88 (also for Cortex-M4F and WebAssembly) and the command and the unpublished packages with Rust 1.95. |
+| `mise run msrv` | Updates `Cargo.lock` and `examples/nano33ble/Cargo.lock` in place to the newest dependencies, then builds the library crates with Rust 1.88 (also for Cortex-M4F and WebAssembly, and checks the USB transport for Windows and macOS) and the command and the unpublished packages with Rust 1.95. It restores both lockfiles from a backup at the end. A new release of a dependency can make it fail on a commit that changed nothing: that release needs a newer Rust. |
 | `mise run features` | Tests the library with each feature combination that matters, then each crate of the library alone with each of its features. |
 | `mise run coverage` | Writes the coverage of the workspace to `coverage.lcov`. |
 | `mise run package` | Packages every crate as crates.io would, and builds each one from its package. |

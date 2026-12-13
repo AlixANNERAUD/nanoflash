@@ -126,12 +126,15 @@ run = [
 ]
 
 [tasks.msrv]
-description = "Build with the newest releases of the dependencies: the library crates with Rust 1.88 (also for Cortex-M4F and WebAssembly), the command and the packages that are not published with Rust 1.95"
-# Cargo.lock keeps the versions that the repository tests. This task updates a copy of it to the
-# newest releases of every dependency, so that a release that needs a newer Rust than the minimum
-# supported version makes the task fail. The task restores both lockfiles when it ends, also on
-# failure. The setting `incompatible-rust-versions` is `allow` in .cargo/config.toml too, so that
-# Cargo does not select an older release because of the `rust-version` of the library crates.
+description = "Build with the newest releases of the dependencies: the library crates with Rust 1.88 (also for Cortex-M4F and WebAssembly, and a check for Windows and macOS), the command and the packages that are not published with Rust 1.95"
+# Cargo.lock keeps the versions that the repository tests. This task updates Cargo.lock and
+# examples/nano33ble/Cargo.lock in place to the newest releases of every dependency, so that a
+# release that needs a newer Rust than the minimum supported version makes the task fail. It
+# restores both lockfiles from a backup when it ends, also on failure or on a signal (not on
+# SIGKILL). Do not commit and do not start a second
+# run while it runs: both would see the updated lockfiles. The setting `incompatible-rust-versions`
+# is `allow` in .cargo/config.toml too, so that Cargo does not select an older release because
+# of the `rust-version` of the library crates.
 # The Rust versions are in Cargo.toml (`rust-version` of the library crates) and in the Cargo.toml
 # of the command and of the other packages. Keep the numbers here in step with them.
 # The targets of the cross builds are in `tools.rust.targets`, which `mise x rust@1.88` uses.

@@ -123,7 +123,8 @@ of the simulator against the flashed images and undoes every change), and
   1.95 in their own manifests. Library code uses no API or syntax that Rust 1.88 lacks. The
   minimum follows the newest dependencies: never pin an old release to lower it.
   `.cargo/config.toml` sets `incompatible-rust-versions = "allow"` for that reason, and
-  `mise run msrv` checks both versions against the newest releases in a copy of the lockfile.
+  `mise run msrv` checks both versions against the newest releases: it updates `Cargo.lock` and
+  `examples/nano33ble/Cargo.lock` in place and restores them from a backup.
 - `crates/nanoflash` and every crate of the library except `nanoflash-native`,
   `nanoflash-native-usb` and `nanoflash-build` are `#![no_std]`. Each of these crates except the
   facade, which only re-exports, has `extern crate alloc`. Only the `build`, `cargo`, `native`

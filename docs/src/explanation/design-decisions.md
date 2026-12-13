@@ -44,12 +44,13 @@ These would make nanoflash a failure even if it worked:
   `[workspace.package]`). The floor is `sha2` 0.11, the newest release, which needs 1.88. The
   command `nanoflash-cli` needs Rust 1.95, because `espflash` 4.7 needs it. The packages that are
   not published (`nanoflash-server`, `nanoflash-web`, `nanoflash-usb-gadget` and the example
-  firmware) declare 1.95 too, so that one toolchain builds the command and them. The minimum
-  follows the newest releases of the dependencies. The project does not pin an old release of a
-  dependency to reach a lower minimum. `.cargo/config.toml` sets `incompatible-rust-versions` to
-  `allow`, so that `cargo update` selects the newest release even when it needs more than the
-  declared version. `mise run msrv` resolves the newest releases in a copy of the lockfile and
-  builds with both versions, so a dependency update that needs a newer Rust makes it fail.
+  firmware) declare 1.95 too, so that one toolchain builds all of them. The minimum follows the
+  newest releases of the dependencies. The project does not pin an old release of a dependency to
+  reach a lower minimum. `.cargo/config.toml` sets `incompatible-rust-versions` to `allow`, so
+  that `cargo update` selects the newest release even when it needs more than the declared
+  version. `mise run msrv` updates the lockfiles of the workspace and of the example firmware to
+  the newest releases, builds with both versions and restores the lockfiles at the end, so a
+  dependency update that needs a newer Rust makes it fail.
 - Licence MIT OR Apache-2.0 for every crate. No code is ported from implementations under other
   licences. They serve as behaviour references only.
 - Identifiers, documentation and messages spell words out (`device`, `directory`,
