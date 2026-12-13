@@ -91,19 +91,25 @@ guide [Flash a UF2 board](../how-to/flash-a-uf2-board.md) has the steps.
   a layout, the image must be in the partition with the role `update` and the slot 0 (`ota_0`).
 - **Erase unit.** The erase unit is 8 KiB on the SAMD51 and 4 KiB on the other families.
   nanoflash refuses an image, a part of a UF2 image or an erase entry whose segment starts
-  elsewhere, and an erase entry whose start or size is not a multiple of the unit.
+  elsewhere, and an erase entry whose start or size is not a multiple of the unit. A family that
+  is not padded (see **Padding**) needs a segment to start on the block of 256 bytes only. A
+  family given as a number takes one segment.
 - **Padding.** The RP2040 and the SAMD51 lose the bytes around a block, so nanoflash pads each
   segment with `0xFF` to the end of its last erase unit. The RP2040 boot ROM erases the 4 KiB
   sector of a block at the first block of each group of 16 block numbers (`_write_uf2_page` in
   `bootrom/virtual_disk.c`). The SAMD51 bootloader erases a block of 8 KiB at the first row that
-  differs (`src/flash_samd51.c`). With a layout, nanoflash refuses a file whose padding reaches
-  another partition. The other families keep the bytes that the file does not hold, and
-  nanoflash does not pad them: the Adafruit bootloader of the nRF52 and TinyUF2 patch a block into
-  a cached page (`src/flash_nrf5x.c`, `ports/espressif/boards/board_flash.c`), and the SAMD21
-  bootloader writes one row of 256 bytes for each block (`src/flash_samd21.c`).
+  differs (`src/flash_samd51.c`). The other families keep the bytes that the file does not hold,
+  and nanoflash does not pad them to the erase unit: the Adafruit bootloader of the nRF52 and
+  TinyUF2 patch a block into a cached page (`src/flash_nrf5x.c`,
+  `ports/espressif/boards/board_flash.c`), and the SAMD21 bootloader writes one row of 256 bytes
+  for each block (`src/flash_samd21.c`). On every family the bootloader writes whole blocks, so
+  the rest of the last block of a segment is `0xFF`. With a layout, nanoflash refuses a file whose
+  padding or last block reaches another partition. A family given as a number is not padded, and
+  nanoflash cannot check what its bootloader erases after the image.
 - **Gaps.** A UF2 file that you use as an image can have gaps. Through a UF2 drive nanoflash copies
-  only the blocks of the file, so a gap stays as it is on the board, except the padding above. For
-  every other protocol the image is flat and the gaps are written as `0xFF`.
+  only the blocks of the file, so a gap stays as it is on the board, except the padding above and
+  the rest of the last block of a segment, which is `0xFF`. For every other protocol the image is
+  flat and the gaps are written as `0xFF`.
 - **The drive.** `INFO_UF2.TXT` names the board. The start of its `Board-ID` gives the chip
   (`RPI-RP2` is the RP2040, `ESP32S3-` the ESP32-S3), and nanoflash refuses a board of another
   chip with `wrong-chip`. On Linux, macOS and Windows the command looks at the FAT drives that the

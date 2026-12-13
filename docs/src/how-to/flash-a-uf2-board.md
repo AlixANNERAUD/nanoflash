@@ -41,9 +41,14 @@ path = "firmware.bin"
 - A chip that the table does not know needs the number of its family:
   `chip = "uf2:0x12345678"`. The numbers are in
   [uf2families.json](https://github.com/microsoft/uf2/blob/master/utils/uf2families.json).
-- Every segment of the file starts on the erase unit of the family: 8 KiB for the SAMD51, 4 KiB
-  for the others. nanoflash refuses an image or an erase entry that starts elsewhere, before it
-  writes anything. An erase entry also has a size that is a multiple of the unit, and it starts
+  nanoflash does not know how the bootloader of such a family erases flash, so it refuses a file
+  with more than one segment and names the addresses of the segments. It also cannot check that
+  the bootloader keeps the rest of the last unit after the image: the bootloader can erase it, and
+  nanoflash does not pad it.
+- Every image starts on 4 KiB. A segment of the file starts on the erase unit of the family for
+  the RP2040 and the SAMD51 (4 KiB and 8 KiB), and on the block of 256 bytes for the other
+  families. nanoflash refuses an image or an erase entry that starts elsewhere, before it writes
+  anything. An erase entry also has a size that is a multiple of the erase unit, and it starts
   on the unit even when it follows an image in the same unit.
 - The RP2040 and the SAMD51 lose the bytes around a block, so nanoflash pads each segment with
   `0xFF` to the end of its last erase unit. The RP2040 boot ROM decides whether to erase from the
@@ -55,10 +60,12 @@ path = "firmware.bin"
   partition, at the end of a segment or in a gap inside it, and names both partitions. End the
   image on the unit, or move the partition.
 - The other families keep the bytes that the file does not hold, so nanoflash does not pad their
-  segments. The Adafruit bootloader of the nRF52840 and the nRF52833, and TinyUF2 on the ESP32
-  chips, read a page into a cache, patch the block in and write the page back. The SAMD21
-  bootloader erases and writes one row of 256 bytes for each block. A family that you give as a
-  number (`uf2:0x...`) is not padded either.
+  segments to the erase unit. The Adafruit bootloader of the nRF52840 and the nRF52833, and
+  TinyUF2 on the ESP32 chips, read a page into a cache, patch the block in and write the page
+  back. The SAMD21 bootloader erases and writes one row of 256 bytes for each block. On every
+  family the bootloader writes whole blocks of 256 bytes, so the rest of the last block of a
+  segment is `0xFF` in the file and on the board. With a layout, nanoflash refuses a segment
+  whose last block reaches another partition.
 - A family with a non-zero base address (the RP2040) needs a layout with the same `base-address`,
   or no layout. nanoflash refuses another base address.
 - On the ESP32 chips the file holds one image, and TinyUF2 writes it to the partition `ota_0`.
@@ -121,10 +128,11 @@ the image. The file must be for the chip of the board: nanoflash refuses a file 
 family. The image works through a UF2 drive too.
 
 A UF2 file can have gaps between its blocks. Through a UF2 drive, nanoflash copies only the blocks
-of the file, so a gap stays as it is on the board. The exception is the RP2040 and the SAMD51:
-the part of a gap that lies inside the last erase unit of a segment is padded with `0xFF`,
-because the bootloader loses it. For every other protocol the image is flat, and nanoflash writes
-all the gaps as `0xFF`.
+of the file, so a gap stays as it is on the board. There are two exceptions. On every family, the
+rest of the last block of 256 bytes of a segment is `0xFF`. On the RP2040 and the SAMD51, the part
+of a gap that lies inside the last erase unit of a segment is padded with `0xFF`, because the
+bootloader loses it. For every other protocol the image is flat, and nanoflash writes all the
+gaps as `0xFF`.
 
 ## Check TinyUF2 on an ESP32-S3-DevKitC-1
 
