@@ -87,7 +87,7 @@ impl fmt::Display for TranscriptError {
 
 impl core::error::Error for TranscriptError {}
 
-fn parse_byte(token: &str) -> Result<u8, String> {
+pub(crate) fn parse_byte(token: &str) -> Result<u8, String> {
     if !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(format!("`{token}` is not a hexadecimal byte"));
     }
@@ -106,7 +106,7 @@ fn parse_byte(token: &str) -> Result<u8, String> {
 const MAXIMUM_COUNT: usize = 16_777_216;
 
 /// A piece of a `>` or `<` line.
-enum Piece<'a> {
+pub(crate) enum Piece<'a> {
     /// A word between whitespace.
     Word(&'a str),
     /// The bytes of a quoted text.
@@ -157,7 +157,7 @@ fn parse_quoted(characters: &mut core::str::Chars<'_>) -> Result<Vec<u8>, String
 }
 
 /// Splits the text of a `>` or `<` line into words and quoted texts.
-fn pieces(text: &str) -> Result<Vec<Piece<'_>>, String> {
+pub(crate) fn pieces(text: &str) -> Result<Vec<Piece<'_>>, String> {
     let mut found = Vec::new();
     let mut rest = text;
     loop {
@@ -201,8 +201,18 @@ fn parse_count(digits: &str) -> Result<usize, String> {
 }
 
 fn parse_host(text: &str) -> Result<Vec<HostToken>, String> {
+    let tokens = tokens_from(pieces(text)?)?;
+    if tokens.is_empty() {
+        return Err("a `>` line needs at least one byte".to_string());
+    }
+    Ok(tokens)
+}
+
+/// The tokens of the pieces of a `>` line: bytes, quoted texts and wildcards. Without a piece, the
+/// result is empty.
+pub(crate) fn tokens_from(pieces: Vec<Piece<'_>>) -> Result<Vec<HostToken>, String> {
     let mut tokens = Vec::new();
-    for piece in pieces(text)? {
+    for piece in pieces {
         match piece {
             Piece::Text(bytes) => tokens.extend(bytes.into_iter().map(HostToken::Byte)),
             Piece::Word("..") => tokens.push(HostToken::Any),
@@ -211,9 +221,6 @@ fn parse_host(text: &str) -> Result<Vec<HostToken>, String> {
                 None => tokens.push(HostToken::Byte(parse_byte(word)?)),
             },
         }
-    }
-    if tokens.is_empty() {
-        return Err("a `>` line needs at least one byte".to_string());
     }
     for (index, token) in tokens.iter().enumerate() {
         if *token == HostToken::Any && !matches!(tokens.get(index + 1), Some(HostToken::Byte(_))) {
@@ -240,7 +247,7 @@ fn parse_device(text: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn parse_hex_u16(text: &str) -> Option<u16> {
+pub(crate) fn parse_hex_u16(text: &str) -> Option<u16> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -248,7 +255,7 @@ fn parse_hex_u16(text: &str) -> Option<u16> {
 }
 
 /// `303a:1001` followed by an optional serial number.
-fn parse_identity(words: &[&str]) -> Result<UsbIdentity, String> {
+pub(crate) fn parse_identity(words: &[&str]) -> Result<UsbIdentity, String> {
     let identifier = words.first().copied().unwrap_or("");
     let invalid = || format!("`{identifier}` is not an identity like 303a:1001");
     let (vendor, product) = identifier.split_once(':').ok_or_else(invalid)?;
@@ -384,7 +391,10 @@ impl Transcript {
     }
 }
 
-fn write_identity(formatter: &mut fmt::Formatter<'_>, identity: &UsbIdentity) -> fmt::Result {
+pub(crate) fn write_identity(
+    formatter: &mut fmt::Formatter<'_>,
+    identity: &UsbIdentity,
+) -> fmt::Result {
     write!(
         formatter,
         "{:04x}:{:04x}",

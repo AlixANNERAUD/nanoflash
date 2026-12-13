@@ -1,0 +1,447 @@
+//! The text format of a USB session: control transfers, interface selections, resets.
+//!
+//! A line starts with `>` (the host calls the device), `<` (the answer of the device), `!` (a
+//! directive) or `#` (a comment). The first line that is not a comment is `! identity`.
+//!
+//! ```text
+//! ! identity 0483:df11 377A35643238
+//! > in standard device 06 0200 0000 len 255
+//! < 09 02 36 00
+//! > select 0 0
+//! > out class interface 01 0000 0000 21 00 00 00 08
+//! > in class interface 03 0000 0000 len 6
+//! < 00 64 00 00 04 00
+//! ! sleep 100
+//! > out class interface 01 0002 0000 ..2048
+//! ! stall
+//! > reset
+//! ! reopen 0483:df11 377A35643238
+//! ```
+//!
+//! After `> in`, the next line is the outcome: `<` with the bytes of the answer (none is a
+//! valid answer), `! stall`, `! timeout` or `! disconnect`. After `> out`, `> select` and
+//! `> reset`, the same three directives make the call fail. Without one, the call succeeds.
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use super::transcript::{
+    HostToken, OpenFailure, Piece, TranscriptError, parse_byte, parse_hex_u16, parse_identity,
+    pieces, tokens_from,
+};
+use nanoflash_layout::transport::{ControlRequest, Duration, Recipient, RequestKind, UsbIdentity};
+
+/// One thing that happened on the device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UsbEvent {
+    /// `control_in` with a buffer of `length` bytes.
+    In {
+        /// The setup stage.
+        request: ControlRequest,
+        /// The length of the buffer, which is the length of the request.
+        length: usize,
+    },
+    /// `control_out` with these bytes.
+    Out {
+        /// The setup stage.
+        request: ControlRequest,
+        /// The bytes that the host sends.
+        data: Vec<HostToken>,
+    },
+    /// The bytes that the device answers to the `In` before it.
+    Answer(Vec<u8>),
+    /// `select_interface`.
+    Select {
+        /// The interface number.
+        interface: u8,
+        /// The alternate setting.
+        alternate: u8,
+    },
+    /// `reset`.
+    Reset,
+    /// `sleep`.
+    Sleep(Duration),
+    /// The call before it fails with a stall.
+    Stall,
+    /// The call before it fails with a timeout.
+    Timeout,
+    /// The call before it fails with `Disconnected`.
+    Disconnect,
+    /// `UsbProvider::open` succeeded with a device of this identity.
+    Reopen(UsbIdentity),
+    /// The next `UsbProvider::open` fails like this.
+    OpenFails(OpenFailure),
+}
+
+/// An event and the line it was read from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsbEntry {
+    /// The 1-based line of the transcript.
+    pub line: usize,
+    /// What happened.
+    pub event: UsbEvent,
+}
+
+/// A USB session: the identity of the first device and the events in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsbTranscript {
+    /// The identity of the first device.
+    pub identity: UsbIdentity,
+    /// The events, in order.
+    pub events: Vec<UsbEntry>,
+}
+
+fn kind_from_name(name: &str) -> Result<RequestKind, String> {
+    match name {
+        "standard" => Ok(RequestKind::Standard),
+        "class" => Ok(RequestKind::Class),
+        "vendor" => Ok(RequestKind::Vendor),
+        other => Err(format!(
+            "`{other}` is not a request kind, use standard, class or vendor"
+        )),
+    }
+}
+
+fn recipient_from_name(name: &str) -> Result<Recipient, String> {
+    match name {
+        "device" => Ok(Recipient::Device),
+        "interface" => Ok(Recipient::Interface),
+        "endpoint" => Ok(Recipient::Endpoint),
+        "other" => Ok(Recipient::Other),
+        other => Err(format!(
+            "`{other}` is not a recipient, use device, interface, endpoint or other"
+        )),
+    }
+}
+
+/// The next `count` pieces, which must be words.
+fn take_words<'a>(
+    pieces: &mut alloc::vec::IntoIter<Piece<'a>>,
+    count: usize,
+    what: &str,
+) -> Result<Vec<&'a str>, String> {
+    let mut words = Vec::new();
+    for _ in 0..count {
+        match pieces.next() {
+            Some(Piece::Word(word)) => words.push(word),
+            _ => return Err(format!("expected {what}")),
+        }
+    }
+    Ok(words)
+}
+
+const SETUP: &str = "a kind, a recipient, a request, a value and an index";
+
+fn parse_request(words: &[&str]) -> Result<ControlRequest, String> {
+    let [kind, recipient, request, value, index] = words else {
+        return Err(format!("expected {SETUP}"));
+    };
+    let number = |text: &str| {
+        parse_hex_u16(text).ok_or_else(|| format!("`{text}` is not a 16-bit hexadecimal number"))
+    };
+    Ok(ControlRequest {
+        kind: kind_from_name(kind)?,
+        recipient: recipient_from_name(recipient)?,
+        request: parse_byte(request)?,
+        value: number(value)?,
+        index: number(index)?,
+    })
+}
+
+fn parse_decimal(text: &str, what: &str) -> Result<u8, String> {
+    text.parse::<u8>()
+        .map_err(|_| format!("`{text}` is not {what}, write a number from 0 to 255"))
+}
+
+fn parse_host(text: &str) -> Result<UsbEvent, String> {
+    let mut pieces = pieces(text)?.into_iter();
+    let action = match pieces.next() {
+        Some(Piece::Word(action)) => action,
+        _ => return Err("a `>` line needs `in`, `out`, `select` or `reset`".to_string()),
+    };
+    let event = match action {
+        "in" => {
+            let words = take_words(&mut pieces, 7, &format!("{SETUP}, `len` and a length"))?;
+            let length = match words.get(5..) {
+                Some(["len", length]) => length
+                    .parse::<u16>()
+                    .map_err(|_| format!("`{length}` is not a length from 0 to 65535"))?,
+                _ => return Err("expected `len` and a length after the index".to_string()),
+            };
+            let request = parse_request(words.get(..5).unwrap_or(&[]))?;
+            UsbEvent::In {
+                request,
+                length: usize::from(length),
+            }
+        }
+        "out" => {
+            let words = take_words(&mut pieces, 5, SETUP)?;
+            let request = parse_request(&words)?;
+            let data = tokens_from(pieces.by_ref().collect())?;
+            return Ok(UsbEvent::Out { request, data });
+        }
+        "select" => {
+            let words = take_words(&mut pieces, 2, "an interface and an alternate setting")?;
+            match words.as_slice() {
+                [interface, alternate] => UsbEvent::Select {
+                    interface: parse_decimal(interface, "an interface number")?,
+                    alternate: parse_decimal(alternate, "an alternate setting")?,
+                },
+                _ => return Err("expected an interface and an alternate setting".to_string()),
+            }
+        }
+        "reset" => UsbEvent::Reset,
+        other => {
+            return Err(format!(
+                "`{other}` is not an action, use in, out, select or reset"
+            ));
+        }
+    };
+    if pieces.next().is_some() {
+        return Err(format!("`{action}` takes no more arguments"));
+    }
+    Ok(event)
+}
+
+fn parse_answer(text: &str) -> Result<UsbEvent, String> {
+    let mut bytes = Vec::new();
+    for piece in pieces(text)? {
+        match piece {
+            Piece::Text(text) => bytes.extend(text),
+            Piece::Word(word) if word.starts_with("..") => {
+                return Err("`..` is only allowed in a `>` line".to_string());
+            }
+            Piece::Word(word) => bytes.push(parse_byte(word)?),
+        }
+    }
+    Ok(UsbEvent::Answer(bytes))
+}
+
+enum Directive {
+    Identity(UsbIdentity),
+    Event(UsbEvent),
+}
+
+fn parse_identity_directive(arguments: &[&str]) -> Result<UsbIdentity, String> {
+    if arguments.is_empty() {
+        return Err("expected `identity 0483:df11` and an optional serial number".to_string());
+    }
+    parse_identity(arguments)
+}
+
+fn parse_directive(text: &str, first: bool) -> Result<Directive, String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let Some((name, arguments)) = words.split_first() else {
+        return Err("a `!` line needs a directive".to_string());
+    };
+    let no_arguments = |event: UsbEvent| {
+        if arguments.is_empty() {
+            Ok(Directive::Event(event))
+        } else {
+            Err(format!("`{name}` takes no argument"))
+        }
+    };
+    match *name {
+        "identity" if !first => Err("`identity` must be the first line".to_string()),
+        "identity" => parse_identity_directive(arguments).map(Directive::Identity),
+        "stall" => no_arguments(UsbEvent::Stall),
+        "timeout" => no_arguments(UsbEvent::Timeout),
+        "disconnect" => no_arguments(UsbEvent::Disconnect),
+        "sleep" => match arguments {
+            [value] => value
+                .parse::<u64>()
+                .map(|milliseconds| {
+                    Directive::Event(UsbEvent::Sleep(Duration::from_millis(milliseconds)))
+                })
+                .map_err(|_| format!("`{value}` is not a number of milliseconds")),
+            _ => Err("expected `sleep <milliseconds>`".to_string()),
+        },
+        "reopen" => parse_identity_directive(arguments)
+            .map(|identity| Directive::Event(UsbEvent::Reopen(identity))),
+        "open-fails" => match arguments {
+            ["not-found"] => Ok(Directive::Event(UsbEvent::OpenFails(OpenFailure::NotFound))),
+            ["not-granted"] => Ok(Directive::Event(UsbEvent::OpenFails(
+                OpenFailure::NotGranted,
+            ))),
+            _ => Err("expected `open-fails not-found` or `open-fails not-granted`".to_string()),
+        },
+        other => Err(format!("unknown directive `{other}`")),
+    }
+}
+
+impl UsbTranscript {
+    /// Reads a transcript from its text form.
+    pub fn parse(text: &str) -> Result<UsbTranscript, TranscriptError> {
+        let mut identity = None;
+        let mut events = Vec::new();
+        for (index, raw) in text.lines().enumerate() {
+            let line = index + 1;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let error = |message: String| TranscriptError { line, message };
+            let event = if let Some(rest) = trimmed.strip_prefix('>') {
+                parse_host(rest).map_err(error)?
+            } else if let Some(rest) = trimmed.strip_prefix('<') {
+                parse_answer(rest).map_err(error)?
+            } else if let Some(rest) = trimmed.strip_prefix('!') {
+                let first = events.is_empty() && identity.is_none();
+                match parse_directive(rest, first).map_err(error)? {
+                    Directive::Identity(found) => {
+                        identity = Some(found);
+                        continue;
+                    }
+                    Directive::Event(event) => event,
+                }
+            } else {
+                return Err(error("a line starts with `>`, `<`, `!` or `#`".to_string()));
+            };
+            if identity.is_none() {
+                return Err(error("the first line must be `! identity`".to_string()));
+            }
+            events.push(UsbEntry { line, event });
+        }
+        match identity {
+            Some(identity) => Ok(UsbTranscript { identity, events }),
+            None => Err(TranscriptError {
+                line: 1,
+                message: "the transcript has no `! identity` line".to_string(),
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVERY_KIND: &str = "# a comment\n\
+        ! identity 0483:df11 377A35643238\n\
+        > in standard device 06 0200 0000 len 255\n\
+        < 09 02 36\n\
+        > select 0 1\n\
+        > out class interface 01 0000 0000 21 \"AB\" .. 00 ..4\n\
+        > out class interface 01 0000 0000\n\
+        ! stall\n\
+        > in class interface 03 0000 0000 len 6\n\
+        <\n\
+        ! sleep 100\n\
+        ! timeout\n\
+        > reset\n\
+        ! disconnect\n\
+        ! reopen 0483:df11\n\
+        ! open-fails not-found\n\
+        ! open-fails not-granted\n";
+
+    #[test]
+    fn parses_every_event_kind() {
+        let transcript = UsbTranscript::parse(EVERY_KIND).unwrap();
+        assert_eq!(transcript.identity.vendor, 0x0483);
+        assert_eq!(
+            transcript.identity.serial_number.as_deref(),
+            Some("377A35643238")
+        );
+        let events: Vec<&UsbEvent> = transcript.events.iter().map(|e| &e.event).collect();
+        assert_eq!(events.len(), 15);
+        assert_eq!(
+            *events[0],
+            UsbEvent::In {
+                request: ControlRequest {
+                    kind: RequestKind::Standard,
+                    recipient: Recipient::Device,
+                    request: 6,
+                    value: 0x0200,
+                    index: 0,
+                },
+                length: 255
+            }
+        );
+        assert_eq!(*events[1], UsbEvent::Answer(alloc::vec![9, 2, 0x36]));
+        assert_eq!(
+            *events[2],
+            UsbEvent::Select {
+                interface: 0,
+                alternate: 1
+            }
+        );
+        match events[3] {
+            UsbEvent::Out { request, data } => {
+                assert_eq!(request.kind, RequestKind::Class);
+                assert_eq!(
+                    *data,
+                    [
+                        HostToken::Byte(0x21),
+                        HostToken::Byte(b'A'),
+                        HostToken::Byte(b'B'),
+                        HostToken::Any,
+                        HostToken::Byte(0),
+                        HostToken::Count(4)
+                    ]
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(events[4], UsbEvent::Out { data, .. } if data.is_empty()));
+        assert_eq!(*events[5], UsbEvent::Stall);
+        assert_eq!(*events[7], UsbEvent::Answer(Vec::new()));
+        // The line numbers count the comments and the identity.
+        assert_eq!(transcript.events[0].line, 3);
+    }
+
+    #[test]
+    fn rejects_bad_lines_with_their_number() {
+        let header = "! identity 0483:df11\n";
+        let cases = [
+            ("> in standard device 06 0200 0000 255", "`len`"),
+            (
+                "> in standard device 06 0200 0000 len 70000",
+                "from 0 to 65535",
+            ),
+            ("> in other device 06 0200 0000 len 1", "not a request kind"),
+            ("> in class nowhere 06 0200 0000 len 1", "not a recipient"),
+            ("> in class device 6 0200 0000 len 1", "odd number"),
+            ("> in class device 06 12345 0000 len 1", "16-bit"),
+            (
+                "> in class device 06 0200 0000 len 1 extra",
+                "no more arguments",
+            ),
+            ("> out class device 06 0200", "a kind, a recipient"),
+            (
+                "> out class device 06 0200 0000 .. ",
+                "followed by a literal",
+            ),
+            ("> select 0", "an interface and an alternate"),
+            ("> select 0 256", "0 to 255"),
+            ("> reset now", "no more arguments"),
+            ("> poke", "not an action"),
+            ("< ..2", "only allowed in a `>` line"),
+            ("< 1", "odd number"),
+            ("! sleep fast", "milliseconds"),
+            ("! identity 0483:df11", "first line"),
+            ("! stall now", "takes no argument"),
+            ("! explode", "unknown directive"),
+            ("hello", "starts with"),
+        ];
+        for (line, message) in cases {
+            let error = UsbTranscript::parse(&format!("{header}{line}\n")).unwrap_err();
+            assert_eq!(error.line, 2, "{line}");
+            assert!(error.message.contains(message), "{line}: {}", error.message);
+        }
+    }
+
+    #[test]
+    fn the_identity_comes_first() {
+        let error = UsbTranscript::parse("> reset\n! identity 0483:df11\n").unwrap_err();
+        assert_eq!(error.line, 1);
+        assert!(error.message.contains("`! identity`"), "{}", error.message);
+        let error = UsbTranscript::parse("# nothing\n").unwrap_err();
+        assert!(
+            error.message.contains("no `! identity`"),
+            "{}",
+            error.message
+        );
+    }
+}

@@ -24,7 +24,7 @@ struct State {
 }
 
 /// Compares one written byte with the tokens of a line; returns the new position and count.
-fn step(
+pub(crate) fn step(
     tokens: &[HostToken],
     position: usize,
     count: usize,
