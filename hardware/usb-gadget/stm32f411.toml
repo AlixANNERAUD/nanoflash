@@ -1,0 +1,15 @@
+# The board of the USB gadget test: the system bootloader of an STM32F411, which the gadget
+# program simulates. The board is in the DFU mode already.
+# The script copies this file, the layout of examples/dfu-boards and the image to one directory.
+[[board]]
+identifier = "gadget-stm32f411"
+name = "Simulated STM32F411 in the DFU mode"
+protocol = "dfu"
+chip = "stm32f411"
+layout = "stm32f411.layout.toml"
+reset = "none"
+bootloader-devices = [{ vendor = 0x0483, product = 0xdf11 }]
+
+[[board.image]]
+partition = "application"
+path = "image.bin"

@@ -1,0 +1,16 @@
+# The board of the USB gadget test, when the device runs an application with a DFU run-time
+# interface (protocol 1). nanoflash detaches the application, and the device appears again in the
+# DFU mode.
+[[board]]
+identifier = "gadget-stm32f411-runtime"
+name = "Simulated STM32F411 with a DFU run-time interface"
+protocol = "dfu"
+chip = "stm32f411"
+layout = "stm32f411.layout.toml"
+reset = "dfu-detach"
+application-devices = [{ vendor = 0x0483, product = 0x5740 }]
+bootloader-devices = [{ vendor = 0x0483, product = 0xdf11 }]
+
+[[board.image]]
+partition = "application"
+path = "image.bin"

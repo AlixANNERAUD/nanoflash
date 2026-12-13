@@ -1,0 +1,13 @@
+# The board of the USB gadget test for a plain DFU 1.1 device: one memory of 16 KiB, blocks of 64
+# bytes, no DfuSe commands. The device takes one image at offset 0.
+[[board]]
+identifier = "gadget-dfu-1-1"
+name = "Simulated DFU 1.1 device"
+protocol = "dfu"
+chip = "dfu"
+reset = "none"
+bootloader-devices = [{ vendor = 0x1209, product = 0x0002 }]
+
+[[board.image]]
+offset = 0
+path = "image.bin"
