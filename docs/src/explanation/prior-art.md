@@ -141,8 +141,18 @@ Caterina or simavr, and each file of `crates/nanoflash-avr/src/` says so in its 
   [dfu-libusb](https://crates.io/crates/dfu-libusb) 0.6.2: same licence.
 - [webdfu](https://github.com/devanlai/webdfu): ISC, JavaScript, unmaintained.
 
-**Decision:** reuse `dfu-core` over nanoflash's USB transport (`nusb` natively and in the
-browser).
+**Decision:** write the DFU engine in nanoflash and use `dfu-core` as a test-only reference.
+`dfu-core` cannot meet three invariants of the project:
+
+- Its asynchronous mode needs `std` and `Send` futures. Browser futures are not `Send`.
+- Its status loop has no attempt count, and it sleeps the full `bwPollTimeout`, up to 2^24
+  milliseconds. Every wait in nanoflash is bounded.
+- Its DfuSe layout parser needs `std`, multiplies sizes without a check, indexes a string slice
+  and stores one entry for each page that the device announces.
+
+It also has no `DFU_UPLOAD`, no leave command and no `DFU_ABORT`, and it erases pages inside
+`download`, which does not fit the `erase` and `check_plan` steps of the `Backend` trait.
+`dfu-nusb` is not used for the same reasons and because it needs `smol` or `tokio`.
 
 ### UF2
 
@@ -196,7 +206,7 @@ image built elsewhere.
 | Need | Native | Browser |
 | --- | --- | --- |
 | Serial | [serialport](https://crates.io/crates/serialport) 4.10.1 (MPL-2.0, used as a dependency, never copied) | `web-sys` Web Serial (behind `web_sys_unstable_apis`); no maintained wrapper crate, so nanoflash writes a thin one. serialport's Web Serial work ([#165](https://github.com/serialport/serialport-rs/issues/165), [PR #224](https://github.com/serialport/serialport-rs/pull/224) closed) did not land. |
-| USB | [nusb](https://crates.io/crates/nusb) 0.2.9 (Apache-2.0 OR MIT) | nusb's WebUSB backend ([#199](https://github.com/kevinmehall/nusb/pull/199), since 0.2.6, async API only, `--cfg=web_sys_unstable_apis`) |
+| USB | [nusb](https://crates.io/crates/nusb) 0.2.9 (Apache-2.0 OR MIT, no C code) | WebUSB with bindings that nanoflash writes by hand. The WebUSB backend of nusb ([#199](https://github.com/kevinmehall/nusb/pull/199), since 0.2.6) needs `web-sys`, `std` and `--cfg=web_sys_unstable_apis`, so it is not used. |
 | Mass storage (UF2) | `std::fs` | File System Access API |
 
 Web Serial and WebUSB are implemented by Chromium-based browsers only; the command line is the

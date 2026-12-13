@@ -83,7 +83,7 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 | Intel HEX | `ihex` as a test-only dependency, to read the fixture back | A decoder of about 300 lines: `ihex` needs `std`. |
 | Espressif partition table | `md-5` | About 100 lines: 32-byte entries and the MD5 row. `esp-idf-part` (needs `std`, `regex`, `deku`) is a test-only dependency that reads the output back. |
 | MBR | none | About 50 lines: four 16-byte entries and the signature. `mbrman` is a test-only dependency. |
-| USB DFU (later) | `dfu-core` (`no_std`, sans-I/O) | Glue to the USB transport, DfuSe. |
+| USB DFU (later) | `dfu-core` as a test-only reference, not at run time (see "USB devices" below) | The DFU 1.1 and DfuSe engine in its own `no_std` crate, over the USB transport traits. |
 | UF2 | none: `uftwo` is MPL-2.0, its writer needs `std` and its functions can panic; `uf2_block` has one release, from 2020. `uf2-decode` is a test-only dependency that reads our files back. | Encoder, decoder, family table, `INFO_UF2.TXT` reader and drive traits in `nanoflash-uf2`. TinyUF2, the Adafruit nRF52 bootloader and the Pico SDK are behaviour references only. |
 | CMSIS-DAP (later) | `probe-rs` natively; none in the browser | Glue in the command. |
 
@@ -107,11 +107,45 @@ would be a second engine next to probe-rs, which is an anti-goal.
 
 ## Transports
 
-The original brief asked for one transport trait with USB control requests too. USB devices get
-their own trait (control and bulk transfers, over `nusb` natively and in the browser) with the
-first USB backend, DFU. No device is both a serial port and a raw USB device. A `PortProvider` was
-added because the touch reset makes the bootloader appear as a new device. Timeouts are part of
-`read`, so `no_std` backends need no timer of their own.
+The original brief asked for one transport trait with USB control requests too. Serial ports and
+raw USB devices stay apart: no device is both, and a serial backend needs no control request. A
+`PortProvider` was added because the touch reset makes the bootloader appear as a new device.
+Timeouts are part of `read`, so `no_std` backends need no timer of their own.
+
+### USB devices
+
+USB devices get a second family of traits in `nanoflash-layout::transport`: `UsbDevice` and
+`UsbProvider`. The traits are additive. No existing path changes.
+
+- The traits carry control transfers only: `control_in`, `control_out`, the selection of an
+  interface and its alternate setting, a bus reset, `sleep` and the identity. DFU and the reset
+  interface of the Raspberry Pi RP2040 need nothing else. Bulk transfers come with the first
+  backend that needs them.
+- A stalled request is the variant `TransportError::Stall`. A backend can then tell a stall from
+  another failure, which a message inside `TransportError::Io` does not allow.
+- The backend reads the descriptors itself with standard `GET_DESCRIPTOR` requests. WebUSB does
+  not expose the class-specific descriptors, so the browser needs this path anyway. One code path
+  serves both platforms, and the descriptor reads appear in the transcripts.
+- Every transfer has a timeout argument, as `SerialPort::read` has. The library has no clock.
+- Natively, `nanoflash-native-usb` implements the traits over `nusb` (Apache-2.0 OR MIT, no C
+  code, no system library). `rusb` needs libusb, whose licence (LGPL-2.1) and C build would
+  complicate the release archives. `nusb` is also asynchronous.
+- In the browser, a later crate implements the traits over WebUSB with hand-written bindings, as
+  `nanoflash-web-serial` does for Web Serial. The WebUSB backend of `nusb` is not used: it needs
+  `web-sys`, `std` and the compiler flag `--cfg=web_sys_unstable_apis`.
+- USB transcripts have their own format in `nanoflash-testing`. A serial transcript is a stream of
+  bytes. A USB transcript is a list of transfers. The `Event` enum of the serial format is not
+  extended.
+
+### DFU and UF2
+
+- The DFU engine is our own code, in its own `no_std` crate. `dfu-core` cannot be the engine at
+  run time. Its asynchronous mode needs `std` and `Send` futures. Its waits have no bound. Its
+  DfuSe parser needs `std`, can panic on a device answer and allocates without limit. It has no
+  upload, no leave command and no abort. `dfu-core` is a test-only reference: a test drives a
+  simulated device through it and compares the result.
+- UF2 stays outside the `Backend` trait, as the section "UF2 is an image format and a copy step"
+  below says.
 
 In the browser, a device that comes back under another USB identity is reachable without a user
 gesture only if permission was granted earlier. The web component asks for the application and
