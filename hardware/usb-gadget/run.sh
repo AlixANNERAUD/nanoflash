@@ -11,7 +11,8 @@
 #
 # The test needs root. Started as a normal user, the script builds the two programs as that user
 # (so that no file of target/ belongs to root) and then runs itself again with sudo. Started with
-# sudo, it needs the programs to exist: build them first, as your user:
+# sudo, it builds them as the user who started sudo. Started as root without sudo, it needs the
+# programs to exist: build them first, as your user:
 #   cargo build -p nanoflash-cli -p nanoflash-usb-gadget
 #
 # What the script changes on the machine, and how it undoes it (also after a failure or a signal):
@@ -66,25 +67,26 @@ build_command="cargo build -p nanoflash-cli -p nanoflash-usb-gadget"
 if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
     home=$(getent passwd "$SUDO_USER" | cut -d: -f6)
     # shellcheck disable=SC2016 # the script of `sh -c` expands its own arguments
-    runuser -u "$SUDO_USER" -- env "HOME=$home" \
+    if ! runuser -u "$SUDO_USER" -- env "HOME=$home" \
         "PATH=$home/.local/share/mise/shims:$home/.cargo/bin:$PATH" \
         sh -c 'cd "$1" && cargo build --quiet -p nanoflash-cli -p nanoflash-usb-gadget' sh \
-        "$root" || echo "the build as $SUDO_USER failed" >&2
+        "$root"; then
+        echo "the build as $SUDO_USER failed. Build the programs as your user:" >&2
+        echo "  $build_command" >&2
+        exit 1
+    fi
 fi
 
-# stale <program>: the program does not exist, or a source file is newer than it.
-stale() {
-    [ ! -x "$1" ] ||
-        [ -n "$(find crates Cargo.toml Cargo.lock \
-            \( -name '*.rs' -o -name Cargo.toml -o -name Cargo.lock \) \
-            -newer "$1" -print -quit)" ]
-}
-
-if stale "$nanoflash" || stale "$gadget"; then
-    echo "the programs do not exist or are older than the sources. Build them as your user:" >&2
-    echo "  $build_command" >&2
-    exit 1
-fi
+# Started as root without sudo, the script cannot build as a user: it uses the programs that
+# exist. cargo keeps the time of a program that it did not link again, so a comparison with the
+# times of the sources cannot tell an old program.
+for program in "$nanoflash" "$gadget"; do
+    if [ ! -x "$program" ]; then
+        echo "the program $program does not exist. Build it as your user:" >&2
+        echo "  $build_command" >&2
+        exit 1
+    fi
+done
 
 configfs=/sys/kernel/config
 work=$root/target/usb-gadget

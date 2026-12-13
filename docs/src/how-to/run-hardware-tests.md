@@ -176,7 +176,8 @@ reset and the new enumeration of the device, all in a real kernel.
 `nanoflash-usb-gadget` as your user, so that no file in `target/` belongs to root, and then it
 starts itself again with `sudo`, which asks for your password. You can also start the script with
 `sudo` yourself. It then builds the two programs as the user that started `sudo`, and it stops
-when a program is missing or older than a source file. In that case, build as your user:
+when that build fails. Started as root without `sudo`, the script uses the programs that exist,
+and it stops when one is missing. In these cases, build as your user:
 
 ```sh
 cargo build -p nanoflash-cli -p nanoflash-usb-gadget
