@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use nanoflash::backend::{BackendOptions, Progress, ProgressEvent, ReadSink, Stage};
+use nanoflash::backend::{
+    BackendOptions, ChipInformation, Progress, ProgressEvent, ReadSink, Stage,
+};
 use nanoflash::flash::{
     FlashOptions, FlashReport, Hooks, ReadHooks, ReadOptions, ReadRange, ReadReport, Warning,
     detect_usb, flash_usb, read_usb,
@@ -11,6 +13,7 @@ use nanoflash::manifest::Manifest;
 use nanoflash::testing::{
     DfuConfiguration, DfuSimulator, Fault, MemorySource, Operation as DeviceOperation,
 };
+use nanoflash::transport::DeviceFilter;
 use nanoflash::{Error, ErrorClass};
 use pollster::block_on;
 
@@ -325,7 +328,12 @@ fn a_layout_without_the_base_address_of_the_flash_fails_before_the_first_erase()
     );
     let error = result.unwrap_err();
     assert_eq!(error.class(), ErrorClass::Input, "{error}");
-    assert!(error.to_string().contains("0x0"), "{error}");
+    let message = error.to_string();
+    assert!(message.contains("0x0"), "{message}");
+    assert!(
+        message.contains("Set \"base-address\" in the layout to 0x8000000"),
+        "{message}"
+    );
     assert!(!erases_or_writes(&simulator));
 }
 
@@ -529,8 +537,65 @@ fn detects_a_device_in_the_dfu_mode() {
     assert_eq!(chip.flash_size, Some(0x8_0000));
     let usb = chip.usb.unwrap();
     assert_eq!((usb.vendor, usb.product), (0x0483, 0xdf11));
+    // The device was in the DFU mode already, as when the user held BOOT0: it stays there.
+    assert!(!simulator.application_started());
+    assert!(simulator.is_in_dfu_mode());
+    assert!(!erases_or_writes(&simulator));
+}
+
+fn detect_application(
+    configuration: DfuConfiguration,
+) -> (Result<ChipInformation, Error>, DfuSimulator, Recorder) {
+    let simulator = DfuSimulator::new(configuration.in_runtime_mode());
+    let mut provider = simulator.provider();
+    let mut recorder = Recorder::default();
+    let options = BackendOptions {
+        bootloader_devices: vec![DeviceFilter {
+            vendor: 0x0483,
+            product: Some(0xdf11),
+            serial_number: None,
+        }],
+        ..BackendOptions::default()
+    };
+    let result = block_on(detect_usb(
+        simulator.device(),
+        &mut provider,
+        &options,
+        &mut recorder,
+    ));
+    (result, simulator, recorder)
+}
+
+#[test]
+fn detects_an_application_and_resets_it_into_its_application_again() {
+    let (result, simulator, recorder) = detect_application(DfuConfiguration::stm32f411());
+    let chip = result.unwrap();
+    assert_eq!(chip.flash_size, Some(0x8_0000));
     assert!(simulator.application_started());
     assert!(!erases_or_writes(&simulator));
+    assert!(
+        recorder
+            .messages
+            .iter()
+            .all(|text| !text.contains("could not reset"))
+    );
+}
+
+#[test]
+fn a_failed_reset_after_a_detect_is_a_message_and_the_chip_is_kept() {
+    let (result, simulator, recorder) =
+        detect_application(DfuConfiguration::stm32f411().with_fault(Fault::Stall { request: 1 }));
+    let chip = result.unwrap();
+    assert_eq!(chip.chip, "stm32");
+    assert!(!simulator.application_started());
+    assert!(
+        recorder
+            .messages
+            .iter()
+            .any(|text| text.contains("could not reset into the application")),
+        "{:?}",
+        recorder.messages
+    );
 }
 
 #[test]

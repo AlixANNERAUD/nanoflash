@@ -13,6 +13,8 @@ use nanoflash_layout::transport::{
     UsbProvider,
 };
 
+use super::dfuse::set_pointer;
+use super::download::leave;
 use super::{
     AlternateSelector, DEFAULT_FLASH_ADDRESS, DETACH_LIMIT, DfuBackend, Memory, REAPPEAR_TIMEOUT,
     REOPEN_STEP, Session, contains_ignoring_case, input_error,
@@ -20,7 +22,7 @@ use super::{
 use crate::descriptor::{DFU_CLASS, DFU_SUBCLASS, DfuInterface, PROTOCOL_DFU_MODE};
 use crate::fetch::{buffer_for, read_interfaces, read_language, read_name};
 use crate::layout::{LayoutError, MemoryLayout, MemoryRegion, parse_memory_layout};
-use crate::request::{detach, device_error, to_idle, transport_error};
+use crate::request::{detach, device_error, download, get_status, to_idle, transport_error};
 
 /// One alternate setting with its name and, on a DfuSe device, its memory layout.
 struct Candidate {
@@ -58,6 +60,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
     pub async fn connect(&mut self, progress: &mut dyn Progress) -> Result<ChipInformation, Error> {
         self.session = None;
         let mut interfaces = read_interfaces(self.device()?).await?;
+        let mut detached = false;
         if !interfaces.iter().any(DfuInterface::is_dfu_mode) {
             let runtime = interfaces
                 .iter()
@@ -72,6 +75,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             }
             progress.message("the device runs its application: detaching it into the DFU mode");
             self.detach_application(&runtime).await?;
+            detached = true;
             interfaces = read_interfaces(self.device()?).await?;
         }
         let interface = interfaces
@@ -90,16 +94,17 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             ));
         }
         let candidates = self.read_candidates(&interface).await?;
-        let chosen = self.choose(&candidates, functional.is_dfuse())?;
-        let memory = match &chosen.layout {
-            Some(Ok(layout)) => Some(self.memory(chosen, layout)?),
-            Some(Err(error)) => {
-                return Err(device_error(format!(
-                    "the layout string of the alternate setting {} {error}",
-                    chosen.describe()
-                )));
+        let picked = self.pick(&candidates, functional.is_dfuse());
+        let (chosen, memory) = match picked {
+            Ok(picked) => picked,
+            Err(error) => {
+                // The device is in the DFU mode because this call put it there: the options do
+                // not suit it, and it would stay in the bootloader. Try to start its application.
+                if detached {
+                    self.abandon(&interface, &candidates, progress).await;
+                }
+                return Err(error);
             }
-            None => None,
         };
         let device = self.device()?;
         device
@@ -132,6 +137,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             functional,
             memory,
             blank: Default::default(),
+            detached,
         });
         Ok(ChipInformation {
             protocol: Protocol::Dfu,
@@ -143,6 +149,82 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             writable_to,
             erases_to_end: false,
         })
+    }
+
+    /// The alternate setting that the options pick and its memory.
+    fn pick<'a>(
+        &self,
+        candidates: &'a [Candidate],
+        dfuse: bool,
+    ) -> Result<(&'a Candidate, Option<Memory>), Error> {
+        let chosen = self.choose(candidates, dfuse)?;
+        let memory = match &chosen.layout {
+            Some(Ok(layout)) => Some(self.memory(chosen, layout)?),
+            Some(Err(error)) => {
+                return Err(device_error(format!(
+                    "the layout string of the alternate setting {} {error}",
+                    chosen.describe()
+                )));
+            }
+            None => None,
+        };
+        Ok((chosen, memory))
+    }
+
+    /// Tries to start the application of a device that `connect` detached and cannot use. The
+    /// attempt is bounded, as every request is, and its failure is a message: the error of
+    /// `connect` is the one to fix.
+    async fn abandon(
+        &mut self,
+        interface: &DfuInterface,
+        candidates: &[Candidate],
+        progress: &mut dyn Progress,
+    ) {
+        if let Err(error) = self.start_application(interface, candidates).await {
+            progress.message(&format!(
+                "could not start the application of the device: {error}; unplug the board or press its reset button"
+            ));
+        }
+    }
+
+    /// Leaves the DFU mode without a session: a DfuSe device gets the address pointer at the
+    /// start of its first memory, then a download of no bytes. A DFU 1.1 device gets the bus reset
+    /// of `leave`.
+    async fn start_application(
+        &mut self,
+        interface: &DfuInterface,
+        candidates: &[Candidate],
+    ) -> Result<(), Error> {
+        let start = candidates
+            .iter()
+            .find_map(|candidate| match &candidate.layout {
+                Some(Ok(layout)) => layout
+                    .regions
+                    .first()
+                    .map(|region| (candidate.setting, region.address)),
+                _ => None,
+            });
+        let device = self.device()?;
+        let Some((setting, address)) = start else {
+            let session = Session {
+                interface: interface.number,
+                functional: interface.functional,
+                memory: None,
+                blank: Default::default(),
+                detached: true,
+            };
+            return leave(device, &session).await;
+        };
+        device
+            .select_interface(interface.number, setting)
+            .await
+            .map_err(|error| transport_error(error, "selecting the alternate setting"))?;
+        to_idle(device, interface.number).await?;
+        set_pointer(device, interface.number, address).await?;
+        download(device, interface.number, 0, &[]).await?;
+        // The device resets while it answers, or before: an error here means that it left.
+        let _ = get_status(device, interface.number).await;
+        Ok(())
     }
 
     /// Sends `DFU_DETACH` and opens the device again in the DFU mode.
@@ -340,8 +422,20 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
                     flash && held
                 })
                 .ok_or_else(|| {
+                    // The first memory that has a region: the flash of an STM32.
+                    let hint = candidates
+                        .iter()
+                        .find_map(|candidate| match &candidate.layout {
+                            Some(Ok(layout)) => layout.regions.first().map(|region| region.address),
+                            _ => None,
+                        })
+                        .map_or_else(String::new, |address| {
+                            format!(
+                                ". Set \"base-address\" in the layout to 0x{address:x} (the start of the flash region)"
+                            )
+                        });
                     input_error(format!(
-                        "no alternate setting is a flash at 0x{:x}: choose one of {}",
+                        "no alternate setting is a flash at 0x{:x}: choose one of {}{hint}",
                         self.options.base_address.unwrap_or(DEFAULT_FLASH_ADDRESS),
                         list(candidates)
                     ))

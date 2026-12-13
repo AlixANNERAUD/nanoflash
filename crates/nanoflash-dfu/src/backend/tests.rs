@@ -269,6 +269,79 @@ fn detaches_an_application_that_detaches_itself() {
 }
 
 #[test]
+fn a_base_address_that_no_flash_holds_names_the_one_to_set() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let options = DfuOptions {
+        base_address: Some(0),
+        ..DfuOptions::default()
+    };
+    let error = connect(&simulator, Some(ResetSequence::None), options)
+        .0
+        .unwrap_err();
+    let text = message(&error);
+    assert!(
+        text.contains("no alternate setting is a flash at 0x0"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"base-address\" in the layout to 0x8000000"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_detached_device_that_the_options_do_not_suit_is_sent_back_to_its_application() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411().in_runtime_mode());
+    let options = DfuOptions {
+        base_address: Some(0),
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let (result, messages) = connect(&simulator, Some(ResetSequence::DfuDetach), options);
+    assert!(message(&result.unwrap_err()).contains("base-address"));
+    assert!(simulator.application_started());
+    // Only the detach is told: the start of the application worked.
+    assert_eq!(messages.len(), 1, "{messages:?}");
+}
+
+#[test]
+fn a_device_that_was_in_the_dfu_mode_stays_there_when_the_options_do_not_suit_it() {
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
+    let options = DfuOptions {
+        base_address: Some(0),
+        ..DfuOptions::default()
+    };
+    assert!(
+        connect(&simulator, Some(ResetSequence::None), options)
+            .0
+            .is_err()
+    );
+    assert!(!simulator.application_started());
+}
+
+#[test]
+fn a_failed_start_of_the_application_is_a_message_and_the_first_error_stays() {
+    let simulator = DfuSimulator::new(
+        DfuConfiguration::stm32f411()
+            .in_runtime_mode()
+            .with_fault(Fault::Stall { request: 1 }),
+    );
+    let options = DfuOptions {
+        base_address: Some(0),
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let (result, messages) = connect(&simulator, Some(ResetSequence::DfuDetach), options);
+    assert!(message(&result.unwrap_err()).contains("base-address"));
+    assert!(
+        messages
+            .iter()
+            .any(|text| text.contains("could not start the application")),
+        "{messages:?}"
+    );
+}
+
+#[test]
 fn resets_the_bus_after_a_detach_when_the_device_does_not_detach_itself() {
     let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1().in_runtime_mode());
     let options = DfuOptions {

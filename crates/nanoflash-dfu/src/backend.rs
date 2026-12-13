@@ -82,6 +82,8 @@ pub(crate) struct Session {
     pub memory: Option<Memory>,
     /// The pages that this session erased and did not write.
     pub blank: write::Blank,
+    /// Whether `connect` detached an application: the device was not in the DFU mode before.
+    pub detached: bool,
 }
 
 /// A connection to the DFU interface of a USB device.
@@ -139,6 +141,14 @@ impl<'p, P: UsbProvider> DfuBackend<'p, P> {
             options,
             session: None,
         })
+    }
+
+    /// Whether the last `connect` detached an application into the DFU mode. It is `false` for a
+    /// device that was in the DFU mode already, and when the backend is not connected.
+    pub fn detached_application(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.detached)
     }
 
     /// The device, or an error when it went away and did not come back.

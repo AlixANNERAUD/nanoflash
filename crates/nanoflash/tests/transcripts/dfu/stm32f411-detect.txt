@@ -19,14 +19,3 @@
 > select 0 0
 > in class interface 03 0000 0000 len 6
 < 00 00 00 00 02 00
-> in class interface 03 0000 0000 len 6
-< 00 00 00 00 02 00
-> out class interface 01 0000 0000 21 00 00 00 08
-> in class interface 03 0000 0000 len 6
-< 00 02 00 00 04 00
-! sleep 5
-> in class interface 03 0000 0000 len 6
-< 00 00 00 00 05 00
-> out class interface 01 0000 0000
-> in class interface 03 0000 0000 len 6
-! disconnect

@@ -68,6 +68,7 @@ fn check_pages(
     let Some(layout) = &prepared.layout else {
         return Ok(());
     };
+    let base = layout.flash.base_address;
     for image in prepared
         .images
         .iter()
@@ -90,9 +91,11 @@ fn check_pages(
             .min_by_key(|partition| partition.offset);
         if let Some(partition) = victim {
             return Err(input_error(format!(
-                "the image \"{}\" ends at 0x{end:x}, in the page 0x{:x}..0x{page_end:x} of the device, and the device erases a page whole: writing the image would erase the start of the partition \"{}\", which starts at 0x{:x} in the same page. Start the partition \"{}\" at 0x{page_end:x} or later, on a page boundary",
+                "the image \"{}\" ends at offset 0x{end:x}, in the page at offsets 0x{:x}..0x{page_end:x} (addresses 0x{:08x}..0x{:08x}) of the device, and the device erases a page whole: writing the image would erase the start of the partition \"{}\", which starts at offset 0x{:x} in the same page. Start the partition \"{}\" at offset 0x{page_end:x} or later, on a page boundary",
                 image.label,
                 page.offset,
+                base.saturating_add(page.offset),
+                base.saturating_add(page_end),
                 partition.definition.name,
                 partition.offset,
                 partition.definition.name,
@@ -230,7 +233,8 @@ pub async fn read_usb<U: UsbProvider, S: ImageSource>(
         options.board_identifier.as_deref(),
     )?;
     let board = single_board(&selection)?;
-    // The layout gives the address of the flash, and the addresses of a partition to read.
+    // The layout gives the base address of the flash that `DfuOptions` needs to pick the memory
+    // of the device, whatever the range is, and the offsets of a partition to read.
     let early = read_layout(board, source).await?;
     let resolved = early.as_ref().map(|(_, resolved)| resolved);
     if let ReadRange::Partition(name) = &options.range
@@ -259,8 +263,12 @@ pub async fn read_usb<U: UsbProvider, S: ImageSource>(
     .await
 }
 
-/// Connects to the USB device `device` and tells what it is, then resets it into its
-/// application. Nothing is transferred.
+/// Connects to the USB device `device` and tells what it is. Nothing is transferred.
+///
+/// A device that runs its application is detached into the DFU mode to be identified, and the
+/// function resets it into its application afterwards: a failed reset is a message and the chip is
+/// returned. A device that was in the DFU mode already, as a board that the user started with its
+/// BOOT0 button, stays in the DFU mode.
 ///
 /// DFU cannot read the chip of a device: the chip is `stm32` for a DfuSe device (the system
 /// bootloader of an STM32 chip) and `dfu` for a DFU 1.1 device. The flash size comes from the
@@ -282,6 +290,146 @@ pub async fn detect_usb<U: UsbProvider>(
         .connect(progress)
         .await
         .map_err(|error| error.during(|| "connecting".into()))?;
-    reset(&mut backend, progress).await?;
+    if backend.detached_application()
+        && let Err(error) = reset(&mut backend, progress).await
+    {
+        progress.message(&format!(
+            "could not reset into the application: {error}; press the reset button of the board"
+        ));
+    }
     Ok(chip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flash::prepare::{ImagePlacement, PreparedImage, SourceFormat};
+    use alloc::string::ToString;
+    use nanoflash_layout::layout::Layout;
+
+    /// The flash of an STM32F411: 16 KiB sectors up to 0x10000, one of 64 KiB, then 128 KiB.
+    fn page(offset: u64) -> Option<Region> {
+        let (start, size) = match offset {
+            0..0x1_0000 => (offset & !0x3fff, 0x4000),
+            0x1_0000..0x2_0000 => (0x1_0000, 0x1_0000),
+            0x2_0000..0x8_0000 => (offset & !0x1_ffff, 0x2_0000),
+            _ => return None,
+        };
+        Some(Region {
+            offset: start,
+            size,
+        })
+    }
+
+    fn prepared(layout: Option<&str>, images: &[(&str, u64, usize)]) -> Prepared {
+        let definition = layout.map(|text| Layout::from_toml(text).unwrap());
+        Prepared {
+            layout: definition.as_ref().map(|layout| layout.resolve().unwrap()),
+            definition,
+            images: images
+                .iter()
+                .map(|&(label, offset, size)| PreparedImage {
+                    label: label.into(),
+                    partition: Some(label.into()),
+                    offset,
+                    bytes: alloc::vec![0xA5; size],
+                    placement: ImagePlacement::Offset,
+                    format: SourceFormat::Binary,
+                    data_regions: None,
+                })
+                .collect(),
+            erase: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn layout(second_offset: &str) -> String {
+        alloc::format!(
+            r#"
+[flash]
+size = "512 KiB"
+alignment = "16 KiB"
+base-address = 0x0800_0000
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0x20000
+size = "64 KiB"
+
+[[partition]]
+name = "storage"
+role = "storage"
+offset = {second_offset}
+size = "64 KiB"
+"#
+        )
+    }
+
+    #[test]
+    fn a_partition_that_starts_in_the_page_of_the_end_of_an_image_is_refused() {
+        let text = layout("0x30000");
+        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x1_0000)]);
+        let error = check_pages(&prepared, page).unwrap_err();
+        assert_eq!(error.class(), ErrorClass::Input);
+        let message = error.to_string();
+        assert!(message.contains("\"application\""), "{message}");
+        assert!(message.contains("\"storage\""), "{message}");
+        assert!(message.contains("0x20000..0x40000"), "{message}");
+        assert!(message.contains("0x08020000..0x08040000"), "{message}");
+    }
+
+    #[test]
+    fn an_image_that_ends_at_the_end_of_a_page_hurts_nothing() {
+        let text = layout("0x40000");
+        // The last byte is at 0x3ffff, in the page 0x20000..0x40000, which ends where the next
+        // partition starts.
+        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x2_0000)]);
+        assert!(check_pages(&prepared, page).is_ok());
+    }
+
+    #[test]
+    fn an_image_that_fills_its_partition_in_a_shared_page_is_refused() {
+        // The partition is 64 KiB, so the image ends at 0x30000, where the next partition
+        // starts, in the middle of the page.
+        let text = layout("0x30000");
+        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x1_0000)]);
+        assert!(check_pages(&prepared, page).is_err());
+    }
+
+    #[test]
+    fn a_gap_before_the_next_partition_does_not_protect_it() {
+        let text = layout("0x30000");
+        // The image is short, and 0x30000 is still in the page that the end of the image erases.
+        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x100)]);
+        assert!(check_pages(&prepared, page).is_err());
+        // A partition on the next page is safe, however short the image.
+        let text = layout("0x40000");
+        let prepared = prepared_for(&text);
+        assert!(check_pages(&prepared, page).is_ok());
+    }
+
+    fn prepared_for(text: &str) -> Prepared {
+        prepared(Some(text), &[("application", 0x2_0000, 0x100)])
+    }
+
+    #[test]
+    fn a_page_that_is_not_erased_gives_no_check() {
+        let text = layout("0x30000");
+        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0x1_0000)]);
+        assert!(check_pages(&prepared, |_| None).is_ok());
+    }
+
+    #[test]
+    fn no_layout_gives_no_check() {
+        let prepared = prepared(None, &[("application", 0x2_0000, 0x1_0000)]);
+        assert!(check_pages(&prepared, page).is_ok());
+    }
+
+    #[test]
+    fn an_empty_image_is_not_checked() {
+        let text = layout("0x30000");
+        let prepared = prepared(Some(&text), &[("application", 0x2_0000, 0)]);
+        assert!(check_pages(&prepared, page).is_ok());
+    }
 }
