@@ -35,7 +35,7 @@ The other lines are:
 | `> reset` | A reset of the device on the bus. |
 | `! stall`, `! timeout`, `! disconnect` | The transfer before the line fails. |
 | `! sleep <milliseconds>` | A wait. |
-| `! reopen <vendor>:<product> [serial]` | The next open of the provider gives this device. |
+| `! reopen <vendor>:<product> [serial] [class=<class>/<subclass> ...]` | The next open of the provider gives this device, with these interfaces. The device must match the filter of the open, interface included. |
 | `! open-fails not-found`, `! open-fails not-granted` | The next open fails. |
 
 The kind is `standard`, `class` or `vendor`. The recipient is `device`, `interface`, `endpoint` or

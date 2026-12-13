@@ -293,6 +293,93 @@ impl ControlRequest {
     }
 }
 
+/// The class and the subclass of one interface of a USB device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsbInterface {
+    /// `bInterfaceClass`.
+    pub class: u8,
+    /// `bInterfaceSubClass`.
+    pub subclass: u8,
+}
+
+/// Selects the devices that have an interface of this class, and of this subclass when it is set.
+///
+/// DFU uses the class `0xfe` and the subclass `0x01`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InterfaceFilter {
+    /// `bInterfaceClass`.
+    pub class: u8,
+    /// `bInterfaceSubClass`; any subclass when `None`.
+    pub subclass: Option<u8>,
+}
+
+/// Selects the USB devices that a [`UsbProvider`] may open: a [`DeviceFilter`] and, optionally,
+/// an interface that the device must have.
+///
+/// A vendor holds devices of several kinds: an ST-Link and the DFU mode of an STM32 chip share the
+/// vendor `0x0483`. The interface tells them apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsbFilter {
+    /// The vendor, the product and the serial number.
+    pub device: DeviceFilter,
+    /// An interface that the device must have; any device when `None`.
+    pub interface: Option<InterfaceFilter>,
+}
+
+impl From<DeviceFilter> for UsbFilter {
+    fn from(device: DeviceFilter) -> UsbFilter {
+        UsbFilter {
+            device,
+            interface: None,
+        }
+    }
+}
+
+impl UsbFilter {
+    /// Whether a device with this identity and these interfaces is selected.
+    pub fn matches(&self, identity: &UsbIdentity, interfaces: &[UsbInterface]) -> bool {
+        self.device.matches(identity)
+            && self.interface.is_none_or(|wanted| {
+                interfaces.iter().any(|interface| {
+                    interface.class == wanted.class
+                        && wanted
+                            .subclass
+                            .is_none_or(|subclass| subclass == interface.subclass)
+                })
+            })
+    }
+}
+
+impl fmt::Display for UsbFilter {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.device)?;
+        if let Some(interface) = self.interface {
+            write!(
+                formatter,
+                " with an interface of class 0x{:02x}",
+                interface.class
+            )?;
+            if let Some(subclass) = interface.subclass {
+                write!(formatter, " and subclass 0x{subclass:02x}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The largest length of a USB control transfer: `wLength` of the setup packet has 16 bits.
+pub const MAXIMUM_CONTROL_LENGTH: usize = 65535;
+
+/// Checks the length of a control transfer, so that every transport refuses a long one with the
+/// same error, before it reaches a device.
+pub fn check_control_length(length: usize) -> Result<u16, TransportError> {
+    u16::try_from(length).map_err(|_| TransportError::Io {
+        message: alloc::format!(
+            "a control transfer holds at most {MAXIMUM_CONTROL_LENGTH} bytes, not {length}"
+        ),
+    })
+}
+
 /// One open USB device, which carries control transfers.
 ///
 /// A backend reads the descriptors itself with standard `GET_DESCRIPTOR` requests, so that the
@@ -347,10 +434,11 @@ pub trait UsbProvider {
     /// The kind of device this provider opens.
     type Device: UsbDevice;
 
-    /// Opens a device matching `filter`, waiting up to `timeout` for it to appear.
+    /// Opens a device matching `filter`, waiting up to `timeout` for it to appear. A device
+    /// that has the vendor and the product but not the interface of the filter is skipped.
     async fn open(
         &mut self,
-        filter: &DeviceFilter,
+        filter: &UsbFilter,
         timeout: Duration,
     ) -> Result<Self::Device, TransportError>;
 }
@@ -421,5 +509,87 @@ mod tests {
             .to_string(),
             "transport error: x"
         );
+    }
+
+    #[test]
+    fn an_interface_tells_devices_of_one_vendor_apart() {
+        let programmer = identity(None);
+        let dfu = UsbIdentity {
+            product: 0xdf11,
+            ..identity(None)
+        };
+        let filter = UsbFilter {
+            device: DeviceFilter {
+                vendor: 0x303a,
+                product: None,
+                serial_number: None,
+            },
+            interface: Some(InterfaceFilter {
+                class: 0xfe,
+                subclass: Some(0x01),
+            }),
+        };
+        let hid = [UsbInterface {
+            class: 3,
+            subclass: 0,
+        }];
+        let dfu_interfaces = [
+            hid[0],
+            UsbInterface {
+                class: 0xfe,
+                subclass: 1,
+            },
+        ];
+        assert!(!filter.matches(&programmer, &hid));
+        assert!(!filter.matches(&dfu, &[]));
+        assert!(filter.matches(&dfu, &dfu_interfaces));
+        // The subclass counts when the filter has one.
+        let other_subclass = [UsbInterface {
+            class: 0xfe,
+            subclass: 2,
+        }];
+        assert!(!filter.matches(&dfu, &other_subclass));
+        let any_subclass = UsbFilter {
+            interface: Some(InterfaceFilter {
+                class: 0xfe,
+                subclass: None,
+            }),
+            ..filter.clone()
+        };
+        assert!(any_subclass.matches(&dfu, &other_subclass));
+        // The device filter still applies, and no interface in the filter means any interface.
+        assert!(!any_subclass.matches(
+            &UsbIdentity {
+                vendor: 1,
+                ..dfu.clone()
+            },
+            &other_subclass
+        ));
+        let plain = UsbFilter::from(any_subclass.device.clone());
+        assert!(plain.matches(&programmer, &[]));
+        assert_eq!(plain.to_string(), "303a:*");
+        assert_eq!(
+            any_subclass.to_string(),
+            "303a:* with an interface of class 0xfe"
+        );
+        assert_eq!(
+            filter.to_string(),
+            "303a:* with an interface of class 0xfe and subclass 0x01"
+        );
+    }
+
+    #[test]
+    fn a_control_transfer_holds_at_most_65535_bytes() {
+        assert_eq!(check_control_length(0), Ok(0));
+        assert_eq!(check_control_length(65535), Ok(65535));
+        match check_control_length(70000) {
+            Err(TransportError::Io { message }) => {
+                assert_eq!(
+                    message,
+                    "a control transfer holds at most 65535 bytes, not 70000"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

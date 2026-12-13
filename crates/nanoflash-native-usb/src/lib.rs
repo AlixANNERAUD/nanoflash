@@ -26,8 +26,8 @@ use nusb::{ErrorKind, MaybeFuture};
 use serde::Serialize;
 
 use nanoflash_layout::transport::{
-    ControlRequest, DeviceFilter, Duration, Recipient, RequestKind, TransportError, UsbDevice,
-    UsbIdentity, UsbProvider,
+    ControlRequest, Duration, Recipient, RequestKind, TransportError, UsbDevice, UsbFilter,
+    UsbIdentity, UsbInterface, UsbProvider, check_control_length,
 };
 
 /// How often the provider looks for a device that has not appeared yet.
@@ -142,13 +142,6 @@ fn request_out(request: ControlRequest, data: &[u8]) -> ControlOut<'_> {
     }
 }
 
-/// The length of a request, which is a 16-bit field of the setup packet.
-fn request_length(length: usize) -> Result<u16, TransportError> {
-    u16::try_from(length).map_err(|_| TransportError::Io {
-        message: format!("a control transfer holds at most 65535 bytes, not {length}"),
-    })
-}
-
 /// How a control transfer reaches the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Route {
@@ -239,7 +232,7 @@ impl UsbDevice for NativeUsbDevice {
         buffer: &mut [u8],
         timeout: Duration,
     ) -> Result<usize, TransportError> {
-        let length = request_length(buffer.len())?;
+        let length = check_control_length(buffer.len())?;
         let data = match route(&request, true, self.interface.is_some(), cfg!(windows)) {
             Route::Descriptor => {
                 let (descriptor_type, index) = descriptor_parts(request.value);
@@ -279,7 +272,7 @@ impl UsbDevice for NativeUsbDevice {
         data: &[u8],
         timeout: Duration,
     ) -> Result<(), TransportError> {
-        request_length(data.len())?;
+        check_control_length(data.len())?;
         match route(&request, false, self.interface.is_some(), cfg!(windows)) {
             Route::Interface => match &self.interface {
                 Some(interface) => interface
@@ -359,6 +352,17 @@ fn keep(failure: &mut Option<TransportError>, error: TransportError) {
     }
 }
 
+/// The class and the subclass of each interface of the active configuration of a device.
+fn interfaces_of(information: &nusb::DeviceInfo) -> Vec<UsbInterface> {
+    information
+        .interfaces()
+        .map(|interface| UsbInterface {
+            class: interface.class(),
+            subclass: interface.subclass(),
+        })
+        .collect()
+}
+
 /// Opens the first device that `filter` selects and that `open` accepts, trying again every
 /// `POLL_INTERVAL` until `timeout` has passed. `clock` gives the time since the start and
 /// `pause` waits. The wait is bounded: it makes one attempt more than `timeout` has intervals.
@@ -367,11 +371,11 @@ fn keep(failure: &mut Option<TransportError>, error: TransportError) {
 /// kept, and ends the wait if the device stays. When no device is selected, the device is gone:
 /// the wait then ends with `NotFound`, not with the error of a device that is no longer there.
 fn open_within<H, T>(
-    filter: &DeviceFilter,
+    filter: &UsbFilter,
     timeout: Duration,
     mut clock: impl FnMut() -> Duration,
     mut pause: impl FnMut(Duration),
-    mut list: impl FnMut() -> Result<Vec<(UsbIdentity, H)>, TransportError>,
+    mut list: impl FnMut() -> Result<Vec<(UsbIdentity, Vec<UsbInterface>, H)>, TransportError>,
     mut open: impl FnMut(H) -> Result<T, TransportError>,
 ) -> Result<T, TransportError> {
     let mut failure = None;
@@ -380,8 +384,8 @@ fn open_within<H, T>(
         match list() {
             Ok(devices) => {
                 let mut selected = false;
-                for (identity, handle) in devices {
-                    if !filter.matches(&identity) {
+                for (identity, interfaces, handle) in devices {
+                    if !filter.matches(&identity, &interfaces) {
                         continue;
                     }
                     selected = true;
@@ -411,7 +415,7 @@ impl UsbProvider for NativeUsbProvider {
 
     async fn open(
         &mut self,
-        filter: &DeviceFilter,
+        filter: &UsbFilter,
         timeout: Duration,
     ) -> Result<NativeUsbDevice, TransportError> {
         let start = Instant::now();
@@ -425,7 +429,7 @@ impl UsbProvider for NativeUsbProvider {
                     .wait()
                     .map_err(|error| error_of("cannot list the USB devices", &error))?;
                 Ok(devices
-                    .map(|device| (identity_of(&device), device))
+                    .map(|device| (identity_of(&device), interfaces_of(&device), device))
                     .collect())
             },
             |information| {
@@ -448,6 +452,7 @@ impl UsbProvider for NativeUsbProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nanoflash_layout::transport::{DeviceFilter, InterfaceFilter};
     use std::cell::{Cell, RefCell};
 
     fn request(kind: RequestKind, recipient: Recipient, request: u8) -> ControlRequest {
@@ -487,16 +492,6 @@ mod tests {
         assert_eq!(standard.recipient, NusbRecipient::Other);
         let device = request_in(request(RequestKind::Standard, Recipient::Device, 6), 0);
         assert_eq!(device.recipient, NusbRecipient::Device);
-    }
-
-    #[test]
-    fn a_request_is_at_most_65535_bytes() {
-        assert_eq!(request_length(0), Ok(0));
-        assert_eq!(request_length(65535), Ok(65535));
-        match request_length(65536) {
-            Err(TransportError::Io { message }) => assert!(message.contains("65536"), "{message}"),
-            other => panic!("{other:?}"),
-        }
     }
 
     #[test]
@@ -568,12 +563,12 @@ mod tests {
         assert_eq!(message(ErrorKind::Other), "cannot open: raw text");
     }
 
-    fn filter(vendor: u16, product: Option<u16>) -> DeviceFilter {
-        DeviceFilter {
+    fn filter(vendor: u16, product: Option<u16>) -> UsbFilter {
+        UsbFilter::from(DeviceFilter {
             vendor,
             product,
             serial_number: None,
-        }
+        })
     }
 
     fn identity(vendor: u16, product: u16) -> UsbIdentity {
@@ -602,9 +597,12 @@ mod tests {
 
         fn open(
             &self,
-            filter: &DeviceFilter,
+            filter: &UsbFilter,
             timeout: Duration,
-            mut list: impl FnMut(u32) -> Result<Vec<(UsbIdentity, u32)>, TransportError>,
+            mut list: impl FnMut(
+                u32,
+            )
+                -> Result<Vec<(UsbIdentity, Vec<UsbInterface>, u32)>, TransportError>,
             open: impl FnMut(u32) -> Result<u32, TransportError>,
         ) -> Result<u32, TransportError> {
             open_within(
@@ -630,7 +628,7 @@ mod tests {
         let result = run.open(
             &filter(0x0483, Some(0xdf11)),
             Duration::from_millis(350),
-            |_| Ok(vec![(identity(0x1209, 1), 7)]),
+            |_| Ok(vec![(identity(0x1209, 1), vec![], 7)]),
             |_| panic!("no device is selected"),
         );
         assert_eq!(
@@ -664,7 +662,10 @@ mod tests {
                 Ok(if attempt < 3 {
                     Vec::new()
                 } else {
-                    vec![(identity(0x1209, 1), 1), (identity(0x0483, 0xdf11), 2)]
+                    vec![
+                        (identity(0x1209, 1), vec![], 1),
+                        (identity(0x0483, 0xdf11), vec![], 2),
+                    ]
                 })
             },
             Ok,
@@ -683,7 +684,7 @@ mod tests {
         let result = run.open(
             &filter(0x0483, None),
             Duration::from_millis(200),
-            |_| Ok(vec![(identity(0x0483, 0xdf11), 1)]),
+            |_| Ok(vec![(identity(0x0483, 0xdf11), vec![], 1)]),
             |_| Err(denied.clone()),
         );
         assert_eq!(result, Err(denied));
@@ -698,7 +699,7 @@ mod tests {
             Duration::from_millis(200),
             |attempt| {
                 Ok(if attempt == 1 {
-                    vec![(identity(0x0483, 0xdf11), 1)]
+                    vec![(identity(0x0483, 0xdf11), vec![], 1)]
                 } else {
                     Vec::new()
                 })
@@ -715,7 +716,7 @@ mod tests {
         let result = run.open(
             &filter(0x0483, None),
             Duration::from_millis(100),
-            |_| Ok(vec![(identity(0x0483, 0xdf11), 1)]),
+            |_| Ok(vec![(identity(0x0483, 0xdf11), vec![], 1)]),
             |_| Err(TransportError::Disconnected),
         );
         assert!(matches!(result, Err(TransportError::NotFound { .. })));
@@ -759,6 +760,74 @@ mod tests {
     }
 
     #[test]
+    fn a_device_without_the_interface_is_skipped_for_the_next_one() {
+        // The ST-Link comes first and has the vendor of the DFU device, but no DFU interface.
+        let interface = |class, subclass| UsbInterface { class, subclass };
+        let devices = || {
+            Ok(vec![
+                (identity(0x0483, 0x374b), vec![interface(0x08, 0x06)], 1),
+                (identity(0x0483, 0xdf11), vec![interface(0xfe, 0x01)], 2),
+            ])
+        };
+        let dfu = UsbFilter {
+            device: DeviceFilter {
+                vendor: 0x0483,
+                product: None,
+                serial_number: None,
+            },
+            interface: Some(InterfaceFilter {
+                class: 0xfe,
+                subclass: Some(0x01),
+            }),
+        };
+        let run = Run::new();
+        let tried = RefCell::new(Vec::new());
+        let result = run.open(
+            &dfu,
+            Duration::from_millis(100),
+            |_| devices(),
+            |handle| {
+                tried.borrow_mut().push(handle);
+                Ok(handle)
+            },
+        );
+        assert_eq!(result, Ok(2));
+        assert_eq!(*tried.borrow(), [2]);
+        // Without the interface in the filter, the first device of the vendor opens.
+        let run = Run::new();
+        let result = run.open(
+            &filter(0x0483, None),
+            Duration::from_millis(100),
+            |_| devices(),
+            Ok,
+        );
+        assert_eq!(result, Ok(1));
+        // When no device has the interface, the wait ends with NotFound and names it.
+        let run = Run::new();
+        let result = run.open(
+            &dfu,
+            Duration::from_millis(100),
+            |_| {
+                Ok(vec![(
+                    identity(0x0483, 0x374b),
+                    vec![interface(0x08, 0x06)],
+                    1,
+                )])
+            },
+            |_| panic!("no device has the interface"),
+        );
+        match result {
+            Err(TransportError::NotFound { filter }) => {
+                assert_eq!(
+                    filter,
+                    "0483:* with an interface of class 0xfe and subclass 0x01"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn the_first_device_that_opens_wins() {
         let run = Run::new();
         let tried = RefCell::new(Vec::new());
@@ -767,9 +836,9 @@ mod tests {
             Duration::from_millis(100),
             |_| {
                 Ok(vec![
-                    (identity(0x0483, 1), 10),
-                    (identity(0x0483, 2), 20),
-                    (identity(0x0483, 3), 30),
+                    (identity(0x0483, 1), vec![], 10),
+                    (identity(0x0483, 2), vec![], 20),
+                    (identity(0x0483, 3), vec![], 30),
                 ])
             },
             |handle| {

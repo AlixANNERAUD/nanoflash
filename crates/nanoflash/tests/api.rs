@@ -31,9 +31,10 @@ mod always {
     };
     use nanoflash::quantity::{QuantityError as _, format as _, parse as _};
     use nanoflash::transport::{
-        ControlRequest as _, DeviceFilter as _, Duration as _, PortProvider as _, Recipient as _,
-        RequestKind as _, SerialPort as _, Signals as _, TransportError as _, UsbDevice as _,
-        UsbIdentity as _, UsbProvider as _,
+        ControlRequest as _, DeviceFilter as _, Duration as _, InterfaceFilter as _,
+        MAXIMUM_CONTROL_LENGTH as _, PortProvider as _, Recipient as _, RequestKind as _,
+        SerialPort as _, Signals as _, TransportError as _, UsbDevice as _, UsbFilter as _,
+        UsbIdentity as _, UsbInterface as _, UsbProvider as _, check_control_length as _,
     };
     use nanoflash::{layout as _, manifest as _, quantity as _, transport as _};
 }

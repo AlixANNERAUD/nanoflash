@@ -10,7 +10,7 @@ use super::replay::step;
 use super::transcript::{HostToken, OpenFailure};
 use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
 use nanoflash_layout::transport::{
-    ControlRequest, DeviceFilter, Duration, TransportError, UsbDevice, UsbIdentity, UsbProvider,
+    ControlRequest, Duration, TransportError, UsbDevice, UsbFilter, UsbIdentity, UsbProvider,
 };
 
 struct State {
@@ -239,7 +239,7 @@ impl UsbProvider for UsbReplayProvider {
 
     async fn open(
         &mut self,
-        filter: &DeviceFilter,
+        filter: &UsbFilter,
         _timeout: Duration,
     ) -> Result<UsbReplayDevice, TransportError> {
         let mut state = self.state.borrow_mut();
@@ -254,7 +254,10 @@ impl UsbProvider for UsbReplayProvider {
         }
         // The device of the transcript must be one that the filter selects.
         let identity = match state.event() {
-            Some(UsbEvent::Reopen(identity)) if filter.matches(identity) => identity.clone(),
+            Some(UsbEvent::Reopen {
+                identity,
+                interfaces,
+            }) if filter.matches(identity, interfaces) => identity.clone(),
             _ => return Err(state.unexpected(&format!("an open of {filter}"))),
         };
         state.next += 1;
@@ -269,7 +272,7 @@ impl UsbProvider for UsbReplayProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nanoflash_layout::transport::{Recipient, RequestKind};
+    use nanoflash_layout::transport::{DeviceFilter, InterfaceFilter, Recipient, RequestKind};
     use pollster::block_on;
 
     const TIMEOUT: Duration = Duration::from_millis(100);
@@ -427,16 +430,53 @@ mod tests {
     }
 
     #[test]
+    fn a_reopen_needs_the_interface_of_the_filter() {
+        let with_class = |subclass| UsbFilter {
+            device: DeviceFilter {
+                vendor: 0x0483,
+                product: None,
+                serial_number: None,
+            },
+            interface: Some(InterfaceFilter {
+                class: 0xfe,
+                subclass,
+            }),
+        };
+        let (_, mut provider) = self::device("! reopen 0483:374b class=03/00 class=fe/01\n");
+        // The device has the interface, so the filter selects it.
+        block_on(provider.open(&with_class(Some(1)), TIMEOUT)).unwrap();
+        provider.finish().unwrap();
+        // A device without the interface, or with another subclass, is a divergence.
+        for text in [
+            "! reopen 0483:374b class=03/00\n",
+            "! reopen 0483:374b class=fe/02\n",
+        ] {
+            let (_, mut provider) = self::device(text);
+            match block_on(provider.open(&with_class(Some(1)), TIMEOUT)) {
+                Err(TransportError::Replay { line: 2, message }) => {
+                    assert!(
+                        message.contains("with an interface of class 0xfe"),
+                        "{message}"
+                    );
+                }
+                other => panic!("{:?}", other.err()),
+            }
+        }
+        let (_, mut provider) = self::device("! reopen 0483:374b class=fe/02\n");
+        assert!(block_on(provider.open(&with_class(None), TIMEOUT)).is_ok());
+    }
+
+    #[test]
     fn disconnect_then_reopen() {
         let (mut device, mut provider) = device(
             "> reset\n! disconnect\n! reopen 0483:df11 other\n> select 0 0\n\
              ! open-fails not-granted\n! open-fails not-found\n",
         );
-        let filter = DeviceFilter {
+        let filter = UsbFilter::from(DeviceFilter {
             vendor: 0x0483,
             product: Some(0xdf11),
             serial_number: None,
-        };
+        });
         block_on(async {
             assert_eq!(device.reset().await, Err(TransportError::Disconnected));
             let mut reopened = provider.open(&filter, TIMEOUT).await.unwrap();

@@ -15,12 +15,15 @@
 //! > out class interface 01 0002 0000 ..2048
 //! ! stall
 //! > reset
-//! ! reopen 0483:df11 377A35643238
+//! ! reopen 0483:df11 377A35643238 class=fe/01
 //! ```
 //!
 //! After `> in`, the next line is the outcome: `<` with the bytes of the answer (none is a
 //! valid answer), `! stall`, `! timeout` or `! disconnect`. After `> out`, `> select` and
 //! `> reset`, the same three directives make the call fail. Without one, the call succeeds.
+//!
+//! `! reopen` ends with the class and the subclass of each interface of the device, as `class=fe/01`.
+//! A provider that has an interface in its filter opens only a device that has the interface.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -31,7 +34,9 @@ use super::transcript::{
     HostToken, OpenFailure, Piece, TranscriptError, parse_byte, parse_hex_u16, parse_identity,
     pieces, tokens_from, write_identity,
 };
-use nanoflash_layout::transport::{ControlRequest, Duration, Recipient, RequestKind, UsbIdentity};
+use nanoflash_layout::transport::{
+    ControlRequest, Duration, Recipient, RequestKind, UsbIdentity, UsbInterface,
+};
 
 /// One thing that happened on the device.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,8 +75,13 @@ pub enum UsbEvent {
     Timeout,
     /// The call before it fails with `Disconnected`.
     Disconnect,
-    /// `UsbProvider::open` succeeded with a device of this identity.
-    Reopen(UsbIdentity),
+    /// `UsbProvider::open` succeeded with a device of this identity and these interfaces.
+    Reopen {
+        /// The vendor, the product and the serial number of the device.
+        identity: UsbIdentity,
+        /// The class and the subclass of each interface that the device has.
+        interfaces: Vec<UsbInterface>,
+    },
     /// The next `UsbProvider::open` fails like this.
     OpenFails(OpenFailure),
 }
@@ -249,6 +259,30 @@ fn parse_identity_directive(arguments: &[&str]) -> Result<UsbIdentity, String> {
     parse_identity(arguments)
 }
 
+/// `0483:df11`, an optional serial number and the interfaces as `class=fe/01`.
+fn parse_reopen(arguments: &[&str]) -> Result<UsbEvent, String> {
+    let (interfaces, words): (Vec<&str>, Vec<&str>) = arguments
+        .iter()
+        .partition(|word| word.starts_with("class="));
+    let identity = parse_identity_directive(&words)?;
+    let mut found = Vec::new();
+    for word in interfaces {
+        let invalid = || format!("`{word}` is not an interface like class=fe/01");
+        let (class, subclass) = word
+            .strip_prefix("class=")
+            .and_then(|pair| pair.split_once('/'))
+            .ok_or_else(invalid)?;
+        found.push(UsbInterface {
+            class: parse_byte(class).map_err(|_| invalid())?,
+            subclass: parse_byte(subclass).map_err(|_| invalid())?,
+        });
+    }
+    Ok(UsbEvent::Reopen {
+        identity,
+        interfaces: found,
+    })
+}
+
 fn parse_directive(text: &str, first: bool) -> Result<Directive, String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let Some((name, arguments)) = words.split_first() else {
@@ -276,8 +310,7 @@ fn parse_directive(text: &str, first: bool) -> Result<Directive, String> {
                 .map_err(|_| format!("`{value}` is not a number of milliseconds")),
             _ => Err("expected `sleep <milliseconds>`".to_string()),
         },
-        "reopen" => parse_identity_directive(arguments)
-            .map(|identity| Directive::Event(UsbEvent::Reopen(identity))),
+        "reopen" => parse_reopen(arguments).map(Directive::Event),
         "open-fails" => match arguments {
             ["not-found"] => Ok(Directive::Event(UsbEvent::OpenFails(OpenFailure::NotFound))),
             ["not-granted"] => Ok(Directive::Event(UsbEvent::OpenFails(
@@ -380,9 +413,20 @@ impl fmt::Display for UsbEvent {
             UsbEvent::Stall => formatter.write_str("! stall"),
             UsbEvent::Timeout => formatter.write_str("! timeout"),
             UsbEvent::Disconnect => formatter.write_str("! disconnect"),
-            UsbEvent::Reopen(identity) => {
+            UsbEvent::Reopen {
+                identity,
+                interfaces,
+            } => {
                 formatter.write_str("! reopen ")?;
-                write_identity(formatter, identity)
+                write_identity(formatter, identity)?;
+                for interface in interfaces {
+                    write!(
+                        formatter,
+                        " class={:02x}/{:02x}",
+                        interface.class, interface.subclass
+                    )?;
+                }
+                Ok(())
             }
             UsbEvent::OpenFails(OpenFailure::NotFound) => {
                 formatter.write_str("! open-fails not-found")
@@ -424,7 +468,7 @@ mod tests {
         ! timeout\n\
         > reset\n\
         ! disconnect\n\
-        ! reopen 0483:df11\n\
+        ! reopen 0483:df11 abc class=03/00 class=fe/01\n\
         ! open-fails not-found\n\
         ! open-fails not-granted\n";
 
@@ -479,6 +523,17 @@ mod tests {
         assert!(matches!(events[4], UsbEvent::Out { data, .. } if data.is_empty()));
         assert_eq!(*events[5], UsbEvent::Stall);
         assert_eq!(*events[7], UsbEvent::Answer(Vec::new()));
+        match events[12] {
+            UsbEvent::Reopen {
+                identity,
+                interfaces,
+            } => {
+                assert_eq!(identity.serial_number.as_deref(), Some("abc"));
+                assert_eq!(interfaces.len(), 2);
+                assert_eq!((interfaces[1].class, interfaces[1].subclass), (0xfe, 1));
+            }
+            other => panic!("{other:?}"),
+        }
         // The line numbers count the comments and the identity.
         assert_eq!(transcript.events[0].line, 3);
     }
@@ -527,6 +582,9 @@ mod tests {
             ("! sleep fast", "milliseconds"),
             ("! identity 0483:df11", "first line"),
             ("! stall now", "takes no argument"),
+            ("! reopen 0483:df11 class=fe", "not an interface"),
+            ("! reopen 0483:df11 class=fe/1", "not an interface"),
+            ("! reopen class=fe/01", "expected `identity"),
             ("! explode", "unknown directive"),
             ("hello", "starts with"),
         ];

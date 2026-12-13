@@ -10,7 +10,8 @@ use core::cell::RefCell;
 use super::transcript::{HostToken, OpenFailure};
 use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
 use nanoflash_layout::transport::{
-    ControlRequest, DeviceFilter, Duration, TransportError, UsbDevice, UsbIdentity, UsbProvider,
+    ControlRequest, Duration, TransportError, UsbDevice, UsbFilter, UsbIdentity, UsbInterface,
+    UsbProvider,
 };
 
 struct Recording {
@@ -173,7 +174,7 @@ impl<P: UsbProvider> UsbProvider for UsbRecordingProvider<P> {
 
     async fn open(
         &mut self,
-        filter: &DeviceFilter,
+        filter: &UsbFilter,
         timeout: Duration,
     ) -> Result<Self::Device, TransportError> {
         let device = match self.inner.open(filter, timeout).await {
@@ -193,10 +194,19 @@ impl<P: UsbProvider> UsbProvider for UsbRecordingProvider<P> {
                 return Err(error);
             }
         };
-        self.recording
-            .borrow_mut()
-            .events
-            .push(UsbEvent::Reopen(device.identity()));
+        self.recording.borrow_mut().events.push(UsbEvent::Reopen {
+            identity: device.identity(),
+            // A device that the provider opened has the interface of the filter. A filter
+            // without a subclass accepts any, so the recording writes 0.
+            interfaces: filter
+                .interface
+                .map(|interface| UsbInterface {
+                    class: interface.class,
+                    subclass: interface.subclass.unwrap_or(0),
+                })
+                .into_iter()
+                .collect(),
+        });
         Ok(UsbRecordingDevice {
             inner: device,
             recording: Rc::clone(&self.recording),
@@ -208,7 +218,7 @@ impl<P: UsbProvider> UsbProvider for UsbRecordingProvider<P> {
 mod tests {
     use super::*;
     use crate::replay_usb;
-    use nanoflash_layout::transport::{Recipient, RequestKind};
+    use nanoflash_layout::transport::{DeviceFilter, InterfaceFilter, Recipient, RequestKind};
     use pollster::block_on;
 
     const TIMEOUT: Duration = Duration::from_millis(10);
@@ -241,7 +251,7 @@ mod tests {
              > select 1 0\n\
              ! disconnect\n\
              > reset\n\
-             ! reopen 0483:df11 abc\n\
+             ! reopen 0483:df11 abc class=fe/01\n\
              > in class interface 05 0000 0000 len 1\n\
              < 02\n\
              ! open-fails not-found\n\
@@ -250,10 +260,17 @@ mod tests {
         .unwrap();
         let (device, provider) = replay_usb(transcript.clone());
         let (mut device, mut provider) = record_usb(device, provider);
-        let filter = DeviceFilter {
-            vendor: 0x0483,
-            product: None,
-            serial_number: None,
+        // The recording writes the interface of the filter into the reopen line.
+        let filter = UsbFilter {
+            device: DeviceFilter {
+                vendor: 0x0483,
+                product: None,
+                serial_number: None,
+            },
+            interface: Some(InterfaceFilter {
+                class: 0xfe,
+                subclass: Some(1),
+            }),
         };
         block_on(async {
             let mut buffer = [0u8; 6];

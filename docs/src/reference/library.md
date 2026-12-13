@@ -117,9 +117,14 @@ pub trait UsbDevice {
 /// Finds or opens a USB device again, for resets after which the device is a new one.
 pub trait UsbProvider {
     type Device: UsbDevice;
-    async fn open(&mut self, filter: &DeviceFilter, timeout: Duration) -> Result<Self::Device, TransportError>;
+    async fn open(&mut self, filter: &UsbFilter, timeout: Duration) -> Result<Self::Device, TransportError>;
 }
 ```
+
+`UsbFilter` is a `DeviceFilter` and, optionally, an `InterfaceFilter` (a class and a subclass).
+A vendor has devices of several kinds, so the provider skips a device that has no such interface:
+an ST-Link and the DFU mode of an STM32 chip have the vendor `0x0483`, and DFU is the class `0xfe`
+with the subclass `0x01`.
 
 `ControlRequest` holds the kind (`Standard`, `Class` or `Vendor`), the recipient (`Device`,
 `Interface`, `Endpoint` or `Other`), `request`, `value` and `index`. The direction is the function

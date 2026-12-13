@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use nanoflash::testing::{UsbTranscript, record_usb, replay_usb};
 use nanoflash::transport::{
-    ControlRequest, DeviceFilter, Recipient, RequestKind, TransportError, UsbDevice, UsbProvider,
+    ControlRequest, DeviceFilter, InterfaceFilter, Recipient, RequestKind, TransportError,
+    UsbDevice, UsbFilter, UsbProvider,
 };
 use pollster::block_on;
 
@@ -65,7 +66,14 @@ async fn run_session<P: UsbProvider>(mut device: P::Device, provider: &mut P) {
         Err(TransportError::Disconnected)
     );
     device.reset().await.unwrap();
-    let filter = DeviceFilter::exact(&identity);
+    // The device is the DFU mode of the board: an interface of class 0xfe and subclass 0x01.
+    let filter = UsbFilter {
+        device: DeviceFilter::exact(&identity),
+        interface: Some(InterfaceFilter {
+            class: 0xfe,
+            subclass: Some(1),
+        }),
+    };
     let mut device = provider.open(&filter, TIMEOUT).await.unwrap();
     device
         .control_in(dfu(5, 0), &mut byte, TIMEOUT)

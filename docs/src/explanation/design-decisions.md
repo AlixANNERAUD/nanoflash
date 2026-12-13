@@ -126,6 +126,10 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
 - The backend reads the descriptors itself with standard `GET_DESCRIPTOR` requests. WebUSB does
   not expose the class-specific descriptors, so the browser needs this path anyway. One code path
   serves both platforms, and the descriptor reads appear in the transcripts.
+- A USB filter is a device filter and an optional interface class and subclass. A vendor has
+  devices of several kinds (an ST-Link and the DFU mode of an STM32 chip), so a provider checks the
+  interfaces of each candidate and goes on to the next one when they do not match. `DeviceFilter`
+  stays as it is, because serial users build it with a struct literal.
 - Every transfer has a timeout argument, as `SerialPort::read` has. The library has no clock.
 - Natively, `nanoflash-native-usb` implements the traits over `nusb` (Apache-2.0 OR MIT, no C
   code, no system library). `rusb` needs libusb, whose licence (LGPL-2.1) and C build would
