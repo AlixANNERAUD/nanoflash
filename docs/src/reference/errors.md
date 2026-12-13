@@ -83,7 +83,7 @@ The exit codes 4 and 5 are not error classes. A run of `monitor` or `run` with e
 
 | Kind | Meaning |
 | --- | --- |
-| `transport` | The serial port failed. |
+| `transport` | The serial port or the USB device failed. |
 | `no-response` | The board did not answer a command. |
 | `no-sync` | The board answered no SYNC after any reset. |
 | `not-in-download-mode` | The boot log shows that the chip started in another mode than download mode. |
@@ -107,7 +107,8 @@ The exit codes 4 and 5 are not error classes. A run of `monitor` or `run` with e
 
 ### Transport errors
 
-A `transport` error (class `device`) carries the error of the serial port in its `error` field:
+A `transport` error (class `device`) carries the error of the serial port or of the USB device
+in its `error` field:
 
 | Kind | Meaning |
 | --- | --- |
@@ -115,6 +116,7 @@ A `transport` error (class `device`) carries the error of the serial port in its
 | `disconnected` | The device went away. |
 | `not-found` | No device matches the filter. |
 | `not-granted` | The browser has no permission for a device that matches the filter. |
+| `stall` | A USB device answered a request with a stall. |
 | `replay` | A replayed transcript diverged from what the host did (tests only). |
 
 The browser package gives a `transport` error the kind of the transport error inside it, such as

@@ -1,7 +1,8 @@
-//! The serial transport a backend talks through, and the errors it can report.
+//! The transports a backend talks through, and the errors they can report.
 //!
 //! A [`SerialPort`] is one open port; a [`PortProvider`] finds or reopens a port for resets that
-//! make the device appear again as a new one.
+//! make the device appear again as a new one. A [`UsbDevice`] is one open USB device that carries
+//! control transfers; a [`UsbProvider`] finds or reopens such a device.
 
 use alloc::string::String;
 use core::fmt;
@@ -121,7 +122,7 @@ impl fmt::Display for DeviceFilter {
     }
 }
 
-/// What can go wrong when talking to a serial port.
+/// What can go wrong when talking to a serial port or to a USB device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[non_exhaustive]
@@ -143,6 +144,8 @@ pub enum TransportError {
         /// The filter, as `303a:1001`.
         filter: String,
     },
+    /// The device answered a USB request with a stall.
+    Stall,
     /// A replayed transcript diverged from what the host did.
     Replay {
         /// The transcript line that diverged.
@@ -155,7 +158,7 @@ pub enum TransportError {
 impl fmt::Display for TransportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TransportError::Io { message } => write!(formatter, "serial port error: {message}"),
+            TransportError::Io { message } => write!(formatter, "transport error: {message}"),
             TransportError::Disconnected => formatter.write_str("the device disconnected"),
             TransportError::NotFound { filter } => {
                 write!(formatter, "no device matching {filter} was found")
@@ -164,6 +167,7 @@ impl fmt::Display for TransportError {
                 formatter,
                 "the browser has no permission for a device matching {filter}; select it once"
             ),
+            TransportError::Stall => formatter.write_str("the device stalled"),
             TransportError::Replay { line, message } => {
                 write!(formatter, "transcript line {line}: {message}")
             }
@@ -223,6 +227,134 @@ pub trait PortProvider {
     }
 }
 
+/// The kind of a USB control request: bits 5 and 6 of `bmRequestType`.
+///
+/// The three kinds are the ones that the USB specification defines. A host cannot send the fourth
+/// value, which is reserved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestKind {
+    /// A request that every device has, such as `GET_DESCRIPTOR`.
+    Standard,
+    /// A request that the class of the interface defines, such as the requests of DFU.
+    Class,
+    /// A request that the maker of the device defines.
+    Vendor,
+}
+
+/// The recipient of a USB control request: bits 0 to 4 of `bmRequestType`.
+///
+/// The values from 4 to 31 are reserved, so a host cannot send them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recipient {
+    /// The whole device.
+    Device,
+    /// One interface. `index` of the request is its number.
+    Interface,
+    /// One endpoint. `index` of the request is its address.
+    Endpoint,
+    /// Another recipient.
+    Other,
+}
+
+/// The setup stage of a USB control transfer, without the direction and the length.
+///
+/// The direction is the function that sends the request (`control_in` or `control_out`). The
+/// length is the length of the buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlRequest {
+    /// The kind of the request.
+    pub kind: RequestKind,
+    /// The recipient of the request.
+    pub recipient: Recipient,
+    /// `bRequest`.
+    pub request: u8,
+    /// `wValue`.
+    pub value: u16,
+    /// `wIndex`.
+    pub index: u16,
+}
+
+impl ControlRequest {
+    /// The byte `bmRequestType` of the setup packet. `device_to_host` is the direction bit.
+    pub fn request_type(&self, device_to_host: bool) -> u8 {
+        let direction = if device_to_host { 0x80 } else { 0x00 };
+        let kind = match self.kind {
+            RequestKind::Standard => 0x00,
+            RequestKind::Class => 0x20,
+            RequestKind::Vendor => 0x40,
+        };
+        let recipient = match self.recipient {
+            Recipient::Device => 0,
+            Recipient::Interface => 1,
+            Recipient::Endpoint => 2,
+            Recipient::Other => 3,
+        };
+        direction | kind | recipient
+    }
+}
+
+/// One open USB device, which carries control transfers.
+///
+/// A backend reads the descriptors itself with standard `GET_DESCRIPTOR` requests, so that the
+/// same code runs natively and in the browser. Bulk and interrupt transfers are not part of the
+/// trait: the first backend that needs them adds them.
+// Futures are not Send: browser APIs are single-threaded
+// (docs/src/explanation/design-decisions.md, Constraints).
+#[allow(async_fn_in_trait)]
+pub trait UsbDevice {
+    /// Sends a request that reads from the device. Fills the start of `buffer`, and returns the
+    /// number of bytes that the device sent. The length of `buffer` is the length of the request.
+    /// A device that stalls gives [`TransportError::Stall`]. A transfer that does not end within
+    /// `timeout` gives [`TransportError::Io`].
+    async fn control_in(
+        &mut self,
+        request: ControlRequest,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError>;
+
+    /// Sends a request with all of `data`. Errors are those of [`UsbDevice::control_in`].
+    async fn control_out(
+        &mut self,
+        request: ControlRequest,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError>;
+
+    /// Claims `interface` and selects its alternate setting `alternate`.
+    async fn select_interface(
+        &mut self,
+        interface: u8,
+        alternate: u8,
+    ) -> Result<(), TransportError>;
+
+    /// Resets the device on the bus. The device can appear again as a new device.
+    async fn reset(&mut self) -> Result<(), TransportError>;
+
+    /// Waits for `duration`.
+    async fn sleep(&mut self, duration: Duration);
+
+    /// The vendor, the product and the serial number of the device.
+    fn identity(&self) -> UsbIdentity;
+}
+
+/// Finds or opens again a USB device, for resets and detach requests after which the device
+/// appears again as a new one.
+// Futures are not Send: browser APIs are single-threaded
+// (docs/src/explanation/design-decisions.md, Constraints).
+#[allow(async_fn_in_trait)]
+pub trait UsbProvider {
+    /// The kind of device this provider opens.
+    type Device: UsbDevice;
+
+    /// Opens a device matching `filter`, waiting up to `timeout` for it to appear.
+    async fn open(
+        &mut self,
+        filter: &DeviceFilter,
+        timeout: Duration,
+    ) -> Result<Self::Device, TransportError>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,5 +384,42 @@ mod tests {
         let any = DeviceFilter::exact(&identity(None));
         assert!(any.matches(&first) && any.matches(&second));
         assert_eq!(any.to_string(), "303a:1001");
+    }
+
+    #[test]
+    fn request_type_has_the_direction_the_kind_and_the_recipient() {
+        let request = |kind, recipient| ControlRequest {
+            kind,
+            recipient,
+            request: 0,
+            value: 0,
+            index: 0,
+        };
+        // DFU_GETSTATUS and DFU_DNLOAD: class requests to an interface.
+        let dfu = request(RequestKind::Class, Recipient::Interface);
+        assert_eq!(dfu.request_type(true), 0xa1);
+        assert_eq!(dfu.request_type(false), 0x21);
+        // GET_DESCRIPTOR: a standard request to the device.
+        let descriptor = request(RequestKind::Standard, Recipient::Device);
+        assert_eq!(descriptor.request_type(true), 0x80);
+        assert_eq!(descriptor.request_type(false), 0x00);
+        let vendor = request(RequestKind::Vendor, Recipient::Endpoint);
+        assert_eq!(vendor.request_type(true), 0xc2);
+        assert_eq!(
+            request(RequestKind::Vendor, Recipient::Other).request_type(false),
+            0x43
+        );
+    }
+
+    #[test]
+    fn a_stall_has_its_own_message() {
+        assert_eq!(TransportError::Stall.to_string(), "the device stalled");
+        assert_eq!(
+            TransportError::Io {
+                message: "x".into()
+            }
+            .to_string(),
+            "transport error: x"
+        );
     }
 }

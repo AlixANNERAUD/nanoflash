@@ -48,7 +48,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `table` | `table-*` | `nanoflash-layout` | The table writers. |
 | `quantity` | | `nanoflash-layout` | Sizes and offsets as integers, hexadecimal or numbers with a binary unit. |
 | `manifest` | | `nanoflash-layout` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
-| `transport` | | `nanoflash-layout` | The `SerialPort` and `PortProvider` traits, `DeviceFilter`, transport errors. |
+| `transport` | | `nanoflash-layout` | The `SerialPort`, `PortProvider`, `UsbDevice` and `UsbProvider` traits, `DeviceFilter`, transport errors. |
 | `backend`, `error` | `flash` | `nanoflash-backend`, `nanoflash-flash` | The `Backend` trait, progress events, the errors and their class. `Backends` is in `nanoflash-flash`. |
 | `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash, read and detect orchestration, `image_build`, and with `uf2`: UF2 images, `image_build_uf2` and `flash_uf2` (a UF2 drive, outside the `Backend` trait), `touch_for_volume`. |
 | `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, reads, the loading of a flasher stub into RAM and the read through it (the stubs with `espressif-stub`). |
@@ -93,6 +93,35 @@ pub trait PortProvider {
     fn caterina_reopen_timeout(&self) -> Duration;
 }
 ```
+
+The traits of USB devices are in the same module. They carry control transfers only. A backend
+reads the descriptors itself with `GET_DESCRIPTOR`, so that the same code runs natively and in the
+browser.
+
+```rust
+pub trait UsbDevice {
+    /// Fills the start of `buffer`; returns the number of bytes that the device sent. A stall is
+    /// `TransportError::Stall`.
+    async fn control_in(&mut self, request: ControlRequest, buffer: &mut [u8], timeout: Duration) -> Result<usize, TransportError>;
+    async fn control_out(&mut self, request: ControlRequest, data: &[u8], timeout: Duration) -> Result<(), TransportError>;
+    /// Claims the interface and selects its alternate setting.
+    async fn select_interface(&mut self, interface: u8, alternate: u8) -> Result<(), TransportError>;
+    /// Resets the device on the bus; it can appear again as a new device.
+    async fn reset(&mut self) -> Result<(), TransportError>;
+    async fn sleep(&mut self, duration: Duration);
+    fn identity(&self) -> UsbIdentity;
+}
+
+/// Finds or opens a USB device again, for resets after which the device is a new one.
+pub trait UsbProvider {
+    type Device: UsbDevice;
+    async fn open(&mut self, filter: &DeviceFilter, timeout: Duration) -> Result<Self::Device, TransportError>;
+}
+```
+
+`ControlRequest` holds the kind (`Standard`, `Class` or `Vendor`), the recipient (`Device`,
+`Interface`, `Endpoint` or `Other`), `request`, `value` and `index`. The direction is the function
+that sends it, and the length is the length of the buffer.
 
 Public traits with `async fn` carry `#[allow(async_fn_in_trait)]` and have no `Send` bound,
 because browser APIs are single-threaded.
