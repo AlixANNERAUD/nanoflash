@@ -8,6 +8,7 @@ use nanoflash_backend::error::Error;
 use nanoflash_layout::transport::{UsbDevice, UsbProvider};
 
 use super::dfuse::{FIRST_BLOCK, erase_page, set_pointer, write_block};
+use super::download::{download_image, leave};
 use super::plan::check_erase;
 use super::{DfuBackend, Memory, Session, input_error};
 use crate::fetch::buffer_for;
@@ -165,9 +166,11 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         let (device, session) = self.parts()?;
         // The memory is a copy: `erase_pages` borrows the session.
         let Some(memory) = session.memory.clone() else {
-            return Err(input_error(
-                "this version does not write a DFU 1.1 device".into(),
-            ));
+            // `check_plan` allows one image.
+            return match segments.iter().find(|segment| !segment.data.is_empty()) {
+                Some(segment) => download_image(device, session, segment, progress).await,
+                None => Ok(()),
+            };
         };
         let transfer = usize::from(session.functional.transfer_size).max(1);
         let interface = session.interface;
@@ -210,9 +213,9 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
     pub async fn reset_to_application(&mut self) -> Result<(), Error> {
         let (device, session) = self.parts()?;
         let Some(memory) = &session.memory else {
-            return Err(input_error(
-                "this version does not leave a DFU 1.1 device".into(),
-            ));
+            leave(device, session).await?;
+            self.session = None;
+            return Ok(());
         };
         let (address, interface) = (memory.region.address, session.interface);
         set_pointer(device, interface, address).await?;

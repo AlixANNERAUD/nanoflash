@@ -304,21 +304,3 @@ fn writes_two_images_on_two_pages() {
     block_on(backend.write(&segments, &mut ())).unwrap();
     assert_eq!(&simulator.flash()[0x4000..0x4000 + 100], data.as_slice());
 }
-
-#[test]
-fn a_dfu_1_1_device_is_not_written_yet() {
-    let simulator = DfuSimulator::new(DfuConfiguration::dfu_1_1());
-    let mut provider = simulator.provider();
-    let mut backend = connected(&simulator, &mut provider);
-    let data = image(16);
-    let error = block_on(backend.write(&[segment("a", 0, &data)], &mut ())).unwrap_err();
-    assert!(
-        message(&error).contains("does not write a DFU 1.1"),
-        "{error}"
-    );
-    let error = block_on(backend.reset_to_application()).unwrap_err();
-    assert!(
-        message(&error).contains("does not leave a DFU 1.1"),
-        "{error}"
-    );
-}

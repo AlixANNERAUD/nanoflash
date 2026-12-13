@@ -2,6 +2,7 @@
 
 mod connect;
 mod dfuse;
+mod download;
 mod plan;
 #[cfg(test)]
 mod tests;

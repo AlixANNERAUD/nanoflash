@@ -415,6 +415,7 @@ fn segment<'a>(label: &'a str, offset: u64, data: &'a [u8]) -> Segment<'a> {
     }
 }
 
+mod download;
 mod erase;
 mod plan;
 mod write;
