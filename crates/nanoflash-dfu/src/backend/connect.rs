@@ -129,7 +129,6 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
         };
         self.session = Some(Session {
             interface: interface.number,
-            alternate: chosen.setting,
             functional,
             memory,
             blank: Default::default(),

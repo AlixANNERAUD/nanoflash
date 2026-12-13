@@ -6,11 +6,13 @@ mod download;
 mod plan;
 #[cfg(test)]
 mod tests;
+mod upload;
 mod write;
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use nanoflash_backend::backend::{Backend, ChipInformation, Progress, ReadSink, Region, Segment};
 use nanoflash_backend::error::{Error, ErrorClass};
 use nanoflash_layout::manifest::{Protocol, ResetSequence};
 use nanoflash_layout::transport::{DeviceFilter, UsbProvider};
@@ -68,13 +70,9 @@ pub(crate) struct Memory {
 
 /// What `connect` found out, which the later commands need.
 #[derive(Debug, Clone)]
-// `alternate` is read by the commands of the next commits. TODO(B9): remove this allow.
-#[allow(dead_code)]
 pub(crate) struct Session {
     /// `bInterfaceNumber` of the DFU interface.
     pub interface: u8,
-    /// The alternate setting that is selected.
-    pub alternate: u8,
     /// The functional descriptor of the interface.
     pub functional: Functional,
     /// The memory, on a DfuSe device.
@@ -145,7 +143,7 @@ impl<'p, P: UsbProvider> DfuBackend<'p, P> {
         self.device.as_mut().ok_or_else(disconnected)
     }
     /// The session of the last successful `connect`.
-    fn session(&self) -> Result<&Session, Error> {
+    pub(super) fn session(&self) -> Result<&Session, Error> {
         self.session.as_ref().ok_or(Error::NotConnected {
             protocol: Protocol::Dfu,
         })
@@ -156,4 +154,52 @@ impl<'p, P: UsbProvider> DfuBackend<'p, P> {
 fn contains_ignoring_case(text: &str, part: &str) -> bool {
     text.to_ascii_lowercase()
         .contains(&part.to_ascii_lowercase())
+}
+
+impl<P: UsbProvider> Backend for DfuBackend<'_, P> {
+    async fn connect(&mut self) -> Result<ChipInformation, Error> {
+        DfuBackend::connect(self, &mut ()).await
+    }
+
+    async fn erase(&mut self, region: Region, progress: &mut dyn Progress) -> Result<(), Error> {
+        DfuBackend::erase(self, region, progress).await
+    }
+
+    async fn write(
+        &mut self,
+        segments: &[Segment<'_>],
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        DfuBackend::write(self, segments, progress).await
+    }
+
+    async fn verify(
+        &mut self,
+        segments: &[Segment<'_>],
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        DfuBackend::verify(self, segments, progress).await
+    }
+
+    async fn read(
+        &mut self,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        DfuBackend::read(self, region, sink, progress).await
+    }
+
+    async fn reset_to_application(&mut self) -> Result<(), Error> {
+        DfuBackend::reset_to_application(self).await
+    }
+
+    fn check_plan(
+        &self,
+        erase_all: Option<Region>,
+        erases: &[Region],
+        segments: &[Segment<'_>],
+    ) -> Result<(), Error> {
+        DfuBackend::check_plan(self, erase_all, erases, segments)
+    }
 }

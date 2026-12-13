@@ -21,8 +21,6 @@ mod backend;
 mod descriptor;
 mod fetch;
 mod layout;
-// The backend uses the requests from the next commits. TODO(B9): remove this allow.
-#[allow(dead_code)]
 mod request;
 
 pub use backend::{AlternateSelector, DfuBackend, DfuOptions};

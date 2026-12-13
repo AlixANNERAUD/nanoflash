@@ -128,7 +128,7 @@ async fn erase_pages<D: UsbDevice>(
 
 impl<P: UsbProvider> DfuBackend<'_, P> {
     /// The device and the session, which are two fields of the backend.
-    fn parts(&mut self) -> Result<(&mut P::Device, &mut Session), Error> {
+    pub(super) fn parts(&mut self) -> Result<(&mut P::Device, &mut Session), Error> {
         let device = self.device.as_mut().ok_or_else(super::disconnected)?;
         let session = self.session.as_mut().ok_or(Error::NotConnected {
             protocol: nanoflash_layout::manifest::Protocol::Dfu,
