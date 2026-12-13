@@ -1,0 +1,48 @@
+# A session of the system bootloader of an STM32F411 (DfuSe). Made from the DFU simulator of
+# nanoflash-testing. Not recorded on hardware: the simulator and the engine agree on it, and
+# nothing tells that a real device answers the same.
+! identity 0483:df11 377A35643238
+> in standard device 06 0200 0000 len 9
+< 09 02 36 00 01 01 00 80 32
+> in standard device 06 0200 0000 len 54
+< 09 02 36 00 01 01 00 80 32 09 04 00 00 00 fe 01 02 04 09 04 00 01 00 fe 01 02 05 09 04 00 02 00 fe 01 02 06 09 04 00 03 00 fe 01 02 07 09 21 0b ff 00 00 08 1a 01
+> in standard device 06 0300 0000 len 255
+< 04 03 09 04
+> in standard device 06 0304 0409 len 255
+< 70 03 40 00 49 00 6e 00 74 00 65 00 72 00 6e 00 61 00 6c 00 20 00 46 00 6c 00 61 00 73 00 68 00 20 00 20 00 2f 00 30 00 78 00 30 00 38 00 30 00 30 00 30 00 30 00 30 00 30 00 2f 00 30 00 34 00 2a 00 30 00 31 00 36 00 4b 00 67 00 2c 00 30 00 31 00 2a 00 30 00 36 00 34 00 4b 00 67 00 2c 00 30 00 33 00 2a 00 31 00 32 00 38 00 4b 00 67 00
+> in standard device 06 0305 0409 len 255
+< 48 03 40 00 4f 00 70 00 74 00 69 00 6f 00 6e 00 20 00 42 00 79 00 74 00 65 00 73 00 20 00 20 00 2f 00 30 00 78 00 31 00 46 00 46 00 46 00 43 00 30 00 30 00 30 00 2f 00 30 00 31 00 2a 00 30 00 31 00 36 00 20 00 65 00
+> in standard device 06 0306 0409 len 255
+< 56 03 40 00 4f 00 54 00 50 00 20 00 4d 00 65 00 6d 00 6f 00 72 00 79 00 20 00 20 00 2f 00 30 00 78 00 31 00 46 00 46 00 46 00 37 00 38 00 30 00 30 00 2f 00 30 00 31 00 2a 00 35 00 31 00 32 00 20 00 65 00 2c 00 30 00 31 00 2a 00 30 00 31 00 36 00 20 00 65 00
+> in standard device 06 0307 0409 len 255
+< 4c 03 40 00 44 00 65 00 76 00 69 00 63 00 65 00 20 00 46 00 65 00 61 00 74 00 75 00 72 00 65 00 20 00 20 00 2f 00 30 00 78 00 46 00 46 00 46 00 46 00 30 00 30 00 30 00 30 00 2f 00 30 00 31 00 2a 00 30 00 30 00 34 00 20 00 65 00
+> select 0 0
+> in class interface 03 0000 0000 len 6
+< 00 00 00 00 02 00
+> in class interface 03 0000 0000 len 6
+< 00 00 00 00 02 00
+> out class interface 01 0000 0000 21 00 00 00 08
+> in class interface 03 0000 0000 len 6
+< 00 02 00 00 04 00
+! sleep 5
+> in class interface 03 0000 0000 len 6
+< 00 00 00 00 05 00
+> out class interface 06 0000 0000
+> in class interface 02 0002 0000 len 2048
+! stall
+> in class interface 03 0000 0000 len 6
+< 0b 00 00 00 0a 00
+> in class interface 03 0000 0000 len 6
+< 0b 00 00 00 0a 00
+> out class interface 04 0000 0000
+> in class interface 03 0000 0000 len 6
+< 00 00 00 00 02 00
+> out class interface 01 0000 0000 21 00 00 00 08
+> in class interface 03 0000 0000 len 6
+< 00 02 00 00 04 00
+! sleep 5
+> in class interface 03 0000 0000 len 6
+< 00 00 00 00 05 00
+> out class interface 01 0000 0000
+> in class interface 03 0000 0000 len 6
+! disconnect
