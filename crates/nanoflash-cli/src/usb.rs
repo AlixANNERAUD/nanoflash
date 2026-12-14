@@ -2,6 +2,7 @@
 //! port, so it is found by its USB identity, and a session is a USB transcript.
 
 use crate::ProgressFormat;
+use crate::arguments::DetectArguments;
 use crate::device::{Reporter, progress_format};
 use crate::output::Failure;
 use crate::source::FileSource;
@@ -416,24 +417,22 @@ fn default_filters() -> Vec<DeviceFilter> {
 }
 
 /// Tells what chip a DFU device is.
-pub(crate) fn detect_chip(
-    arguments: &crate::device::DetectArguments<'_>,
-) -> Result<ChipInformation, Failure> {
+pub(crate) fn detect_chip(arguments: &DetectArguments) -> Result<ChipInformation, Failure> {
     if arguments.port.is_some() {
         return Err(input(
             "a device of the protocol dfu has no serial port: use --usb-device".to_string(),
         ));
     }
     let connection = UsbConnection {
-        device: arguments.usb_device,
-        replay: arguments.replay,
-        record: arguments.record,
+        device: arguments.usb_device.as_deref(),
+        replay: arguments.replay.as_deref(),
+        record: arguments.reporting.record.as_deref(),
         filters: default_filters(),
     };
     connect(
         &connection,
         DetectOperation {
-            progress: progress_format(arguments.progress, arguments.json),
+            progress: progress_format(arguments.reporting.progress, arguments.reporting.json),
         },
     )
 }

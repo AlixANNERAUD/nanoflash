@@ -1,6 +1,8 @@
 //! `nanoflash read`: reading the flash of a device into a file.
 
 use crate::ProgressFormat;
+use crate::arguments::ReadArguments;
+use crate::board::BoardChoice;
 use crate::device::{Connection, Operation, Reporter, board_filters, connect, progress_format};
 use crate::output::{self, Failure};
 use crate::source::{self, FileSource};
@@ -33,24 +35,6 @@ fn signal_flag() -> Result<Arc<AtomicBool>, Failure> {
     })
     .clone()
     .map_err(|error| Failure::Input(format!("cannot handle Ctrl-C: {error}")))
-}
-
-pub struct ReadArguments<'a> {
-    pub board: &'a Path,
-    pub port: Option<&'a str>,
-    pub usb_device: Option<&'a str>,
-    pub board_identifier: Option<&'a str>,
-    pub partition: Option<&'a str>,
-    pub address: Option<&'a str>,
-    pub size: Option<&'a str>,
-    pub output: &'a Path,
-    pub force: bool,
-    pub baud_rate: Option<u32>,
-    pub no_stub: bool,
-    pub progress: Option<ProgressFormat>,
-    pub json: bool,
-    pub record: Option<&'a Path>,
-    pub replay: Option<&'a Path>,
 }
 
 /// The temporary file next to the output that holds the bytes until the read is complete.
@@ -131,12 +115,16 @@ impl crate::usb::UsbOperation for ReadOperation {
 }
 
 /// The range of the arguments: a partition, an address and a size, or the whole flash.
-fn range(arguments: &ReadArguments<'_>) -> Result<ReadRange, Failure> {
+fn range(arguments: &ReadArguments) -> Result<ReadRange, Failure> {
     let quantity = |name: &str, text: &str| {
         quantity::parse(text).map_err(|error| Failure::Input(format!("bad --{name}: {error}")))
     };
     Ok(
-        match (arguments.partition, arguments.address, arguments.size) {
+        match (
+            arguments.partition.as_deref(),
+            arguments.address.as_deref(),
+            arguments.size.as_deref(),
+        ) {
             (Some(name), _, _) => ReadRange::Partition(name.to_string()),
             (None, Some(address), Some(size)) => ReadRange::Region(Region {
                 offset: quantity("address", address)?,
@@ -210,36 +198,38 @@ fn check_output(output: &Path, force: bool) -> Result<(), Failure> {
     }
 }
 
-pub fn read_command(arguments: &ReadArguments<'_>) -> Result<String, Failure> {
+pub fn read_command(arguments: &ReadArguments, choice: &BoardChoice) -> Result<String, Failure> {
     let flag = signal_flag()?;
-    read_with_flag(arguments, &flag)
+    read_with_flag(arguments, choice, &flag)
 }
 
 /// [`read_command`] with the flag that a signal sets, which the tests set themselves.
 fn read_with_flag(
-    arguments: &ReadArguments<'_>,
+    arguments: &ReadArguments,
+    choice: &BoardChoice,
     interrupted: &Arc<AtomicBool>,
 ) -> Result<String, Failure> {
+    let board_identifier = choice.board_identifier.as_deref();
+    let (port, usb_device) = (arguments.port.as_deref(), arguments.usb_device.as_deref());
+    let replay = arguments.replay.as_deref();
+    let (record, json) = (
+        arguments.reporting.record.as_deref(),
+        arguments.reporting.json,
+    );
     let range = range(arguments)?;
     // A file that exists is not replaced, and nothing is sent to the device first.
-    check_output(arguments.output, arguments.force)?;
-    let (manifest, source) = source::load_manifest(arguments.board)?;
-    crate::volume::refuse_for_uf2(&manifest, arguments.board_identifier, "read")?;
-    let file = temporary_file(&directory_of(arguments.output)).map_err(|error| {
+    check_output(&arguments.output, arguments.force)?;
+    let (manifest, source) = source::load_manifest(&choice.manifest)?;
+    crate::volume::refuse_for_uf2(&manifest, board_identifier, "read")?;
+    let file = temporary_file(&directory_of(&arguments.output)).map_err(|error| {
         Failure::Input(format!(
             "cannot write next to {}: {error}",
             arguments.output.display()
         ))
     })?;
-    crate::usb::refuse_mixed_unless_serial(
-        &manifest,
-        arguments.board_identifier,
-        arguments.port,
-        arguments.usb_device,
-        arguments.replay,
-    )?;
-    let usb = crate::usb::is_usb_flash(&manifest, arguments.board_identifier);
-    if usb && arguments.port.is_some() {
+    crate::usb::refuse_mixed_unless_serial(&manifest, board_identifier, port, usb_device, replay)?;
+    let usb = crate::usb::is_usb_flash(&manifest, board_identifier);
+    if usb && port.is_some() {
         return Err(Failure::Input(
             "a board with the protocol dfu has no serial port: use --usb-device".to_string(),
         ));
@@ -250,15 +240,15 @@ fn read_with_flag(
                 .to_string(),
         ));
     }
-    if !usb && arguments.usb_device.is_some() {
+    if !usb && usb_device.is_some() {
         return Err(Failure::Input(
             "--usb-device is for a board with the protocol dfu".to_string(),
         ));
     }
-    crate::usb::check_replay(arguments.replay, usb)?;
+    crate::usb::check_replay(replay, usb)?;
     let operation = ReadOperation {
         options: ReadOptions {
-            board_identifier: arguments.board_identifier.map(String::from),
+            board_identifier: board_identifier.map(String::from),
             range,
             backend: BackendOptions {
                 baud_rate: arguments.baud_rate,
@@ -266,7 +256,7 @@ fn read_with_flag(
                 ..BackendOptions::default()
             },
         },
-        progress: progress_format(arguments.progress, arguments.json),
+        progress: progress_format(arguments.reporting.progress, json),
         output: TemporaryOutput {
             file,
             interrupted: Arc::clone(interrupted),
@@ -277,20 +267,20 @@ fn read_with_flag(
     let result = if usb {
         crate::usb::connect(
             &crate::usb::UsbConnection {
-                device: arguments.usb_device,
-                replay: arguments.replay,
-                record: arguments.record,
-                filters: board_filters(&operation.manifest, arguments.board_identifier),
+                device: usb_device,
+                replay,
+                record,
+                filters: board_filters(&operation.manifest, board_identifier),
             },
             operation,
         )
     } else {
         connect(
             &Connection {
-                port: arguments.port,
-                replay: arguments.replay,
-                record: arguments.record,
-                filters: board_filters(&operation.manifest, arguments.board_identifier),
+                port,
+                replay,
+                record,
+                filters: board_filters(&operation.manifest, board_identifier),
             },
             operation,
         )
@@ -313,7 +303,7 @@ fn interruption() -> Failure {
 fn finish(
     report: ReadReport,
     output: TemporaryOutput,
-    arguments: &ReadArguments<'_>,
+    arguments: &ReadArguments,
 ) -> Result<String, Failure> {
     let TemporaryOutput {
         mut file,
@@ -322,7 +312,7 @@ fn finish(
     if interrupted.load(Ordering::SeqCst) {
         return Err(interruption());
     }
-    let destination = arguments.output;
+    let destination = arguments.output.as_path();
     let cannot = |error: &dyn std::fmt::Display| {
         Failure::Input(format!("cannot write {}: {error}", destination.display()))
     };
@@ -353,7 +343,7 @@ fn finish(
         Err(error) => return Err(cannot(&error)),
     }
     let file = destination.display().to_string();
-    if arguments.json {
+    if arguments.reporting.json {
         return Ok(output::read_json(&report, &file));
     }
     output::print_warnings(&report.warnings);
@@ -374,6 +364,7 @@ fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arguments::Reporting;
 
     fn fixture(relative: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -397,30 +388,38 @@ mod tests {
         names
     }
 
-    /// The arguments to read a range of the emulated SAMD21 over its recorded transcript.
-    fn arguments<'a>(
-        board: &'a Path,
-        transcript: &'a Path,
-        output: &'a Path,
+    /// The arguments to read a range of the emulated SAMD21 over its recorded transcript, and
+    /// the board they choose.
+    fn arguments(
+        board: &Path,
+        transcript: &Path,
+        output: &Path,
         force: bool,
-    ) -> ReadArguments<'a> {
-        ReadArguments {
-            board,
+    ) -> (ReadArguments, BoardChoice) {
+        let arguments = ReadArguments {
+            board: Some(board.to_path_buf()),
             port: None,
             usb_device: None,
             board_identifier: None,
             partition: None,
-            address: Some("0x1fc0"),
-            size: Some("0x100"),
-            output,
+            address: Some("0x1fc0".to_string()),
+            size: Some("0x100".to_string()),
+            output: output.to_path_buf(),
             force,
             baud_rate: None,
             no_stub: false,
-            progress: Some(ProgressFormat::Quiet),
-            json: false,
-            record: None,
-            replay: Some(transcript),
-        }
+            reporting: Reporting {
+                progress: Some(ProgressFormat::Quiet),
+                json: false,
+                record: None,
+            },
+            replay: Some(transcript.to_path_buf()),
+        };
+        let choice = BoardChoice {
+            manifest: board.to_path_buf(),
+            board_identifier: None,
+        };
+        (arguments, choice)
     }
 
     #[test]
@@ -430,11 +429,8 @@ mod tests {
         let board = fixture("boards/samd21-emulated.toml");
         let transcript = fixture("transcripts/samba/recorded/emulator-samd21-read.transcript");
         let interrupted = Arc::new(AtomicBool::new(true));
-        let failure = read_with_flag(
-            &arguments(&board, &transcript, &output, false),
-            &interrupted,
-        )
-        .unwrap_err();
+        let (arguments, choice) = arguments(&board, &transcript, &output, false);
+        let failure = read_with_flag(&arguments, &choice, &interrupted).unwrap_err();
         assert!(matches!(failure, Failure::Interrupted(_)), "{failure:?}");
         assert_eq!(failure.code(), 6);
         assert!(failure.human().contains("no file was written"));
@@ -442,11 +438,7 @@ mod tests {
         assert!(names(directory.path()).is_empty());
         // The same read goes through when no signal came.
         let interrupted = Arc::new(AtomicBool::new(false));
-        read_with_flag(
-            &arguments(&board, &transcript, &output, false),
-            &interrupted,
-        )
-        .unwrap();
+        read_with_flag(&arguments, &choice, &interrupted).unwrap();
         assert_eq!(names(directory.path()), ["flash.bin"]);
     }
 

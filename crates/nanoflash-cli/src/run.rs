@@ -5,13 +5,15 @@
 //! comes from a manifest. The monitor then opens the application device without a second reset:
 //! `flash` already reset the board into the application.
 
+use crate::arguments::RunArguments;
+use crate::board::BoardChoice;
 use crate::device::{
     self, Connection, MonitorOperation, flash_options, flash_output, flash_text,
     flash_with_progress, progress_format,
 };
 use crate::monitor::console::TerminalConsole;
 use crate::monitor::defmt::DefmtDecoder;
-use crate::monitor::end::{EndArguments, EndConditions};
+use crate::monitor::end::EndConditions;
 use crate::monitor::lines::{Record, json_line};
 use crate::monitor::ports::{MonitorPorts, MonitorTarget};
 use crate::monitor::{self, Console, MonitorOptions};
@@ -24,38 +26,6 @@ use nanoflash::manifest::{Board, Image, ImageTarget, Manifest};
 use nanoflash::transport::{SerialPort, UsbIdentity};
 use std::path::Path;
 use std::time::SystemTime;
-
-/// The arguments of `nanoflash run`.
-pub struct RunArguments<'a> {
-    /// The application image: the ELF file of Cargo, or a binary or Intel HEX image.
-    pub image: &'a Path,
-    /// The board manifest.
-    pub board: &'a Path,
-    /// The board of the manifest, when it has several.
-    pub board_identifier: Option<&'a str>,
-    /// The serial port, else the only one that suits the board.
-    pub port: Option<&'a str>,
-    /// Erase the whole flash before writing.
-    pub erase_all: bool,
-    /// Do not check what was written.
-    pub no_verify: bool,
-    /// The baud rate of the serial output.
-    pub baud_rate: u32,
-    /// The baud rate of flashing.
-    pub flash_baud_rate: Option<u32>,
-    /// Only flash.
-    pub no_monitor: bool,
-    /// Send each key as it is typed.
-    pub raw: bool,
-    /// Print JSON.
-    pub json: bool,
-    /// How to report progress on standard error.
-    pub progress: Option<ProgressFormat>,
-    /// A transcript to replay instead of using a port.
-    pub replay: Option<&'a Path>,
-    /// The end conditions, as the user wrote them.
-    pub end: EndArguments<'a>,
-}
 
 fn input(message: String) -> Failure {
     Failure::Input(message)
@@ -355,29 +325,31 @@ impl MonitorOperation for RunOperation {
 
 /// `nanoflash run`: flashes the application, then shows what it writes to its serial port, until
 /// the user quits or an end condition ends the run.
-pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
+pub fn run_command(arguments: &RunArguments, choice: &BoardChoice) -> Result<String, Failure> {
+    // The parser requires the image; `--list-targets` needs `--remote`, which `main_with`
+    // handles.
+    let image = arguments
+        .image
+        .as_deref()
+        .ok_or_else(|| Failure::Input("nanoflash run needs the image to flash".to_string()))?;
+    let board_identifier = choice.board_identifier.as_deref();
     // Everything that can be refused is refused before the device is touched.
-    let end = EndConditions::from_arguments(arguments.end)?;
-    let (mut manifest, source) = source::load_manifest(arguments.board)?;
-    with_application(
-        &mut manifest,
-        arguments.board_identifier,
-        &source.directory,
-        arguments.image,
-    )?;
-    crate::volume::refuse_for_uf2(&manifest, arguments.board_identifier, "run")?;
-    crate::usb::refuse_for_dfu(&manifest, arguments.board_identifier, "run")?;
+    let end = EndConditions::from_arguments(arguments.end())?;
+    let (mut manifest, source) = source::load_manifest(&choice.manifest)?;
+    with_application(&mut manifest, board_identifier, &source.directory, image)?;
+    crate::volume::refuse_for_uf2(&manifest, board_identifier, "run")?;
+    crate::usb::refuse_for_dfu(&manifest, board_identifier, "run")?;
     if !arguments.no_monitor {
         device::refuse_touch_rate(&manifest.boards, arguments.baud_rate)?;
     }
     let (defmt, defmt_note) = if arguments.no_monitor {
         (None, None)
     } else {
-        image_decoder(arguments.image)
+        image_decoder(image)
     };
     let connection = Connection {
-        port: arguments.port,
-        replay: arguments.replay,
+        port: arguments.port.as_deref(),
+        replay: arguments.replay.as_deref(),
         record: None,
         filters: device::board_filters(&manifest, None),
     };
@@ -385,7 +357,7 @@ pub fn run_command(arguments: &RunArguments<'_>) -> Result<String, Failure> {
         &connection,
         RunOperation {
             flash: flash_options(
-                arguments.board_identifier,
+                board_identifier,
                 arguments.erase_all,
                 arguments.no_verify,
                 arguments.flash_baud_rate,

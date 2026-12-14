@@ -1,8 +1,10 @@
 //! `nanoflash flash` and `nanoflash detect`: talking to a board, or replaying a transcript.
 
+use crate::arguments::{DetectArguments, FlashArguments, MonitorArguments};
+use crate::board::BoardChoice;
 use crate::monitor::console::TerminalConsole;
 use crate::monitor::defmt::DefmtDecoder;
-use crate::monitor::end::{EndArguments, EndConditions};
+use crate::monitor::end::EndConditions;
 use crate::monitor::ports::{MonitorPorts, MonitorTarget};
 use crate::monitor::{self, Console, MonitorOptions};
 use crate::output::{self, Failure};
@@ -318,23 +320,6 @@ pub fn progress_format(asked: Option<ProgressFormat>, json: bool) -> ProgressFor
     })
 }
 
-pub struct FlashArguments<'a> {
-    pub board: &'a Path,
-    pub port: Option<&'a str>,
-    pub board_identifier: Option<&'a str>,
-    pub erase_all: bool,
-    pub no_verify: bool,
-    pub baud_rate: Option<u32>,
-    pub progress: Option<ProgressFormat>,
-    pub json: bool,
-    pub record: Option<&'a Path>,
-    pub replay: Option<&'a Path>,
-    /// The directory of a UF2 drive; it makes the flash go through the drive.
-    pub volume: Option<&'a Path>,
-    /// The USB device of a board with the protocol `dfu`.
-    pub usb_device: Option<&'a str>,
-}
-
 /// The USB identities, in the application and in the bootloader, of the boards of `manifest`
 /// that `board_identifier` allows: the devices a port is looked up by.
 pub fn board_filters(manifest: &Manifest, board_identifier: Option<&str>) -> Vec<DeviceFilter> {
@@ -370,10 +355,16 @@ pub fn flash_options(
     }
 }
 
-pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> {
-    let (manifest, source) = source::load_manifest(arguments.board)?;
-    if crate::volume::is_volume_flash(&manifest, arguments.board_identifier, arguments.volume) {
-        if arguments.replay.is_some() || arguments.record.is_some() {
+pub fn flash_command(arguments: &FlashArguments, choice: &BoardChoice) -> Result<String, Failure> {
+    let board_identifier = choice.board_identifier.as_deref();
+    let port = arguments.port.as_deref();
+    let replay = arguments.replay.as_deref();
+    let record = arguments.reporting.record.as_deref();
+    let (progress, json) = (arguments.reporting.progress, arguments.reporting.json);
+    let (manifest, source) = source::load_manifest(&choice.manifest)?;
+    let volume = arguments.volume.as_deref();
+    if crate::volume::is_volume_flash(&manifest, board_identifier, volume) {
+        if replay.is_some() || record.is_some() {
             return Err(input(
                 "a UF2 drive has no serial session to record or replay".to_string(),
             ));
@@ -381,23 +372,18 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
         return crate::volume::flash_command(crate::volume::VolumeArguments {
             manifest,
             source,
-            volume: arguments.volume,
-            port: arguments.port,
-            board_identifier: arguments.board_identifier,
+            volume,
+            port,
+            board_identifier,
             erase_all: arguments.erase_all,
-            progress: arguments.progress,
-            json: arguments.json,
+            progress,
+            json,
         });
     }
-    crate::usb::refuse_mixed_unless_serial(
-        &manifest,
-        arguments.board_identifier,
-        arguments.port,
-        arguments.usb_device,
-        arguments.replay,
-    )?;
-    if crate::usb::is_usb_flash(&manifest, arguments.board_identifier) {
-        if arguments.port.is_some() {
+    let usb_device = arguments.usb_device.as_deref();
+    crate::usb::refuse_mixed_unless_serial(&manifest, board_identifier, port, usb_device, replay)?;
+    if crate::usb::is_usb_flash(&manifest, board_identifier) {
+        if port.is_some() {
             return Err(input(
                 "a board with the protocol dfu has no serial port: use --usb-device".to_string(),
             ));
@@ -408,31 +394,31 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
                     .to_string(),
             ));
         }
-        crate::usb::check_replay(arguments.replay, true)?;
+        crate::usb::check_replay(replay, true)?;
         return crate::usb::flash_command(crate::usb::UsbFlashArguments {
             manifest,
             source,
-            usb_device: arguments.usb_device,
-            board_identifier: arguments.board_identifier,
+            usb_device,
+            board_identifier,
             erase_all: arguments.erase_all,
             no_verify: arguments.no_verify,
-            progress: arguments.progress,
-            json: arguments.json,
-            record: arguments.record,
-            replay: arguments.replay,
+            progress,
+            json,
+            record,
+            replay,
         });
     }
-    if arguments.usb_device.is_some() {
+    if usb_device.is_some() {
         return Err(input(
             "--usb-device is for a board with the protocol dfu".to_string(),
         ));
     }
-    crate::usb::check_replay(arguments.replay, false)?;
-    let filters = board_filters(&manifest, arguments.board_identifier);
+    crate::usb::check_replay(replay, false)?;
+    let filters = board_filters(&manifest, board_identifier);
     let connection = Connection {
-        port: arguments.port,
-        replay: arguments.replay,
-        record: arguments.record,
+        port,
+        replay,
+        record,
         filters,
     };
     let report = connect(
@@ -441,15 +427,15 @@ pub fn flash_command(arguments: &FlashArguments<'_>) -> Result<String, Failure> 
             manifest,
             source,
             options: flash_options(
-                arguments.board_identifier,
+                board_identifier,
                 arguments.erase_all,
                 arguments.no_verify,
                 arguments.baud_rate,
             ),
-            progress: progress_format(arguments.progress, arguments.json),
+            progress: progress_format(progress, json),
         },
     )?;
-    Ok(flash_output(&report, arguments.json))
+    Ok(flash_output(&report, json))
 }
 
 /// What `flash` prints for a report: the JSON document, or the sentences after the warnings on
@@ -531,44 +517,34 @@ pub fn summary_text(summary: &FlashSummary) -> String {
     text
 }
 
-pub struct DetectArguments<'a> {
-    pub port: Option<&'a str>,
-    pub usb_device: Option<&'a str>,
-    pub protocol: Option<ProtocolArgument>,
-    pub progress: Option<ProgressFormat>,
-    pub json: bool,
-    pub record: Option<&'a Path>,
-    pub replay: Option<&'a Path>,
-}
-
-pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure> {
+pub fn detect_command(arguments: &DetectArguments) -> Result<String, Failure> {
+    let replay = arguments.replay.as_deref();
+    let json = arguments.reporting.json;
     // A replay of a USB transcript is a DFU session, whatever the protocol says.
-    let usb_replay = arguments.replay.and_then(crate::usb::replay_is_usb) == Some(true);
+    let usb_replay = replay.and_then(crate::usb::replay_is_usb) == Some(true);
     let usb = arguments.usb_device.is_some()
         || arguments.protocol == Some(ProtocolArgument::Dfu)
         || (usb_replay && arguments.protocol.is_none());
     if !usb && usb_replay {
         return Err(input(format!(
             "{} is a USB transcript: use it with --protocol dfu",
-            arguments
-                .replay
-                .map_or_else(String::new, |path| path.display().to_string())
+            replay.map_or_else(String::new, |path| path.display().to_string())
         )));
     }
     if usb {
-        crate::usb::check_replay(arguments.replay, true)?;
+        crate::usb::check_replay(replay, true)?;
         let chip = crate::usb::detect_chip(arguments)?;
-        return Ok(detect_output(&chip, arguments.json));
+        return Ok(detect_output(&chip, json));
     }
-    if arguments.port.is_none() && arguments.replay.is_none() {
+    if arguments.port.is_none() && replay.is_none() {
         return Err(input(
             "detect needs --port (or --usb-device for a device of the protocol dfu)".to_string(),
         ));
     }
     let connection = Connection {
-        port: arguments.port,
-        replay: arguments.replay,
-        record: arguments.record,
+        port: arguments.port.as_deref(),
+        replay,
+        record: arguments.reporting.record.as_deref(),
         filters: Vec::new(),
     };
     let chip = connect(
@@ -582,10 +558,10 @@ pub fn detect_command(arguments: &DetectArguments<'_>) -> Result<String, Failure
                 ProtocolArgument::Avr109 => Protocol::Avr109,
                 ProtocolArgument::Dfu => Protocol::Dfu,
             }),
-            progress: progress_format(arguments.progress, arguments.json),
+            progress: progress_format(arguments.reporting.progress, json),
         },
     )?;
-    Ok(detect_output(&chip, arguments.json))
+    Ok(detect_output(&chip, json))
 }
 
 /// The text or the JSON document that `detect` prints for a chip.
@@ -708,22 +684,6 @@ pub fn connect_monitor<O: MonitorOperation>(
     let port = NativeSerialPort::open(&path, OPEN_BAUD_RATE)
         .map_err(|error| Failure::Error(error.into()))?;
     pollster::block_on(operation.run(port, Some(path), &mut NativePortProvider))
-}
-
-pub struct MonitorArguments<'a> {
-    pub port: Option<&'a str>,
-    pub board: Option<&'a Path>,
-    pub board_identifier: Option<&'a str>,
-    pub baud_rate: u32,
-    pub raw: bool,
-    pub reset: bool,
-    /// The ELF file whose defmt frames the monitor decodes.
-    pub elf: Option<&'a Path>,
-    pub json: bool,
-    pub progress: Option<ProgressFormat>,
-    pub replay: Option<&'a Path>,
-    /// The end conditions, as the user wrote them.
-    pub end: EndArguments<'a>,
 }
 
 /// Whether the board restarts into its bootloader when a port opens at 1200 baud.
@@ -864,23 +824,23 @@ fn defmt_decoder(path: &Path) -> Result<DefmtDecoder, Failure> {
 
 /// `nanoflash monitor`: shows what a board writes to its serial port until the user quits or an
 /// end condition ends the run.
-pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failure> {
-    let end = EndConditions::from_arguments(arguments.end)?;
-    let manifest = match arguments.board {
-        Some(path) => Some(source::load_manifest(path)?.0),
+pub fn monitor_command(
+    arguments: &MonitorArguments,
+    choice: Option<&BoardChoice>,
+) -> Result<String, Failure> {
+    let end = EndConditions::from_arguments(arguments.end())?;
+    let board_identifier = choice.and_then(|choice| choice.board_identifier.as_deref());
+    let manifest = match choice {
+        Some(choice) => Some(source::load_manifest(&choice.manifest)?.0),
         None => None,
     };
     let boards: Vec<Board> = manifest
         .map(|manifest| manifest.boards)
         .unwrap_or_default()
         .into_iter()
-        .filter(|board| {
-            arguments
-                .board_identifier
-                .is_none_or(|identifier| board.identifier == identifier)
-        })
+        .filter(|board| board_identifier.is_none_or(|identifier| board.identifier == identifier))
         .collect();
-    if let Some(identifier) = arguments.board_identifier
+    if let Some(identifier) = board_identifier
         && boards.is_empty()
     {
         return Err(input(format!(
@@ -888,7 +848,7 @@ pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failu
         )));
     }
     refuse_touch_rate(&boards, arguments.baud_rate)?;
-    let defmt = match arguments.elf {
+    let defmt = match arguments.elf.as_deref() {
         Some(path) => Some(defmt_decoder(path)?),
         None => None,
     };
@@ -903,8 +863,8 @@ pub fn monitor_command(arguments: &MonitorArguments<'_>) -> Result<String, Failu
         .cloned()
         .collect();
     let connection = Connection {
-        port: arguments.port,
-        replay: arguments.replay,
+        port: arguments.port.as_deref(),
+        replay: arguments.replay.as_deref(),
         record: None,
         filters: application_devices.clone(),
     };
