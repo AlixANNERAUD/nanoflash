@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-cli"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 # The minimum supported Rust version of the command is the one of espflash 4.7, which the
 # command depends on. The library crates declare a lower one in the workspace.
@@ -35,7 +35,7 @@ remote = ["dep:ureq", "dep:rustls"]
 [dependencies]
 getargs = "0.5"
 getargs-derive = { version = "0.1.1", features = ["std"] }
-nanoflash = { path = "../nanoflash", version = "0.2.0", features = ["toml", "json", "table-espressif", "table-mbr", "table-linker", "espressif", "espressif-stub", "samba", "avr", "elf", "uf2", "dfu", "native", "native-usb", "cargo", "testing"] }
+nanoflash = { path = "../nanoflash", version = "0.3.0", features = ["toml", "json", "table-espressif", "table-mbr", "table-linker", "espressif", "espressif-stub", "samba", "avr", "elf", "uf2", "dfu", "native", "native-usb", "cargo", "testing"] }
 crossterm = "0.29"
 defmt-decoder = "1.2"
 ctrlc = { version = "3", features = ["termination"] }
