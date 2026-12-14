@@ -564,19 +564,12 @@ fn deserialize_size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<RawSiz
 }
 
 /// A layout file that could not be read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[error("{message}")]
 pub struct ParseError {
     /// The message, with the line and column when the parser gives them.
     pub message: String,
 }
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl core::error::Error for ParseError {}
 
 #[cfg(feature = "toml")]
 impl Layout {

@@ -369,23 +369,29 @@ pub struct Manifest {
 }
 
 /// A manifest that could not be read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum ManifestError {
     /// The text is not a valid manifest; the message has the line and column.
+    #[error("{message}")]
     Parse {
         /// What the parser said.
         message: String,
     },
     /// The manifest lists no board.
+    #[error("the manifest lists no board: add a [[board]] table (or a \"board\" array in JSON)")]
     NoBoards,
     /// Two boards share an identifier.
+    #[error(
+        "the manifest lists the board \"{identifier}\" more than once: board identifiers must be unique"
+    )]
     DuplicateBoard {
         /// The shared identifier.
         identifier: String,
     },
     /// An image has no usable target or digest.
+    #[error("the image \"{path}\" of the board \"{board}\" is invalid: {message}")]
     InvalidImage {
         /// The board.
         board: String,
@@ -395,6 +401,7 @@ pub enum ManifestError {
         message: String,
     },
     /// An erase entry has no usable target.
+    #[error("an erase entry of the board \"{board}\" is invalid: {message}")]
     InvalidErase {
         /// The board.
         board: String,
@@ -402,39 +409,9 @@ pub enum ManifestError {
         message: String,
     },
     /// An esp-web-tools manifest with ESP8266 builds only.
+    #[error("ESP8266 is not supported: nanoflash flashes the ESP32 family only")]
     OnlyEsp8266,
 }
-
-impl fmt::Display for ManifestError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ManifestError::Parse { message } => formatter.write_str(message),
-            ManifestError::NoBoards => formatter.write_str(
-                "the manifest lists no board: add a [[board]] table (or a \"board\" array in JSON)",
-            ),
-            ManifestError::DuplicateBoard { identifier } => write!(
-                formatter,
-                "the manifest lists the board \"{identifier}\" more than once: board identifiers must be unique"
-            ),
-            ManifestError::InvalidImage {
-                board,
-                path,
-                message,
-            } => write!(
-                formatter,
-                "the image \"{path}\" of the board \"{board}\" is invalid: {message}"
-            ),
-            ManifestError::InvalidErase { board, message } => write!(
-                formatter,
-                "an erase entry of the board \"{board}\" is invalid: {message}"
-            ),
-            ManifestError::OnlyEsp8266 => formatter
-                .write_str("ESP8266 is not supported: nanoflash flashes the ESP32 family only"),
-        }
-    }
-}
-
-impl core::error::Error for ManifestError {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]

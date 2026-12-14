@@ -4,23 +4,14 @@ use alloc::string::{String, ToString};
 use core::fmt;
 
 /// A text that is not a valid size or offset.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+#[error(
+    "invalid size or offset \"{text}\": expected an integer (4096), hexadecimal (0x1000) or a number with a unit (4 KiB, 8 MiB, 1 GiB, 512 B)"
+)]
 pub struct QuantityError {
     /// The rejected text.
     pub text: String,
 }
-
-impl fmt::Display for QuantityError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "invalid size or offset \"{}\": expected an integer (4096), hexadecimal (0x1000) or a number with a unit (4 KiB, 8 MiB, 1 GiB, 512 B)",
-            self.text
-        )
-    }
-}
-
-impl core::error::Error for QuantityError {}
 
 /// Parse `4096`, `0x1000`, `4 KiB`, `8MiB`, `1 GiB` or `512 B` into a number of bytes.
 pub fn parse(text: &str) -> Result<u64, QuantityError> {

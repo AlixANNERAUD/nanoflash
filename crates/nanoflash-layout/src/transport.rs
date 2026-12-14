@@ -123,30 +123,36 @@ impl fmt::Display for DeviceFilter {
 }
 
 /// What can go wrong when talking to a serial port or to a USB device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum TransportError {
     /// The operating system or the browser reported an error.
+    #[error("transport error: {message}")]
     Io {
         /// What it reported.
         message: String,
     },
     /// The device went away.
+    #[error("the device disconnected")]
     Disconnected,
     /// No device matches the filter.
+    #[error("no device matching {filter} was found")]
     NotFound {
         /// The filter, as `303a:1001`.
         filter: String,
     },
     /// The browser has no permission for a device matching the filter.
+    #[error("the browser has no permission for a device matching {filter}; select it once")]
     NotGranted {
         /// The filter, as `303a:1001`.
         filter: String,
     },
     /// The device answered a USB request with a stall.
+    #[error("the device stalled")]
     Stall,
     /// A replayed transcript diverged from what the host did.
+    #[error("transcript line {line}: {message}")]
     Replay {
         /// The transcript line that diverged.
         line: usize,
@@ -154,28 +160,6 @@ pub enum TransportError {
         message: String,
     },
 }
-
-impl fmt::Display for TransportError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            TransportError::Io { message } => write!(formatter, "transport error: {message}"),
-            TransportError::Disconnected => formatter.write_str("the device disconnected"),
-            TransportError::NotFound { filter } => {
-                write!(formatter, "no device matching {filter} was found")
-            }
-            TransportError::NotGranted { filter } => write!(
-                formatter,
-                "the browser has no permission for a device matching {filter}; select it once"
-            ),
-            TransportError::Stall => formatter.write_str("the device stalled"),
-            TransportError::Replay { line, message } => {
-                write!(formatter, "transcript line {line}: {message}")
-            }
-        }
-    }
-}
-
-impl core::error::Error for TransportError {}
 
 /// One open serial port.
 // Futures are not Send: browser APIs are single-threaded
