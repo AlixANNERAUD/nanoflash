@@ -67,9 +67,11 @@ pub struct Generated {
 ///
 /// `Debug` prints the same text as `Display`, so a build script that unwraps the error, or returns
 /// it from `main`, shows the message of `nanoflash layout check`.
+#[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum BuildError {
     /// A file could not be read or written.
+    #[error("cannot access {}: {error}", .path.display())]
     Io {
         /// The file or directory.
         path: PathBuf,
@@ -77,23 +79,33 @@ pub enum BuildError {
         error: std::io::Error,
     },
     /// The layout file is not valid.
+    #[error("cannot read the layout: {0}")]
     Parse(ParseError),
     /// The layout has errors.
+    #[error("{0}")]
     Layout(LayoutErrors),
     /// A writer cannot express the layout.
+    #[error("{0}")]
     Table(TableError),
     /// Cargo did not set `OUT_DIR`, so this was not called from a build script.
+    #[error("the OUT_DIR environment variable is not set, call this from a build script")]
     MissingOutputDirectory,
     /// Cargo did not set `CARGO_MANIFEST_DIR`, so the package is not known.
+    #[error(
+        "the CARGO_MANIFEST_DIR environment variable is not set, call this from a build script"
+    )]
     MissingPackageDirectory,
     /// The `Cargo.toml` of the package could not be read.
+    #[error("{0}")]
     Package(PackageError),
     /// The `Cargo.toml` of the package names no board.
+    #[error("{} names no board: add [package.metadata.nanoflash] board = \"boards/board.toml\", or call Build::layout with the layout file", .cargo_toml.display())]
     NoBoard {
         /// The `Cargo.toml`.
         cargo_toml: PathBuf,
     },
     /// The board manifest of the package cannot give a layout.
+    #[error("cannot use the board manifest {}: {message}", .path.display())]
     Manifest {
         /// The board manifest.
         path: PathBuf,
@@ -102,45 +114,11 @@ pub enum BuildError {
     },
     /// A `memory.x` in the package directory or in the workspace root would be linked instead of
     /// the one nanoflash writes.
+    #[error("{} would be linked instead of the memory.x nanoflash writes, since the linker looks first in its working directory, which is the workspace root of the package, or its package directory without a workspace: remove it, or keep it with INCLUDE nanoflash_memory.x and do not call Build::memory", .path.display())]
     MemoryScriptShadowed {
         /// The `memory.x` in the package directory or in the workspace root.
         path: PathBuf,
     },
-}
-
-impl fmt::Display for BuildError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            BuildError::Io { path, error } => {
-                write!(formatter, "cannot access {}: {error}", path.display())
-            }
-            BuildError::Parse(error) => write!(formatter, "cannot read the layout: {error}"),
-            BuildError::Layout(error) => write!(formatter, "{error}"),
-            BuildError::Table(error) => write!(formatter, "{error}"),
-            BuildError::MissingOutputDirectory => formatter.write_str(
-                "the OUT_DIR environment variable is not set, call this from a build script",
-            ),
-            BuildError::MissingPackageDirectory => formatter.write_str(
-                "the CARGO_MANIFEST_DIR environment variable is not set, call this from a build script",
-            ),
-            BuildError::Package(error) => write!(formatter, "{error}"),
-            BuildError::NoBoard { cargo_toml } => write!(
-                formatter,
-                "{} names no board: add [package.metadata.nanoflash] board = \"boards/board.toml\", or call Build::layout with the layout file",
-                cargo_toml.display()
-            ),
-            BuildError::Manifest { path, message } => write!(
-                formatter,
-                "cannot use the board manifest {}: {message}",
-                path.display()
-            ),
-            BuildError::MemoryScriptShadowed { path } => write!(
-                formatter,
-                "{} would be linked instead of the memory.x nanoflash writes, since the linker looks first in its working directory, which is the workspace root of the package, or its package directory without a workspace: remove it, or keep it with INCLUDE nanoflash_memory.x and do not call Build::memory",
-                path.display()
-            ),
-        }
-    }
 }
 
 impl fmt::Debug for BuildError {
@@ -148,8 +126,6 @@ impl fmt::Debug for BuildError {
         fmt::Display::fmt(self, formatter)
     }
 }
-
-impl std::error::Error for BuildError {}
 
 /// Where the layout comes from.
 #[derive(Debug, Clone)]

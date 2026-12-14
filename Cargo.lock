@@ -1619,6 +1619,7 @@ name = "nanoflash-build"
 version = "0.2.0"
 dependencies = [
  "nanoflash-layout",
+ "thiserror",
  "toml",
 ]
 
@@ -1657,6 +1658,7 @@ dependencies = [
  "nanoflash-testing",
  "pollster",
  "proptest",
+ "thiserror",
 ]
 
 [[package]]
@@ -1774,6 +1776,7 @@ dependencies = [
  "nanoflash-layout",
  "nanoflash-uf2",
  "pollster",
+ "thiserror",
 ]
 
 [[package]]

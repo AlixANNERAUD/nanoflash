@@ -71,21 +71,14 @@ pub struct Transcript {
 }
 
 /// A line of a transcript that cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("transcript line {line}: {message}")]
 pub struct TranscriptError {
     /// The 1-based line.
     pub line: usize,
     /// What is wrong with it.
     pub message: String,
 }
-
-impl fmt::Display for TranscriptError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "transcript line {}: {}", self.line, self.message)
-    }
-}
-
-impl core::error::Error for TranscriptError {}
 
 pub(crate) fn parse_byte(token: &str) -> Result<u8, String> {
     if !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {

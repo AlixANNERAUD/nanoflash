@@ -15,7 +15,6 @@
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt;
 use nanoflash_layout::manifest::Manifest;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -35,10 +34,11 @@ pub struct PackageBoard {
 }
 
 /// Why the metadata of a package could not be read.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum PackageError {
     /// The `Cargo.toml` could not be read.
+    #[error("cannot read {}: {error}", .path.display())]
     Io {
         /// The `Cargo.toml`.
         path: PathBuf,
@@ -46,6 +46,7 @@ pub enum PackageError {
         error: std::io::Error,
     },
     /// The `Cargo.toml` is not valid TOML, or its metadata is wrong.
+    #[error("{}: {message}", .path.display())]
     Parse {
         /// The `Cargo.toml`.
         path: PathBuf,
@@ -53,21 +54,6 @@ pub enum PackageError {
         message: String,
     },
 }
-
-impl fmt::Display for PackageError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            PackageError::Io { path, error } => {
-                write!(formatter, "cannot read {}: {error}", path.display())
-            }
-            PackageError::Parse { path, message } => {
-                write!(formatter, "{}: {message}", path.display())
-            }
-        }
-    }
-}
-
-impl std::error::Error for PackageError {}
 
 /// The `Cargo.toml` that Cargo names in the variables of `variable`.
 pub fn manifest_from(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {

@@ -13,7 +13,6 @@
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt;
 
 /// The number of regions that the parser keeps (an address with its runs of pages).
 pub const MAXIMUM_REGIONS: usize = 8;
@@ -23,41 +22,34 @@ pub const MAXIMUM_RUNS: usize = 64;
 const ADDRESS_LIMIT: u64 = 1 << 32;
 
 /// Why a memory layout string is not accepted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum LayoutError {
     /// The string does not start with `@`.
+    #[error("does not start with @")]
     NoPrefix,
     /// The string does not follow the grammar.
+    #[error("does not follow the DfuSe grammar")]
     Malformed,
     /// A number is not decimal or hexadecimal, or does not fit in 64 bits.
+    #[error("has a number that is not valid")]
     Number,
     /// A count or a size is zero.
+    #[error("has a count or a size of zero")]
     Zero,
     /// A page is smaller than 2 bytes, the fewest bytes that a device takes in one block.
+    #[error("has a page of 1 byte")]
     SmallPage,
     /// A region reaches above the 32-bit address space, or the sizes overflow.
+    #[error("reaches above the 32-bit address space")]
     AddressRange,
     /// The string has no region, a region has no run, or a region has more runs than this
     /// crate keeps.
+    #[error("has no region, no run, or too many")]
     Count,
     /// Two regions overlap, or they are not in ascending order.
+    #[error("has regions that overlap or are not in ascending order")]
     Overlap,
-}
-
-impl fmt::Display for LayoutError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            LayoutError::NoPrefix => "does not start with @",
-            LayoutError::Malformed => "does not follow the DfuSe grammar",
-            LayoutError::Number => "has a number that is not valid",
-            LayoutError::Zero => "has a count or a size of zero",
-            LayoutError::SmallPage => "has a page of 1 byte",
-            LayoutError::AddressRange => "reaches above the 32-bit address space",
-            LayoutError::Count => "has no region, no run, or too many",
-            LayoutError::Overlap => "has regions that overlap or are not in ascending order",
-        })
-    }
 }
 
 /// What the device allows on a page: the letter `a` to `g` of the string.

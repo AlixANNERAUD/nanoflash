@@ -10,7 +10,6 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 
 /// `bInterfaceClass` of every DFU interface (application specific).
 pub const DFU_CLASS: u8 = 0xfe;
@@ -40,19 +39,23 @@ const CONFIGURATION_LENGTH: usize = 9;
 const FUNCTIONAL_LENGTH: usize = 7;
 
 /// Why bytes of a device are not a descriptor that this crate accepts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum DescriptorError {
     /// The configuration descriptor is shorter than its header or than `wTotalLength` says.
+    #[error("the configuration descriptor is cut short")]
     TruncatedConfiguration,
     /// The first descriptor is not a configuration descriptor.
+    #[error("the descriptor is not a configuration descriptor")]
     NotAConfiguration,
     /// A descriptor has a length that is too short for its type or that reaches past the end.
+    #[error("a descriptor at offset {offset} has a bad length")]
     BadLength {
         /// The offset of the descriptor in the configuration descriptor.
         offset: usize,
     },
     /// Two alternate settings of one interface have the same number.
+    #[error("interface {interface} lists the alternate setting {alternate} twice")]
     DuplicateAlternate {
         /// `bInterfaceNumber`.
         interface: u8,
@@ -60,39 +63,11 @@ pub enum DescriptorError {
         alternate: u8,
     },
     /// The device has more DFU interfaces or alternate settings than this crate keeps.
+    #[error("the device has too many DFU interfaces or alternate settings")]
     TooMany,
     /// A string descriptor is not valid.
+    #[error("a string descriptor is not valid")]
     BadString,
-}
-
-impl fmt::Display for DescriptorError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            DescriptorError::TruncatedConfiguration => {
-                formatter.write_str("the configuration descriptor is cut short")
-            }
-            DescriptorError::NotAConfiguration => {
-                formatter.write_str("the descriptor is not a configuration descriptor")
-            }
-            DescriptorError::BadLength { offset } => {
-                write!(
-                    formatter,
-                    "a descriptor at offset {offset} has a bad length"
-                )
-            }
-            DescriptorError::DuplicateAlternate {
-                interface,
-                alternate,
-            } => write!(
-                formatter,
-                "interface {interface} lists the alternate setting {alternate} twice"
-            ),
-            DescriptorError::TooMany => {
-                formatter.write_str("the device has too many DFU interfaces or alternate settings")
-            }
-            DescriptorError::BadString => formatter.write_str("a string descriptor is not valid"),
-        }
-    }
 }
 
 /// The DFU functional descriptor of an interface.
