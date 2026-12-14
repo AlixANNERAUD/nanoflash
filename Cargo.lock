@@ -1611,6 +1611,7 @@ dependencies = [
  "nanoflash-testing",
  "pollster",
  "serde",
+ "thiserror",
 ]
 
 [[package]]

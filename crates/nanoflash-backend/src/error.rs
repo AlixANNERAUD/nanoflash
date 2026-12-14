@@ -12,11 +12,12 @@ use nanoflash_layout::table::TableError;
 use nanoflash_layout::transport::{TransportError, UsbIdentity};
 
 /// What can go wrong while connecting to a board and writing it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum Error {
     /// The serial port failed.
+    #[error(fmt = fmt_transport)]
     Transport {
         /// What failed.
         error: TransportError,
@@ -24,21 +25,29 @@ pub enum Error {
         during: Option<String>,
     },
     /// The board did not answer a command.
+    #[error("the board did not answer {command}: check the port and the cable, then try again")]
     NoResponse {
         /// The command, such as `GET_SECURITY_INFO`.
         command: &'static str,
     },
     /// The board answered no SYNC after any reset.
+    #[error(
+        "the board did not answer SYNC after {attempts} resets: check the port and the cable, or hold BOOT (GPIO0) while pressing RESET"
+    )]
     NoSync {
         /// The number of resets tried.
         attempts: u8,
     },
     /// The boot log shows the chip started in another mode than download mode.
+    #[error(
+        "the chip booted in mode {boot_mode} instead of download mode: hold BOOT (GPIO0) while pressing RESET, or check the auto-reset circuit"
+    )]
     NotInDownloadMode {
         /// The boot mode from the log, such as `0x8`.
         boot_mode: String,
     },
     /// The ROM loader refused a command.
+    #[error("the ROM loader refused {command}: {} (0x{code:02x})", rom_error(*.code))]
     Rom {
         /// The command.
         command: &'static str,
@@ -46,6 +55,7 @@ pub enum Error {
         code: u8,
     },
     /// The flasher stub that runs on the chip refused a command.
+    #[error("the flasher stub refused {command}: {} (0x{code:02x})", stub_error(*.code))]
     Stub {
         /// The command.
         command: &'static str,
@@ -53,8 +63,10 @@ pub enum Error {
         code: u8,
     },
     /// The chip runs a flasher stub, and the board cannot restart the application.
+    #[error("the chip runs the flasher stub, which cannot restart the application")]
     StubStillRuns,
     /// The board answered a command with something that cannot be its answer.
+    #[error("the board answered {command} with an invalid response: {message}")]
     InvalidResponse {
         /// The command.
         command: &'static str,
@@ -62,16 +74,23 @@ pub enum Error {
         message: String,
     },
     /// The chip could not be identified.
+    #[error(
+        "the chip could not be identified ({detail}): it may be newer than this version of nanoflash"
+    )]
     UnknownChip {
         /// What was read, such as `magic 0x12345678`.
         detail: String,
     },
     /// The chip was identified, and nanoflash does not support it.
+    #[error("the {chip} is not supported by nanoflash")]
     UnsupportedChip {
         /// The chip, such as `esp8266`.
         chip: String,
     },
     /// The reset sequence does not apply to the protocol.
+    #[error(
+        "the {reset} reset does not apply to the {protocol} protocol: choose another reset for the board in the manifest"
+    )]
     UnsupportedReset {
         /// The protocol of the board.
         protocol: Protocol,
@@ -79,6 +98,7 @@ pub enum Error {
         reset: String,
     },
     /// A value does not fit what the protocol can carry.
+    #[error("the {what} 0x{value:x} is beyond what the protocol can address")]
     OutOfRange {
         /// What the value is, such as `application offset`.
         what: String,
@@ -86,16 +106,21 @@ pub enum Error {
         value: u64,
     },
     /// The manifest could not be read.
+    #[error("{error}")]
     Manifest {
         /// What is wrong with it.
         error: ManifestError,
     },
     /// The layout of a board has errors.
+    #[error(fmt = fmt_layout)]
     Layout {
         /// Every problem found.
         errors: Vec<LayoutError>,
     },
     /// The layout file of a board could not be read or parsed.
+    #[error(
+        "the layout file \"{path}\" could not be read: {message}: check the \"layout\" path of the board in the manifest"
+    )]
     LayoutFile {
         /// The path, as written in the manifest.
         path: String,
@@ -103,11 +128,13 @@ pub enum Error {
         message: String,
     },
     /// The partition table cannot be written for the layout.
+    #[error("the partition table cannot be written for the layout: {error}")]
     Table {
         /// What the writer cannot express.
         error: TableError,
     },
     /// An image file could not be read.
+    #[error("the image \"{path}\" could not be read: {message}: check the path in the manifest")]
     ImageSource {
         /// The path, as written in the manifest.
         path: String,
@@ -115,6 +142,7 @@ pub enum Error {
         message: String,
     },
     /// An Intel HEX image is invalid.
+    #[error("the Intel HEX image \"{path}\" is invalid{}: {message}: rebuild it, or give its binary form", Optional(" at line ", .line, ""))]
     IntelHex {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
@@ -125,6 +153,7 @@ pub enum Error {
     },
     /// A valid Intel HEX image does not start where it is written: its addresses are those of
     /// the memory map, the base address of the flash plus the offset it is written at.
+    #[error(fmt = fmt_misplaced_intel_hex)]
     MisplacedIntelHex {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
@@ -139,12 +168,16 @@ pub enum Error {
     },
     /// An image is an ELF file, and this build of nanoflash does not read ELF files (the `elf`
     /// feature).
+    #[error(
+        "the image \"{path}\" is an ELF file, which this build of nanoflash does not read: give its binary image (objcopy -O binary) or its Intel HEX image"
+    )]
     ElfNotEnabled {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
     },
     /// An ELF image cannot be flashed.
     #[cfg(feature = "elf")]
+    #[error("the ELF image \"{path}\" cannot be flashed: {message}")]
     Elf {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
@@ -154,6 +187,7 @@ pub enum Error {
     /// A valid ELF image does not start where it is written: its addresses are those of the
     /// memory map, the base address of the flash plus the offset it is written at.
     #[cfg(feature = "elf")]
+    #[error(fmt = fmt_misplaced_elf)]
     MisplacedElf {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
@@ -168,6 +202,7 @@ pub enum Error {
     },
     /// The image source could not build the Espressif application image of an ELF file.
     #[cfg(feature = "elf")]
+    #[error("the Espressif application image of the ELF file \"{path}\"{} could not be built: {reason}", Optional(" for the partition \"", .partition, "\""))]
     ApplicationImage {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
@@ -180,6 +215,7 @@ pub enum Error {
     /// a partition that is not a `firmware` or `update` partition, or an offset that starts no
     /// partition of the layout.
     #[cfg(feature = "elf")]
+    #[error("the ELF image \"{path}\" is written {}at 0x{offset:x}, but the Espressif bootloader boots only applications from ELF files, in a \"firmware\" or \"update\" partition: give the binary image of the bootloader or of the data", Optional("to the partition \"", .partition, "\" "))]
     ElfNotAnApplication {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
@@ -191,6 +227,7 @@ pub enum Error {
     /// The Espressif application image of an ELF file is written at an offset that is not a
     /// page of the bootloader (a multiple of 0x10000), or that is below the first page.
     #[cfg(feature = "elf")]
+    #[error("the Espressif application image of \"{path}\" goes {}at 0x{offset:x}, but the bootloader maps applications in pages of 0x10000 bytes: place it at a multiple of 0x10000, not below 0x10000", Optional("to the partition \"", .partition, "\" "))]
     MisalignedApplicationImage {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
@@ -200,6 +237,9 @@ pub enum Error {
         offset: u64,
     },
     /// An image does not have the SHA-256 digest the manifest gives.
+    #[error(
+        "the image \"{path}\" has the SHA-256 digest {actual} instead of {expected}: rebuild the image or update the \"sha256\" of the manifest"
+    )]
     ChecksumMismatch {
         /// The path, as written in the manifest.
         path: String,
@@ -209,6 +249,7 @@ pub enum Error {
         actual: String,
     },
     /// The verifier refused an image.
+    #[error("the image \"{path}\" was rejected: {reason}")]
     ImageRejected {
         /// The path, as written in the manifest.
         path: String,
@@ -216,6 +257,9 @@ pub enum Error {
         reason: String,
     },
     /// An image goes to a partition and the board has no layout.
+    #[error(
+        "the board \"{board}\" has a manifest image or erase entry for the partition \"{partition}\" and no layout: add a \"layout\" to the board, or use an \"offset\""
+    )]
     ImageNeedsLayout {
         /// The board.
         board: String,
@@ -223,6 +267,9 @@ pub enum Error {
         partition: String,
     },
     /// An image or an erase entry names a partition the layout does not define.
+    #[error(
+        "the board \"{board}\" has a manifest image or erase entry for the partition \"{partition}\", which its layout does not define"
+    )]
     UnknownPartition {
         /// The board.
         board: String,
@@ -230,6 +277,9 @@ pub enum Error {
         partition: String,
     },
     /// An image starts at an offset the flash cannot erase from.
+    #[error(
+        "the image \"{label}\" starts at offset 0x{offset:x}, which is not a multiple of 0x{required:x}: the bootloader erases whole sectors of 0x{required:x} bytes, so it would erase the bytes before the image; move the image to a multiple of 0x{required:x}"
+    )]
     MisalignedImage {
         /// The image.
         label: String,
@@ -239,6 +289,9 @@ pub enum Error {
         required: u64,
     },
     /// Two images share flash sectors.
+    #[error(
+        "the image \"{first}\" ends at 0x{first_end:x} once rounded up to whole erase sectors, past the start of the image \"{second}\" at 0x{second_offset:x}: move one of the images"
+    )]
     OverlappingImages {
         /// The image that comes first by offset.
         first: String,
@@ -250,6 +303,9 @@ pub enum Error {
         second_offset: u64,
     },
     /// An image does not fit in its partition.
+    #[error(
+        "the image \"{label}\" of 0x{image_size:x} bytes does not fit in the partition \"{partition}\" of 0x{partition_size:x} bytes: enlarge the partition in the layout or shrink the image"
+    )]
     ImageTooLarge {
         /// The image.
         label: String,
@@ -262,12 +318,16 @@ pub enum Error {
     },
     /// An image replaces the partition table of a layout whose partitions grow or move with the
     /// flash of the chip: the table nanoflash generates for the chip would be lost.
+    #[error(
+        "the manifest writes an image to the partition table \"{partition}\", but partitions of the layout grow or move with the flash of the chip, so no fixed table fits every chip: remove the image and let nanoflash generate the table, or give the layout a fixed flash size"
+    )]
     PartitionTableImageForDetectedFlash {
         /// The partition of the table.
         partition: String,
     },
     /// An input tied to flash offsets (an image or an erase entry given by offset, an Intel HEX
     /// image) overlaps a partition that moves with the flash of the chip.
+    #[error("the {what} covers 0x{start:x}..0x{end:x}, which overlaps the partition \"{partition}\" at 0x{partition_offset:x} on 0x{flash_size:x} bytes of flash, but \"{partition}\" moves with the flash of the chip: {}", if *.addresses_in_file { "give the partition a binary image (.bin), targeted by name" } else { "target the partition by name in the manifest" })]
     FixedOffsetOnMovingPartition {
         /// The input, such as `image "image at 0x3f0000"` or `Intel HEX image "core.hex"`.
         what: String,
@@ -285,6 +345,9 @@ pub enum Error {
         addresses_in_file: bool,
     },
     /// An image ends after the end of the flash.
+    #[error(
+        "the image \"{label}\" ends at 0x{end:x}, past the end of the 0x{flash_size:x} bytes of flash of the layout: move the image or enlarge the flash in the layout"
+    )]
     ImageOutsideFlash {
         /// The image.
         label: String,
@@ -294,6 +357,7 @@ pub enum Error {
         flash_size: u64,
     },
     /// An erase entry does not start and end on the erase unit of the flash.
+    #[error("the erase entry \"{entry}\" covers 0x{offset:x}..0x{:x}, which does not start and end on multiples of 0x{required:x}: the flash is erased in whole sectors of 0x{required:x} bytes, so the bytes around the entry would be erased too; align the entry to 0x{required:x}", .offset.saturating_add(*.size))]
     MisalignedErase {
         /// The entry: its partition, or `region at 0x<offset>`.
         entry: String,
@@ -305,6 +369,9 @@ pub enum Error {
         required: u64,
     },
     /// An erase entry ends after the end of the flash of the layout.
+    #[error(
+        "the erase entry \"{entry}\" ends at 0x{end:x}, past the end of the 0x{flash_size:x} bytes of flash of the layout: shrink the entry or enlarge the flash in the layout"
+    )]
     EraseOutsideFlash {
         /// The entry: its partition, or `region at 0x<offset>`.
         entry: String,
@@ -314,6 +381,9 @@ pub enum Error {
         flash_size: u64,
     },
     /// An image or an erase entry ends beyond what the protocol can address.
+    #[error(
+        "the {what} ends at 0x{end:x}, past 0x{limit:x}, the end of what the {protocol} protocol can address: move it below 0x{limit:x}"
+    )]
     OutsideAddressRange {
         /// What ends there, such as `image "application"`.
         what: String,
@@ -325,6 +395,9 @@ pub enum Error {
         protocol: Protocol,
     },
     /// An image or an erase entry ends after the end of the flash the chip reports.
+    #[error(
+        "the {what} ends at 0x{end:x}, past the end of the 0x{flash_size:x} bytes of flash the chip reports, so nothing was erased or written: move it, or connect a board with more flash"
+    )]
     OutsideDetectedFlash {
         /// What ends there, such as `image "application"`.
         what: String,
@@ -334,16 +407,21 @@ pub enum Error {
         flash_size: u64,
     },
     /// The board of the manifest lists no image and no erase entry.
+    #[error(
+        "the board \"{board}\" has no image and no erase entry in the manifest: add an image to write"
+    )]
     NothingToFlash {
         /// The board.
         board: String,
     },
     /// An image file has no byte.
+    #[error("the image \"{path}\" is empty: rebuild it, or remove it from the manifest")]
     EmptyImage {
         /// The path, as written in the manifest.
         path: String,
     },
     /// There is not enough memory for a buffer.
+    #[error("there is not enough memory for the 0x{size:x} bytes of the {what}")]
     OutOfMemory {
         /// What the buffer is for, such as `flash image`.
         what: String,
@@ -351,6 +429,7 @@ pub enum Error {
         size: u64,
     },
     /// The requested board is not in the manifest.
+    #[error("the manifest has no board \"{identifier}\": the boards are {}", .known.join(", "))]
     UnknownBoard {
         /// The requested identifier.
         identifier: String,
@@ -358,16 +437,19 @@ pub enum Error {
         known: Vec<String>,
     },
     /// No board of the manifest suits the device.
+    #[error(fmt = fmt_no_matching_board)]
     NoMatchingBoard {
         /// The USB identity of the device, when it has one.
         identity: Option<UsbIdentity>,
     },
     /// The candidate boards speak several protocols.
+    #[error("the candidate boards speak several protocols ({}): pass --board-identifier", Joined(.protocols))]
     SeveralProtocols {
         /// The protocols.
         protocols: Vec<Protocol>,
     },
     /// Several boards have the detected chip.
+    #[error("several boards have the chip {chip} ({}): pass --board-identifier", .boards.join(", "))]
     SeveralBoards {
         /// The chip.
         chip: String,
@@ -375,25 +457,37 @@ pub enum Error {
         boards: Vec<String>,
     },
     /// The manifest has several boards and none was chosen.
+    #[error("the manifest has several boards ({}): pass --board-identifier", .boards.join(", "))]
     BoardRequired {
         /// The identifiers of the boards.
         boards: Vec<String>,
     },
     /// The protocol of the device cannot be told from its USB identity and none was given.
+    #[error(fmt = fmt_protocol_required)]
     ProtocolRequired {
         /// The USB identity of the device, when it has one.
         identity: Option<UsbIdentity>,
     },
     /// The protocol was not compiled in.
+    #[error("the {protocol} protocol is not enabled in this build of nanoflash")]
     ProtocolNotEnabled {
         /// The protocol.
         protocol: Protocol,
     },
     /// The size of the flash is needed and neither the layout nor the chip gave it.
+    #[error(
+        "the size of the flash is unknown: add a layout to the board, or connect to a chip that reports it"
+    )]
     UnknownFlashSize,
     /// A flash size was given for a board whose layout does not have `size = "detect"`.
+    #[error(
+        "a flash size needs a board with a layout that has size = \"detect\" and a minimum: this board has no layout, so drop the flash size or add such a layout"
+    )]
     FlashSizeNeedsDetectLayout,
     /// The flash of the chip is smaller than the layout.
+    #[error(
+        "the layout needs 0x{layout:x} bytes of flash and the chip has 0x{detected:x}: use a layout that fits, or a board with more flash"
+    )]
     FlashTooSmall {
         /// The flash size of the layout.
         layout: u64,
@@ -401,6 +495,7 @@ pub enum Error {
         detected: u64,
     },
     /// The chip found is not the one of the selected board.
+    #[error("the chip found is {detected} and the selected boards have {}: pass --board-identifier of the right board, or connect the right board", .expected.join(", "))]
     WrongChip {
         /// The chip found.
         detected: String,
@@ -408,6 +503,9 @@ pub enum Error {
         expected: Vec<String>,
     },
     /// The flash does not hold what was written.
+    #[error(
+        "the image \"{label}\" at 0x{offset:x} (0x{size:x} bytes) does not read back as written: the board computed the {checksum} {actual} instead of {expected}: flash again, and check the power supply and the flash size of the board if it fails again"
+    )]
     VerificationFailed {
         /// The image.
         label: String,
@@ -425,6 +523,7 @@ pub enum Error {
         checksum: &'static str,
     },
     /// No bootloader answered: none appeared after the reset, or the port is not one.
+    #[error(fmt = fmt_no_bootloader)]
     NoBootloader {
         /// The USB identity of the bootloader device waited for after the reset, such as
         /// `2341:005a`; `None` when the port itself did not answer as a bootloader.
@@ -439,22 +538,32 @@ pub enum Error {
         rates: Vec<u32>,
     },
     /// A backend was asked to erase, write, verify, read or reset before a successful `connect`.
+    #[error(
+        "the {protocol} backend was asked to erase, write, verify, read or reset before it connected, so nothing was sent to the board: call connect first"
+    )]
     NotConnected {
         /// The protocol of the backend.
         protocol: Protocol,
     },
     /// The bootloader lacks the commands nanoflash needs.
+    #[error(
+        "the bootloader says \"{version}\" and lacks Arduino's SAM-BA extensions X, Y and Z, which nanoflash needs: update the bootloader, or flash with bossac"
+    )]
     UnsupportedBootloader {
         /// What the bootloader says of its version.
         version: String,
     },
     /// The USB identity the bootloader of a device shows is unknown, so the device cannot be
     /// reopened after the reset.
+    #[error("the USB identity of the bootloader of the device {:04x}:{:04x} is unknown: list it in \"bootloader-devices\" of the board, or double-tap the reset button and pass the bootloader's port", .identity.vendor, .identity.product)]
     UnknownBootloaderDevice {
         /// The USB identity of the device running its application.
         identity: UsbIdentity,
     },
     /// An image or an erase entry starts in the flash the bootloader protects.
+    #[error(
+        "the {what} starts at 0x{offset:x}, below 0x{writable_from:x}: the bootloader occupies the flash below 0x{writable_from:x} and does not write it; remove it from the manifest or move it to 0x{writable_from:x} or above"
+    )]
     BelowWritableFlash {
         /// What starts there, such as `image "bootloader"`.
         what: String,
@@ -465,6 +574,7 @@ pub enum Error {
     },
     /// An image or an erase entry ends in the flash the bootloader occupies at the top of the
     /// flash.
+    #[error(fmt = fmt_above_writable_flash)]
     AboveWritableFlash {
         /// What ends there, such as `image "application"`.
         what: String,
@@ -476,6 +586,9 @@ pub enum Error {
         protocol: Protocol,
     },
     /// The flash read back differs from what was written.
+    #[error(
+        "the image \"{label}\" does not read back as written: the byte at 0x{offset:x} is 0x{actual:02x} instead of 0x{expected:02x}: flash again; if it fails at the same place, the lock bits of the chip protect that part of the flash"
+    )]
     ReadBackDiffers {
         /// The image.
         label: String,
@@ -488,6 +601,9 @@ pub enum Error {
     },
     /// An erase region stops before the end of flash, and the bootloader only erases from an
     /// offset to the end of flash.
+    #[error(
+        "the erase entry \"{entry}\" covers 0x{offset:x}..0x{end:x}, and the bootloader of the {chip} erases from an offset to the end of flash, so erasing it would also erase 0x{end:x}..0x{flash_size:x}; it was not erased: make the erase entry end at 0x{flash_size:x}, or remove it from the manifest"
+    )]
     EraseShortOfFlashEnd {
         /// The chip, such as `samd21g18a`.
         chip: String,
@@ -502,6 +618,9 @@ pub enum Error {
     },
     /// An image comes after an image written above it, and the bootloader erases from the
     /// start of an image to the end of flash before writing it.
+    #[error(
+        "the image \"{label}\" at 0x{offset:x} is written after an image above it, and the bootloader of the {chip} erases from 0x{offset:x} to the end of flash before writing it, which would erase that image, so it was not written: write the images in order of offset"
+    )]
     ImageBelowWritten {
         /// The chip, such as `samd21g18a`.
         chip: String,
@@ -513,6 +632,9 @@ pub enum Error {
     /// A page would be programmed where the bootloader does not erase it first: the wiring
     /// bootloader of the Mega 2560 erases one page per page programmed, in order from 0x0,
     /// wherever the programmed page goes.
+    #[error(
+        "the {what} programs the page at 0x{offset:x}, but the STK500v2 bootloader of the Mega 2560 erases one page per page programmed, in order from 0x0 wherever the page goes, and erases 0x{erases_next:x} next: the page at 0x{offset:x} would not be erased, or another would be; nothing was written: write the images as one run from 0x0 in order of offset and erase only from 0x0, or first erase every page the bootloader erases (--erase-all)"
+    )]
     PageOutOfEraseOrder {
         /// What programs the page, such as `image "application"` or `erase region at 0x1000`.
         what: String,
@@ -522,6 +644,7 @@ pub enum Error {
         erases_next: u64,
     },
     /// The protocol has no way to read the flash.
+    #[error(fmt = fmt_read_not_supported)]
     ReadNotSupported {
         /// The protocol of the board.
         protocol: Protocol,
@@ -541,6 +664,9 @@ pub enum Error {
         range: Option<(u64, u64)>,
     },
     /// A range to read ends after the end of the flash.
+    #[error(
+        "the range 0x{start:x}..0x{end:x} ends past the end of the 0x{flash_size:x} bytes of flash: choose a range inside the flash"
+    )]
     ReadOutsideFlash {
         /// The flash offset of the first byte asked for.
         start: u64,
@@ -550,6 +676,7 @@ pub enum Error {
         flash_size: u64,
     },
     /// A partition to read is not in the layout of the board.
+    #[error(fmt = fmt_read_partition)]
     ReadPartition {
         /// The board.
         board: String,
@@ -559,6 +686,7 @@ pub enum Error {
         known: Vec<String>,
     },
     /// The destination of a read refused the bytes.
+    #[error("the bytes read from the flash at 0x{offset:x} could not be stored: {message}")]
     ReadOutput {
         /// The flash offset of the chunk that failed.
         offset: u64,
@@ -566,6 +694,9 @@ pub enum Error {
         message: String,
     },
     /// The bytes of a read do not match the checksum the board computes over the same flash.
+    #[error(
+        "the 0x{size:x} bytes read at 0x{offset:x} have the {checksum} {read}, but the board computed {computed} over the same flash: the transfer is corrupt, or the bootloader hides its flash, so the read was stopped: try again, and check the cable"
+    )]
     ReadChecksumMismatch {
         /// The flash offset of the part checked.
         offset: u64,
@@ -581,6 +712,7 @@ pub enum Error {
     /// A UF2 file cannot be built or written. The text is made by the crate `nanoflash-uf2` or
     /// by the code that copies the file, so that this enum stays small.
     #[cfg(feature = "uf2")]
+    #[error("{message}")]
     Uf2 {
         /// What went wrong, with the addresses involved.
         message: String,
@@ -590,6 +722,7 @@ pub enum Error {
     /// A USB DFU device refused a request or answered in a way that the engine does not accept.
     /// The text is made by the crate `nanoflash-dfu`, so that this enum stays small.
     #[cfg(feature = "dfu")]
+    #[error("{message}")]
     Dfu {
         /// What went wrong, with the addresses involved.
         message: String,
@@ -720,655 +853,323 @@ impl Error {
     }
 }
 
-impl fmt::Display for Error {
+/// A part of a message that exists only when its value does: the text before the value, the
+/// value, and the text after it.
+struct Optional<'a, T>(&'a str, &'a Option<T>, &'a str);
+
+impl<T: fmt::Display> fmt::Display for Optional<'_, T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Transport { error, during } => {
-                write!(formatter, "{error}")?;
-                if let Some(during) = during {
-                    write!(formatter, " while {during}")?;
-                }
-                if *error == TransportError::Disconnected {
-                    formatter.write_str(": check the cable and the port, then try again")?;
-                }
-                Ok(())
-            }
-            Error::NoResponse { command } => write!(
-                formatter,
-                "the board did not answer {command}: check the port and the cable, then try again"
-            ),
-            Error::NoSync { attempts } => write!(
-                formatter,
-                "the board did not answer SYNC after {attempts} resets: check the port and the cable, or hold BOOT (GPIO0) while pressing RESET"
-            ),
-            Error::NotInDownloadMode { boot_mode } => write!(
-                formatter,
-                "the chip booted in mode {boot_mode} instead of download mode: hold BOOT (GPIO0) while pressing RESET, or check the auto-reset circuit"
-            ),
-            Error::Rom { command, code } => write!(
-                formatter,
-                "the ROM loader refused {command}: {} (0x{code:02x})",
-                rom_error(*code)
-            ),
-            Error::Stub { command, code } => write!(
-                formatter,
-                "the flasher stub refused {command}: {} (0x{code:02x})",
-                stub_error(*code)
-            ),
-            Error::StubStillRuns => formatter.write_str(
-                "the chip runs the flasher stub, which cannot restart the application",
-            ),
-            Error::InvalidResponse { command, message } => write!(
-                formatter,
-                "the board answered {command} with an invalid response: {message}"
-            ),
-            Error::UnknownChip { detail } => write!(
-                formatter,
-                "the chip could not be identified ({detail}): it may be newer than this version of nanoflash"
-            ),
-            Error::UnsupportedChip { chip } => {
-                write!(formatter, "the {chip} is not supported by nanoflash")
-            }
-            Error::UnsupportedReset { protocol, reset } => write!(
-                formatter,
-                "the {reset} reset does not apply to the {protocol} protocol: choose another reset for the board in the manifest"
-            ),
-            Error::OutOfRange { what, value } => write!(
-                formatter,
-                "the {what} 0x{value:x} is beyond what the protocol can address"
-            ),
-            Error::Manifest { error } => write!(formatter, "{error}"),
-            Error::Layout { errors } => {
-                for (index, error) in errors.iter().enumerate() {
-                    if index > 0 {
-                        formatter.write_str("\n")?;
-                    }
-                    write!(formatter, "{error}")?;
-                }
-                Ok(())
-            }
-            Error::LayoutFile { path, message } => write!(
-                formatter,
-                "the layout file \"{path}\" could not be read: {message}: check the \"layout\" path of the board in the manifest"
-            ),
-            Error::Table { error } => write!(
-                formatter,
-                "the partition table cannot be written for the layout: {error}"
-            ),
-            Error::ImageSource { path, message } => write!(
-                formatter,
-                "the image \"{path}\" could not be read: {message}: check the path in the manifest"
-            ),
-            Error::ChecksumMismatch {
-                path,
-                expected,
-                actual,
-            } => write!(
-                formatter,
-                "the image \"{path}\" has the SHA-256 digest {actual} instead of {expected}: rebuild the image or update the \"sha256\" of the manifest"
-            ),
-            Error::IntelHex {
-                path,
-                line,
-                message,
-            } => {
-                write!(formatter, "the Intel HEX image \"{path}\" is invalid")?;
-                if let Some(line) = line {
-                    write!(formatter, " at line {line}")?;
-                }
-                write!(
-                    formatter,
-                    ": {message}: rebuild it, or give its binary form"
-                )
-            }
-            Error::MisplacedIntelHex {
-                path,
-                start,
-                expected,
-                base_address,
-                partition,
-            } => {
-                write!(
-                    formatter,
-                    "the Intel HEX image \"{path}\" starts at 0x{start:x}, but "
-                )?;
-                match partition {
-                    Some(partition) => write!(
-                        formatter,
-                        "the partition \"{partition}\" it is written to starts at 0x{expected:x}"
-                    )?,
-                    None => write!(formatter, "the manifest places it at 0x{expected:x}")?,
-                }
-                match (start.checked_sub(*base_address), partition) {
-                    (Some(offset), Some(_)) => write!(
-                        formatter,
-                        ": fix the partition of the image (it starts at the flash offset 0x{offset:x}), or rebuild it for that partition"
-                    ),
-                    (Some(offset), None) => write!(
-                        formatter,
-                        ": fix the offset of the image to 0x{offset:x}, or name the partition that starts there"
-                    ),
-                    (None, _) => write!(
-                        formatter,
-                        ": it starts below the flash, which starts at 0x{base_address:x}: rebuild it for this board, or fix the base address of the layout"
-                    ),
-                }
-            }
-            Error::ElfNotEnabled { path } => write!(
-                formatter,
-                "the image \"{path}\" is an ELF file, which this build of nanoflash does not read: give its binary image (objcopy -O binary) or its Intel HEX image"
-            ),
-            #[cfg(feature = "elf")]
-            Error::Elf { path, message } => write!(
-                formatter,
-                "the ELF image \"{path}\" cannot be flashed: {message}"
-            ),
-            #[cfg(feature = "elf")]
-            Error::MisplacedElf {
-                path,
-                start,
-                expected,
-                base_address,
-                partition,
-            } => {
-                write!(
-                    formatter,
-                    "the ELF image \"{path}\" starts at 0x{start:x}, but "
-                )?;
-                match partition {
-                    Some(partition) => write!(
-                        formatter,
-                        "the partition \"{partition}\" it is written to starts at 0x{expected:x}"
-                    )?,
-                    None => write!(formatter, "the manifest places it at 0x{expected:x}")?,
-                }
-                match (start.checked_sub(*base_address), partition) {
-                    (Some(offset), Some(_)) => write!(
-                        formatter,
-                        ": link it for that partition (memory.x), or fix the partition of the image (it starts at the flash offset 0x{offset:x})"
-                    ),
-                    (Some(offset), None) => write!(
-                        formatter,
-                        ": fix the offset of the image to 0x{offset:x}, or name the partition that starts there"
-                    ),
-                    (None, _) => write!(
-                        formatter,
-                        ": it starts below the flash, which starts at 0x{base_address:x}: link it for this board, or fix the base address of the layout"
-                    ),
-                }
-            }
-            #[cfg(feature = "elf")]
-            Error::ApplicationImage {
-                path,
-                partition,
-                reason,
-            } => {
-                write!(
-                    formatter,
-                    "the Espressif application image of the ELF file \"{path}\""
-                )?;
-                if let Some(partition) = partition {
-                    write!(formatter, " for the partition \"{partition}\"")?;
-                }
-                write!(formatter, " could not be built: {reason}")
-            }
-            #[cfg(feature = "elf")]
-            Error::ElfNotAnApplication {
-                path,
-                partition,
-                offset,
-            } => {
-                write!(formatter, "the ELF image \"{path}\" is written ")?;
-                if let Some(partition) = partition {
-                    write!(formatter, "to the partition \"{partition}\" ")?;
-                }
-                write!(
-                    formatter,
-                    "at 0x{offset:x}, but the Espressif bootloader boots only applications from ELF files, in a \"firmware\" or \"update\" partition: give the binary image of the bootloader or of the data"
-                )
-            }
-            #[cfg(feature = "elf")]
-            Error::MisalignedApplicationImage {
-                path,
-                partition,
-                offset,
-            } => {
-                write!(
-                    formatter,
-                    "the Espressif application image of \"{path}\" goes "
-                )?;
-                if let Some(partition) = partition {
-                    write!(formatter, "to the partition \"{partition}\" ")?;
-                }
-                write!(
-                    formatter,
-                    "at 0x{offset:x}, but the bootloader maps applications in pages of 0x10000 bytes: place it at a multiple of 0x10000, not below 0x10000"
-                )
-            }
-            Error::ImageRejected { path, reason } => {
-                write!(formatter, "the image \"{path}\" was rejected: {reason}")
-            }
-            #[cfg(feature = "uf2")]
-            Error::Uf2 { message, .. } => formatter.write_str(message),
-            #[cfg(feature = "dfu")]
-            Error::Dfu { message, .. } => formatter.write_str(message),
-            Error::ImageNeedsLayout { board, partition } => write!(
-                formatter,
-                "the board \"{board}\" has a manifest image or erase entry for the partition \"{partition}\" and no layout: add a \"layout\" to the board, or use an \"offset\""
-            ),
-            Error::UnknownPartition { board, partition } => write!(
-                formatter,
-                "the board \"{board}\" has a manifest image or erase entry for the partition \"{partition}\", which its layout does not define"
-            ),
-            Error::MisalignedImage {
-                label,
-                offset,
-                required,
-            } => write!(
-                formatter,
-                "the image \"{label}\" starts at offset 0x{offset:x}, which is not a multiple of 0x{required:x}: the bootloader erases whole sectors of 0x{required:x} bytes, so it would erase the bytes before the image; move the image to a multiple of 0x{required:x}"
-            ),
-            Error::OverlappingImages {
-                first,
-                second,
-                first_end,
-                second_offset,
-            } => write!(
-                formatter,
-                "the image \"{first}\" ends at 0x{first_end:x} once rounded up to whole erase sectors, past the start of the image \"{second}\" at 0x{second_offset:x}: move one of the images"
-            ),
-            Error::ImageTooLarge {
-                label,
-                partition,
-                image_size,
-                partition_size,
-            } => write!(
-                formatter,
-                "the image \"{label}\" of 0x{image_size:x} bytes does not fit in the partition \"{partition}\" of 0x{partition_size:x} bytes: enlarge the partition in the layout or shrink the image"
-            ),
-            Error::PartitionTableImageForDetectedFlash { partition } => write!(
-                formatter,
-                "the manifest writes an image to the partition table \"{partition}\", but partitions of the layout grow or move with the flash of the chip, so no fixed table fits every chip: remove the image and let nanoflash generate the table, or give the layout a fixed flash size"
-            ),
-            Error::FixedOffsetOnMovingPartition {
-                what,
-                start,
-                end,
-                partition,
-                partition_offset,
-                flash_size,
-                addresses_in_file,
-            } => {
-                write!(
-                    formatter,
-                    "the {what} covers 0x{start:x}..0x{end:x}, which overlaps the partition \"{partition}\" at 0x{partition_offset:x} on 0x{flash_size:x} bytes of flash, but \"{partition}\" moves with the flash of the chip: "
-                )?;
-                formatter.write_str(if *addresses_in_file {
-                    "give the partition a binary image (.bin), targeted by name"
-                } else {
-                    "target the partition by name in the manifest"
-                })
-            }
-            Error::ImageOutsideFlash {
-                label,
-                end,
-                flash_size,
-            } => write!(
-                formatter,
-                "the image \"{label}\" ends at 0x{end:x}, past the end of the 0x{flash_size:x} bytes of flash of the layout: move the image or enlarge the flash in the layout"
-            ),
-            Error::MisalignedErase {
-                entry,
-                offset,
-                size,
-                required,
-            } => write!(
-                formatter,
-                "the erase entry \"{entry}\" covers 0x{offset:x}..0x{:x}, which does not start and end on multiples of 0x{required:x}: the flash is erased in whole sectors of 0x{required:x} bytes, so the bytes around the entry would be erased too; align the entry to 0x{required:x}",
-                offset.saturating_add(*size)
-            ),
-            Error::EraseOutsideFlash {
-                entry,
-                end,
-                flash_size,
-            } => write!(
-                formatter,
-                "the erase entry \"{entry}\" ends at 0x{end:x}, past the end of the 0x{flash_size:x} bytes of flash of the layout: shrink the entry or enlarge the flash in the layout"
-            ),
-            Error::OutsideAddressRange {
-                what,
-                end,
-                limit,
-                protocol,
-            } => write!(
-                formatter,
-                "the {what} ends at 0x{end:x}, past 0x{limit:x}, the end of what the {protocol} protocol can address: move it below 0x{limit:x}"
-            ),
-            Error::OutsideDetectedFlash {
-                what,
-                end,
-                flash_size,
-            } => write!(
-                formatter,
-                "the {what} ends at 0x{end:x}, past the end of the 0x{flash_size:x} bytes of flash the chip reports, so nothing was erased or written: move it, or connect a board with more flash"
-            ),
-            Error::NothingToFlash { board } => write!(
-                formatter,
-                "the board \"{board}\" has no image and no erase entry in the manifest: add an image to write"
-            ),
-            Error::EmptyImage { path } => write!(
-                formatter,
-                "the image \"{path}\" is empty: rebuild it, or remove it from the manifest"
-            ),
-            Error::OutOfMemory { what, size } => write!(
-                formatter,
-                "there is not enough memory for the 0x{size:x} bytes of the {what}"
-            ),
-            Error::UnknownBoard { identifier, known } => write!(
-                formatter,
-                "the manifest has no board \"{identifier}\": the boards are {}",
-                known.join(", ")
-            ),
-            Error::NoMatchingBoard { identity } => {
-                match identity {
-                    Some(identity) => write!(
-                        formatter,
-                        "no board of the manifest matches the device {:04x}:{:04x}",
-                        identity.vendor, identity.product
-                    )?,
-                    None => formatter.write_str(
-                        "no board of the manifest suits a device without a USB identity",
-                    )?,
-                }
-                formatter.write_str(": pass --board-identifier, or list the device in the manifest")
-            }
-            Error::SeveralProtocols { protocols } => {
-                formatter.write_str("the candidate boards speak several protocols (")?;
-                for (index, protocol) in protocols.iter().enumerate() {
-                    if index > 0 {
-                        formatter.write_str(", ")?;
-                    }
-                    write!(formatter, "{protocol}")?;
-                }
-                formatter.write_str("): pass --board-identifier")
-            }
-            Error::SeveralBoards { chip, boards } => write!(
-                formatter,
-                "several boards have the chip {chip} ({}): pass --board-identifier",
-                boards.join(", ")
-            ),
-            Error::BoardRequired { boards } => write!(
-                formatter,
-                "the manifest has several boards ({}): pass --board-identifier",
-                boards.join(", ")
-            ),
-            Error::ProtocolRequired { identity } => {
-                match identity {
-                    Some(identity) => write!(
-                        formatter,
-                        "the protocol of the device {:04x}:{:04x} is unknown",
-                        identity.vendor, identity.product
-                    )?,
-                    None => formatter.write_str("the protocol of the device is unknown")?,
-                }
-                formatter.write_str(": pass --protocol")
-            }
-            Error::ProtocolNotEnabled { protocol } => write!(
-                formatter,
-                "the {protocol} protocol is not enabled in this build of nanoflash"
-            ),
-            Error::UnknownFlashSize => formatter.write_str(
-                "the size of the flash is unknown: add a layout to the board, or connect to a chip that reports it",
-            ),
-            Error::FlashSizeNeedsDetectLayout => formatter.write_str(
-                "a flash size needs a board with a layout that has size = \"detect\" and a minimum: this board has no layout, so drop the flash size or add such a layout",
-            ),
-            Error::FlashTooSmall { layout, detected } => write!(
-                formatter,
-                "the layout needs 0x{layout:x} bytes of flash and the chip has 0x{detected:x}: use a layout that fits, or a board with more flash"
-            ),
-            Error::WrongChip { detected, expected } => write!(
-                formatter,
-                "the chip found is {detected} and the selected boards have {}: pass --board-identifier of the right board, or connect the right board",
-                expected.join(", ")
-            ),
-            Error::VerificationFailed {
-                label,
-                offset,
-                size,
-                expected,
-                actual,
-                checksum,
-            } => write!(
-                formatter,
-                "the image \"{label}\" at 0x{offset:x} (0x{size:x} bytes) does not read back as written: the board computed the {checksum} {actual} instead of {expected}: flash again, and check the power supply and the flash size of the board if it fails again"
-            ),
-            Error::NoBootloader {
-                waited_for,
-                reset,
-                protocol,
-                rates,
-            } => match protocol {
-                // The Espressif backend reports `NoSync` instead.
-                Protocol::Espressif | Protocol::Samba => match (waited_for, reset) {
-                    (Some(filter), Some("touch-1200")) => write!(
-                        formatter,
-                        "no bootloader device matching {filter} appeared within 15 s after the 1200-baud touch: double-tap the reset button of the board (its LED pulses in the bootloader), then try again"
-                    ),
-                    (Some(filter), Some(reset)) => write!(
-                        formatter,
-                        "no bootloader device matching {filter} appeared within 15 s after the reset sequence \"{reset}\" of the board: check the reset sequence of the board in the manifest, or double-tap the reset button of the board (its LED pulses in the bootloader) and try again"
-                    ),
-                    (Some(filter), None) => write!(
-                        formatter,
-                        "no bootloader device matching {filter} appeared within 15 s after the reset: double-tap the reset button of the board (its LED pulses in the bootloader), then try again"
-                    ),
-                    (None, _) => formatter.write_str(
-                        "no SAM-BA bootloader answered on the port: double-tap the reset button of the board (its LED pulses in the bootloader), then try again with the port it shows",
-                    ),
-                },
-                Protocol::Avr109 => match (waited_for, reset) {
-                    (Some(filter), Some("touch-1200")) => write!(
-                        formatter,
-                        "no bootloader device matching {filter} appeared after the 1200-baud touch: press the reset button of the board once (its LED pulses for 8 s in the bootloader), then try again with the port it shows"
-                    ),
-                    (Some(filter), Some(reset)) => write!(
-                        formatter,
-                        "no bootloader device matching {filter} appeared after the reset sequence \"{reset}\" of the board: check the reset sequence of the board in the manifest, or press the reset button of the board once (its LED pulses for 8 s in the bootloader) and try again with the port it shows"
-                    ),
-                    (Some(filter), None) => write!(
-                        formatter,
-                        "no bootloader device matching {filter} appeared after the reset: press the reset button of the board once (its LED pulses for 8 s in the bootloader), then try again with the port it shows"
-                    ),
-                    (None, _) => formatter.write_str(
-                        "no AVR109 bootloader answered on the port: press the reset button of the board once (its LED pulses for 8 s in the bootloader), then try again with the port it shows",
-                    ),
-                },
-                Protocol::Stk500v1 | Protocol::Stk500v2 => {
-                    let name = if *protocol == Protocol::Stk500v1 {
-                        "STK500v1"
-                    } else {
-                        "STK500v2"
-                    };
-                    write!(formatter, "no {name} bootloader answered on the port")?;
-                    let mut rates = rates.iter();
-                    if let Some(first) = rates.next() {
-                        write!(formatter, " at {first}")?;
-                        for rate in rates {
-                            write!(formatter, " and {rate}")?;
-                        }
-                        formatter.write_str(" baud")?;
-                    }
-                    if *reset == Some("custom") {
-                        formatter.write_str(
-                            " after the reset sequence \"custom\" of the board: check the port and the cable and the reset sequence of the board in the manifest, or press the reset button of the board just before flashing",
-                        )
-                    } else if *reset == Some("none") {
-                        formatter.write_str(
-                            " with the reset sequence \"none\" of the board, which does not reset it: press the reset button of the board just before flashing, or check the port and the cable",
-                        )
-                    } else {
-                        formatter.write_str(
-                            ": check the port and the cable, or press the reset button of the board just before flashing (its automatic reset through DTR may be missing)",
-                        )
-                    }
-                }
-                // A protocol that this match does not know yet: the generic message.
-                _ => write!(formatter, "no {protocol} bootloader answered on the port"),
-            },
-            Error::NotConnected { protocol } => write!(
-                formatter,
-                "the {protocol} backend was asked to erase, write, verify, read or reset before it connected, so nothing was sent to the board: call connect first"
-            ),
-            Error::UnsupportedBootloader { version } => write!(
-                formatter,
-                "the bootloader says \"{version}\" and lacks Arduino's SAM-BA extensions X, Y and Z, which nanoflash needs: update the bootloader, or flash with bossac"
-            ),
-            Error::UnknownBootloaderDevice { identity } => write!(
-                formatter,
-                "the USB identity of the bootloader of the device {:04x}:{:04x} is unknown: list it in \"bootloader-devices\" of the board, or double-tap the reset button and pass the bootloader's port",
-                identity.vendor, identity.product
-            ),
-            Error::BelowWritableFlash {
-                what,
-                offset,
-                writable_from,
-            } => write!(
-                formatter,
-                "the {what} starts at 0x{offset:x}, below 0x{writable_from:x}: the bootloader occupies the flash below 0x{writable_from:x} and does not write it; remove it from the manifest or move it to 0x{writable_from:x} or above"
-            ),
-            Error::AboveWritableFlash {
-                what,
-                end,
-                writable_to,
-                protocol: Protocol::Stk500v2,
-            } => write!(
-                formatter,
-                "the {what} ends at 0x{end:x}, past 0x{writable_to:x}: the STK500v2 bootloader of the Mega 2560 erases pages only below 0x{writable_to:x}, 16 KiB under the end of flash although it occupies only the last 8 KiB, so the pages past 0x{writable_to:x} would be programmed without being erased; remove it from the manifest or make it end at 0x{writable_to:x} or below"
-            ),
-            Error::AboveWritableFlash {
-                what,
-                end,
-                writable_to,
-                ..
-            } => write!(
-                formatter,
-                "the {what} ends at 0x{end:x}, past 0x{writable_to:x}: the bootloader occupies the flash from 0x{writable_to:x} and does not write it; remove it from the manifest or make it end at 0x{writable_to:x} or below"
-            ),
-            Error::ReadBackDiffers {
-                label,
-                offset,
-                expected,
-                actual,
-            } => write!(
-                formatter,
-                "the image \"{label}\" does not read back as written: the byte at 0x{offset:x} is 0x{actual:02x} instead of 0x{expected:02x}: flash again; if it fails at the same place, the lock bits of the chip protect that part of the flash"
-            ),
-            Error::EraseShortOfFlashEnd {
-                chip,
-                entry,
-                offset,
-                end,
-                flash_size,
-            } => write!(
-                formatter,
-                "the erase entry \"{entry}\" covers 0x{offset:x}..0x{end:x}, and the bootloader of the {chip} erases from an offset to the end of flash, so erasing it would also erase 0x{end:x}..0x{flash_size:x}; it was not erased: make the erase entry end at 0x{flash_size:x}, or remove it from the manifest"
-            ),
-            Error::ImageBelowWritten {
-                chip,
-                label,
-                offset,
-            } => write!(
-                formatter,
-                "the image \"{label}\" at 0x{offset:x} is written after an image above it, and the bootloader of the {chip} erases from 0x{offset:x} to the end of flash before writing it, which would erase that image, so it was not written: write the images in order of offset"
-            ),
-            Error::PageOutOfEraseOrder {
-                what,
-                offset,
-                erases_next,
-            } => write!(
-                formatter,
-                "the {what} programs the page at 0x{offset:x}, but the STK500v2 bootloader of the Mega 2560 erases one page per page programmed, in order from 0x0 wherever the page goes, and erases 0x{erases_next:x} next: the page at 0x{offset:x} would not be erased, or another would be; nothing was written: write the images as one run from 0x0 in order of offset and erase only from 0x0, or first erase every page the bootloader erases (--erase-all)"
-            ),
-            Error::ReadNotSupported {
-                protocol,
-                chip,
-                secure_download_mode,
-                partition,
-                range,
-            } => {
-                write!(formatter, "the {protocol} protocol cannot read the flash")?;
-                if let Some(partition) = partition {
-                    write!(formatter, " of the partition \"{partition}\"")?;
-                }
-                if let Some((start, end)) = range {
-                    write!(formatter, " at 0x{start:x}..0x{end:x}")?;
-                }
-                formatter.write_str(": ")?;
-                match (*secure_download_mode, protocol, chip) {
-                    (true, _, Some(chip)) => write!(
-                        formatter,
-                        "the {chip} is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port"
-                    ),
-                    (true, _, None) => formatter.write_str(
-                        "the chip is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port",
-                    ),
-                    (false, Protocol::Samba, Some(chip)) => write!(
-                        formatter,
-                        "the bootloader of the {chip} has no command that reads the flash, it only computes a CRC-16 of it: read it with a debug probe"
-                    ),
-                    (false, _, Some(chip)) => write!(
-                        formatter,
-                        "the bootloader of the {chip} has no command that reads the flash"
-                    ),
-                    (false, _, None) => formatter
-                        .write_str("the bootloader has no command that reads the flash"),
-                }
-            }
-            Error::ReadOutsideFlash {
-                start,
-                end,
-                flash_size,
-            } => write!(
-                formatter,
-                "the range 0x{start:x}..0x{end:x} ends past the end of the 0x{flash_size:x} bytes of flash: choose a range inside the flash"
-            ),
-            Error::ReadPartition {
-                board,
-                partition,
-                known,
-            } if known.is_empty() => write!(
-                formatter,
-                "the board \"{board}\" has no layout, so it has no partition \"{partition}\": add a \"layout\" to the board, or read a range of flash"
-            ),
-            Error::ReadPartition {
-                board,
-                partition,
-                known,
-            } => write!(
-                formatter,
-                "the layout of the board \"{board}\" has no partition \"{partition}\": the partitions are {}",
-                known.join(", ")
-            ),
-            Error::ReadOutput { offset, message } => write!(
-                formatter,
-                "the bytes read from the flash at 0x{offset:x} could not be stored: {message}"
-            ),
-            Error::ReadChecksumMismatch {
-                offset,
-                size,
-                read,
-                computed,
-                checksum,
-            } => write!(
-                formatter,
-                "the 0x{size:x} bytes read at 0x{offset:x} have the {checksum} {read}, but the board computed {computed} over the same flash: the transfer is corrupt, or the bootloader hides its flash, so the read was stopped: try again, and check the cable"
-            ),
+        match self.1 {
+            Some(value) => write!(formatter, "{}{value}{}", self.0, self.2),
+            None => Ok(()),
         }
     }
 }
 
-impl core::error::Error for Error {}
+/// Values separated by commas.
+struct Joined<'a, T>(&'a [T]);
+
+impl<T: fmt::Display> fmt::Display for Joined<'_, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, value) in self.0.iter().enumerate() {
+            if index > 0 {
+                formatter.write_str(", ")?;
+            }
+            write!(formatter, "{value}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The message of a manifest that has no board for the device.
+fn fmt_no_matching_board(
+    identity: &Option<UsbIdentity>,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    match identity {
+        Some(identity) => write!(
+            formatter,
+            "no board of the manifest matches the device {:04x}:{:04x}",
+            identity.vendor, identity.product
+        )?,
+        None => {
+            formatter.write_str("no board of the manifest suits a device without a USB identity")?
+        }
+    }
+    formatter.write_str(": pass --board-identifier, or list the device in the manifest")
+}
+
+/// The message of a device whose protocol is not known.
+fn fmt_protocol_required(
+    identity: &Option<UsbIdentity>,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    match identity {
+        Some(identity) => write!(
+            formatter,
+            "the protocol of the device {:04x}:{:04x} is unknown",
+            identity.vendor, identity.product
+        )?,
+        None => formatter.write_str("the protocol of the device is unknown")?,
+    }
+    formatter.write_str(": pass --protocol")
+}
+
+/// The message of an error of the serial port, with what was being done and a hint.
+fn fmt_transport(
+    error: &TransportError,
+    during: &Option<String>,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    write!(formatter, "{error}{}", Optional(" while ", during, ""))?;
+    if *error == TransportError::Disconnected {
+        formatter.write_str(": check the cable and the port, then try again")?;
+    }
+    Ok(())
+}
+
+/// The message of the problems of a layout: one line for each.
+fn fmt_layout(errors: &[LayoutError], formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    for (index, error) in errors.iter().enumerate() {
+        if index > 0 {
+            formatter.write_str("\n")?;
+        }
+        write!(formatter, "{error}")?;
+    }
+    Ok(())
+}
+
+/// The start of the message of an image whose first address is not where it is written.
+fn fmt_misplaced_head(
+    formatter: &mut fmt::Formatter<'_>,
+    image: &str,
+    path: &str,
+    start: u64,
+    expected: u64,
+    partition: &Option<String>,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "the {image} image \"{path}\" starts at 0x{start:x}, but "
+    )?;
+    match partition {
+        Some(partition) => write!(
+            formatter,
+            "the partition \"{partition}\" it is written to starts at 0x{expected:x}"
+        ),
+        None => write!(formatter, "the manifest places it at 0x{expected:x}"),
+    }
+}
+
+/// The message of an Intel HEX image that does not start where it is written.
+fn fmt_misplaced_intel_hex(
+    path: &str,
+    start: &u64,
+    expected: &u64,
+    base_address: &u64,
+    partition: &Option<String>,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    fmt_misplaced_head(formatter, "Intel HEX", path, *start, *expected, partition)?;
+    match (start.checked_sub(*base_address), partition) {
+        (Some(offset), Some(_)) => write!(
+            formatter,
+            ": fix the partition of the image (it starts at the flash offset 0x{offset:x}), or rebuild it for that partition"
+        ),
+        (Some(offset), None) => write!(
+            formatter,
+            ": fix the offset of the image to 0x{offset:x}, or name the partition that starts there"
+        ),
+        (None, _) => write!(
+            formatter,
+            ": it starts below the flash, which starts at 0x{base_address:x}: rebuild it for this board, or fix the base address of the layout"
+        ),
+    }
+}
+
+/// The message of an ELF image that does not start where it is written.
+#[cfg(feature = "elf")]
+fn fmt_misplaced_elf(
+    path: &str,
+    start: &u64,
+    expected: &u64,
+    base_address: &u64,
+    partition: &Option<String>,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    fmt_misplaced_head(formatter, "ELF", path, *start, *expected, partition)?;
+    match (start.checked_sub(*base_address), partition) {
+        (Some(offset), Some(_)) => write!(
+            formatter,
+            ": link it for that partition (memory.x), or fix the partition of the image (it starts at the flash offset 0x{offset:x})"
+        ),
+        (Some(offset), None) => write!(
+            formatter,
+            ": fix the offset of the image to 0x{offset:x}, or name the partition that starts there"
+        ),
+        (None, _) => write!(
+            formatter,
+            ": it starts below the flash, which starts at 0x{base_address:x}: link it for this board, or fix the base address of the layout"
+        ),
+    }
+}
+
+/// The message of a read that the protocol cannot do.
+fn fmt_read_not_supported(
+    protocol: &Protocol,
+    chip: &Option<String>,
+    secure_download_mode: &bool,
+    partition: &Option<String>,
+    range: &Option<(u64, u64)>,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    write!(formatter, "the {protocol} protocol cannot read the flash")?;
+    if let Some(partition) = partition {
+        write!(formatter, " of the partition \"{partition}\"")?;
+    }
+    if let Some((start, end)) = range {
+        write!(formatter, " at 0x{start:x}..0x{end:x}")?;
+    }
+    formatter.write_str(": ")?;
+    match (*secure_download_mode, protocol, chip) {
+        (true, _, Some(chip)) => write!(
+            formatter,
+            "the {chip} is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port"
+        ),
+        (true, _, None) => formatter.write_str(
+            "the chip is in secure download mode, and its ROM loader has no command that reads the flash in this mode: no tool can read the flash through the serial port",
+        ),
+        (false, Protocol::Samba, Some(chip)) => write!(
+            formatter,
+            "the bootloader of the {chip} has no command that reads the flash, it only computes a CRC-16 of it: read it with a debug probe"
+        ),
+        (false, _, Some(chip)) => write!(
+            formatter,
+            "the bootloader of the {chip} has no command that reads the flash"
+        ),
+        (false, _, None) => formatter.write_str("the bootloader has no command that reads the flash"),
+    }
+}
+
+/// The message of a partition to read that is not in the layout.
+fn fmt_read_partition(
+    board: &str,
+    partition: &str,
+    known: &[String],
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    if known.is_empty() {
+        write!(
+            formatter,
+            "the board \"{board}\" has no layout, so it has no partition \"{partition}\": add a \"layout\" to the board, or read a range of flash"
+        )
+    } else {
+        write!(
+            formatter,
+            "the layout of the board \"{board}\" has no partition \"{partition}\": the partitions are {}",
+            known.join(", ")
+        )
+    }
+}
+
+/// The message of an image or an erase entry that ends past what the bootloader writes.
+fn fmt_above_writable_flash(
+    what: &str,
+    end: &u64,
+    writable_to: &u64,
+    protocol: &Protocol,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    if *protocol == Protocol::Stk500v2 {
+        write!(
+            formatter,
+            "the {what} ends at 0x{end:x}, past 0x{writable_to:x}: the STK500v2 bootloader of the Mega 2560 erases pages only below 0x{writable_to:x}, 16 KiB under the end of flash although it occupies only the last 8 KiB, so the pages past 0x{writable_to:x} would be programmed without being erased; remove it from the manifest or make it end at 0x{writable_to:x} or below"
+        )
+    } else {
+        write!(
+            formatter,
+            "the {what} ends at 0x{end:x}, past 0x{writable_to:x}: the bootloader occupies the flash from 0x{writable_to:x} and does not write it; remove it from the manifest or make it end at 0x{writable_to:x} or below"
+        )
+    }
+}
+
+/// The message of a bootloader that did not answer. The hint depends on the protocol.
+fn fmt_no_bootloader(
+    waited_for: &Option<String>,
+    reset: &Option<&'static str>,
+    protocol: &Protocol,
+    rates: &[u32],
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    match protocol {
+        // The Espressif backend reports `NoSync` instead.
+        Protocol::Espressif | Protocol::Samba => match (waited_for, reset) {
+            (Some(filter), Some("touch-1200")) => write!(
+                formatter,
+                "no bootloader device matching {filter} appeared within 15 s after the 1200-baud touch: double-tap the reset button of the board (its LED pulses in the bootloader), then try again"
+            ),
+            (Some(filter), Some(reset)) => write!(
+                formatter,
+                "no bootloader device matching {filter} appeared within 15 s after the reset sequence \"{reset}\" of the board: check the reset sequence of the board in the manifest, or double-tap the reset button of the board (its LED pulses in the bootloader) and try again"
+            ),
+            (Some(filter), None) => write!(
+                formatter,
+                "no bootloader device matching {filter} appeared within 15 s after the reset: double-tap the reset button of the board (its LED pulses in the bootloader), then try again"
+            ),
+            (None, _) => formatter.write_str(
+                "no SAM-BA bootloader answered on the port: double-tap the reset button of the board (its LED pulses in the bootloader), then try again with the port it shows",
+            ),
+        },
+        Protocol::Avr109 => match (waited_for, reset) {
+            (Some(filter), Some("touch-1200")) => write!(
+                formatter,
+                "no bootloader device matching {filter} appeared after the 1200-baud touch: press the reset button of the board once (its LED pulses for 8 s in the bootloader), then try again with the port it shows"
+            ),
+            (Some(filter), Some(reset)) => write!(
+                formatter,
+                "no bootloader device matching {filter} appeared after the reset sequence \"{reset}\" of the board: check the reset sequence of the board in the manifest, or press the reset button of the board once (its LED pulses for 8 s in the bootloader) and try again with the port it shows"
+            ),
+            (Some(filter), None) => write!(
+                formatter,
+                "no bootloader device matching {filter} appeared after the reset: press the reset button of the board once (its LED pulses for 8 s in the bootloader), then try again with the port it shows"
+            ),
+            (None, _) => formatter.write_str(
+                "no AVR109 bootloader answered on the port: press the reset button of the board once (its LED pulses for 8 s in the bootloader), then try again with the port it shows",
+            ),
+        },
+        Protocol::Stk500v1 | Protocol::Stk500v2 => {
+            let name = if *protocol == Protocol::Stk500v1 {
+                "STK500v1"
+            } else {
+                "STK500v2"
+            };
+            write!(formatter, "no {name} bootloader answered on the port")?;
+            let mut rates = rates.iter();
+            if let Some(first) = rates.next() {
+                write!(formatter, " at {first}")?;
+                for rate in rates {
+                    write!(formatter, " and {rate}")?;
+                }
+                formatter.write_str(" baud")?;
+            }
+            if *reset == Some("custom") {
+                formatter.write_str(
+                    " after the reset sequence \"custom\" of the board: check the port and the cable and the reset sequence of the board in the manifest, or press the reset button of the board just before flashing",
+                )
+            } else if *reset == Some("none") {
+                formatter.write_str(
+                    " with the reset sequence \"none\" of the board, which does not reset it: press the reset button of the board just before flashing, or check the port and the cable",
+                )
+            } else {
+                formatter.write_str(
+                    ": check the port and the cable, or press the reset button of the board just before flashing (its automatic reset through DTR may be missing)",
+                )
+            }
+        }
+        // A protocol that this match does not know yet: the generic message.
+        _ => write!(formatter, "no {protocol} bootloader answered on the port"),
+    }
+}
 
 /// The meaning of an Espressif ROM loader error code.
 pub(crate) fn rom_error(code: u8) -> &'static str {
