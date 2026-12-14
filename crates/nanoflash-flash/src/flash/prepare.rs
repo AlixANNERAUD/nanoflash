@@ -80,18 +80,24 @@ pub enum ImagePlacement {
 }
 
 /// Something the user may want to know, which does not stop the flash.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum Warning {
     /// An image of the manifest replaces the partition table nanoflash generates from the layout,
     /// and differs from it.
+    #[error(
+        "the image for the partition \"{partition}\" differs from the partition table generated from the layout: the board will boot with the table of the image"
+    )]
     PartitionTableDiffers {
         /// The partition of the table.
         partition: String,
     },
     /// An image of the manifest replaces the partition table, and the table could not be generated
     /// from the layout to compare with.
+    #[error(
+        "the image for the partition \"{partition}\" was not compared with the partition table of the layout, which cannot be generated: {message}"
+    )]
     PartitionTableNotChecked {
         /// The partition of the table.
         partition: String,
@@ -100,24 +106,37 @@ pub enum Warning {
     },
     /// The chip is in secure download mode, whose ROM loader refuses `SPI_FLASH_MD5`: what was
     /// written was not read back.
+    #[error(
+        "the chip is in secure download mode, whose ROM loader refuses to compute MD5 digests of the flash: what was written was not verified"
+    )]
     NotVerifiedInSecureDownloadMode,
     /// A UF2 bootloader restarts after it takes the file, so nothing was read back: the drive
     /// that went away is the only sign that every block arrived.
     #[cfg(feature = "uf2")]
+    #[error(
+        "a UF2 bootloader restarts after it takes the file, so nothing was read back: the drive went away, which means that the bootloader took every block"
+    )]
     NotVerifiedUf2,
     /// A DFU device cannot send its flash back, or waits for a bus reset after the download and
     /// then does not answer a read: what was written was not verified.
     #[cfg(feature = "dfu")]
+    #[error(
+        "the DFU device cannot send its flash back (it does not upload, or it waits for a bus reset after the download), so what was written was not verified"
+    )]
     NotVerifiedDfu,
     /// The flush of the file to a UF2 drive failed after every byte was written and the drive went
     /// away: the bootloader restarted when it had the last block, so the file counts as accepted.
     #[cfg(feature = "uf2")]
+    #[error(
+        "the flush ended with an error ({message}) after the drive went away: the bootloader restarts when it has the last block, so the file counts as accepted; a cable that was pulled out during the flush looks the same, so check that the board runs the new firmware"
+    )]
     Uf2WriteEndedWithError {
         /// The error of the write.
         message: String,
     },
     /// The bootloader erased from the lowest image to the end of flash before writing it (the
     /// SAMD21's `X`), unasked: what was stored there besides the images is gone.
+    #[error(fmt = fmt_erases_to_end)]
     ErasesToEnd {
         /// The flash offset of the lowest image, where the erase started.
         from: u64,
@@ -128,6 +147,7 @@ pub enum Warning {
     },
     /// The chip has more flash than the minimum of a `detect` layout: the partitions that grow
     /// with the flash are larger than on the minimum.
+    #[error(fmt = fmt_partitions_grew)]
     PartitionsGrew {
         /// The flash size the chip reported.
         flash_size: u64,
@@ -140,6 +160,7 @@ pub enum Warning {
     },
     /// The chip has more flash than the minimum of a `detect` layout: the partitions that move
     /// with the flash start elsewhere than on the minimum.
+    #[error(fmt = fmt_partitions_moved)]
     PartitionsMoved {
         /// The flash size the chip reported.
         flash_size: u64,
@@ -149,12 +170,16 @@ pub enum Warning {
         partitions: Vec<MovedPartition>,
     },
     /// The chip did not report its flash size: a `detect` layout stays resolved for its minimum.
+    #[error(
+        "the chip did not report its flash size, so the layout was resolved for its minimum of 0x{minimum_flash_size:x} bytes: the partitions that grow with the flash have their smallest size"
+    )]
     FlashSizeNotDetected {
         /// The minimum flash size of the layout.
         minimum_flash_size: u64,
     },
     /// The board could not be reset into its application after a read. The bytes read are
     /// complete: only the board stays in its bootloader.
+    #[error("the board did not leave its bootloader ({message}): press its reset button")]
     ResetFailed {
         /// The error of the reset.
         message: String,
@@ -163,6 +188,7 @@ pub enum Warning {
     /// (for the AVR protocols, the data, EEPROM, fuse and lock spaces from `0x800000`). They are
     /// not written.
     #[cfg(feature = "elf")]
+    #[error(fmt = fmt_elf_segments_not_written)]
     ElfSegmentsNotWritten {
         /// The path, as written in the manifest, or the file given to the command line.
         path: String,
@@ -185,117 +211,93 @@ fn write_list<T>(
     Ok(())
 }
 
-impl fmt::Display for Warning {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Warning::PartitionTableDiffers { partition } => write!(
-                formatter,
-                "the image for the partition \"{partition}\" differs from the partition table generated from the layout: the board will boot with the table of the image"
-            ),
-            Warning::PartitionTableNotChecked { partition, message } => write!(
-                formatter,
-                "the image for the partition \"{partition}\" was not compared with the partition table of the layout, which cannot be generated: {message}"
-            ),
-            Warning::NotVerifiedInSecureDownloadMode => formatter.write_str(
-                "the chip is in secure download mode, whose ROM loader refuses to compute MD5 digests of the flash: what was written was not verified",
-            ),
-            #[cfg(feature = "uf2")]
-            Warning::NotVerifiedUf2 => formatter.write_str(
-                "a UF2 bootloader restarts after it takes the file, so nothing was read back: the drive went away, which means that the bootloader took every block",
-            ),
-            #[cfg(feature = "dfu")]
-            Warning::NotVerifiedDfu => formatter.write_str(
-                "the DFU device cannot send its flash back (it does not upload, or it waits for a bus reset after the download), so what was written was not verified",
-            ),
-            #[cfg(feature = "uf2")]
-            Warning::Uf2WriteEndedWithError { message } => write!(
-                formatter,
-                "the flush ended with an error ({message}) after the drive went away: the bootloader restarts when it has the last block, so the file counts as accepted; a cable that was pulled out during the flush looks the same, so check that the board runs the new firmware"
-            ),
-            Warning::ErasesToEnd {
-                from,
-                to,
-                partitions,
-            } => {
-                write!(
-                    formatter,
-                    "the bootloader erased the flash from 0x{from:x} to its end at 0x{to:x} before writing, so what was stored there besides the images is gone"
-                )?;
-                write_list(
-                    formatter,
-                    partitions,
-                    ", including the partitions ",
-                    |formatter, partition| write!(formatter, "\"{partition}\""),
-                )
-            }
-            Warning::PartitionsGrew {
-                flash_size,
-                minimum_flash_size,
-                partitions,
-                protocol,
-            } => {
-                write!(
-                    formatter,
-                    "the chip has 0x{flash_size:x} bytes of flash, more than the minimum of 0x{minimum_flash_size:x} of the layout, so partitions grew"
-                )?;
-                write_list(formatter, partitions, ": ", |formatter, partition| {
-                    write!(
-                        formatter,
-                        "\"{}\" from 0x{:x} to 0x{:x} bytes",
-                        partition.name, partition.size_at_minimum, partition.size
-                    )
-                })?;
-                if *protocol == Protocol::Espressif {
-                    formatter.write_str(
-                        "; the bootloader image must be built for this flash size or with flash size detection",
-                    )?;
-                }
-                Ok(())
-            }
-            Warning::PartitionsMoved {
-                flash_size,
-                minimum_flash_size,
-                partitions,
-            } => {
-                write!(
-                    formatter,
-                    "on the 0x{flash_size:x} bytes of flash of the chip, partitions start elsewhere than on the minimum of 0x{minimum_flash_size:x}"
-                )?;
-                write_list(formatter, partitions, ": ", |formatter, partition| {
-                    write!(
-                        formatter,
-                        "\"{}\" at 0x{:x} instead of 0x{:x}",
-                        partition.name, partition.offset, partition.offset_at_minimum
-                    )
-                })?;
-                formatter.write_str(
-                    "; data stored there by a firmware for another flash size is not where the layout now puts it",
-                )
-            }
-            Warning::FlashSizeNotDetected { minimum_flash_size } => write!(
-                formatter,
-                "the chip did not report its flash size, so the layout was resolved for its minimum of 0x{minimum_flash_size:x} bytes: the partitions that grow with the flash have their smallest size"
-            ),
-            Warning::ResetFailed { message } => write!(
-                formatter,
-                "the board did not leave its bootloader ({message}): press its reset button"
-            ),
-            #[cfg(feature = "elf")]
-            Warning::ElfSegmentsNotWritten { path, segments } => {
-                write!(
-                    formatter,
-                    "the ELF image \"{path}\" has segments outside the program memory, which are not written"
-                )?;
-                write_list(formatter, segments, ": ", |formatter, segment| {
-                    write!(
-                        formatter,
-                        "{} at 0x{:x}..0x{:x}",
-                        segment.sections, segment.start, segment.end
-                    )
-                })
-            }
-        }
+/// The message of an erase that went to the end of the flash.
+fn fmt_erases_to_end(
+    from: &u64,
+    to: &u64,
+    partitions: &[String],
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "the bootloader erased the flash from 0x{from:x} to its end at 0x{to:x} before writing, so what was stored there besides the images is gone"
+    )?;
+    write_list(
+        formatter,
+        partitions,
+        ", including the partitions ",
+        |formatter, partition| write!(formatter, "\"{partition}\""),
+    )
+}
+
+/// The message of partitions that grew with the flash of the chip.
+fn fmt_partitions_grew(
+    flash_size: &u64,
+    minimum_flash_size: &u64,
+    partitions: &[GrownPartition],
+    protocol: &Protocol,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "the chip has 0x{flash_size:x} bytes of flash, more than the minimum of 0x{minimum_flash_size:x} of the layout, so partitions grew"
+    )?;
+    write_list(formatter, partitions, ": ", |formatter, partition| {
+        write!(
+            formatter,
+            "\"{}\" from 0x{:x} to 0x{:x} bytes",
+            partition.name, partition.size_at_minimum, partition.size
+        )
+    })?;
+    if *protocol == Protocol::Espressif {
+        formatter.write_str(
+            "; the bootloader image must be built for this flash size or with flash size detection",
+        )?;
     }
+    Ok(())
+}
+
+/// The message of partitions that moved with the flash of the chip.
+fn fmt_partitions_moved(
+    flash_size: &u64,
+    minimum_flash_size: &u64,
+    partitions: &[MovedPartition],
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "on the 0x{flash_size:x} bytes of flash of the chip, partitions start elsewhere than on the minimum of 0x{minimum_flash_size:x}"
+    )?;
+    write_list(formatter, partitions, ": ", |formatter, partition| {
+        write!(
+            formatter,
+            "\"{}\" at 0x{:x} instead of 0x{:x}",
+            partition.name, partition.offset, partition.offset_at_minimum
+        )
+    })?;
+    formatter.write_str(
+        "; data stored there by a firmware for another flash size is not where the layout now puts it",
+    )
+}
+
+/// The message of the segments of an ELF image that are outside the program memory.
+#[cfg(feature = "elf")]
+fn fmt_elf_segments_not_written(
+    path: &str,
+    segments: &[ElfSegment],
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "the ELF image \"{path}\" has segments outside the program memory, which are not written"
+    )?;
+    write_list(formatter, segments, ": ", |formatter, segment| {
+        write!(
+            formatter,
+            "{} at 0x{:x}..0x{:x}",
+            segment.sections, segment.start, segment.end
+        )
+    })
 }
 
 /// A region of flash to erase, checked.

@@ -11,7 +11,6 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 
 use object::elf::{FileHeader32, FileHeader64, PT_LOAD, SHF_ALLOC, SHT_NOBITS};
 use object::read::elf::{FileHeader, ProgramHeader, SectionHeader};
@@ -42,15 +41,17 @@ pub struct ElfImage {
 }
 
 /// Why an ELF file cannot be decoded.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ElfError {
     /// The file is not valid, or cannot be written to the flash as it is.
+    #[error("{message}")]
     Invalid {
         /// What is wrong.
         message: String,
     },
     /// There is not enough memory for the image.
+    #[error("there is not enough memory for 0x{size:x} bytes")]
     OutOfMemory {
         /// The size of the image in bytes.
         size: u64,
@@ -66,17 +67,6 @@ impl ElfError {
 
     fn unreadable(error: object::Error) -> Self {
         ElfError::invalid(format!("it is not an ELF file that can be read: {error}"))
-    }
-}
-
-impl fmt::Display for ElfError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ElfError::Invalid { message } => formatter.write_str(message),
-            ElfError::OutOfMemory { size } => {
-                write!(formatter, "there is not enough memory for 0x{size:x} bytes")
-            }
-        }
     }
 }
 

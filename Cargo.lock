@@ -1688,6 +1688,7 @@ dependencies = [
  "proptest",
  "serde",
  "sha2",
+ "thiserror",
 ]
 
 [[package]]

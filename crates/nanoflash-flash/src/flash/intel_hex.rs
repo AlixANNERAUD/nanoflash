@@ -23,10 +23,11 @@ pub struct IntelHexImage {
 }
 
 /// Why Intel HEX text cannot be decoded.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum IntelHexError {
     /// The text is not a valid image.
+    #[error(fmt = fmt_invalid)]
     Invalid {
         /// The 1-based line the problem is on; `None` when it is about the whole file.
         line: Option<usize>,
@@ -34,6 +35,7 @@ pub enum IntelHexError {
         message: String,
     },
     /// There is not enough memory for the image.
+    #[error("there is not enough memory for 0x{size:x} bytes")]
     OutOfMemory {
         /// The size of the image in bytes.
         size: u64,
@@ -49,23 +51,15 @@ impl IntelHexError {
     }
 }
 
-impl fmt::Display for IntelHexError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            IntelHexError::Invalid {
-                line: Some(line),
-                message,
-            } => {
-                write!(formatter, "line {line}: {message}")
-            }
-            IntelHexError::Invalid {
-                line: None,
-                message,
-            } => formatter.write_str(message),
-            IntelHexError::OutOfMemory { size } => {
-                write!(formatter, "there is not enough memory for 0x{size:x} bytes")
-            }
-        }
+/// The message of an invalid image: the line comes first when the problem is on one line.
+fn fmt_invalid(
+    line: &Option<usize>,
+    message: &str,
+    formatter: &mut fmt::Formatter<'_>,
+) -> fmt::Result {
+    match line {
+        Some(line) => write!(formatter, "line {line}: {message}"),
+        None => formatter.write_str(message),
     }
 }
 
