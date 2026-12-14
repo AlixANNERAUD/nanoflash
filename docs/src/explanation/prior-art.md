@@ -195,11 +195,11 @@ drive (File System Access API) needs tests on hardware first.
 | FAT image | [fatfs](https://crates.io/crates/fatfs) 0.3.6 | MIT | 0.4 (unreleased) |
 | LittleFS image | [littlefs2](https://crates.io/crates/littlefs2) 0.8.1 | MIT OR Apache-2.0 | yes, but wraps C (`littlefs2-sys`) |
 
-`esp-idf-part` needs `std`, and both the Espressif table (32-byte entries plus an MD5 row) and
-the MBR (four 16-byte entries) are small fixed formats, so nanoflash writes them itself, `no_std`,
-and uses `esp-idf-part`, `mbrman`, ESP-IDF's `gen_esp32part.py` and `sfdisk` in tests to read its
-output back. LittleFS image building stays native only (C toolchain); the browser accepts an
-image built elsewhere.
+`esp-idf-part` needs `std`, and the Espressif table (32-byte entries plus an MD5 row) is a small
+fixed format, so nanoflash writes it itself, `no_std`. The MBR writer builds the record with the
+structures of `mbrman`, which is `no_std`. Tests use `esp-idf-part`, `mbrman`, ESP-IDF's
+`gen_esp32part.py` and `sfdisk` to read the output back. LittleFS image building stays native
+only (C toolchain); the browser accepts an image built elsewhere.
 
 ## Transports
 

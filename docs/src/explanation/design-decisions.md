@@ -94,10 +94,14 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 | STK500v1, STK500v2, AVR109 | none: no crate is `no_std`, asynchronous over our transport and permissively licensed | Our own code, written from Atmel's application notes AVR061, AVR068 and AVR109 and from observing the bootloaders. avrdude, Optiboot, ATmegaBOOT, the wiring bootloader and Caterina (GPL) are behaviour references only. No code is ported. |
 | Intel HEX | `ihex` as a test-only dependency, to read the fixture back | A decoder of about 300 lines: `ihex` needs `std`. |
 | Espressif partition table | `md-5` | About 100 lines: 32-byte entries and the MD5 row. `esp-idf-part` (needs `std`, `regex`, `deku`) is a test-only dependency that reads the output back. |
-| MBR | none | About 50 lines: four 16-byte entries and the signature. `mbrman` is a test-only dependency. |
+| MBR | `mbrman` (optional, feature `table-mbr`): the header and entry structures and the byte layout of the 512-byte record | About 130 lines: the choice of the entries, the checks and the CHS and LBA values. A test reads the output back with `mbrman`. |
 | USB DFU | `dfu-core` as a test-only reference, not at run time (see "USB devices" below) | The DFU 1.1 and DfuSe engine in its own `no_std` crate, over the USB transport traits. |
 | UF2 | none: `uftwo` is MPL-2.0, its writer needs `std` and its functions can panic; `uf2_block` has one release, from 2020. `uf2-decode` is a test-only dependency that reads our files back. | Encoder, decoder, family table, `INFO_UF2.TXT` reader and drive traits in `nanoflash-uf2`. TinyUF2, the Adafruit nRF52 bootloader and the Pico SDK are behaviour references only. |
 | CMSIS-DAP (later) | `probe-rs` natively; none in the browser | Glue in the command. |
+
+Two small tasks use a crate instead of code of our own. `thiserror` (without `std`) writes the
+`Display` and `Error` implementations of the error types of the library. `percent-encoding` encodes
+the path and the query of the requests of `run --remote`.
 
 `espflash` as a dependency was considered: it builds for WebAssembly without its serial feature.
 But it would bring `regex`, `deku`, `object` and `esp-idf-part` into the bundle for about 40 lines
