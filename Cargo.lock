@@ -1780,6 +1780,7 @@ version = "0.2.0"
 dependencies = [
  "nanoflash-layout",
  "proptest",
+ "thiserror",
  "uf2-decode",
 ]
 
