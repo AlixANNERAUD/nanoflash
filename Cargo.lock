@@ -1636,6 +1636,7 @@ dependencies = [
  "getargs-derive",
  "jiff",
  "nanoflash",
+ "percent-encoding",
  "pollster",
  "proptest",
  "rustls",

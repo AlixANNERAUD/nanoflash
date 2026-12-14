@@ -29,6 +29,7 @@ use crate::monitor::lines::{MALFORMED_TEXT, Record, defmt_text, json_line};
 use crate::output::{Failure, Mode, render};
 use client::{Method, Request, Response};
 use input::{ByteSource, Bytes, InputForwarder, Lines};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
@@ -662,18 +663,17 @@ struct Target {
     busy: bool,
 }
 
-/// Percent-encodes `text` for a path segment or a query value: every byte except the unreserved
+/// The characters that stay as they are in a path segment or a query value: the unreserved
 /// characters of RFC 3986.
+const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// Percent-encodes `text` for a path segment or a query value.
 fn percent_encode(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            encoded.push(char::from(byte));
-        } else {
-            let _ = write!(encoded, "%{byte:02X}");
-        }
-    }
-    encoded
+    utf8_percent_encode(text, UNRESERVED).to_string()
 }
 
 /// The name of a target, checked. The server uses the same rule: letters, digits, `.`, `_` and
@@ -1835,6 +1835,11 @@ mod tests {
         assert_eq!(percent_encode("a b&c=d/e?f#g"), "a%20b%26c%3Dd%2Fe%3Ff%23g");
         assert_eq!(percent_encode("é+%"), "%C3%A9%2B%25");
         assert_eq!(percent_encode(""), "");
+        assert_eq!(
+            percent_encode("日本 \u{1F600}"),
+            "%E6%97%A5%E6%9C%AC%20%F0%9F%98%80"
+        );
+        assert_eq!(percent_encode("\u{0}\u{7f}\n"), "%00%7F%0A");
     }
 
     #[test]
