@@ -1,0 +1,3 @@
+# Constructed by hand. A device that prints one line and nothing else.
+! signals dtr=0 rts=0
+< "boot\r\n"

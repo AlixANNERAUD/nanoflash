@@ -1,0 +1,12 @@
+# Constructed by hand. A device that boots slowly: it prints a first prompt while it still starts services, and the real prompt after 80 ms of boot messages. The transcript holds one write: the script must not answer the first prompt.
+! signals dtr=0 rts=0
+< "login: "
+< "[    1.0] starting services\r\n"
+! timeout
+! timeout
+! timeout
+! timeout
+< "[    2.0] services ready\r\n"
+< "login: "
+> "root\r"
+< "Welcome\r\n"

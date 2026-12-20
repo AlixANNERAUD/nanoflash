@@ -1,0 +1,7 @@
+# Constructed by hand. A device that prints its prompt twice, 20 ms apart. The transcript holds one write: the script answers the last prompt once.
+! signals dtr=0 rts=0
+< "login: "
+! timeout
+< "login: "
+> "root\r"
+< "Welcome\r\n"

@@ -1,0 +1,8 @@
+# Constructed by hand. A device that prints one line and then stays quiet for 100 ms.
+! signals dtr=0 rts=0
+< "boot\r\n"
+! timeout
+! timeout
+! timeout
+! timeout
+! timeout
