@@ -66,6 +66,8 @@ git_tag_name = "v{{ version }}"
 release-plz then finds their last release from the tag of `nanoflash`. Without this line, every
 release of the command also releases the library. The line was added after `v0.1.3`, the first
 tag that contains these crates: with an older tag, release-plz stops with `cannot find package`.
+`nanoflash-uf2`, `nanoflash-dfu` and `nanoflash-native-usb` got the line after `v0.3.0`, the
+first tag that contains them.
 A new crate behind the facade gets the line only after the first tag that contains it: while no
 tag contains the crate, release-plz stops with `cannot find package`.
 
