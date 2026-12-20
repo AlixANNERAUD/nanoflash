@@ -5,6 +5,117 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/AlixANNERAUD/nanoflash/compare/v0.2.0...v0.3.0) - 2026-12-14
+
+### Added
+
+- *(uf2)* write UF2 files
+- *(uf2)* read UF2 files
+- *(testing)* read USB transcripts
+- *(testing)* load a memory of the DFU simulator
+- *(native-usb)* add the host USB transport over nusb
+- *(layout)* add the uf2 protocol
+- *(flash)* flash UF2 boards through a drive
+- *(dfu)* check the plan of a flash against the pages of the device
+- *(dfu)* erase the pages of a DfuSe device
+- *(dfu)* write images and leave the DFU mode over DfuSe
+- *(dfu)* download an image to a DFU 1.1 device
+- *(dfu)* verify and read the flash over DFU_UPLOAD
+- *(dfu)* tell the page that the backend erases for a flash offset
+- *(backend)* add the errors of the flasher stub
+- *(cli)* build UF2 files with image build
+- *(backend)* touch at 1200 baud before a UF2 drive
+- *(dfu)* add the request layer and the bounded status polling
+- *(espressif)* read the flash through the flasher stub
+- *(flash)* pass the option no_stub to the Espressif backend
+- *(uf2)* add the table of chip families and the facade feature
+- *(uf2)* read INFO_UF2.TXT and add the volume traits
+- *(testing)* add a fake UF2 drive
+- *(flash)* accept UF2 images for every protocol
+- *(native)* find UF2 drives as directories
+- *(examples)* add UF2 boards, among them the ESP32-S3 with TinyUF2
+- *(web)* offer UF2 files as a download
+- *(layout)* add the USB control-transfer transport
+- *(testing)* replay USB transcripts
+- *(testing)* record USB sessions
+- *(native-usb)* add the facade feature native-usb
+- *(layout)* select USB devices by interface
+- *(layout)* select USB interfaces by protocol
+- *(layout)* add the dfu protocol and the dfu-detach reset
+- *(dfu)* parse the descriptors of a DFU device
+- *(dfu)* parse DfuSe memory layout strings
+- *(testing)* add a DFU device simulator
+- *(testing)* simulate DfuSe and its faults in the DFU simulator
+- *(dfu)* connect to a DFU device and detach an application
+- *(flash)* flash, read and detect a DFU board over USB
+
+### Changed
+
+- *(uf2)* write the error messages with thiserror
+- *(layout)* write the error messages with thiserror
+- *(flash)* make PreparedImage non-exhaustive with data_regions always present
+- *(flash)* make the flash sequence generic over the backend
+- *(flash)* share the flash and read sequences through a Session trait
+- *(flash)* write the messages of Warning and of the image errors with thiserror
+- write the other library error messages with thiserror
+- *(flash)* gate the UF2 variants behind the uf2 feature
+- *(backend)* write the error messages with thiserror
+
+### Documentation
+
+- update the reference and the project guide for the stub read
+- give the right reason why a fallback without reset lines fails
+- describe UF2 support in the reference and the design
+- describe how to flash a DFU board
+
+### Fixed
+
+- *(testing)* refuse a USB request above 65535 bytes in the recorder
+- *(testing)* compare USB sleeps in milliseconds and shorten long divergences
+- *(testing)* refuse a long USB request in the replay
+- *(native-usb)* describe a reset on Windows and a stalled alternate setting
+- *(native-usb)* say when a device is present but its interfaces do not match
+- *(testing)* record the subclass 00 that a reopen line writes for a protocol alone
+- *(cli)* check images before the touch and refuse read and run for UF2 boards
+- *(native)* wait with the sleep of the drive in is_present
+- *(dfu)* set the address pointer before a short block
+- *(dfu)* erase again the pages of a write that failed, and name one offset per erase
+- *(dfu)* detach only when no other device is in the DFU mode, and accept a device that drops the request
+- *(dfu)* accept a device that is silent in dfuMANIFEST
+- *(dfu)* check every page of an erase entry before the first erase
+- *(dfu)* wait by time only and tolerate a stall of the status while busy
+- *(dfu)* bring the device to idle before the leave command, and small checks
+- *(dfu)* follow the new erase unit in a test and as_chunks in the oracle
+- *(dfu)* wait for the DFU device with one deadline for all filters
+- *(dfu)* refuse a one-byte last block on a page that cannot be erased
+- *(dfu)* refuse a DfuSe page of 1 byte
+- *(layout)* lower the erase unit of DFU to 0x80
+- *(espressif)* make the stub read follow esptool in four cases
+- *(flash)* accept a UF2 write error only after the whole file was handed over
+- *(flash)* check where a UF2 image goes and what its file covers
+- *(flash)* improve the board choice and the report of a UF2 flash
+- *(flash)* pad every UF2 segment to the erase unit
+- *(uf2)* harden the decoder, the family rule and the drive checks
+- *(flash)* pad UF2 segments only for the families that lose the bytes around a block
+- *(flash)* check the last block of every UF2 family and keep sparse files valid
+- *(flash)* join touching UF2 pieces and check the base address against the unit
+- *(dfu)* start the application again after a failed connect, and keep DFU mode on detect
+- *(dfu)* send the bus reset to a device that did not download
+
+### Miscellaneous
+
+- *(testing)* run the new firmware at a bus reset after a manifestation
+- *(testing)* stall an unknown DfuSe command, accept the leave from dfuIDLE
+- *(testing)* add faults for a silent dfuMANIFEST and a failing open, and fix FailAfter
+- *(espressif)* replay the reads of the flasher stub
+- *(dfu)* check the simulator against dfu-core
+- *(testing)* use the status codes of AN3156 and add write protection
+- *(dfu)* check the simulator against dfu-core with more cases
+- *(dfu)* write to a device that is silent from the first request in dfuMANIFEST
+- *(espressif)* record the reads of the flasher stub in QEMU
+- *(flash)* flash a UF2 board over a drive in memory
+- *(dfu)* add STM32F411 transcripts
+
 ## [0.2.0](https://github.com/AlixANNERAUD/nanoflash/compare/v0.1.3...v0.2.0) - 2026-12-08
 
 ### Added
