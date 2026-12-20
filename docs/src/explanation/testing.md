@@ -53,6 +53,22 @@ The unit tests are in the crate of each module. The integration tests of the lib
 facade (`crates/nanoflash/tests`), with the transcripts, boards, layouts and images that the unit
 tests of the other crates also read.
 
+### Timed devices
+
+A transcript has no time: an event comes after the event before it. A test of a time limit or of
+a quiet time needs to tell when the device sends. With the feature `session`, `nanoflash-testing`
+has `TimedPort`, a serial port with a list of events, each at a time of a `VirtualClock`: the
+device sends bytes, the device leaves, or the device answers a text that the host wrote, after a
+delay. The clock moves only when the host waits. A read that finds no byte moves it by the whole
+time limit of the read, and a read that finds a byte due within the limit moves it to that time. A
+test of a device that boots for 2 seconds and prints its prompt twice takes no real time, and a
+slow machine cannot change its result. `TimedPort` records each write with the time, so a test
+tells when and how often the host answered.
+
+The command has no virtual clock in a transcript test. A replayed monitor session counts time in
+reads that return no data: each one is 20 ms (`monitor::READ_TIMEOUT`). A line `! timeout` in a
+transcript is one such read.
+
 ## Sources of transcripts
 
 - **Espressif's QEMU** (ESP32 and ESP32-C3 in download mode), in CI.
