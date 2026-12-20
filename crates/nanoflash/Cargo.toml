@@ -54,6 +54,8 @@ build = ["toml", "json", "table-linker", "cargo", "nanoflash-build/build"]
 cargo = ["toml", "dep:nanoflash-build"]
 # The serial transport of the browser, over Web Serial (stays `no_std`).
 web = ["dep:nanoflash-web-serial"]
+# The USB transport of the browser, over WebUSB (stays `no_std`).
+web-usb = ["dep:nanoflash-web-usb"]
 
 # docs.rs builds the default features only, which are none: document every feature.
 [package.metadata.docs.rs]
@@ -73,6 +75,7 @@ nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.0", optional = t
 nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.0", optional = true }
 nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.0", optional = true }
 nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.3.0", optional = true }
+nanoflash-web-usb = { path = "../nanoflash-web-usb", version = "0.3.0", optional = true }
 
 [lints]
 workspace = true

@@ -63,6 +63,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features cargo",
   "cargo test -p nanoflash --no-default-features --features build",
   "cargo test -p nanoflash --no-default-features --features web",
+  "cargo test -p nanoflash --no-default-features --features web-usb",
   # The paths of the facade, with no feature and with each feature alone (tests/api.rs).
   "cargo test -p nanoflash --no-default-features --test api",
   "cargo test -p nanoflash --no-default-features --features toml --test api",
@@ -85,6 +86,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features build --test api",
   "cargo test -p nanoflash --no-default-features --features cargo --test api",
   "cargo test -p nanoflash --no-default-features --features web --test api",
+  "cargo test -p nanoflash --no-default-features --features web-usb --test api",
   # The unit tests are in the crates behind the facade: each crate alone, so that the features
   # of the other crates of the workspace do not hide a missing one.
   "cargo test -p nanoflash-layout --no-default-features",
@@ -119,6 +121,7 @@ run = [
   "cargo test -p nanoflash-native --features uf2",
   "cargo test -p nanoflash-native-usb",
   "cargo test -p nanoflash-web-serial",
+  "cargo test -p nanoflash-web-usb",
   "cargo test -p nanoflash-build --no-default-features",
   "cargo test -p nanoflash-build --no-default-features --features build",
   # The command without its default feature remote: --remote is refused with a message.
@@ -155,7 +158,7 @@ restore() {
 trap restore EXIT
 trap 'exit 1' HUP INT TERM
 
-library="-p nanoflash -p nanoflash-layout -p nanoflash-backend -p nanoflash-espressif -p nanoflash-samba -p nanoflash-avr -p nanoflash-uf2 -p nanoflash-dfu -p nanoflash-flash -p nanoflash-native -p nanoflash-native-usb -p nanoflash-testing -p nanoflash-build -p nanoflash-web-serial"
+library="-p nanoflash -p nanoflash-layout -p nanoflash-backend -p nanoflash-espressif -p nanoflash-samba -p nanoflash-avr -p nanoflash-uf2 -p nanoflash-dfu -p nanoflash-flash -p nanoflash-native -p nanoflash-native-usb -p nanoflash-testing -p nanoflash-build -p nanoflash-web-serial -p nanoflash-web-usb"
 command_and_packages="-p nanoflash-cli -p nanoflash-server -p nanoflash-web -p nanoflash-usb-gadget"
 
 cargo update
@@ -165,7 +168,7 @@ cargo update
 mise x rust@1.88 -- cargo build --locked $library
 mise x rust@1.88 -- cargo build --locked $library --all-features
 mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu
-mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,web
+mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,web,web-usb
 # The USB transport has code of its own on Windows and on macOS, so it is checked for both. As in
 # the task `cross`, a missing target is skipped with a warning, except in CI.
 for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
@@ -194,7 +197,7 @@ description = "Build the library (the facade and the no_std crates behind it) fo
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu",
-  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,web",
+  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,web,web-usb",
   # The two targets are not in `tools.rust.targets`. Without a target, the check of that target
   # is skipped with a warning. In CI (`CI` is set), a missing target is an error.
   '''

@@ -61,6 +61,7 @@ changelog_include = [
   "nanoflash-testing",
   "nanoflash-uf2",
   "nanoflash-web-serial",
+  "nanoflash-web-usb",
 ]
 git_tag_enable = true
 git_tag_name = "v{{ version }}"
@@ -175,6 +176,14 @@ changelog_update = false
 
 [[package]]
 name = "nanoflash-web-serial"
+version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "nanoflash-web-usb"
 version_group = "nanoflash"
 git_tag_name = "v{{ version }}"
 git_tag_enable = false
