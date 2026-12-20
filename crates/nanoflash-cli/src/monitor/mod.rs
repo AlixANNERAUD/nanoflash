@@ -807,8 +807,8 @@ pub async fn monitor<P: MonitorPorts>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nanoflash::testing::{Transcript, replay};
-    use nanoflash::transport::{DeviceFilter, PortProvider, UsbIdentity};
+    use nanoflash::testing::{TimedPort, Transcript, VirtualClock, replay};
+    use nanoflash::transport::{Clock as _, DeviceFilter, PortProvider, UsbIdentity};
     use pollster::block_on;
     use std::cell::Cell;
     use std::collections::VecDeque;
@@ -2521,5 +2521,145 @@ mod tests {
         bench.receive(0, "a\u{e9}\u{20ac}".as_bytes());
         bench.wait(100);
         assert_eq!(bench.records(), [part("a\u{e9}\u{20ac}")]);
+    }
+
+    // A script on a port that is not a replay: it has its own clock.
+
+    type Writes = Rc<std::cell::RefCell<Vec<(Duration, Vec<u8>)>>>;
+
+    /// A `TimedPort` whose writes stay visible after the monitor dropped the port.
+    struct RecordingPort {
+        port: TimedPort,
+        clock: VirtualClock,
+        writes: Writes,
+    }
+
+    impl SerialPort for RecordingPort {
+        async fn read(
+            &mut self,
+            buffer: &mut [u8],
+            timeout: Duration,
+        ) -> Result<usize, TransportError> {
+            self.port.read(buffer, timeout).await
+        }
+        async fn write(&mut self, data: &[u8]) -> Result<(), TransportError> {
+            self.writes
+                .borrow_mut()
+                .push((self.clock.now(), data.to_vec()));
+            self.port.write(data).await
+        }
+        async fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), TransportError> {
+            self.port.set_baud_rate(baud_rate).await
+        }
+        async fn set_signals(&mut self, signals: Signals) -> Result<(), TransportError> {
+            self.port.set_signals(signals).await
+        }
+        async fn sleep(&mut self, duration: Duration) {
+            self.port.sleep(duration).await;
+        }
+        fn identity(&self) -> Option<UsbIdentity> {
+            None
+        }
+    }
+
+    /// The ports of the devices that the monitor opens, one after the other.
+    struct TimedPorts {
+        ports: VecDeque<RecordingPort>,
+    }
+
+    impl PortProvider for TimedPorts {
+        type Port = RecordingPort;
+        async fn open(
+            &mut self,
+            filter: &DeviceFilter,
+            _: u32,
+            _: Duration,
+        ) -> Result<RecordingPort, TransportError> {
+            self.ports.pop_front().ok_or(TransportError::NotFound {
+                filter: filter.to_string(),
+            })
+        }
+    }
+
+    impl MonitorPorts for TimedPorts {
+        async fn open_target(
+            &mut self,
+            _: &MonitorTarget,
+            baud_rate: u32,
+        ) -> Result<RecordingPort, TransportError> {
+            let any = DeviceFilter {
+                vendor: 0,
+                product: None,
+                serial_number: None,
+            };
+            PortProvider::open(self, &any, baud_rate, Duration::ZERO).await
+        }
+
+        fn name(&self, _: &RecordingPort, _: &MonitorTarget) -> String {
+            "fake".to_string()
+        }
+    }
+
+    /// Runs `script` over `ports`. Gives the ending and what the script wrote.
+    fn scripted(
+        script: &str,
+        clock: &VirtualClock,
+        ports: Vec<TimedPort>,
+    ) -> (Ending, Vec<(Duration, Vec<u8>)>) {
+        let writes = Writes::default();
+        let mut ports = TimedPorts {
+            ports: ports
+                .into_iter()
+                .map(|port| RecordingPort {
+                    port,
+                    clock: clock.clone(),
+                    writes: Rc::clone(&writes),
+                })
+                .collect(),
+        };
+        let mut options = options(false, false, false);
+        options.end.clock = Rc::new(clock.clone());
+        options.end.script = Some(script::parse(script).unwrap());
+        let first = ports.ports.pop_front();
+        let ending = block_on(monitor(
+            &mut ports,
+            first,
+            &arduino(),
+            &options,
+            &mut ScriptedConsole::new(vec![]),
+            None,
+        ))
+        .unwrap();
+        let writes = writes.borrow().clone();
+        (ending, writes)
+    }
+
+    #[test]
+    fn the_time_before_the_monitor_does_not_count_against_the_first_step() {
+        let clock = VirtualClock::new();
+        // The flash took 15 s.
+        clock.advance(Duration::from_secs(15));
+        let port =
+            TimedPort::new(clock.clone()).send_at(Duration::from_millis(15_500), b"ready\r\n");
+        let (ending, _) = scripted("expect 'ready'\n", &clock, vec![port]);
+        assert_eq!(ending, Ending::ScriptPassed);
+    }
+
+    #[test]
+    fn a_prompt_of_the_old_connection_is_not_answered_on_the_new_one() {
+        let clock = VirtualClock::new();
+        let first = TimedPort::new(clock.clone())
+            .send_at(Duration::from_millis(100), b"login: ")
+            .leave_at(Duration::from_millis(200));
+        let second = TimedPort::new(clock.clone())
+            .send_at(Duration::from_millis(1500), b"booting\r\n")
+            .send_at(Duration::from_millis(3000), b"login: ");
+        let (ending, writes) = scripted(
+            "answer 'login: ' send \"root\\r\" quiet 500ms timeout 10s\n",
+            &clock,
+            vec![first, second],
+        );
+        assert_eq!(ending, Ending::ScriptPassed);
+        assert_eq!(writes, [(Duration::from_millis(3500), b"root\r".to_vec())]);
     }
 }
