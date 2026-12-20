@@ -1587,6 +1587,7 @@ dependencies = [
  "nanoflash-native",
  "nanoflash-native-usb",
  "nanoflash-samba",
+ "nanoflash-session",
  "nanoflash-testing",
  "nanoflash-uf2",
  "nanoflash-web-serial",
@@ -1769,6 +1770,16 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+]
+
+[[package]]
+name = "nanoflash-session"
+version = "0.3.0"
+dependencies = [
+ "nanoflash-layout",
+ "regex-automata",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

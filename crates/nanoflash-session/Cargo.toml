@@ -1,0 +1,29 @@
+[package]
+name = "nanoflash-session"
+version = "0.3.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Scripted serial sessions for nanoflash: send text, wait for a regular expression with a time limit, and answer a prompt only when the device is quiet."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["serial", "expect", "regex", "testing", "embedded"]
+categories = ["embedded", "no-std", "hardware-support", "development-tools::testing"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.0" }
+# The regular expression engine, without `std` and without the Unicode tables: the classes of
+# a pattern are ASCII classes. The lazy DFA (`hybrid`) keeps the search of a buffer of 64 KiB fast
+# when a device sends a lot of text that does not match. No C code. `regex-lite` would be smaller,
+# but it needs `std` ('std' is a required feature of regex-lite 0.1.9).
+regex-automata = { version = "0.4.19", default-features = false, features = ["alloc", "syntax", "meta", "nfa-pikevm", "nfa-backtrack", "hybrid"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+thiserror = { version = "2", default-features = false }
+
+[lints]
+workspace = true
