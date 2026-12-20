@@ -131,7 +131,8 @@ verified
 
 nanoflash found the port, generated the partition table from the layout, wrote and verified every
 image. `nanoflash monitor` shows the serial output, and `runner = "nanoflash run"` in
-`.cargo/config.toml` makes `cargo run` do both. The [first
+`.cargo/config.toml` makes `cargo run` do both. `--expect <script>` answers a prompt on the serial
+port, such as a login, and sends only when the board is quiet. The [first
 tutorial](https://alixanneraud.github.io/nanoflash/tutorials/flash-esp32-s3.html) walks through a
 full example.
 
@@ -176,6 +177,7 @@ The full guide lives at **<https://alixanneraud.github.io/nanoflash/>**:
   [flash a board](https://alixanneraud.github.io/nanoflash/how-to/flash-a-board.html),
   [erase](https://alixanneraud.github.io/nanoflash/how-to/erase-the-flash.html),
   [monitor](https://alixanneraud.github.io/nanoflash/how-to/monitor-the-serial-output.html),
+  [script a serial session](https://alixanneraud.github.io/nanoflash/how-to/script-a-serial-session.html),
   [decode defmt](https://alixanneraud.github.io/nanoflash/how-to/decode-defmt.html),
   [use the Cargo runner](https://alixanneraud.github.io/nanoflash/how-to/use-the-cargo-runner.html),
   [generate memory.x](https://alixanneraud.github.io/nanoflash/how-to/generate-memory-x.html),

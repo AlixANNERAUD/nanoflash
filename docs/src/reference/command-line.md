@@ -49,8 +49,8 @@ prints the version.
 | 2 | Device or connection error. A device that does not come back to `monitor` within 30 s, or before the `--timeout` passes. |
 | 3 | Verification failure: the flash does not read back as written. |
 | 4 | A line of output contained a `--fail-on` text. Only `monitor` and `run` give it. |
-| 5 | The `--timeout` passed before the `--until` text appeared. Only `monitor` and `run` give it. |
-| 6 | A signal, Ctrl-C or a closed standard output stopped a run that had `--until`, `--fail-on` or `--timeout`, before the run was complete. Also a signal that stopped `read`: it removed its temporary file and wrote no output. Only `monitor`, `run` and `read` give it. |
+| 5 | The `--timeout` passed before the `--until` text appeared. Also a step of the `--expect` script that did not finish: its own time limit, the `--timeout`, or the end of a replay. Only `monitor` and `run` give it. |
+| 6 | A signal, Ctrl-C or a closed standard output stopped a run that had `--until`, `--fail-on`, `--timeout` or `--expect`, before the run was complete. Also a signal that stopped `read`: it removed its temporary file and wrote no output. Only `monitor`, `run` and `read` give it. |
 
 `nanoflash run --remote` has more exit codes: see [Exit codes of the remote
 mode](#exit-codes-of-the-remote-mode).
@@ -281,6 +281,7 @@ Shows what a board writes to its serial port and sends what you type.
 | `--until <text>` | End the run, and pass, when a line of output contains this text. See [End conditions](#end-conditions). |
 | `--fail-on <text>` | End the run, and fail with exit code 4, when a line of output contains this text. Repeatable. |
 | `--timeout <duration>` | The time limit of the run, such as `30s`, `2m` or `1h`. |
+| `--expect <file>` | Run the script of this file against the output: send text, wait for a regular expression, answer a prompt when the device is quiet. See [Scripted sessions](#scripted-sessions). Conflicts with `--until` and `--raw`. |
 | `--json` | Print one JSON object per line of output, with its time. |
 
 Behaviour:
@@ -317,7 +318,8 @@ With `--json`, standard output has one compact JSON object per line. Each has a 
 | `connected` event | `event`, `port`. |
 | `disconnected` event | `event`. |
 | `error` event | `event`, `errors`. A failure is the last line. |
-| `result` event | `event`, `result`, and `matched` and `line` when a line decided. The last line of a run with end conditions. See [End conditions](#end-conditions). |
+| `result` event | `event`, `result`, and `matched` and `line` when a line decided. The last line of a run with end conditions. See [End conditions](#end-conditions). With a script that did not finish, also `step`, `steps`, `line_number`, `action`, `pattern`, `limit_ms`, `cause` and `received`: see [Scripted sessions](#scripted-sessions). |
+| `sent` event | `event`, `step`, `bytes`. A step of the script of `--expect` sent this number of bytes. The record never holds the bytes. The number tells the length of a secret. |
 | A defmt frame | `defmt`: `level`, `message`, `device_timestamp`, `location` (`file`, `line`, `module`, or `null` without debug information). |
 | `malformed_defmt_frame` event | `event`. |
 
@@ -385,6 +387,7 @@ Flashes an application, then shows what it writes to its serial port: a runner f
 | `--until <text>` | End the run, and pass, when a line of output contains this text. See [End conditions](#end-conditions). Conflicts with `--no-monitor`. |
 | `--fail-on <text>` | End the run, and fail with exit code 4, when a line of output contains this text. Repeatable. Conflicts with `--no-monitor`. |
 | `--timeout <duration>` | The time limit of the monitor, counted from the end of flashing, such as `30s`, `2m` or `1h`. Conflicts with `--no-monitor`. |
+| `--expect <file>` | As for `monitor`: see [Scripted sessions](#scripted-sessions). The script starts when the monitor starts, after the flash. Conflicts with `--until`, `--raw`, `--no-monitor` and `--remote`. |
 | `--json` | One JSON document with `--no-monitor`, else one JSON object per line. The first line is the event `flashed` with the report of `flash --json`. |
 
 Behaviour:
@@ -490,6 +493,102 @@ $ nanoflash run firmware.elf --until "all tests passed" --fail-on panicked --tim
 {"timestamp":"2026-12-07T09:30:04.100Z","line":"thread main panicked at src/main.rs:12"}
 {"timestamp":"2026-12-07T09:30:04.100Z","event":"result","result":"failed","matched":"panicked","line":"thread main panicked at src/main.rs:12"}
 ```
+
+### Scripted sessions
+
+`--expect <file>` runs a script against the serial output of the device. Use it to log in to a
+shell, answer a prompt or wait for a message and send a command. `monitor` and `run` take it.
+[Script a serial session](../how-to/script-a-serial-session.md) shows how to use it.
+
+A script is a text file with one step on each line. A `#` outside quotes starts a comment, and
+empty lines do nothing.
+
+| Line | Meaning |
+| --- | --- |
+| `send "text"` | Send the bytes of the text to the device. |
+| `expect 'pattern' [timeout 5s]` | Wait until the pattern matches the text that the device sent since the last match. The text up to the end of the match leaves the buffer. |
+| `answer 'prompt' send "text" [quiet 500ms] [timeout 5s]` | Wait until the device sent no byte for the quiet time. Then send the text, but only if the last match of the prompt ends the text that the device sent, with at most white space after it. Else wait again. The quiet time must be shorter than the time limit of the step. |
+| `timeout 30s` | The time limit of the steps that follow, from the start of each step. The default is 10 s. |
+| `quiet 500ms` | The quiet time of the `answer` steps that follow. The default is 500 ms. |
+
+- A text in double quotes has the escapes `\n`, `\r`, `\t`, `\e` (0x1B), `\0`, `\\`, `\"` and
+  `\xNN`. A text in single quotes has no escapes, so a regular expression is easy to write in it.
+  Any other escape in double quotes is an error.
+- A pattern is a regular expression for bytes, with the syntax of the Rust crate `regex`, but with
+  ASCII classes only. `\w` does not match a letter with an accent. `.` matches one byte, so a letter
+  with an accent needs two `.`. A class such as `[é]` is refused. A pattern that is invalid or too
+  large is an error that names the line.
+- A pattern can match a part of a text that the device has not finished to send.
+  `version (\d+\.\d+)` can match `1.1` while the device sends `1.12`, and `$` means the end of the
+  text received so far. Match a delimiter after the value, such as `\r\n`.
+- A terminal colour code that the device sends after a prompt is text after the prompt. The prompt
+  is then stale, unless the pattern includes the code, such as `'\$ \x1b\[0m'`.
+- A step starts when the step before it ends, or when the monitor starts after the port is open. The
+  time of a flash is not part of the first step. The time limit of a step is counted from its start.
+  A duration has the form of `--timeout`.
+- The quiet time of an `answer` step counts from the latest of the start of the step, the last send
+  and the last byte of the device. The step sends only after a read that returned no data, so text
+  that waits in the port is read first.
+- When the device leaves and comes back, the script discards the text and the quiet time of the old
+  connection. The step that runs stays, so an `answer` step needs a new prompt. Its time limit counts
+  from its start, so the time without a port counts too.
+- The steps run in order. A `send` step sends at once. With `--expect`, standard input and the
+  terminal send nothing, so no key can reach the device between two steps. Ctrl-C or a signal
+  still stops the run, with exit code 6.
+- An `answer` step sends once. It uses up all the text that the device sent, so the next step
+  never answers the same prompt again, and an earlier prompt is never answered. A device that
+  prints its prompt twice, or that prints it while it still boots, gets one answer, after its
+  last prompt, when it is quiet.
+- The text that the script checks is the text of the device, and the summary of each defmt frame
+  (`[INFO ] message`) on a line of its own. The device output still goes to standard output.
+- The script file is read and checked before a device is touched. A file that cannot be read,
+  that is larger than 1 MiB, that has more than 10000 steps, that sends more than 64 KiB in one
+  step, that is empty of steps, or that has a line that cannot be read is an input error (exit
+  code 1) with the line number. The buffer of the device text holds 64 KiB: the oldest bytes are
+  dropped when it is full.
+
+How `--expect` works with the other options:
+
+| Option | Effect |
+| --- | --- |
+| `--until` | Refused. The script decides when the run passes. Use `expect` as its last step. |
+| `--fail-on` | Works as without a script. A line with a `--fail-on` text ends the run at once with exit code 4, also during a step. It is checked before the script. |
+| `--timeout` | The time limit of the whole run. A script that did not finish at that time ends with exit code 5. A run with a script and `--timeout` that finished early passes at once. |
+| `--json` | The records of the device are the same. A `sent` record tells how many bytes a step sent, and never which bytes, because a script can hold a password. The last record is the `result` record. |
+| `--raw` | Refused. The script owns the port. |
+| `--remote` | Refused. The server does not take a script. |
+| `--no-monitor` | Refused on `run`. |
+| `--replay` | A replayed session has no clock: each read that returns no data counts as 20 ms for the time limits of the script and for `--timeout`. A replay that ends during a step ends the run with exit code 5, as a time limit does. |
+
+The run passes when the last step ends. The result is `passed` with exit code 0, and the note is
+`result: passed, the script finished`. A step that does not finish ends the run with the result
+`timed-out` and exit code 5, the same exit code as a time limit, because the meaning is the same:
+the device did not do what the run waited for. Its note tells the step, the line of the file, what
+the step waited for, the time limit and the end of the text that the device sent since the last
+match (at most 512 bytes):
+
+```console
+$ nanoflash monitor --expect login.script --timeout 60s
+...
+result: timed-out, step 2 of 3 (line 4, expect "Password: ") did not finish within 5 s; the text received since the last match was "login incorrect\r\n"
+$ echo $?
+5
+```
+
+With `--json`, the `result` record has these members for a step that did not finish.
+
+| Member | Meaning |
+| --- | --- |
+| `step`, `steps` | The number of the step and the number of steps, from 1. |
+| `line_number` | The line of the file that holds the step. |
+| `action` | What the step does, such as `expect "login: "`. A `send` step shows its number of bytes. |
+| `pattern` | The pattern that the step waited for. Absent for a `send` step. |
+| `limit_ms` | The time limit of the step, in milliseconds. |
+| `cause` | `step-limit` (the limit of the step), `run-limit` (`--timeout`) or `replay-end`. |
+| `received` | The end of the text that the device sent since the last match. |
+
+The members are in `schemas/stream-records.schema.json` of the crate `nanoflash-server`, which
+is the contract of the records. A reader must ignore the members that it does not know.
 
 ### Remote mode
 

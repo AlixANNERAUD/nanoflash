@@ -21,6 +21,7 @@
 - [Back up the flash](how-to/back-up-the-flash.md)
 - [Build one flash image](how-to/build-a-flash-image.md)
 - [Monitor the serial output](how-to/monitor-the-serial-output.md)
+- [Script a serial session](how-to/script-a-serial-session.md)
 - [Decode defmt logs](how-to/decode-defmt.md)
 - [Flash and monitor with cargo run](how-to/use-the-cargo-runner.md)
 - [Generate memory.x and layout constants](how-to/generate-memory-x.md)
