@@ -20,7 +20,10 @@ export function camelize<T>(value: unknown): T {
   return value as T;
 }
 
-/** Whether the browser has Web Serial (Chromium based browsers only). */
-export function isSupported(): boolean {
-  return typeof navigator !== "undefined" && "serial" in navigator;
+/**
+ * Whether the browser has Web Serial (`"serial"`, the default) or WebUSB (`"usb"`). Chromium based
+ * browsers only.
+ */
+export function isSupported(transport: "serial" | "usb" = "serial"): boolean {
+  return typeof navigator !== "undefined" && transport in navigator;
 }

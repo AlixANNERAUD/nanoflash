@@ -1,11 +1,16 @@
 /**
  * A flashing protocol. Each is spoken by a WebAssembly module of its own, except the three AVR
- * protocols (`stk500v1`, `stk500v2` and `avr109`), which share the `avr` module.
+ * protocols (`stk500v1`, `stk500v2` and `avr109`), which share the `avr` module. `dfu` is USB DFU
+ * (DfuSe, the system bootloader of an STM32 chip): it talks to a USB device over WebUSB, the
+ * other protocols to a serial port over Web Serial.
  */
-export type Protocol = "espressif" | "samba" | "stk500v1" | "stk500v2" | "avr109";
+export type Protocol = "espressif" | "samba" | "stk500v1" | "stk500v2" | "avr109" | "dfu";
 
 /** A WebAssembly module that flashes: the one of each protocol, `avr` for the AVR protocols. */
-export type ModuleName = "espressif" | "samba" | "avr";
+export type ModuleName = "espressif" | "samba" | "avr" | "dfu";
+
+/** How a protocol reaches its board: `serial` is Web Serial, `usb` is WebUSB. */
+export type TransportKind = "serial" | "usb";
 
 /** What the package needs from a Web Serial `SerialPort` (a mock fits as well). */
 export interface SerialPortLike {
@@ -23,6 +28,19 @@ export interface SerialPortFilter {
   usbProductId?: number;
 }
 
+/** What the package needs from a WebUSB `USBDevice` (a mock fits as well). */
+export interface UsbDeviceLike {
+  readonly vendorId: number;
+  readonly productId: number;
+  close(): Promise<void>;
+}
+
+/** A filter of `navigator.usb.requestDevice`. */
+export interface UsbDeviceFilter {
+  vendorId: number;
+  productId?: number;
+}
+
 /** A step of a flash. `done` and `total` are in bytes. */
 export interface ProgressEvent {
   stage: "connecting" | "erasing" | "writing" | "verifying" | "resetting";
@@ -33,15 +51,20 @@ export interface ProgressEvent {
 
 /** What `flash` does and where it reports. */
 export interface FlashOptions {
-  /** The port to use; else the user is asked to choose one. */
+  /** The port to use; else the user is asked to choose one. For a board that has a serial port. */
   port?: SerialPortLike;
+  /**
+   * The USB device to use; else the user is asked to choose one. For a board with the protocol
+   * `dfu`. A page gets a device from `navigator.usb.requestDevice` in a click handler.
+   */
+  device?: UsbDeviceLike;
   /** The board of the manifest to flash; else the one the chip is. */
   boardIdentifier?: string;
   /** Erase the whole flash first. */
   eraseAll?: boolean;
   /** Read back and check what was written (default `true`). */
   verify?: boolean;
-  /** The baud rate to flash at. */
+  /** The baud rate to flash at. A USB device has none: a board with the protocol `dfu` refuses it. */
   baudRate?: number;
   onProgress?: (event: ProgressEvent) => void;
   onMessage?: (text: string) => void;
@@ -83,6 +106,10 @@ export type FlashWarning =
   | { kind: "partition-table-differs"; partition: string; message: string }
   | { kind: "partition-table-not-checked"; partition: string; message: string }
   | { kind: "not-verified-in-secure-download-mode"; message: string }
+  /** The DFU device cannot send its flash back, so what was written was not read back. */
+  | { kind: "not-verified-dfu"; message: string }
+  /** The board stayed in its bootloader after the flash: the user has to reset it. */
+  | { kind: "reset-failed"; message: string }
   /**
    * The bootloader (SAMD21) erased from the lowest image, `from`, to the end of flash, `to`;
    * `partitions` are those of the layout in that range that no image is written to.

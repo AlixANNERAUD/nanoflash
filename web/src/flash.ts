@@ -9,9 +9,20 @@ import type {
   ProgressEvent,
   SerialPortFilter,
   SerialPortLike,
+  TransportKind,
+  UsbDeviceFilter,
+  UsbDeviceLike,
 } from "./types.js";
 
-const PROTOCOLS: readonly Protocol[] = ["espressif", "samba", "stk500v1", "stk500v2", "avr109"];
+const PROTOCOLS: readonly Protocol[] = ["espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu"];
+
+/** The vendor and the product of the system bootloader of an STM32 chip, in DFU mode. */
+const STM32_BOOTLOADER: UsbDeviceFilter = { vendorId: 0x0483, productId: 0xdf11 };
+
+/** How the board of `protocol` reaches the page: a USB device for DFU, a serial port for the rest. */
+function transportOf(protocol: Protocol): TransportKind {
+  return protocol === "dfu" ? "usb" : "serial";
+}
 
 /** The other names a manifest may give a protocol, as Arduino's `boards.txt` does. */
 const ALIASES: Readonly<Record<string, Protocol>> = { arduino: "stk500v1", wiring: "stk500v2" };
@@ -32,10 +43,22 @@ function moduleKey(protocol: Protocol): string {
 export interface Prepared {
   readonly manifestUrl: URL;
   readonly protocols: readonly Protocol[];
-  /** Filters for `requestPort`: the devices of the boards; empty when any board lists none. */
+  /** How the boards of the manifest reach the page: a serial port, a USB device, or both. */
+  readonly transports: readonly TransportKind[];
+  /**
+   * Filters for `requestPort`: the devices of the boards that have a serial port; empty when any
+   * of those boards lists none.
+   */
   readonly filters: readonly SerialPortFilter[];
-  /** The devices of the boards when they are in their bootloader. */
+  /** The devices of the boards that have a serial port, when they are in their bootloader. */
   readonly bootloaderFilters: readonly SerialPortFilter[];
+  /**
+   * Filters for `requestDevice`: the devices of the boards with the protocol `dfu`; empty when
+   * any of those boards lists none.
+   */
+  readonly usbFilters: readonly UsbDeviceFilter[];
+  /** The devices of the boards with the protocol `dfu` when they are in the DFU mode. */
+  readonly usbBootloaderFilters: readonly UsbDeviceFilter[];
   /** Whether to offer to erase the whole flash. */
   readonly promptErase: boolean;
   flash(options?: FlashOptions): Promise<FlashReport>;
@@ -89,6 +112,14 @@ function parseDevices(board: string, field: string, value: unknown): SerialPortF
   });
 }
 
+function toUsb(filters: readonly SerialPortFilter[]): UsbDeviceFilter[] {
+  return filters.map((filter) =>
+    filter.usbProductId === undefined
+      ? { vendorId: filter.usbVendorId }
+      : { vendorId: filter.usbVendorId, productId: filter.usbProductId },
+  );
+}
+
 function dedupe(filters: SerialPortFilter[]): SerialPortFilter[] {
   const seen = new Set<string>();
   return filters.filter((filter) => {
@@ -110,8 +141,11 @@ interface BoardReading {
 
 interface Reading {
   protocols: Protocol[];
+  transports: TransportKind[];
   filters: SerialPortFilter[];
   bootloaderFilters: SerialPortFilter[];
+  usbFilters: UsbDeviceFilter[];
+  usbBootloaderFilters: UsbDeviceFilter[];
   promptErase: boolean;
   boards: BoardReading[];
 }
@@ -120,8 +154,11 @@ function read(value: unknown): Reading {
   if (isRecord(value) && Array.isArray(value["builds"])) {
     return {
       protocols: ["espressif"],
+      transports: ["serial"],
       filters: [],
       bootloaderFilters: [],
+      usbFilters: [],
+      usbBootloaderFilters: [],
       promptErase: value["new_install_prompt_erase"] === true,
       boards: [],
     };
@@ -135,42 +172,62 @@ function read(value: unknown): Reading {
   const boards: BoardReading[] = [];
   const application: SerialPortFilter[] = [];
   const bootloader: SerialPortFilter[] = [];
+  const usbApplication: SerialPortFilter[] = [];
+  const usbBootloader: SerialPortFilter[] = [];
   let everyBoardHasDevices = true;
+  let everyUsbBoardHasDevices = true;
   for (const board of value["board"] as unknown[]) {
     if (!isRecord(board)) throw manifestError('every "board" of the manifest must be a table');
     const identifier = board["identifier"];
     if (typeof identifier !== "string") throw manifestError('every board needs an "identifier"');
     if (board["protocol"] === "uf2") {
       throw manifestError(
-        `the board "${identifier}" has a UF2 bootloader, which a browser cannot flash over Web Serial: build the file with buildUf2 and copy it to the drive of the board`,
+        `the board "${identifier}" has a UF2 bootloader, which a browser cannot flash: build the file with buildUf2 and copy it to the drive of the board`,
       );
     }
     const protocol = protocolNamed(board["protocol"]);
     if (protocol === undefined) {
       throw manifestError(
-        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2" or "avr109", found ${JSON.stringify(board["protocol"])}`,
+        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109" or "dfu", found ${JSON.stringify(board["protocol"])}`,
       );
     }
     if (!protocols.includes(protocol)) protocols.push(protocol);
     const own = parseDevices(identifier, "application-devices", board["application-devices"]);
     const boot = parseDevices(identifier, "bootloader-devices", board["bootloader-devices"]);
     const reset = board["reset"];
+    const usb = transportOf(protocol) === "usb";
     boards.push({
       identifier,
       protocol,
       devices: [...own, ...boot],
+      // A USB device has no serial bridge in front of it.
       suitsBridge:
+        !usb &&
         own.length + boot.length === 0 &&
         (reset === undefined || reset === null || reset === "espressif-classic" || reset === "none" || isRecord(reset)),
     });
-    if (own.length + boot.length === 0) everyBoardHasDevices = false;
-    application.push(...own);
-    bootloader.push(...boot);
+    if (usb) {
+      if (own.length + boot.length === 0) everyUsbBoardHasDevices = false;
+      usbApplication.push(...own);
+      usbBootloader.push(...boot);
+    } else {
+      if (own.length + boot.length === 0) everyBoardHasDevices = false;
+      application.push(...own);
+      bootloader.push(...boot);
+    }
+  }
+  const transports: TransportKind[] = [];
+  for (const protocol of protocols) {
+    const transport = transportOf(protocol);
+    if (!transports.includes(transport)) transports.push(transport);
   }
   return {
     protocols,
+    transports,
     filters: everyBoardHasDevices ? dedupe([...application, ...bootloader]) : [],
     bootloaderFilters: dedupe(bootloader),
+    usbFilters: everyUsbBoardHasDevices ? toUsb(dedupe([...usbApplication, ...usbBootloader])) : [],
+    usbBootloaderFilters: toUsb(dedupe(usbBootloader)),
     promptErase: value["prompt-erase"] === true,
     boards,
   };
@@ -186,6 +243,7 @@ function protocolOf(reading: Reading, port: SerialPortLike): Protocol {
     vendor === undefined || product === undefined
       ? []
       : reading.boards.filter((board) =>
+          transportOf(board.protocol) === "serial" &&
           board.devices.some(
             (device) =>
               device.usbVendorId === vendor &&
@@ -256,6 +314,40 @@ export function requestPort(filters: readonly SerialPortFilter[]): Promise<Seria
     });
 }
 
+/**
+ * Asks the user for a USB device. Call it before any other `await` of a click handler: WebUSB
+ * shows its chooser only after a user gesture. A closed chooser rejects with `no-device-chosen`;
+ * a chooser the browser refused to show, with `device-request-refused`.
+ */
+export function requestDevice(filters: readonly UsbDeviceFilter[]): Promise<UsbDeviceLike> {
+  const usb = (globalThis.navigator as { usb?: { requestDevice(options: object): Promise<unknown> } } | undefined)
+    ?.usb;
+  if (usb === undefined) {
+    return Promise.reject(
+      new NanoflashError(
+        "unsupported-browser",
+        "input",
+        "this browser has no WebUSB: use a Chromium based browser, or the nanoflash command line",
+      ),
+    );
+  }
+  return usb
+    .requestDevice({ filters })
+    .then((device) => device as UsbDeviceLike)
+    .catch((error: unknown) => {
+      if ((error as { name?: unknown } | null)?.name === "NotFoundError") {
+        throw new NanoflashError("no-device-chosen", "input", "no device was chosen", {}, { raw: error });
+      }
+      throw new NanoflashError(
+        "device-request-refused",
+        "input",
+        `the browser did not show the device chooser (${describe(error)}): call it from a click, a page in an iframe needs allow="usb", and a permissions policy may block WebUSB`,
+        {},
+        { raw: error },
+      );
+    });
+}
+
 function progressHandler(options: {
   onProgress?: ((event: ProgressEvent) => void) | undefined;
   onMessage?: ((text: string) => void) | undefined;
@@ -306,6 +398,26 @@ export function fileReader(manifestUrl: URL): (path: string) => Promise<Uint8Arr
   };
 }
 
+/**
+ * How the board that `flash` is asked to write reaches the page: a USB device when the options
+ * give one, a serial port when they give one, else the transport of the named or only board.
+ */
+function transportFor(reading: Reading, known: Protocol | undefined, options: FlashOptions): TransportKind {
+  if (options.device !== undefined && options.port !== undefined) {
+    throw new NanoflashError("invalid-argument", "input", "give a port or a device, not both");
+  }
+  if (options.device !== undefined) return "usb";
+  if (options.port !== undefined) return "serial";
+  if (known !== undefined) return transportOf(known);
+  const [only, ...others] = reading.transports;
+  if (only !== undefined && others.length === 0) return only;
+  throw new NanoflashError(
+    "transport-required",
+    "input",
+    "the manifest has boards for a serial port and boards for a USB device: give the boardIdentifier of the board to flash, a port or a device",
+  );
+}
+
 /** Reads the manifest at `manifestUrl`, which is JSON, ours or esp-web-tools. */
 export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
   const { url, text } = await fetchManifest(manifestUrl);
@@ -333,12 +445,44 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
   return {
     manifestUrl: url,
     protocols: reading.protocols,
+    transports: reading.transports,
     filters: reading.filters,
     bootloaderFilters: reading.bootloaderFilters,
+    usbFilters: reading.usbFilters,
+    usbBootloaderFilters: reading.usbBootloaderFilters,
     promptErase: reading.promptErase,
     async flash(options: FlashOptions = {}): Promise<FlashReport> {
       const known = knownProtocol(options.boardIdentifier);
       if (known !== undefined) assertUsable(moduleKey(known));
+      const transport = transportFor(reading, known, options);
+      if (transport === "usb") {
+        if (options.baudRate !== undefined) {
+          throw new NanoflashError(
+            "invalid-argument",
+            "input",
+            "a USB device has no baud rate: leave baudRate out for a board with the protocol dfu",
+          );
+        }
+        // The first await: a click handler loses its user activation after others.
+        const device = options.device ?? (await requestDevice(reading.usbFilters));
+        assertUsable(moduleKey("dfu"));
+        const backend = await loadBackend("dfu");
+        const readFile = fileReader(url);
+        const report = await guard(moduleKey("dfu"), [device], () =>
+          backend.flash(
+            text,
+            device,
+            JSON.stringify({
+              board_identifier: options.boardIdentifier ?? null,
+              erase_all: options.eraseAll ?? false,
+              verify: options.verify ?? true,
+            }),
+            readFile,
+            progressHandler(options),
+          ),
+        );
+        return camelize<FlashReport>(report);
+      }
       // The first await: a click handler loses its user activation after others.
       const port = options.port ?? (await requestPort(reading.filters));
       // With several protocols, the USB identity of the port picks the module to load.
@@ -365,16 +509,43 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
   };
 }
 
-/** Tells what chip the device on a port is. */
+/**
+ * Tells what chip the device on a port is, or the kind of the USB device (protocol `dfu`).
+ *
+ * For `dfu`, `device` is the USB device (else the user is asked to choose one among `devices`,
+ * the system bootloader of an STM32 chip by default), and `devices` also names, when the device
+ * runs an application, the identities it shows in the DFU mode.
+ */
 export async function detect(options: {
   protocol: Protocol;
   port?: SerialPortLike;
+  device?: UsbDeviceLike;
+  devices?: readonly UsbDeviceFilter[];
   onProgress?: (event: ProgressEvent) => void;
 }): Promise<ChipInformation> {
-  assertUsable(moduleKey(options.protocol));
+  const key = moduleKey(options.protocol);
+  assertUsable(key);
+  if (transportOf(options.protocol) === "usb") {
+    const filters = options.devices ?? [STM32_BOOTLOADER];
+    const device = options.device ?? (await requestDevice(filters));
+    const backend = await loadBackend(options.protocol);
+    const chip = await guard(key, [device], () =>
+      backend.detect(
+        device,
+        JSON.stringify({
+          bootloader_devices: filters.map((filter) => ({
+            vendor: filter.vendorId,
+            ...(filter.productId === undefined ? {} : { product: filter.productId }),
+          })),
+        }),
+        progressHandler(options),
+      ),
+    );
+    return camelize<ChipInformation>(chip);
+  }
   const port = options.port ?? (await requestPort([]));
   const backend = await loadBackend(options.protocol);
-  const chip = await guard(moduleKey(options.protocol), [port], () =>
+  const chip = await guard(key, [port], () =>
     backend.detect(port, JSON.stringify({ protocol: options.protocol }), progressHandler(options)),
   );
   return camelize<ChipInformation>(chip);
