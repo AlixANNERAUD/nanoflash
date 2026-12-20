@@ -1,0 +1,16 @@
+# The flash of an STM32F411CE for the DFU tests: 512 KiB in 8 sectors. The partition "storage" is
+# the last sector, a whole sector.
+[flash]
+size = "512 KiB"
+base-address = 0x0800_0000
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "384 KiB"
+
+[[partition]]
+name = "storage"
+role = "storage"
+size = "128 KiB"
