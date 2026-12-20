@@ -31,7 +31,7 @@ mod always {
     };
     use nanoflash::quantity::{QuantityError as _, format as _, parse as _};
     use nanoflash::transport::{
-        ControlRequest as _, DeviceFilter as _, Duration as _, InterfaceFilter as _,
+        Clock as _, ControlRequest as _, DeviceFilter as _, Duration as _, InterfaceFilter as _,
         MAXIMUM_CONTROL_LENGTH as _, PortProvider as _, Recipient as _, RequestKind as _,
         SerialPort as _, Signals as _, TransportError as _, UsbDevice as _, UsbFilter as _,
         UsbIdentity as _, UsbInterface as _, UsbProvider as _, check_control_length as _,
@@ -174,7 +174,8 @@ mod feature_testing {
 mod feature_native {
     use nanoflash::native as _;
     use nanoflash::native::{
-        NativePortProvider as _, NativeSerialPort as _, PortInformation as _, list_ports as _,
+        NativePortProvider as _, NativeSerialPort as _, PortInformation as _, SystemClock as _,
+        list_ports as _,
     };
 }
 
@@ -205,7 +206,9 @@ mod feature_native_usb {
 #[cfg(feature = "web")]
 mod feature_web {
     use nanoflash::web as _;
-    use nanoflash::web::{WebPortProvider as _, WebSerialPort as _, close_port as _};
+    use nanoflash::web::{
+        BrowserClock as _, WebPortProvider as _, WebSerialPort as _, close_port as _,
+    };
 }
 
 #[cfg(feature = "web-usb")]
