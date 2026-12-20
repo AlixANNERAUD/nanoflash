@@ -13,12 +13,13 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v1` (alias `arduino`) | `atmega328p` | Arduino Uno, Nano, Pro Mini (Optiboot, ATmegaBOOT) | Read-back | Binary, Intel HEX, ELF |
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
-| `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Checked against a simulator only | Read-back, when the device can upload | Binary, Intel HEX, ELF |
+| `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Command line and browser (WebUSB). Checked against a simulator only | Read-back, when the device can upload | Binary, Intel HEX, ELF |
 | `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images only: its WebAssembly modules do not have
 the `elf` feature. The ESP8266 is not supported. CMSIS-DAP (in the command only) and Nordic serial
-DFU are planned. The browser package has no `dfu` module yet.
+DFU are planned. The browser package flashes a `dfu` board over WebUSB (module `dfu`), and
+reads no flash in the browser: the TypeScript API has no `read`.
 
 ## Espressif
 
@@ -79,6 +80,12 @@ It has not run on a real board.
   bootloader after a good flash, the warning `reset-failed` tells to press the reset button.
 - **Detach.** A board with a run-time interface (protocol `0x01`) can be detached into the DFU
   mode. Windows cannot reset the USB bus, so the error asks for the DFU mode by hand.
+- **Chip.** DfuSe has no command that gives the chip identifier. `detect` reports the chip `stm32`
+  (`dfu` for a DFU 1.1 device) and the size of the flash that the layout string of the device
+  gives, with its USB identity and serial number. The chip of a flash is the one of the manifest.
+- **Browser.** The module `dfu` of the browser package flashes and detects a board over WebUSB
+  (control transfers only). The page asks for the device with `navigator.usb.requestDevice`, inside
+  a click. See [Flash a DFU board](../how-to/flash-a-dfu-board.md#flash-from-the-browser).
 
 ## UF2 (Raspberry Pi Pico, Feather nRF52840, TinyUF2)
 

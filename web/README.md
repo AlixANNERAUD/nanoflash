@@ -1,6 +1,6 @@
 # nanoflash
 
-Flash microcontroller boards from a web page, over Web Serial. This is the browser package of
+Flash microcontroller boards from a web page, over Web Serial and WebUSB. This is the browser package of
 [nanoflash](https://github.com/AlixANNERAUD/nanoflash): the Rust library compiled to WebAssembly,
 behind a small TypeScript API with no runtime dependency, and a `<nanoflash-button>` web component.
 It lays out the flash of a board and writes `.bin` or Intel HEX (`.hex`) images to:
@@ -9,7 +9,8 @@ It lays out the flash of a board and writes `.bin` or Intel HEX (`.hex`) images 
   ESP32-P4) through their ROM loader;
 - the Arduino Nano 33 BLE and the Arduino SAMD21 boards over SAM-BA;
 - the Arduino Uno, Nano and Pro Mini over STK500v1, the Mega 2560 over STK500v2, and the Leonardo,
-  Micro and Pro Micro over AVR109.
+  Micro and Pro Micro over AVR109;
+- STM32 boards in their system bootloader (USB DFU, DfuSe) over WebUSB.
 
 ## Install
 
@@ -17,7 +18,7 @@ It lays out the flash of a board and writes `.bin` or Intel HEX (`.hex`) images 
 npm install nanoflash
 ```
 
-Web Serial exists in Chromium-based browsers only (Chrome, Edge, Opera), on a secure origin
+Web Serial and WebUSB exist in Chromium-based browsers only (Chrome, Edge, Opera), on a secure origin
 (`https:` or `localhost`). Elsewhere, use the `nanoflash` command line, which flashes the same
 manifests.
 

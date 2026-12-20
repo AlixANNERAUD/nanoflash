@@ -8,9 +8,11 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 
 | Export | Role |
 | --- | --- |
-| `isSupported(): boolean` | Whether the browser has Web Serial. |
+| `isSupported(transport?): boolean` | Whether the browser has Web Serial (`"serial"`, the default) or WebUSB (`"usb"`). |
 | `prepare(manifestUrl): Promise<Prepared>` | Reads the manifest and starts to load the WebAssembly module. Call it before the click. |
-| `detect({ protocol, port?, onProgress? }): Promise<ChipInformation>` | Tells what chip the device on a port is. Without `port`, asks the user to choose one. |
+| `detect({ protocol, port?, device?, devices?, onProgress? }): Promise<ChipInformation>` | Tells what chip the device on a port is. Without `port`, asks the user to choose one. With `protocol: "dfu"`, it takes a USB device (`device`) instead of a port. Without it, it asks the user to choose a device among `devices` (by default the system bootloader of an STM32 chip, `0483:df11`). `devices` is the filter of the chooser and also the list of identities that the backend waits for after a detach (`bootloader-devices`). This is harmless: the backend accepts only a device with an interface in the DFU mode (class `0xFE`, subclass 1, protocol 2), which excludes the application. |
+| `requestDevice(filters): Promise<UsbDeviceLike>` | Asks the user to choose a USB device with `navigator.usb.requestDevice`. Call it from a click handler, before any other `await`. A closed chooser rejects with `no-device-chosen`. |
+| `requestPort(filters): Promise<SerialPortLike>` | The same for a serial port, with `navigator.serial.requestPort`. |
 | `checkLayout(text, images, name?, options?): Promise<LayoutReport>` | Checks a layout. `images` is a list of `{ partition, size }`. |
 | `writeLayout(text, format, name?, options?): Promise<Uint8Array>` | Writes a table: `"espressif"`, `"mbr"`, `"linker"` or `"constants"`. |
 | `buildUf2(manifestUrl, options?): Promise<Uf2File>` | Builds the UF2 file of a board with the protocol `uf2`: `options.boardIdentifier` names the board and `options.flashSize` the flash size of a `detect` layout. Gives `{ bytes, fileName }`. Uses the module `uf2`, which has no serial transport. |
@@ -19,8 +21,10 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 | `NanoflashError` | The class of every failure. |
 | `camelize`, `fromWasm` | Helpers that turn the values of the library into the types of the package. |
 
-`protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"` or `"avr109"`. The three AVR
-protocols share the `avr` module.
+`protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"`, `"avr109"` or `"dfu"`. The
+three AVR protocols share the `avr` module. The first five protocols talk to a serial port over Web
+Serial. `dfu` (the system bootloader of an STM32 chip) talks to a USB device over WebUSB, and its
+module `dfu` takes a `USBDevice` where the other modules take a `SerialPort`.
 
 ## `Prepared`
 
@@ -28,20 +32,24 @@ protocols share the `avr` module.
 | --- | --- |
 | `manifestUrl` | The URL of the manifest. Paths in the manifest are resolved against it. |
 | `protocols` | The protocols of the boards. |
-| `filters` | Filters for `requestPort`: the devices of the boards. Empty when any board lists none. |
-| `bootloaderFilters` | The devices of the boards in their bootloader (`bootloader-devices`). |
+| `transports` | How the boards reach the page: `"serial"`, `"usb"` or both. |
+| `filters` | Filters for `requestPort`: the devices of the boards that have a serial port. Empty when any of those boards lists none. |
+| `bootloaderFilters` | The devices of those boards in their bootloader (`bootloader-devices`). |
+| `usbFilters` | Filters for `requestDevice`: the devices of the boards with the protocol `dfu`, `{ vendorId, productId? }`. Empty when any of those boards lists none. |
+| `usbBootloaderFilters` | The devices of those boards in the DFU mode (`bootloader-devices`). |
 | `promptErase` | Whether to offer to erase the whole flash (`prompt-erase`, `new_install_prompt_erase`). |
-| `flash(options?): Promise<FlashReport>` | Asks the user to choose a port, filtered by the devices of the manifest, before its first `await`, then flashes. |
+| `flash(options?): Promise<FlashReport>` | Asks the user to choose a port (or a USB device for a board with the protocol `dfu`), filtered by the devices of the manifest, before its first `await`, then flashes. A manifest with boards of both kinds needs `boardIdentifier`, `port` or `device`: without them the call fails with `transport-required`. |
 
 ## `FlashOptions`
 
 | Option | Value |
 | --- | --- |
-| `port` | The port to use. Without it, the user is asked to choose one. |
+| `port` | The port to use. Without it, the user is asked to choose one. For a board that has a serial port. |
+| `device` | The USB device to use, a `USBDevice` of WebUSB. Without it, the user is asked to choose one. For a board with the protocol `dfu`. `port` and `device` together are an error. |
 | `boardIdentifier` | The board of the manifest to flash. Without it, the board that the chip is. |
 | `eraseAll` | Erase the whole flash first. |
 | `verify` | Read back and check what was written. Default `true`. |
-| `baudRate` | The baud rate to flash at. USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud ([Espressif](supported-boards.md#espressif)). |
+| `baudRate` | The baud rate to flash at. USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud ([Espressif](supported-boards.md#espressif)). A USB device has none: a board with the protocol `dfu` refuses it. |
 | `onProgress(event)` | Receives a `ProgressEvent`: `stage` (`connecting`, `erasing`, `writing`, `verifying`, `resetting`), `offset`, `done` and `total` in bytes. |
 | `onMessage(text)` | Receives the notes of the library, and the warnings about the flash size. |
 
@@ -62,6 +70,8 @@ Warning kinds and their fields:
 | `partition-table-differs` | `partition` |
 | `partition-table-not-checked` | `partition` |
 | `not-verified-in-secure-download-mode` | |
+| `not-verified-dfu` | |
+| `reset-failed` | |
 | `erases-to-end` | `from`, `to`, `partitions` |
 | `partitions-grew` | `flashSize`, `minimumFlashSize`, `partitions` (each `name`, `sizeAtMinimum`, `size`), `protocol` |
 | `partitions-moved` | `flashSize`, `minimumFlashSize`, `partitions` (each `name`, `offsetAtMinimum`, `offset`) |
@@ -74,7 +84,7 @@ See [Errors and warnings](errors.md#warnings) for their meaning.
 | Field | Value |
 | --- | --- |
 | `protocol` | The protocol. |
-| `chip` | The chip, such as `esp32-s3`. |
+| `chip` | The chip, such as `esp32-s3`. A DFU device cannot tell its chip: it is the chip that the manifest names for a flash, and `stm32` for `detect`. |
 | `flashSize` | The flash size in bytes, or `null` when the chip does not tell. |
 | `secureDownloadMode` | Whether an Espressif chip is in secure download mode. |
 | `usb` | `{ vendor, product, serialNumber }`, or `null`. |
@@ -107,7 +117,7 @@ error for `linker` and `constants`.
 
 | Field | Value |
 | --- | --- |
-| `kind` | What failed, such as `no-sync`, `verification-failed`, `not-granted`, `disconnected`. |
+| `kind` | What failed, such as `no-sync`, `verification-failed`, `not-granted`, `disconnected`, `no-device-chosen`. |
 | `errorClass` | `input`, `device` or `verification`. |
 | `message` | The message to show. |
 | `details` | The fields of the library, in camelCase. |
@@ -132,13 +142,17 @@ esp-web-tools manifest, in JSON.
 | `label` | The text of the button. Default `Install`. |
 | `erase-all` | Erase the whole flash first. Without it, the element offers a checkbox when the manifest asks for it. |
 
-The element asks for the port inside the click. It shows the progress, the notes of the library,
+The element asks for the port inside the click, or for the USB device when the manifest has boards
+with the protocol `dfu`. It shows the progress, the notes of the library,
 the result with what was not verified and every warning, and the errors. A broken module asks the
-user to reload the page. In a browser without Web Serial, it says so and points to the `nanoflash`
-command. When the board comes back in its bootloader under another USB identity, it shows a second
-button, "Select the board in bootloader mode", which asks for that port. Install stays available
-beside it, to start over. A manifest with boards of several protocols works too: the chosen port
-picks the board.
+user to reload the page. In a browser without Web Serial (or without WebUSB for a DFU board), it says
+so and points to the `nanoflash` command. When the board comes back in its bootloader under another
+USB identity, it shows a second button, "Select the board in bootloader mode", which asks for that
+port or device. Install stays available beside it, to start over. A manifest with boards of
+several protocols that use a serial port works too: the chosen port picks the board. The element
+works with one transport at a time. It refuses a manifest with boards of both kinds when it
+loads: the state is `error` and the error has the kind `transport-required`. Use `flash` with a
+`boardIdentifier` for such a manifest.
 
 | Item | Values |
 | --- | --- |
@@ -150,7 +164,7 @@ picks the board.
 ## Bundlers
 
 The WebAssembly modules ship in `dist/wasm` and are loaded relative to the module that imports them
-(`new URL("...wasm", import.meta.url)`). Each module (`espressif`, `samba`, and `avr` for the three
-AVR protocols) is a separate dynamic import, so a bundler loads only the module of the board that
+(`new URL("...wasm", import.meta.url)`). Each module (`espressif`, `samba`, `avr` for the three
+AVR protocols, and `dfu`) is a separate dynamic import, so a bundler loads only the module of the board that
 is flashed. If your bundler does not copy `.wasm` files that it finds this way, copy
 `node_modules/nanoflash/dist/wasm` next to the chunk.

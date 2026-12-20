@@ -13,8 +13,8 @@ choices.
 - One asynchronous code path for every backend, running natively and in WebAssembly over a
   transport trait.
 - Backends, in order: Espressif ROM loader, SAM-BA (with the Arduino dialect of bossac), the
-  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU (done, checked against
-  a simulator only), then CMSIS-DAP
+  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU (done, in the
+  command and in the browser, checked against a simulator only), then CMSIS-DAP
   (in the command only) and Nordic serial DFU. UF2 bootloaders are a copy step, not a backend.
 - Binary, Intel HEX and ELF images for every backend.
 - A `build` feature, so that the `build.rs` of a firmware reads the same layout file: one source of
@@ -170,6 +170,22 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
   page asks the user to choose the device in a click. Chromium keeps a permission only for a
   device that has a serial number: a device without one loses its permission when it
   enumerates again, even with the same identity.
+- A WebUSB transport claims the interface of a request lazily. WebUSB refuses a class request to
+  an interface that the page has not claimed, and `DFU_DETACH` goes out before the engine selects
+  an interface. The transport claims the interface of such a request first.
+- The browser package has one WebAssembly module `dfu` for both DFU 1.1 and DfuSe, and no browser
+  `read`: the first need is to flash, and the module stays below the size limit. The module
+  takes a `USBDevice`, where the serial modules take a `SerialPort`. The module `dfu` has about
+  2800 bytes left under the limit of 256000 bytes (compressed with `gzip -9`), so a browser `read`
+  needs size work or a module of its own first.
+- `Prepared` carries the USB filters (`usbFilters`, `usbBootloaderFilters`) next to the serial
+  filters, because a page must call `requestDevice` before its first `await`. A manifest with
+  serial boards and USB boards needs a `boardIdentifier`, a port or a device (`transport-required`),
+  because the page cannot ask for the right kind of device without it. `<nanoflash-button>` has
+  none of the three, so it refuses such a manifest when it loads.
+- DfuSe gives no chip identifier. `detect` reports the chip `stm32` and the flash size of the
+  layout string, and a flash trusts the chip of the manifest. The documentation says so, and the
+  code does not guess a chip from a memory size.
 - USB transcripts have their own format in `nanoflash-testing`. A serial transcript is a stream of
   bytes. A USB transcript is a list of transfers. The `Event` enum of the serial format is not
   extended.
@@ -250,8 +266,8 @@ The work came in stacked deliverables, one pull request each:
    of the command on its GitHub release. Tested by dry runs of `binaries.yml`. The first real
    release has not happened yet.
 
-Next, in this order unless the order changes: the GPT writer and file system images, USB DFU in the
-browser (WebUSB), CMSIS-DAP, Nordic serial DFU. USB DFU is done in the library and the command, and
+Next, in this order unless the order changes: the GPT writer and file system images, CMSIS-DAP,
+Nordic serial DFU. USB DFU is done in the library, the command and the browser (WebUSB), and
 checked against a simulator only. UF2 is done in the library and the command. In the browser it
 builds a file for a download. Writing it through the File System Access API (the user picks the
 drive once) needs tests on hardware first.
