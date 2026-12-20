@@ -23,6 +23,9 @@
           "$ref": "#/$defs/DisconnectedRecord"
         },
         {
+          "$ref": "#/$defs/SentRecord"
+        },
+        {
           "$ref": "#/$defs/FlashedRecord"
         },
         {
@@ -248,6 +251,34 @@
         },
         "event": {
           "const": "disconnected"
+        }
+      }
+    },
+    "SentRecord": {
+      "type": "object",
+      "description": "The script of `nanoflash run --expect` or `nanoflash monitor --expect` sent bytes to the board. The record tells the number of bytes and never the bytes, because a script can hold a password.",
+      "required": [
+        "timestamp",
+        "event",
+        "step",
+        "bytes"
+      ],
+      "properties": {
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "event": {
+          "const": "sent"
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The number of the step of the script that sent the bytes, from 1."
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The number of bytes that the step sent. It tells the length of a secret."
         }
       }
     },
@@ -549,7 +580,7 @@
               ]
             }
           ],
-          "description": "How the run ended. `passed`: the `until` text appeared, or the time limit passed without a `fail-on` text and without an `until` text, or a replay ended without an `until` text. `failed`: a `fail-on` text appeared. `timed-out`: the time limit passed before the `until` text appeared, or a replay ended before it appeared. `interrupted`: a signal, a closed pipe or the user stopped a run that had end conditions. `null`: the run stopped without end conditions. `null` comes only from `nanoflash monitor --json`, never through the server, which always passes a time limit. A later version can add values."
+          "description": "How the run ended. `passed`: the `until` text appeared, or every step of the `--expect` script finished, or the time limit passed without a `fail-on` text and without an `until` text, or a replay ended without an `until` text. `failed`: a `fail-on` text appeared. `timed-out`: the time limit passed before the `until` text appeared, or a replay ended before it appeared, or a step of the `--expect` script did not finish (the members `step` to `received` tell which one). `interrupted`: a signal, a closed pipe or the user stopped a run that had end conditions. `null`: the run stopped without end conditions. `null` comes only from `nanoflash monitor --json`, never through the server, which always passes a time limit. A later version can add values."
         },
         "matched": {
           "type": "string",
@@ -558,6 +589,53 @@
         "line": {
           "type": "string",
           "description": "The line that contained the text. Present with `matched`."
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The number of the step of the `--expect` script that did not finish, from 1. Present with `steps`, `line_number`, `action`, `limit_ms`, `cause` and `received` when a step did not finish."
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The number of steps of the script."
+        },
+        "line_number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The line of the script file that holds the step, from 1."
+        },
+        "action": {
+          "type": "string",
+          "description": "What the step does, such as `expect \"login: \"`. A `send` step shows its number of bytes, not its content."
+        },
+        "pattern": {
+          "type": "string",
+          "description": "The regular expression that the step waited for. Absent for a `send` step."
+        },
+        "limit_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The time limit of the step, in milliseconds."
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "enum": [
+                "step-limit",
+                "run-limit",
+                "replay-end"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Why the step did not finish. `step-limit`: the time limit of the step passed. `run-limit`: the time limit of the run (`--timeout`) passed. `replay-end`: a replayed session ended. A later version can add values."
+        },
+        "received": {
+          "type": "string",
+          "description": "The end of the text that the board sent since the last match, at most 512 bytes, with `...` before it when it is cut."
         }
       },
       "dependentRequired": {
@@ -566,6 +644,14 @@
         ],
         "line": [
           "matched"
+        ],
+        "step": [
+          "steps",
+          "line_number",
+          "action",
+          "limit_ms",
+          "cause",
+          "received"
         ]
       }
     },
