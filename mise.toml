@@ -11,7 +11,7 @@ mr-boxington = "latest"
 
 [vars]
 # The WebAssembly modules of the web package: core, then one per backend feature of nanoflash-web.
-web_modules = "core espressif samba avr uf2"
+web_modules = "core espressif samba avr uf2 dfu"
 
 [tasks.fmt]
 description = "Check formatting of the workspace and of the example firmware"
@@ -251,7 +251,7 @@ run = [
 ]
 
 [tasks.web-wasm]
-description = "Build the WebAssembly modules of the web package (core, espressif with the Espressif backend, samba with the SAM-BA backend, avr with the STK500v1, STK500v2 and AVR109 backend, and uf2 with the builder of UF2 files) into web/src/wasm"
+description = "Build the WebAssembly modules of the web package (core, espressif with the Espressif backend, samba with the SAM-BA backend, avr with the STK500v1, STK500v2 and AVR109 backend, uf2 with the builder of UF2 files, and dfu with the USB DFU backend over WebUSB) into web/src/wasm"
 tools = { "cargo:wasm-bindgen-cli" = "0.2.130", "github:WebAssembly/binaryen" = { version = "133", version_prefix = "version_" } }
 env.RUSTFLAGS = "-D warnings"
 run = [
@@ -304,7 +304,7 @@ exit $status
 """
 
 [tasks.web-test]
-description = "Run the tests of the web package in Node, against a mocked Web Serial port"
+description = "Run the tests of the web package in Node, against a mocked Web Serial port and a mocked WebUSB device"
 depends = ["web-wasm"]
 tools = { node = "22" }
 run = [
