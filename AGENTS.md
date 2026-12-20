@@ -186,6 +186,12 @@ of the simulator against the flashed images and undoes every change), and
 
 ## Before pushing
 
+`main` is protected. Every change goes through a pull request, which is squash-merged with its
+title as the commit subject. The pull request needs the checks `CI passed` (the job `ci-passed`
+of `ci.yml`, which needs every job except the emulator jobs) and `Pull request title`
+(`pr-title.yml`, Conventional Commits). The history of `main` is linear, and force pushes and
+deletions are refused.
+
 Run `mise run check` (format, clippy, tests, cross builds) and `mise run deny`. `mise run features`
 tests each crate of the library alone. After a change to
 the `build` or `cargo` features, to `nanoflash-build` or to `examples/nano33ble`, also run
