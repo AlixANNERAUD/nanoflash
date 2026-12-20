@@ -89,6 +89,11 @@ extern "C" {
     #[wasm_bindgen(js_name = setTimeout)]
     pub fn set_timeout_with(handler: &Function, milliseconds: i32, argument: &JsValue) -> JsValue;
 
+    /// The milliseconds since the page started, with fractions: `performance.now()`. It never
+    /// goes back.
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    pub fn performance_now() -> f64;
+
     /// Cancels a timer of `setTimeout`.
     #[wasm_bindgen(js_name = clearTimeout)]
     pub fn clear_timeout(id: &JsValue);
