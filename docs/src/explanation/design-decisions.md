@@ -156,9 +156,20 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
 - Natively, `nanoflash-native-usb` implements the traits over `nusb` (Apache-2.0 OR MIT, no C
   code, no system library). `rusb` needs libusb, whose licence (LGPL-2.1) and C build would
   complicate the release archives. `nusb` is also asynchronous.
-- In the browser, a later crate implements the traits over WebUSB with hand-written bindings, as
-  `nanoflash-web-serial` does for Web Serial. The WebUSB backend of `nusb` is not used: it needs
-  `web-sys`, `std` and the compiler flag `--cfg=web_sys_unstable_apis`.
+- In the browser, `nanoflash-web-usb` implements the traits over WebUSB with hand-written
+  bindings, as `nanoflash-web-serial` does for Web Serial. The WebUSB backend of `nusb` is not
+  used: it needs `web-sys`, `std` and the compiler flag `--cfg=web_sys_unstable_apis`.
+- WebUSB has no timeout for a transfer and no way to cancel one. The transport races each
+  promise against a timer. After a timeout the transfer stays pending in the browser, and the
+  transport reports an `Io` error. The device still gets that transfer, and later transfers wait
+  behind it on the control endpoint. The DFU engine stops at the first timeout.
+- A WebUSB provider finds a device again among the devices that the page was granted
+  (`navigator.usb.getDevices()`), because a page cannot open a device that the user did not
+  choose. A device that appears with another vendor or product identifier (the DFU mode of an
+  STM32 chip) is a new device for the browser. The provider then reports `NotGranted`, and the
+  page asks the user to choose the device in a click. Chromium keeps a permission only for a
+  device that has a serial number: a device without one loses its permission when it
+  enumerates again, even with the same identity.
 - USB transcripts have their own format in `nanoflash-testing`. A serial transcript is a stream of
   bytes. A USB transcript is a list of transfers. The `Event` enum of the serial format is not
   extended.

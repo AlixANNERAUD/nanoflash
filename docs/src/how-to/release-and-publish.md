@@ -42,10 +42,10 @@ run for a release is called by `release.yml` itself.
 
 ## The crates of the library
 
-The library is the facade `nanoflash` and thirteen crates behind it (`nanoflash-layout`,
+The library is the facade `nanoflash` and fourteen crates behind it (`nanoflash-layout`,
 `nanoflash-backend`, `nanoflash-espressif`, `nanoflash-samba`, `nanoflash-avr`,
 `nanoflash-uf2`, `nanoflash-dfu`, `nanoflash-flash`, `nanoflash-native`, `nanoflash-native-usb`,
-`nanoflash-web-serial`, `nanoflash-testing`, `nanoflash-build`). In `release-plz.toml`:
+`nanoflash-web-serial`, `nanoflash-web-usb`, `nanoflash-testing`, `nanoflash-build`). In `release-plz.toml`:
 
 - They are in the version group `nanoflash` (`version_group`): a change in one of them gives a
   new version to all of them, with the same number.
@@ -245,7 +245,8 @@ workflow file of another branch. Runs of the workflow do not overlap, and a runn
 4. Runs `cargo publish --workspace --locked` with the secret `CARGO_REGISTRY_TOKEN` and one
    `--exclude` for each excluded crate. Cargo publishes the crates in the order of their
    dependencies: `nanoflash-layout`, then `nanoflash-build`, `nanoflash-native`,
-   `nanoflash-native-usb`, `nanoflash-testing`, `nanoflash-web-serial` and `nanoflash-backend`,
+   `nanoflash-native-usb`, `nanoflash-testing`, `nanoflash-web-serial`, `nanoflash-web-usb` and
+   `nanoflash-backend`,
    then the backend crates, `nanoflash-flash`, `nanoflash` and last `nanoflash-cli`. It skips
    `nanoflash-web` (`publish = false`).
 
