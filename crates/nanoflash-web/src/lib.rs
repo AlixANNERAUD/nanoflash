@@ -212,21 +212,76 @@ mod source {
 }
 
 #[cfg(any(feature = "espressif", feature = "samba", feature = "avr"))]
-mod device {
-    //! Flashing and detecting over Web Serial.
+mod session {
+    //! What the functions `flash` and `detect` of every backend share: the options, the progress
+    //! callback and the report.
 
     use js_sys::{Function, Object, Reflect};
-    use nanoflash::Error;
     use nanoflash::backend::{Progress, ProgressEvent};
-    use nanoflash::flash::{BackendOptions, FlashOptions, FlashReport, Hooks};
-    use nanoflash::manifest::{Manifest, Protocol};
-    use nanoflash::web::{WebPortProvider, WebSerialPort, close_port};
+    use nanoflash::flash::FlashReport;
     use serde::Deserialize;
     use serde_json::Value;
     use wasm_bindgen::prelude::*;
 
+    use super::{invalid_argument, serialized, to_js};
+
+    /// The options `text` (JSON) of the function `function`.
+    pub(crate) fn parse_options<T: for<'de> Deserialize<'de>>(
+        text: &str,
+        function: &str,
+    ) -> Result<T, JsValue> {
+        serde_json::from_str(text).map_err(|error| {
+            invalid_argument(format!("the options of {function} are invalid: {error}"))
+        })
+    }
+
+    /// Calls a JavaScript function with `{ stage, offset, done, total }` for every progress event
+    /// and `{ message }` for every message. What the function throws is ignored.
+    pub(crate) struct JsProgress {
+        pub(crate) callback: Function,
+    }
+
+    impl Progress for JsProgress {
+        fn report(&mut self, event: ProgressEvent) {
+            let _ = self.callback.call1(&JsValue::NULL, &serialized(&event));
+        }
+
+        fn message(&mut self, text: &str) {
+            let message = Object::new();
+            let _ = Reflect::set(&message, &"message".into(), &JsValue::from_str(text));
+            let _ = self.callback.call1(&JsValue::NULL, &message);
+        }
+    }
+
+    /// The report of a flash, each warning with its `message`.
+    pub(crate) fn report(report: &FlashReport) -> JsValue {
+        let mut value = serde_json::to_value(report).unwrap_or(Value::Null);
+        if let Some(Value::Array(warnings)) = value.get_mut("warnings") {
+            for (warning, source) in warnings.iter_mut().zip(&report.warnings) {
+                if let Value::Object(fields) = warning {
+                    fields.insert("message".into(), Value::String(source.to_string()));
+                }
+            }
+        }
+        to_js(&value)
+    }
+}
+
+#[cfg(any(feature = "espressif", feature = "samba", feature = "avr"))]
+mod device {
+    //! Flashing and detecting over Web Serial.
+
+    use js_sys::Function;
+    use nanoflash::Error;
+    use nanoflash::flash::{BackendOptions, FlashOptions, Hooks};
+    use nanoflash::manifest::{Manifest, Protocol};
+    use nanoflash::web::{WebPortProvider, WebSerialPort, close_port};
+    use serde::Deserialize;
+    use wasm_bindgen::prelude::*;
+
+    use super::session::{JsProgress, parse_options, report};
     use super::source::JsImageSource;
-    use super::{failure, invalid_argument, serialized, to_js};
+    use super::{failure, serialized};
 
     /// The baud rate the port is opened at: the one Espressif's ROM loaders start at, which
     /// Arduino's SAM-BA bootloaders also use.
@@ -261,30 +316,6 @@ mod device {
         protocol: Option<Protocol>,
     }
 
-    fn options<T: for<'de> Deserialize<'de>>(text: &str, function: &str) -> Result<T, JsValue> {
-        serde_json::from_str(text).map_err(|error| {
-            invalid_argument(format!("the options of {function} are invalid: {error}"))
-        })
-    }
-
-    /// Calls a JavaScript function with `{ stage, offset, done, total }` for every progress event
-    /// and `{ message }` for every message. What the function throws is ignored.
-    struct JsProgress {
-        callback: Function,
-    }
-
-    impl Progress for JsProgress {
-        fn report(&mut self, event: ProgressEvent) {
-            let _ = self.callback.call1(&JsValue::NULL, &serialized(&event));
-        }
-
-        fn message(&mut self, text: &str) {
-            let message = Object::new();
-            let _ = Reflect::set(&message, &"message".into(), &JsValue::from_str(text));
-            let _ = self.callback.call1(&JsValue::NULL, &message);
-        }
-    }
-
     /// Opens `port`, the `SerialPort` given by the page.
     async fn open(port: &JsValue) -> Result<WebSerialPort, Error> {
         WebSerialPort::open(port.clone(), INITIAL_BAUD_RATE)
@@ -299,19 +330,6 @@ mod device {
             // Closing waits a few seconds at most; a port already closed refuses, which is fine.
             let _ = close_port(&handle).await;
         }
-    }
-
-    /// The report of a flash, each warning with its `message`.
-    fn report(report: &FlashReport) -> JsValue {
-        let mut value = serde_json::to_value(report).unwrap_or(Value::Null);
-        if let Some(Value::Array(warnings)) = value.get_mut("warnings") {
-            for (warning, source) in warnings.iter_mut().zip(&report.warnings) {
-                if let Value::Object(fields) = warning {
-                    fields.insert("message".into(), Value::String(source.to_string()));
-                }
-            }
-        }
-        to_js(&value)
     }
 
     /// Flashes the board of `manifest` (JSON text) that the device on `port` is.
@@ -330,7 +348,7 @@ mod device {
     ) -> Result<JsValue, JsValue> {
         let manifest =
             Manifest::parse(&manifest).map_err(|error| failure(&Error::Manifest { error }))?;
-        let options: WebFlashOptions = self::options(&options, "flash")?;
+        let options: WebFlashOptions = parse_options(&options, "flash")?;
         let options = FlashOptions {
             board_identifier: options.board_identifier,
             erase_all: options.erase_all,
@@ -370,7 +388,7 @@ mod device {
         options: String,
         progress: Function,
     ) -> Result<JsValue, JsValue> {
-        let options: WebDetectOptions = self::options(&options, "detect")?;
+        let options: WebDetectOptions = parse_options(&options, "detect")?;
         let mut provider = WebPortProvider::new().await;
         let mut progress = JsProgress { callback: progress };
         let outcome = async {
