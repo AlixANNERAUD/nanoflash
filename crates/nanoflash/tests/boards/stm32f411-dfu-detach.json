@@ -1,0 +1,14 @@
+{
+  "board": [
+    {
+      "identifier": "black-pill",
+      "name": "WeAct Black Pill (STM32F411CE), running its application",
+      "protocol": "dfu",
+      "chip": "stm32f411",
+      "layout": "../layouts/stm32f411-dfu.toml",
+      "application-devices": [{ "vendor": "0x0483", "product": "0x5740" }],
+      "bootloader-devices": [{ "vendor": "0x0483", "product": "0xdf11" }],
+      "image": [{ "partition": "application", "path": "../images/stm32f411-application.bin" }]
+    }
+  ]
+}
