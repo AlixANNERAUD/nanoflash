@@ -784,7 +784,7 @@ impl MonitorOperation for MonitorRun {
             Some(port)
         };
         // The terminal changes only now: the progress of the reset is written on a normal one.
-        let mut console = TerminalConsole::new(self.raw)?;
+        let mut console = TerminalConsole::for_run(self.raw, &self.end)?;
         if !self.json {
             let name = path.unwrap_or_else(|| target.to_string());
             console.note(&format!(
@@ -828,7 +828,8 @@ pub fn monitor_command(
     arguments: &MonitorArguments,
     choice: Option<&BoardChoice>,
 ) -> Result<String, Failure> {
-    let end = EndConditions::from_arguments(arguments.end())?;
+    let end =
+        EndConditions::from_arguments(arguments.end())?.with_script(arguments.expect.as_deref())?;
     let board_identifier = choice.and_then(|choice| choice.board_identifier.as_deref());
     let manifest = match choice {
         Some(choice) => Some(source::load_manifest(&choice.manifest)?.0),

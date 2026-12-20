@@ -11,10 +11,12 @@
 //! text is a plain substring. `fail_on` is checked before `until` on the same line.
 
 use super::lines::Line;
+use super::script::{self, Script, Stopped};
 use crate::output::Failure;
 use nanoflash::native::SystemClock;
 use nanoflash::transport::Clock;
 use std::fmt;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -53,6 +55,11 @@ pub enum Ending {
     TimedOutAtReplayEnd,
     /// The user, a signal or a closed pipe stopped a run that had end conditions.
     Interrupted,
+    /// Every step of the script of `--expect` finished.
+    ScriptPassed,
+    /// A step of the script did not finish: its time limit, the time limit of the run or the end
+    /// of a replayed session came first.
+    ScriptStopped(Box<Stopped>),
 }
 
 impl Ending {
@@ -60,10 +67,20 @@ impl Ending {
     pub fn result(&self) -> Option<&'static str> {
         match self {
             Ending::Stopped => None,
-            Ending::Passed(_) | Ending::PassedAtReplayEnd => Some("passed"),
+            Ending::Passed(_) | Ending::PassedAtReplayEnd | Ending::ScriptPassed => Some("passed"),
             Ending::Failed(_) => Some("failed"),
-            Ending::TimedOut | Ending::TimedOutAtReplayEnd => Some("timed-out"),
+            Ending::TimedOut | Ending::TimedOutAtReplayEnd | Ending::ScriptStopped(_) => {
+                Some("timed-out")
+            }
             Ending::Interrupted => Some("interrupted"),
+        }
+    }
+
+    /// Where the script stopped, if it did.
+    pub fn stopped(&self) -> Option<&Stopped> {
+        match self {
+            Ending::ScriptStopped(stopped) => Some(stopped),
+            _ => None,
         }
     }
 
@@ -79,9 +96,14 @@ impl Ending {
     /// The exit code of the command.
     pub fn exit_code(&self) -> u8 {
         match self {
-            Ending::Stopped | Ending::Passed(_) | Ending::PassedAtReplayEnd => 0,
+            Ending::Stopped
+            | Ending::Passed(_)
+            | Ending::PassedAtReplayEnd
+            | Ending::ScriptPassed => 0,
             Ending::Failed(_) => EXIT_FAILED,
-            Ending::TimedOut | Ending::TimedOutAtReplayEnd => EXIT_TIMED_OUT,
+            Ending::TimedOut | Ending::TimedOutAtReplayEnd | Ending::ScriptStopped(_) => {
+                EXIT_TIMED_OUT
+            }
             Ending::Interrupted => EXIT_INTERRUPTED,
         }
     }
@@ -105,6 +127,9 @@ pub struct EndConditions {
     pub fail_on: Vec<String>,
     /// The time limit, counted from the start of the monitor.
     pub timeout: Option<Duration>,
+    /// The script of `--expect`. The run passes when the script finishes. A step that does not
+    /// finish in its time limit ends the run with the exit code of a time limit.
+    pub script: Option<Script>,
     /// Where the monitor reads the time.
     pub clock: Rc<dyn Clock>,
 }
@@ -128,6 +153,7 @@ impl Default for EndConditions {
             until: None,
             fail_on: Vec::new(),
             timeout: None,
+            script: None,
             clock: Rc::new(SystemClock::new()),
         }
     }
@@ -168,13 +194,32 @@ impl EndConditions {
             until: arguments.until.map(String::from),
             fail_on: arguments.fail_on.to_vec(),
             timeout,
+            script: None,
             clock: Rc::new(SystemClock::new()),
         })
     }
 
+    /// Adds the script of `--expect`, read from `path`. Call it before a device is touched.
+    pub fn with_script(mut self, path: Option<&Path>) -> Result<EndConditions, Failure> {
+        let Some(path) = path else {
+            return Ok(self);
+        };
+        if self.until.is_some() {
+            return Err(Failure::Input(
+                "--expect and --until cannot be used together: the script decides when the run passes"
+                    .to_string(),
+            ));
+        }
+        self.script = Some(read_script(path)?);
+        Ok(self)
+    }
+
     /// Whether the user gave an end condition.
     pub fn is_set(&self) -> bool {
-        self.until.is_some() || !self.fail_on.is_empty() || self.timeout.is_some()
+        self.until.is_some()
+            || !self.fail_on.is_empty()
+            || self.timeout.is_some()
+            || self.script.is_some()
     }
 
     /// Whether a line has to be checked.
@@ -240,8 +285,31 @@ impl EndConditions {
                 limit.map_or_else(String::new, |limit| format!(" within {limit}"))
             ),
             Ending::Interrupted => "result: interrupted, the run was not complete".to_string(),
+            Ending::ScriptPassed => "result: passed, the script finished".to_string(),
+            Ending::ScriptStopped(stopped) => format!("result: timed-out, {}", stopped.sentence()),
         }
     }
+}
+
+/// Reads and checks the script file of `--expect`.
+fn read_script(path: &Path) -> Result<Script, Failure> {
+    let size = std::fs::metadata(path)
+        .map_err(|error| {
+            Failure::Input(format!("--expect: cannot read {}: {error}", path.display()))
+        })?
+        .len();
+    if size > script::MAXIMUM_FILE as u64 {
+        return Err(Failure::Input(format!(
+            "--expect: {} has {size} bytes: the limit is {}",
+            path.display(),
+            script::MAXIMUM_FILE
+        )));
+    }
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        Failure::Input(format!("--expect: cannot read {}: {error}", path.display()))
+    })?;
+    script::parse(&text)
+        .map_err(|message| Failure::Input(format!("--expect: {}: {message}", path.display())))
 }
 
 /// The time of the monitor, from its start to its limit.
@@ -399,6 +467,7 @@ mod tests {
             until: until.map(String::from),
             fail_on: fail_on.iter().map(ToString::to_string).collect(),
             timeout: timeout.map(Duration::from_secs),
+            script: None,
             clock: Rc::new(SystemClock::new()),
         }
     }

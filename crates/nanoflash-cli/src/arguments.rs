@@ -164,9 +164,17 @@ pub(crate) struct MonitorArguments {
     /// End the run, and fail with exit code 4, when a line contains this text (repeatable); checked before --until.
     #[arg(long, value_name = "TEXT")]
     pub(crate) fail_on: Vec<String>,
-    /// The time limit, such as 30s, 2m or 1h: with --until the run fails with exit code 5, without it the run ends and passes if a device was open all the time.
+    /// The time limit, such as 30s, 2m or 1h: with --until the run fails with exit code 5, with --expect a script that did not finish fails with exit code 5, else the run ends and passes if a device was open all the time.
     #[arg(long, value_name = "DURATION")]
     pub(crate) timeout: Option<String>,
+    /// Run the script of this file against the output of the device: send, expect, answer when the device is quiet. The run passes when the script ends; a step that does not finish gives exit code 5. The keyboard sends nothing.
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with = "until",
+        conflicts_with = "raw"
+    )]
+    pub(crate) expect: Option<PathBuf>,
     #[arg(long, hide)]
     pub(crate) replay: Option<PathBuf>,
 }
@@ -218,9 +226,18 @@ pub(crate) struct RunArguments {
     /// End the run, and fail with exit code 4, when a line contains this text (repeatable); checked before --until.
     #[arg(long, value_name = "TEXT", conflicts_with = "no_monitor")]
     pub(crate) fail_on: Vec<String>,
-    /// The time limit of the monitor, from the end of flashing, such as 30s, 2m or 1h: with --until the run fails with exit code 5, without it the run ends and passes if a device was open all the time.
+    /// The time limit of the monitor, from the end of flashing, such as 30s, 2m or 1h: with --until the run fails with exit code 5, with --expect a script that did not finish fails with exit code 5, else the run ends and passes if a device was open all the time.
     #[arg(long, value_name = "DURATION", conflicts_with = "no_monitor")]
     pub(crate) timeout: Option<String>,
+    /// Run the script of this file against the output of the device: send, expect, answer when the device is quiet. The run passes when the script ends; a step that does not finish gives exit code 5. The keyboard sends nothing.
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with = "until",
+        conflicts_with = "raw",
+        conflicts_with = "no_monitor"
+    )]
+    pub(crate) expect: Option<PathBuf>,
     #[arg(long, hide)]
     pub(crate) replay: Option<PathBuf>,
     /// Run the image on a board of the hardware test server at ADDRESS (http:// or https://) instead of on a local board. The token of the server is in the environment variable NANOFLASH_TOKEN.
@@ -235,7 +252,8 @@ pub(crate) struct RunArguments {
         conflicts_with = "flash_baud_rate",
         conflicts_with = "no_monitor",
         conflicts_with = "progress",
-        conflicts_with = "replay"
+        conflicts_with = "replay",
+        conflicts_with = "expect"
     )]
     pub(crate) remote: Option<String>,
     /// The name of the target of the server that runs the image.

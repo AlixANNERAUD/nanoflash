@@ -7,6 +7,7 @@
 //! quit byte. Ctrl-C quits in line mode and in raw mode with a terminal: in raw mode as a key,
 //! and, in every mode, as a signal (`SIGINT`, `SIGTERM` and `SIGHUP`).
 
+use super::end::EndConditions;
 use super::{Console, Input};
 use crate::output::Failure;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -216,6 +217,8 @@ pub struct TerminalConsole {
     broken_pipe: bool,
     /// The chunks of standard input; `None` when the terminal is in raw mode.
     queue: Option<QueuedInput>,
+    /// The console reads no input: a script of `--expect` owns the port.
+    scripted: bool,
 }
 
 impl TerminalConsole {
@@ -223,7 +226,28 @@ impl TerminalConsole {
     /// raw mode until the console is dropped. Otherwise a thread reads standard input: lines
     /// without `raw`, and blocks of bytes that the console sends unchanged with `raw`.
     pub fn new(raw: bool) -> Result<TerminalConsole, Failure> {
-        let terminal = raw && std::io::stdin().is_terminal();
+        Self::open(raw, false)
+    }
+
+    /// The console of a run: a console for the script when the end conditions have one, else the
+    /// keyboard, with `raw` input if the user asked for it.
+    pub fn for_run(raw: bool, end: &EndConditions) -> Result<TerminalConsole, Failure> {
+        if end.script.is_some() {
+            Self::scripted()
+        } else {
+            Self::new(raw)
+        }
+    }
+
+    /// A console for a script of `--expect`: the script owns the port, so the keyboard and
+    /// standard input send nothing and no thread reads standard input. A signal still stops the
+    /// run.
+    pub fn scripted() -> Result<TerminalConsole, Failure> {
+        Self::open(false, true)
+    }
+
+    fn open(raw: bool, scripted: bool) -> Result<TerminalConsole, Failure> {
+        let terminal = !scripted && raw && std::io::stdin().is_terminal();
         let quit = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&quit);
         ctrlc::set_handler(move || flag.store(true, Ordering::SeqCst))
@@ -232,6 +256,8 @@ impl TerminalConsole {
             enable_raw_mode().map_err(|error| {
                 Failure::Input(format!("cannot put the terminal in raw mode: {error}"))
             })?;
+            None
+        } else if scripted {
             None
         } else {
             let (sender, receiver) = sync_channel(QUEUE_LENGTH);
@@ -257,6 +283,7 @@ impl TerminalConsole {
             quit,
             broken_pipe: false,
             queue,
+            scripted,
         })
     }
 
@@ -308,6 +335,9 @@ impl Console for TerminalConsole {
         if self.broken_pipe || self.quit.load(Ordering::SeqCst) {
             return Input::Quit;
         }
+        if self.scripted {
+            return Input::Nothing;
+        }
         match &mut self.queue {
             None => self.keys(),
             Some(input) => {
@@ -322,6 +352,9 @@ impl Console for TerminalConsole {
     }
 
     fn input_closed(&self) -> bool {
+        if self.scripted {
+            return true;
+        }
         match &self.queue {
             // A terminal never ends.
             None => false,
