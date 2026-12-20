@@ -181,3 +181,22 @@ jobs:
       # which would pull mesa and LLVM.
       - run: sudo apt-get update
       - run: mise run test-simavr
+
+  # The one check of this workflow that branch protection of `main` requires. It fails when a
+  # required job did not succeed. The emulator jobs (qemu, samba-emulator, simavr) may fail, so
+  # they are not in the list.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [fmt, clippy, test, features, msrv, cross, web, example, deny, external-parsers]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that every required job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "${RESULTS}" | jq --exit-status 'all(.[]; .result == "success")' > /dev/null || {
+            echo "${RESULTS}" | jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"'
+            echo "::error::A required job did not succeed."
+            exit 1
+          }
