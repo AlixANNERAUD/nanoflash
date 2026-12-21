@@ -1,0 +1,27 @@
+[package]
+name = "nanoflash-picoboot"
+version = "0.3.1"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The PICOBOOT backend for nanoflash: the USB interface of the boot ROM of the RP2350, over the USB bulk-transfer traits."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["picoboot", "rp2350", "usb", "bootloader", "flash"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.1", features = ["picoboot"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.1" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.1", features = ["picoboot"] }
+pollster = "1"
