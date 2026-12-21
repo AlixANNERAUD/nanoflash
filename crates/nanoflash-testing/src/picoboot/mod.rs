@@ -23,6 +23,11 @@
 //! device information (`FLASH_DEVINFO`) has, 16 MiB by default, and refuses the others with
 //! `PICOBOOT_NOT_PERMITTED`. An address after the end of the chip wraps to its start.
 //!
+//! [`PicobootFault`] lists the failures of a real device: a command that ends with an error
+//! status, an end of command that never comes, an erase or a write that stops in the middle, a
+//! short transfer, a device that leaves the bus before the end of `REBOOT2` or in the middle of a
+//! session.
+//!
 //! The behaviour comes from the "USB PICOBOOT interface" section of the RP2350 datasheet and from
 //! the boot ROM sources of `pico-bootrom-rp2350`; `picotool` is a reference for what a host sends.
 //! No code of them is copied: the files of this module state facts, values and command sequences
@@ -41,6 +46,65 @@ use nanoflash_layout::transport::{
 };
 
 use model::Model;
+
+/// A failure that the simulated device shows.
+///
+/// A command is named by its identifier `bCmdId`: `0x01` is `EXCLUSIVE_ACCESS`, `0x03`
+/// `FLASH_ERASE`, `0x84` `READ`, `0x05` `WRITE`, `0x06` `EXIT_XIP`, `0x07` `ENTER_XIP`, `0x0a`
+/// `REBOOT2` and `0x8b` `GET_INFO`. The simulator does not have the other commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PicobootFault {
+    /// The next command with this identifier ends with this status: the device halts both
+    /// endpoints, and the host sees a stall. 4 is `PICOBOOT_INVALID_ADDRESS`, 8 is
+    /// `PICOBOOT_UNKNOWN_ERROR`, 10 is `PICOBOOT_NOT_PERMITTED`.
+    Fail {
+        /// `bCmdId`.
+        command: u8,
+        /// `dStatusCode`.
+        status: u32,
+    },
+    /// Like `Fail`, after this number of commands with this identifier ended well.
+    FailAfter {
+        /// `bCmdId`.
+        command: u8,
+        /// The commands that end well first.
+        successes: u32,
+        /// `dStatusCode`.
+        status: u32,
+    },
+    /// The next command with this identifier does its work and never ends: the packet that ends
+    /// it never comes, and the status says that the command is in progress until
+    /// `INTERFACE_RESET`.
+    NoAcknowledgement {
+        /// `bCmdId`.
+        command: u8,
+    },
+    /// The next `FLASH_ERASE` or `WRITE`, by its identifier, changes the first half of its pages
+    /// and stops there. The status says that it is in progress until `INTERFACE_RESET`.
+    Interrupted {
+        /// `bCmdId`.
+        command: u8,
+    },
+    /// The device sends the first half of the data of the next command with this identifier that
+    /// reads (`READ` or `GET_INFO`), in one transfer, and stops there. The status says that the
+    /// command is in progress until `INTERFACE_RESET`.
+    ShortData {
+        /// `bCmdId`.
+        command: u8,
+    },
+    /// The device leaves the bus when it takes a `REBOOT2`, before the host reads the end of the
+    /// command.
+    LeaveBeforeAcknowledgement,
+    /// The device leaves the bus when it takes the command that comes after `successes` commands
+    /// with this identifier: the user unplugged it.
+    LeaveAfter {
+        /// `bCmdId`.
+        command: u8,
+        /// The commands that end well first.
+        successes: u32,
+    },
+}
 
 /// What the device received.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +154,7 @@ pub struct PicobootConfiguration {
     pub(crate) flash_device_information: u16,
     pub(crate) mass_storage: bool,
     pub(crate) picoboot: bool,
+    pub(crate) faults: Vec<PicobootFault>,
 }
 
 impl PicobootConfiguration {
@@ -110,6 +175,7 @@ impl PicobootConfiguration {
             flash_device_information: DEFAULT_FLASH_DEVICE_INFORMATION,
             mass_storage: true,
             picoboot: true,
+            faults: Vec::new(),
         }
     }
 
@@ -131,6 +197,7 @@ impl PicobootConfiguration {
             flash_device_information: DEFAULT_FLASH_DEVICE_INFORMATION,
             mass_storage: true,
             picoboot: true,
+            faults: Vec::new(),
         }
     }
 
@@ -171,6 +238,12 @@ impl PicobootConfiguration {
     /// No PICOBOOT interface, as the OTP of a chip can disable it.
     pub fn without_picoboot(mut self) -> PicobootConfiguration {
         self.picoboot = false;
+        self
+    }
+
+    /// Adds a failure.
+    pub fn with_fault(mut self, fault: PicobootFault) -> PicobootConfiguration {
+        self.faults.push(fault);
         self
     }
 }

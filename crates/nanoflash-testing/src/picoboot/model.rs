@@ -12,7 +12,7 @@ use nanoflash_layout::transport::{
     ControlRequest, Recipient, RequestKind, TransportError, UsbIdentity, UsbInterface,
 };
 
-use super::{PicobootConfiguration, PicobootOperation as Operation};
+use super::{PicobootConfiguration, PicobootFault as Fault, PicobootOperation as Operation};
 
 /// The address of the first byte of flash in the memory map.
 const FLASH_BASE: u32 = 0x1000_0000;
@@ -82,6 +82,8 @@ enum Phase {
     AcknowledgeIn,
     /// The OUT endpoint waits for the empty packet that ends a command that read.
     AcknowledgeOut,
+    /// The command never ends: the acknowledgement never comes.
+    Stuck,
 }
 
 pub(super) struct Model {
@@ -107,6 +109,8 @@ pub(super) struct Model {
     aborted: bool,
     /// The status of the last command: token, status, command, in progress.
     status: (u32, u32, u8, bool),
+    /// The commands that ended well, by command, for `Fault::FailAfter`.
+    successes: Vec<(u8, u32)>,
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
@@ -141,6 +145,7 @@ impl Model {
             reboot: false,
             aborted: true,
             status: (0, OK, 0, false),
+            successes: Vec::new(),
         }
     }
 
@@ -279,6 +284,53 @@ impl Model {
         Ok(())
     }
 
+    /// Takes a fault of `command` that fires now, if the configuration has one.
+    fn take_fault(&mut self, wanted: impl Fn(&Fault) -> bool) -> Option<Fault> {
+        let index = self.configuration.faults.iter().position(wanted)?;
+        Some(self.configuration.faults.remove(index))
+    }
+
+    /// The commands `command` that ended well.
+    fn done(&self, command: u8) -> u32 {
+        self.successes
+            .iter()
+            .find(|(id, _)| *id == command)
+            .map_or(0, |(_, count)| *count)
+    }
+
+    /// The pages that a `FLASH_ERASE` or a `WRITE` of `size` bytes changes before it stops, when
+    /// it stops in the middle.
+    fn interruption(&mut self, command: u8, size: u32) -> Option<u32> {
+        self.take_fault(
+            |fault| matches!(fault, Fault::Interrupted { command: id } if *id == command),
+        )
+        .map(|_| size / PAGE / 2)
+    }
+
+    /// The status that a `Fault::Fail` or a `Fault::FailAfter` of `command` gives now.
+    fn injected_failure(&mut self, command: u8) -> Option<u32> {
+        let done = self.done(command);
+        match self.take_fault(|fault| match fault {
+            Fault::Fail { command: id, .. } => *id == command,
+            Fault::FailAfter {
+                command: id,
+                successes,
+                ..
+            } => *id == command && *successes == done,
+            _ => false,
+        })? {
+            Fault::Fail { status, .. } | Fault::FailAfter { status, .. } => Some(status),
+            _ => None,
+        }
+    }
+
+    fn count_success(&mut self, command: u8) {
+        match self.successes.iter_mut().find(|(id, _)| *id == command) {
+            Some((_, count)) => *count = count.saturating_add(1),
+            None => self.successes.push((command, 1)),
+        }
+    }
+
     /// Ends the command with an error: the status says why, and both endpoints halt.
     fn fail(&mut self, status: u32) -> TransportError {
         self.status.1 = status;
@@ -290,8 +342,19 @@ impl Model {
     }
 
     /// Ends the execution of a command that went well.
-    fn succeed(&mut self, _command: u8, next: Phase) {
+    fn succeed(&mut self, command: u8, next: Phase) {
+        self.count_success(command);
         self.status.3 = matches!(next, Phase::DataIn { .. });
+        if self
+            .take_fault(
+                |fault| matches!(fault, Fault::NoAcknowledgement { command: id } if *id == command),
+            )
+            .is_some()
+        {
+            self.status.3 = true;
+            self.phase = Phase::Stuck;
+            return;
+        }
         self.phase = next;
     }
 
@@ -346,6 +409,17 @@ impl Model {
         }
         match core::mem::replace(&mut self.phase, Phase::Command) {
             Phase::DataIn { mut data } => {
+                let command = self.status.2;
+                if self
+                    .take_fault(
+                        |fault| matches!(fault, Fault::ShortData { command: id } if *id == command),
+                    )
+                    .is_some()
+                {
+                    data.truncate(data.len() / 2);
+                    self.phase = Phase::Stuck;
+                    return Ok(data);
+                }
                 let count = length.min(data.len());
                 let rest = data.split_off(count);
                 self.phase = if rest.is_empty() {
@@ -427,6 +501,17 @@ impl Model {
             arguments,
             transfer,
         });
+        let done = self.done(id);
+        if self
+            .take_fault(|fault| matches!(fault, Fault::LeaveAfter { command, successes } if *command == id && *successes == done))
+            .is_some()
+        {
+            self.leave();
+            return Err(TransportError::Disconnected);
+        }
+        if let Some(status) = self.injected_failure(id) {
+            return Err(self.fail(status));
+        }
         match id {
             EXCLUSIVE_ACCESS => {
                 self.exclusive = packet.get(16).copied().unwrap_or(0);
@@ -452,6 +537,14 @@ impl Model {
                     return Err(self.fail(NOT_PERMITTED));
                 }
                 self.reboot = true;
+                if self
+                    .take_fault(|fault| matches!(fault, Fault::LeaveBeforeAcknowledgement))
+                    .is_some()
+                {
+                    self.leave();
+                    self.application_started = true;
+                    return Ok(());
+                }
                 self.succeed(id, Phase::AcknowledgeIn);
             }
             _ => self.get_info(packet.get(16).copied().unwrap_or(0), arguments[1], transfer)?,
@@ -498,7 +591,12 @@ impl Model {
         let Some(start) = self.flash_offset(address, size) else {
             return Err(self.fail(INVALID_ADDRESS));
         };
-        for offset in (start..start + size).step_by(PAGE as usize) {
+        let stop = self.interruption(FLASH_ERASE, size);
+        for (index, offset) in (0..).zip((start..start + size).step_by(PAGE as usize)) {
+            if stop == Some(index) {
+                self.phase = Phase::Stuck;
+                return Ok(());
+            }
             if !self.is_in_bounds(offset) {
                 return Err(self.fail(NOT_PERMITTED));
             }
@@ -522,10 +620,13 @@ impl Model {
         if !address.is_multiple_of(PAGE) {
             return Err(self.fail(BAD_ALIGNMENT));
         }
-        for (offset, bytes) in (start..)
-            .step_by(PAGE as usize)
-            .zip(data.chunks(PAGE as usize))
-        {
+        let stop = self.interruption(WRITE, size);
+        let offsets = (start..).step_by(PAGE as usize);
+        for (index, (offset, bytes)) in (0..).zip(offsets.zip(data.chunks(PAGE as usize))) {
+            if stop == Some(index) {
+                self.phase = Phase::Stuck;
+                return Ok(());
+            }
             if !self.is_in_bounds(offset) {
                 return Err(self.fail(NOT_PERMITTED));
             }
