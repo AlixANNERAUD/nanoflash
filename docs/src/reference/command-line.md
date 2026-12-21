@@ -279,7 +279,7 @@ Connects to a device and tells what chip it is.
 | --- | --- |
 | `--port <port>` | The serial port. Required, unless `--usb-device`, `--protocol dfu`, `--protocol picoboot`, `--protocol flip` or `--replay` is given. |
 | `--usb-device <device>` | The USB device of the protocol `dfu`, `picoboot` or `flip`, as for `flash`. By default `--protocol dfu` looks for the only device `0483:df11`, `--protocol picoboot` for the only device `2e8a:000f` (an RP2350) or `2e8a:0003` (an RP2040), and `--protocol flip` for the only device `03eb:2fef`. |
-| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `stm32-serial`, `dfu`, `picoboot` or `flip`, when the USB identity of the device does not tell. `dfu`, `picoboot` and `flip` make `detect` look for a USB device, not a serial port. `--replay` of a USB transcript also takes the USB path, without `--protocol`. |
+| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `jtag2updi`, `stm32-serial`, `dfu`, `picoboot` or `flip`, when the USB identity of the device does not tell. `dfu`, `picoboot` and `flip` make `detect` look for a USB device, not a serial port. `--replay` of a USB transcript also takes the USB path, without `--protocol`. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
 

@@ -33,6 +33,9 @@ pub enum Protocol {
     Stk500v2,
     /// AVR109 (Caterina).
     Avr109,
+    /// JTAGICE MkII-compatible JTAG2UPDI bridge for MegaAVR-0 devices.
+    #[serde(rename = "jtag2updi", alias = "jtag2-updi")]
+    Jtag2Updi,
     /// A UF2 bootloader: it shows a USB drive, and a UF2 file copied to it is written to flash.
     Uf2,
     /// USB DFU 1.1 and its STMicroelectronics extension, DfuSe: the board shows a USB device
@@ -57,6 +60,7 @@ impl fmt::Display for Protocol {
             Protocol::Stk500v1 => "stk500v1",
             Protocol::Stk500v2 => "stk500v2",
             Protocol::Avr109 => "avr109",
+            Protocol::Jtag2Updi => "jtag2updi",
             Protocol::Uf2 => "uf2",
             Protocol::Dfu => "dfu",
             Protocol::Picoboot => "picoboot",
@@ -89,7 +93,7 @@ impl fmt::Display for Protocol {
 pub fn erase_unit(protocol: Protocol) -> u64 {
     match protocol {
         Protocol::Espressif | Protocol::Samba | Protocol::Uf2 | Protocol::Picoboot => 0x1000,
-        Protocol::Stk500v1 | Protocol::Avr109 => 0x80,
+        Protocol::Stk500v1 | Protocol::Avr109 | Protocol::Jtag2Updi => 0x80,
         Protocol::Stk500v2 => 0x100,
         Protocol::Dfu | Protocol::Flip => 0x80,
         Protocol::Stm32Serial => 0x400,
@@ -97,11 +101,13 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
 }
 
 /// The end of what a protocol can address: its offsets and sizes are 32-bit words, except for
-/// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB, and FLIP, whose 16-bit byte
-/// addresses reach 64 KiB. FLIP can select another 64 KiB page of a larger chip: this library
-/// does not send that command. The target address of a UF2 block is a 32-bit word. The boot ROM of
-/// the RP2350 takes PICOBOOT flash addresses in the first 32 MiB of the flash window at
-/// 0x10000000. The RP2040 has 16 MiB: the check after the connection refuses the rest.
+/// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB, and JTAG2UPDI, whose NVM
+/// version 1 firmware takes a 16-bit address in the data space, where the flash of the ATmega4809
+/// starts at 0x4000: 0xC000 bytes. FLIP uses 16-bit byte addresses and reaches 64 KiB. It can select
+/// another 64 KiB page of a larger chip: this library does not send that command. The target
+/// address of a UF2 block is a 32-bit word. The boot ROM of the RP2350 takes PICOBOOT flash
+/// addresses in the first 32 MiB of the flash window at 0x10000000. The RP2040 has 16 MiB: the
+/// check after the connection refuses the rest.
 ///
 /// The match is exhaustive, as the match of [`erase_unit`]. The flash checks and the AVR backend
 /// share this function. It is not a part of the interface of the library.
@@ -117,6 +123,7 @@ pub fn address_limit(protocol: Protocol) -> u64 {
         Protocol::Stk500v1 | Protocol::Avr109 => 1 << 17,
         Protocol::Picoboot => 1 << 25,
         Protocol::Flip => 1 << 16,
+        Protocol::Jtag2Updi => 0xC000,
     }
 }
 
@@ -1049,6 +1056,7 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
             (Protocol::Stk500v1, "stk500v1"),
             (Protocol::Stk500v2, "stk500v2"),
             (Protocol::Avr109, "avr109"),
+            (Protocol::Jtag2Updi, "jtag2updi"),
         ] {
             assert_eq!(protocol.to_string(), name);
             assert_eq!(

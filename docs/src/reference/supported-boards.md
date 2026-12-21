@@ -1,8 +1,7 @@
 # Supported boards and protocols
 
 nanoflash flashes these chips natively and in the browser. Each protocol is one backend and, in the
-browser, one WebAssembly module (the three AVR protocols share the `avr` module).
-
+browser, one WebAssembly module (the four AVR protocols share the `avr` module).
 [Hardware validation](hardware-validation.md) tells how far each protocol and board is proven.
 
 ## Summary
@@ -16,6 +15,7 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
 | `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Command line and browser (WebUSB) | Read-back, when the device can upload | Binary, Intel HEX, ELF |
+| `jtag2updi` | `atmega4809` | Arduino Nano Every | Read-back | Binary, Intel HEX, ELF |
 | `stm32-serial` | `stm32f100`, `stm32f101`, `stm32f102`, `stm32f103`, `stm32f105`, `stm32f107`, `stm32f401`, `stm32f405`, `stm32f407`, `stm32f410`, `stm32f411`, `stm32f412`, `stm32f413`, `stm32f415`, `stm32f417`, `stm32f423`, `stm32f446`, or a part number that starts with one of them | STM32 boards behind a USB serial adapter, such as the Blue Pill. Command line and browser (Web Serial) | Read-back | Binary, Intel HEX, ELF |
 | `picoboot` | `rp2040`, `rp2350` | Boards with an RP2040 or an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico and the Pico 2. Command line and browser (WebUSB) | Read-back | Binary, Intel HEX, ELF, UF2 |
 | `flip` | `atmega16u2` | Arduino Mega 2560 Rev3 and other ATmega16U2 USB bridges in FLIP DFU mode. Command line and browser (WebUSB) | Read-back | Binary, Intel HEX, ELF |
@@ -298,7 +298,7 @@ guide [Flash a UF2 board](../how-to/flash-a-uf2-board.md) has the steps.
   its binary shows (not checked on a real board, see [Back up the
   flash](../how-to/back-up-the-flash.md#why-the-nano-33-ble-cannot-read)): `read` refuses it.
 
-## AVR (Arduino Uno, Nano, Mega 2560, Leonardo)
+## AVR (Arduino Uno, Nano, Mega 2560, Leonardo, Nano Every)
 
 - Arduino's AVR boards take the `.hex` file that the Arduino IDE builds.
 - **STK500v1** (Uno, Nano, Pro Mini): a pulse on DTR resets the board into Optiboot or the older
@@ -310,8 +310,17 @@ guide [Flash a UF2 board](../how-to/flash-a-uf2-board.md) has the steps.
   own port (`2341:8036` becomes `2341:0036` on a Leonardo). Caterina goes back to the sketch 8 s
   after the touch, so nanoflash waits 7 s for it natively and 5 s in the browser.
   `--baud-rate` is ignored.
-- Pages are written whole and read back to check them. The bootloader at the top of the flash is
-  never written: `writable_to` is `0x7E00` on an Uno with Optiboot.
+- **JTAG2UPDI** (Nano Every): a 1200-baud touch starts the programming firmware of the USB bridge
+  (the JTAGICE MkII protocol over UPDI, on the same USB identity). The host uses 115200 baud, which
+  `--baud-rate` does not change, and 128-byte flash pages for the ATmega4809. There is no
+  bootloader: the whole 48 KiB is writable, `writable_to` is `0xC000`, and a page is erased before
+  it is written. A bridge that starts at 19200 baud (a stock jtag2updi) is not supported.
+  `CMND_SIGN_ON` is tried up to 10 times, as avrdude does. After the flash, nanoflash sends
+  `CMND_LEAVE_PROGMODE`, `CMND_GO` and `CMND_SIGN_OFF` and waits 500 ms, because the bridge needs
+  that time before a new session. A chip that is locked is reported as such. An erase of the whole
+  flash is one chip erase, which also erases the EEPROM unless the EESAVE fuse is set.
+- Pages are written whole and read back to check them. On the bootloader protocols, the bootloader
+  at the top of the flash is never written: `writable_to` is `0x7E00` on an Uno with Optiboot.
 - The bootloaders have no usable chip erase, so "erased" means "programmed with `0xFF`".
 - `nanoflash read` reads the whole flash page by page, the bootloader included.
 
@@ -324,6 +333,7 @@ Without `--protocol`, `detect` picks the protocol from the USB identity of the p
 | Uno: `2341:0043`, `2341:0001`, `2a03:0043`, `2341:0243`, `2341:006a` and kin | `stk500v1` |
 | Mega 2560: `2341:0010`, `2341:0042` and their `2a03` and `02xx` variants | `stk500v2` |
 | Leonardo, Micro and other ATmega32U4 boards: `2341:8036`, `2341:0036` and kin, with Adafruit's and SparkFun's | `avr109` |
+| Nano Every: `2341:0058` | `jtag2updi` |
 | Any other product of vendor `0x2341` | `samba` |
 | Vendor `0x303a` | `espressif` |
 

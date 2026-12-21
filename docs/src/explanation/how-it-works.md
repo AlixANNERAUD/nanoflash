@@ -44,6 +44,7 @@ The backends are:
 | STK500v1 | Arduino Uno, Nano, Pro Mini (Optiboot, ATmegaBOOT) |
 | STK500v2 | Arduino Mega 2560 (the wiring bootloader) |
 | AVR109 | Arduino Leonardo, Micro, Pro Micro (Caterina) |
+| JTAG2UPDI | Arduino Nano Every (the JTAGICE mkII protocol of its USB bridge, over UPDI) |
 | STM32 serial bootloader (AN3155) | STM32F1 and STM32F4 behind a serial adapter, such as the Blue Pill |
 | USB DFU (DfuSe), over USB | STM32 system bootloader, such as the WeAct Black Pill F411 |
 | PICOBOOT, over USB | Boards with an RP2040 or an RP2350, such as the Raspberry Pi Pico and the Pico 2 |
@@ -148,7 +149,7 @@ web component. See [Browser API](../reference/browser-api.md).
 ## The web layer
 
 - `nanoflash-web` builds one WebAssembly module per backend with `wasm-bindgen-cli`: `core`
-  (layouts), `espressif`, `samba`, `avr` for the three AVR protocols, `stm32-serial`, `uf2`, `dfu`,
+  (layouts), `espressif`, `samba`, `avr` for the four AVR protocols, `stm32-serial`, `uf2`, `dfu`,
   `picoboot` and `flip`. Each flashing module contains the core and its backend only.
 - `nanoflash-web-session` builds the module `session`: scripted serial sessions over
   `nanoflash-session` and Web Serial.

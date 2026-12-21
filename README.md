@@ -34,10 +34,10 @@ and one format.
 ## Why nanoflash
 
 - **One tool for several vendors.** The Espressif ROM loader, SAM-BA with the Arduino extensions of
-  bossac, the STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, and the serial
-  bootloader of STM32 chips. Over USB, the
-  DFU bootloader of STM32 chips, PICOBOOT of the RP2040 and RP2350 and FLIP of the ATmega16U2. For the boards
-  that show a drive, nanoflash copies a UF2 file to it.
+  bossac, the STK500v1, STK500v2 and AVR109 bootloaders and the JTAG2UPDI bridge of Arduino's AVR
+  boards, and the serial bootloader of STM32 chips. Over USB, the DFU bootloader of STM32 chips,
+  PICOBOOT of the RP2040 and RP2350 and FLIP of the ATmega16U2. For boards that show a drive,
+  nanoflash copies a UF2 file to it.
 - **Nothing erased before every check passes.** Digests, alignment, overlap, partition sizes, flash
   size and the limits of the bootloader are checked before the first erase, then again against the
   flash that the chip reports.
@@ -156,6 +156,7 @@ full example.
 | STM32 serial bootloader | Blue Pill (STM32F103) and other STM32F1 and STM32F4 chips, behind a USB serial adapter | AN3155, from the command and from the browser over Web Serial (checked against a simulator only, not on a board) |
 | PICOBOOT | Raspberry Pi Pico (RP2040), Pico 2 (RP2350) and other boards with these chips | PICOBOOT over USB, from the command and from the browser over WebUSB (checked against a simulator only, not on a board) |
 | FLIP | ATmega16U2 USB bridge on Arduino boards such as the Mega 2560 Rev3 | FLIP v1 over USB, from the command and from the browser over WebUSB (Arduino bootloader tested on a board; Atmel factory bootloader checked against a simulator only) |
+| Arduino AVR | Nano Every (ATmega4809) | JTAG2UPDI |
 
 CMSIS-DAP and Nordic serial DFU come next. See [supported boards and
 protocols](https://alixanneraud.github.io/nanoflash/reference/supported-boards.html).
