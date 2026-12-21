@@ -99,6 +99,7 @@ The workspace holds the library, the command and the WebAssembly modules, plus t
 | `nanoflash` (`crates/nanoflash`) | The library, `no_std` with `alloc`. Every feature only adds code. See [Library](../reference/library.md). |
 | `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command and its twin `cargo-nanoflash`. Both binaries call `main_with` of the library of the crate, which holds all the code. It is `#[doc(hidden)]`: the command is the interface. |
 | `nanoflash-web` (`crates/nanoflash-web`) | The `wasm-bindgen` bindings, built once per backend into separate WebAssembly modules. It is not published. |
+| `nanoflash-web-session` (`crates/nanoflash-web-session`) | The WebAssembly module `session`: scripted serial sessions. It is not published. |
 
 The crate `nanoflash` is a facade: it holds only re-exports. Its modules are in fifteen crates
 behind it, which follow the dependencies between the modules:
@@ -142,6 +143,8 @@ web component. See [Browser API](../reference/browser-api.md).
 - `nanoflash-web` builds one WebAssembly module per backend with `wasm-bindgen-cli`: `core`
   (layouts), `espressif`, `samba`, and `avr` for the three AVR protocols. Each flashing module
   contains the core and its backend only.
+- `nanoflash-web-session` builds the module `session`: scripted serial sessions over
+  `nanoflash-session` and Web Serial.
 - The npm package exposes `prepare(manifestUrl)`, whose `flash(options)` asks for the port inside
   the click, `detect()`, the layout functions, and `loadBackend(protocol)`, which imports the right
   module dynamically once the board is known.
