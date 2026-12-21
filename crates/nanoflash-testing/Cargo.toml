@@ -20,6 +20,8 @@ uf2 = ["dep:nanoflash-uf2"]
 dfu = []
 # A serial device that sends text at chosen times on a virtual clock (`TimedPort`, `VirtualClock`).
 session = []
+# A PICOBOOT device in memory (`PicobootSimulator`).
+picoboot = []
 
 [package.metadata.docs.rs]
 all-features = true

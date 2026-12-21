@@ -1,0 +1,257 @@
+use super::*;
+use alloc::vec;
+use nanoflash_layout::transport::{
+    DeviceFilter, InterfaceFilter, Recipient, RequestKind, UsbFilter,
+};
+use pollster::block_on;
+
+const TIMEOUT: Duration = Duration::from_secs(1);
+const OUT: u8 = 0x03;
+const IN: u8 = 0x84;
+const BASE: u32 = 0x1000_0000;
+const EXCLUSIVE_ACCESS: u8 = 0x01;
+const FLASH_ERASE: u8 = 0x03;
+const READ: u8 = 0x84;
+const WRITE: u8 = 0x05;
+const EXIT_XIP: u8 = 0x06;
+
+fn vendor(request: u8, interface: u16) -> ControlRequest {
+    ControlRequest {
+        kind: RequestKind::Vendor,
+        recipient: Recipient::Interface,
+        request,
+        value: 0,
+        index: interface,
+    }
+}
+
+/// A command of 32 bytes.
+fn packet(id: u8, size: u8, transfer: u32, arguments: &[u8]) -> Vec<u8> {
+    let mut packet = Vec::new();
+    packet.extend_from_slice(&0x431f_d10bu32.to_le_bytes());
+    packet.extend_from_slice(&7u32.to_le_bytes());
+    packet.extend_from_slice(&[id, size, 0, 0]);
+    packet.extend_from_slice(&transfer.to_le_bytes());
+    let mut rest = [0u8; 16];
+    rest[..arguments.len()].copy_from_slice(arguments);
+    packet.extend_from_slice(&rest);
+    packet
+}
+
+fn words(values: &[u32]) -> Vec<u8> {
+    values
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect()
+}
+
+/// Sends a command without data and reads its end.
+async fn simple(
+    device: &mut PicobootDevice,
+    id: u8,
+    size: u8,
+    arguments: &[u8],
+) -> Result<(), TransportError> {
+    device
+        .bulk_out(OUT, &packet(id, size, 0, arguments), TIMEOUT)
+        .await?;
+    let mut end = [0u8; 64];
+    assert_eq!(device.bulk_in(IN, &mut end, TIMEOUT).await?, 0);
+    Ok(())
+}
+
+async fn read(
+    device: &mut PicobootDevice,
+    address: u32,
+    size: u32,
+) -> Result<Vec<u8>, TransportError> {
+    device
+        .bulk_out(
+            OUT,
+            &packet(READ, 8, size, &words(&[address, size])),
+            TIMEOUT,
+        )
+        .await?;
+    let mut data = vec![0u8; size as usize];
+    let length = device.bulk_in(IN, &mut data, TIMEOUT).await?;
+    data.truncate(length);
+    device.bulk_out(OUT, &[], TIMEOUT).await?;
+    Ok(data)
+}
+
+async fn write(
+    device: &mut PicobootDevice,
+    address: u32,
+    data: &[u8],
+) -> Result<(), TransportError> {
+    let size = u32::try_from(data.len()).unwrap();
+    device
+        .bulk_out(
+            OUT,
+            &packet(WRITE, 8, size, &words(&[address, size])),
+            TIMEOUT,
+        )
+        .await?;
+    device.bulk_out(OUT, data, TIMEOUT).await?;
+    let mut end = [0u8; 64];
+    assert_eq!(device.bulk_in(IN, &mut end, TIMEOUT).await?, 0);
+    Ok(())
+}
+
+async fn status(device: &mut PicobootDevice) -> [u8; 16] {
+    let mut answer = [0u8; 16];
+    let length = device
+        .control_in(vendor(0x42, 1), &mut answer, TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(length, 16);
+    answer
+}
+
+async fn interface_reset(device: &mut PicobootDevice) {
+    device
+        .control_out(vendor(0x41, 1), &[], TIMEOUT)
+        .await
+        .unwrap();
+}
+
+fn picoboot_filter(product: u16) -> UsbFilter {
+    UsbFilter::new(DeviceFilter {
+        vendor: 0x2e8a,
+        product: Some(product),
+        serial_number: None,
+    })
+    .with_interface(InterfaceFilter::new(0xff).with_subclass(0).with_protocol(0))
+}
+
+#[test]
+fn the_device_shows_a_mass_storage_interface_and_the_picoboot_interface() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let mut device = simulator.device();
+    let request = ControlRequest {
+        kind: RequestKind::Standard,
+        recipient: Recipient::Device,
+        request: 6,
+        value: 0x0200,
+        index: 0,
+    };
+    let mut descriptor = [0u8; 255];
+    let length = block_on(device.control_in(request, &mut descriptor, TIMEOUT)).unwrap();
+    assert_eq!(length, 9 + 2 * 23);
+    assert_eq!(
+        &descriptor[9 + 23..9 + 23 + 9],
+        &[9, 4, 1, 0, 2, 0xff, 0, 0, 0]
+    );
+    assert_eq!(descriptor[9 + 23 + 9 + 2], OUT);
+    assert_eq!(descriptor[9 + 23 + 16 + 2], IN);
+    assert_eq!(device.identity().product, 0x000f);
+}
+
+#[test]
+fn the_provider_opens_the_device_by_its_picoboot_interface() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let mut provider = simulator.provider();
+    assert!(block_on(provider.open(&picoboot_filter(0x000f), TIMEOUT)).is_ok());
+    let without = PicobootSimulator::new(PicobootConfiguration::rp2350().without_picoboot());
+    let error = block_on(without.provider().open(&picoboot_filter(0x000f), TIMEOUT));
+    assert!(matches!(error, Err(TransportError::NotFound { .. })));
+}
+
+#[test]
+fn an_erase_and_a_write_change_the_flash_and_a_read_gives_it_back() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    simulator.load_flash(0, &[0u8; 8192]);
+    let mut device = simulator.device();
+    block_on(async {
+        simple(&mut device, EXCLUSIVE_ACCESS, 1, &[1])
+            .await
+            .unwrap();
+        simple(&mut device, EXIT_XIP, 0, &[]).await.unwrap();
+        simple(&mut device, FLASH_ERASE, 8, &words(&[BASE, 4096]))
+            .await
+            .unwrap();
+        let image: Vec<u8> = (0..=255u8).cycle().take(300).collect();
+        write(&mut device, BASE, &image).await.unwrap();
+        let back = read(&mut device, BASE, 512).await.unwrap();
+        assert_eq!(&back[..300], &image[..]);
+        // The ROM fills the rest of the last page with zeros.
+        assert!(back[300..512].iter().all(|byte| *byte == 0));
+    });
+    let flash = simulator.flash();
+    assert!(flash[512..4096].iter().all(|byte| *byte == 0xff));
+    // The second sector was not erased.
+    assert!(flash[4096..8192].iter().all(|byte| *byte == 0));
+    assert_eq!(simulator.exclusive_access(), 1);
+    assert!(
+        simulator
+            .operations()
+            .contains(&PicobootOperation::Command {
+                id: FLASH_ERASE,
+                arguments: [BASE, 4096, 0, 0],
+                transfer: 0,
+            })
+    );
+}
+
+#[test]
+fn a_write_only_clears_bits() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    simulator.load_flash(0, &[0x0f; 256]);
+    let mut device = simulator.device();
+    block_on(write(&mut device, BASE, &[0xf1; 256])).unwrap();
+    assert!(simulator.flash()[..256].iter().all(|byte| *byte == 0x01));
+}
+
+#[test]
+fn a_failed_command_halts_the_endpoints_until_an_interface_reset() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let mut device = simulator.device();
+    block_on(async {
+        let error = simple(&mut device, FLASH_ERASE, 8, &words(&[BASE + 256, 4096])).await;
+        assert_eq!(error, Err(TransportError::Stall));
+        let answer = status(&mut device).await;
+        assert_eq!(&answer[0..4], &7u32.to_le_bytes());
+        assert_eq!(&answer[4..8], &5u32.to_le_bytes());
+        assert_eq!(answer[8], FLASH_ERASE);
+        // Both endpoints stay halted.
+        assert_eq!(
+            simple(&mut device, EXIT_XIP, 0, &[]).await,
+            Err(TransportError::Stall)
+        );
+        let mut end = [0u8; 64];
+        assert_eq!(
+            device.bulk_in(IN, &mut end, TIMEOUT).await,
+            Err(TransportError::Stall)
+        );
+        device.clear_halt(IN).await.unwrap();
+        device.clear_halt(OUT).await.unwrap();
+        interface_reset(&mut device).await;
+        simple(&mut device, EXIT_XIP, 0, &[]).await.unwrap();
+    });
+}
+
+#[test]
+fn the_device_refuses_an_address_outside_the_flash() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let mut device = simulator.device();
+    block_on(async {
+        let end = BASE + 4 * 1024 * 1024;
+        assert_eq!(
+            read(&mut device, end, 256).await,
+            Err(TransportError::Stall)
+        );
+        assert_eq!(&status(&mut device).await[4..8], &4u32.to_le_bytes());
+    });
+}
+
+#[test]
+fn a_command_with_a_bad_magic_number_stalls() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let mut device = simulator.device();
+    let mut command = packet(EXIT_XIP, 0, 0, &[]);
+    command[0] = 0;
+    assert_eq!(
+        block_on(device.bulk_out(OUT, &command, TIMEOUT)),
+        Err(TransportError::Stall)
+    );
+}
