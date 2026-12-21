@@ -52,6 +52,9 @@ pub use nanoflash_native as native;
 #[cfg(feature = "native-usb")]
 #[doc(inline)]
 pub use nanoflash_native_usb as native_usb;
+#[cfg(feature = "picoboot")]
+#[doc(inline)]
+pub use nanoflash_picoboot as picoboot;
 #[cfg(feature = "samba")]
 #[doc(inline)]
 pub use nanoflash_samba as samba;

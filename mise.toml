@@ -54,6 +54,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features avr",
   "cargo test -p nanoflash --no-default-features --features uf2",
   "cargo test -p nanoflash --no-default-features --features dfu",
+  "cargo test -p nanoflash --no-default-features --features picoboot",
   "cargo test -p nanoflash --no-default-features --features uf2,testing --test uf2",
   "cargo test -p nanoflash --no-default-features --features testing --test usb",
   "cargo test -p nanoflash --no-default-features --features dfu,testing --test dfu",
@@ -81,6 +82,8 @@ run = [
   "cargo test -p nanoflash --no-default-features --features uf2 --test api",
   "cargo test -p nanoflash --no-default-features --features dfu --test api",
   "cargo test -p nanoflash --no-default-features --features dfu,testing --test api",
+  "cargo test -p nanoflash --no-default-features --features picoboot --test api",
+  "cargo test -p nanoflash --no-default-features --features picoboot,testing --test api",
   "cargo test -p nanoflash --no-default-features --features elf --test api",
   "cargo test -p nanoflash --no-default-features --features testing --test api",
   "cargo test -p nanoflash --no-default-features --features session --test api",
@@ -124,6 +127,7 @@ run = [
   "cargo test -p nanoflash-testing",
   "cargo test -p nanoflash-testing --features uf2",
   "cargo test -p nanoflash-testing --features dfu",
+  "cargo test -p nanoflash-testing --features picoboot",
   "cargo test -p nanoflash-testing --features session",
   "cargo test -p nanoflash-native",
   "cargo test -p nanoflash-native --features uf2",
@@ -175,8 +179,8 @@ cargo update
 # Rust 1.88: every published library crate, then the two targets without an operating system.
 mise x rust@1.88 -- cargo build --locked $library
 mise x rust@1.88 -- cargo build --locked $library --all-features
-mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,session
-mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,session,web,web-usb
+mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,picoboot,session
+mise x rust@1.88 -- cargo build --locked -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,picoboot,session,web,web-usb
 # The USB transport has code of its own on Windows and on macOS, so it is checked for both. As in
 # the task `cross`, a missing target is skipped with a warning, except in CI.
 for target in x86_64-pc-windows-msvc aarch64-apple-darwin; do
@@ -204,8 +208,8 @@ mise x rust@1.95 -- cargo build --locked $command_and_packages --all-features
 description = "Build the library (the facade and the no_std crates behind it) for Cortex-M4F and WebAssembly with every no_std feature, and check the USB transport of the host for Windows and macOS (its code differs there; a check needs no linker). Without the two last targets, their check is skipped with a warning, except in CI: rustup target add x86_64-pc-windows-msvc aarch64-apple-darwin"
 env.RUSTFLAGS = "-D warnings"
 run = [
-  "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,session",
-  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,session,web,web-usb",
+  "cargo build -p nanoflash --lib --target thumbv7em-none-eabihf --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,picoboot,session",
+  "cargo build -p nanoflash --lib --target wasm32-unknown-unknown --features toml,json,table-espressif,table-mbr,table-linker,testing,flash,espressif,espressif-stub,samba,avr,elf,uf2,dfu,picoboot,session,web,web-usb",
   # The two targets are not in `tools.rust.targets`. Without a target, the check of that target
   # is skipped with a warning. In CI (`CI` is set), a missing target is an error.
   '''

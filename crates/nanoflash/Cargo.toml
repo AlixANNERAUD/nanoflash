@@ -42,6 +42,8 @@ uf2 = ["flash", "dep:nanoflash-uf2", "nanoflash-flash/uf2", "nanoflash-native?/u
 # The USB DFU backend: DFU 1.1 and DfuSe, the extension of STMicroelectronics (STM32 system
 # bootloaders), over the USB traits.
 dfu = ["flash", "dep:nanoflash-dfu", "nanoflash-flash/dfu", "nanoflash-testing?/dfu"]
+# The PICOBOOT backend: the USB interface of the boot ROM of the RP2350, over the USB traits.
+picoboot = ["flash", "dep:nanoflash-picoboot", "nanoflash-testing?/picoboot"]
 # Scripted serial sessions: send text, wait for a regular expression with a time limit, answer a
 # prompt when the device is quiet.
 session = ["dep:nanoflash-session", "nanoflash-testing?/session"]
@@ -74,6 +76,7 @@ nanoflash-flash = { path = "../nanoflash-flash", version = "0.3.1", optional = t
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.1" }
 nanoflash-native = { path = "../nanoflash-native", version = "0.3.1", optional = true }
 nanoflash-native-usb = { path = "../nanoflash-native-usb", version = "0.3.1", optional = true }
+nanoflash-picoboot = { path = "../nanoflash-picoboot", version = "0.3.1", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.1", optional = true }
 nanoflash-session = { path = "../nanoflash-session", version = "0.3.1", optional = true }
 nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.1", optional = true }
