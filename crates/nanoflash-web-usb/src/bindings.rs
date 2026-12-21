@@ -57,6 +57,21 @@ extern "C" {
         data: &JsValue,
     ) -> Result<Promise, JsValue>;
 
+    /// A bulk or interrupt transfer that reads at most `length` bytes from the endpoint
+    /// `endpoint` (its number, without the direction bit): `{ status, data }`, `data` a
+    /// `DataView`.
+    #[wasm_bindgen(method, catch, js_name = transferIn)]
+    pub fn transfer_in(this: &Device, endpoint: u8, length: u32) -> Result<Promise, JsValue>;
+
+    /// A bulk or interrupt transfer that writes `data` to the endpoint `endpoint`:
+    /// `{ status, bytesWritten }`.
+    #[wasm_bindgen(method, catch, js_name = transferOut)]
+    pub fn transfer_out(this: &Device, endpoint: u8, data: &JsValue) -> Result<Promise, JsValue>;
+
+    /// Clears the halt of the endpoint `endpoint` in the direction `"in"` or `"out"`.
+    #[wasm_bindgen(method, catch, js_name = clearHalt)]
+    pub fn clear_halt(this: &Device, direction: &str, endpoint: u8) -> Result<Promise, JsValue>;
+
     /// The USB vendor identifier.
     #[wasm_bindgen(method, getter, js_name = vendorId)]
     pub fn vendor_id(this: &Device) -> JsValue;

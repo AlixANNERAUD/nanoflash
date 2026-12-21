@@ -4,14 +4,16 @@
 //! [`WebUsbProvider`] finds a device that came back as a new `USBDevice` among the devices the
 //! page was granted. Both stay `no_std`: time is measured by `setTimeout`, not by a clock.
 //!
-//! The device carries control transfers only, as the [`UsbDevice`] trait does. A browser gives a
-//! page a device only after the user chose it in a chooser that a click opens
+//! The device carries control transfers and bulk transfers, as the [`UsbDevice`] trait does. A
+//! browser gives a page a device only after the user chose it in a chooser that a click opens
 //! (`navigator.usb.requestDevice`): the page does that before it calls into this crate.
 //!
 //! WebUSB has no timeout on a transfer and no way to cancel one. A transfer that does not end
-//! within its timeout is an error, and the transfer stays pending in the browser. A transfer
-//! that ends after its timeout still reaches the device, and later transfers wait behind it on the
-//! control endpoint. The DFU engine stops at the first timeout.
+//! within its timeout is an error, and the transfer stays pending in the browser. A control or
+//! bulk OUT transfer that ends after its timeout still reaches the device, and later transfers wait
+//! behind it on the same endpoint. A bulk IN transfer that stays pending takes the next data of its
+//! endpoint. An engine stops at the first timeout of a bulk transfer:
+//! [`UsbDevice::has_pending_transfer`] tells it.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -29,7 +31,7 @@ use wasm_bindgen_futures::JsFuture;
 
 use nanoflash_layout::transport::{
     ControlRequest, Duration, Recipient, RequestKind, TransportError, UsbDevice, UsbFilter,
-    UsbIdentity, UsbInterface, UsbProvider, check_control_length,
+    UsbIdentity, UsbInterface, UsbProvider, check_bulk_length, check_control_length,
 };
 
 /// How long opening, closing, claiming, selecting or listing may take.
@@ -118,21 +120,34 @@ async fn bounded(promise: &Promise, limit: Duration) -> Result<Option<JsValue>, 
     outcome.map(Some)
 }
 
-/// Waits up to `limit` for the promise a call of WebUSB returned; what it threw or rejected with
-/// is a transport error, and so is the limit passing first, naming `what` was done.
+/// Waits up to `limit` for the promise a call of WebUSB returned, `None` when the limit passed
+/// first; what it threw or rejected with is a transport error.
+async fn settled(
+    promise: Result<Promise, JsValue>,
+    limit: Duration,
+) -> Result<Option<JsValue>, TransportError> {
+    let promise = promise.map_err(|error| transport_error(&error))?;
+    bounded(&promise, limit)
+        .await
+        .map_err(|error| transport_error(&error))
+}
+
+/// The error of `what` when it takes longer than `limit`.
+fn expired(what: &str, limit: Duration) -> TransportError {
+    TransportError::Io {
+        message: alloc::format!("{what} did not finish within {} ms", limit.as_millis()),
+    }
+}
+
+/// [`settled`], where the limit passing first is an error too, naming `what` was done.
 async fn wait(
     promise: Result<Promise, JsValue>,
     limit: Duration,
     what: &str,
 ) -> Result<JsValue, TransportError> {
-    let promise = promise.map_err(|error| transport_error(&error))?;
-    match bounded(&promise, limit).await {
-        Ok(Some(value)) => Ok(value),
-        Ok(None) => Err(TransportError::Io {
-            message: alloc::format!("{what} did not finish within {} ms", limit.as_millis()),
-        }),
-        Err(error) => Err(transport_error(&error)),
-    }
+    settled(promise, limit)
+        .await?
+        .ok_or_else(|| expired(what, limit))
 }
 
 /// Waits for `duration`.
@@ -257,6 +272,8 @@ pub async fn close_device(device: &JsValue) -> Result<(), TransportError> {
 pub struct WebUsbDevice {
     device: bindings::Device,
     identity: UsbIdentity,
+    /// Whether a bulk transfer passed its timeout: the browser still has it.
+    pending: bool,
 }
 
 impl WebUsbDevice {
@@ -291,7 +308,11 @@ impl WebUsbDevice {
                 return Err(error);
             }
         }
-        Ok(WebUsbDevice { device, identity })
+        Ok(WebUsbDevice {
+            device,
+            identity,
+            pending: false,
+        })
     }
 
     /// Closes the device.
@@ -318,6 +339,17 @@ impl WebUsbDevice {
         )
         .await
         .map(drop)
+    }
+
+    /// Waits up to `limit` for a bulk transfer, and remembers one that stays pending.
+    async fn bulk(
+        &mut self,
+        promise: Result<Promise, JsValue>,
+        limit: Duration,
+    ) -> Result<JsValue, TransportError> {
+        let result = settled(promise, limit).await?;
+        self.pending |= result.is_none();
+        result.ok_or_else(|| expired("the bulk transfer", limit))
     }
 
     /// Claims the interface that `request` is for, when it is one. The interface number is the
@@ -367,43 +399,7 @@ impl UsbDevice for WebUsbDevice {
         )
         .await?;
         check_status(&result)?;
-        let data = property(&result, "data");
-        if !data.is_object() {
-            return Ok(0);
-        }
-        // A `DataView`, or any view of an `ArrayBuffer`.
-        let memory = property(&data, "buffer");
-        let not_a_view = || TransportError::Io {
-            message: "the device gave data that is not a view of a buffer".to_string(),
-        };
-        let (Some(offset), Some(count)) = (
-            property(&data, "byteOffset").as_f64().and_then(whole),
-            property(&data, "byteLength").as_f64().and_then(whole),
-        ) else {
-            return Err(not_a_view());
-        };
-        if !memory.is_instance_of::<ArrayBuffer>() {
-            return Err(not_a_view());
-        }
-        // The constructor below throws when the range is not inside the buffer.
-        let size = memory.unchecked_ref::<ArrayBuffer>().byte_length();
-        if offset.checked_add(count).is_none_or(|end| end > size) {
-            return Err(not_a_view());
-        }
-        let Some(destination) = buffer.get_mut(..count as usize) else {
-            return Err(TransportError::Io {
-                message: alloc::format!(
-                    "the device sent {count} bytes, more than the {} that were asked",
-                    buffer.len()
-                ),
-            });
-        };
-        // A buffer that was detached has a size of 0, so an empty view of it needs no copy.
-        if count > 0 {
-            Uint8Array::new_with_byte_offset_and_length(&memory, offset, count)
-                .copy_to(destination);
-        }
-        Ok(destination.len())
+        copy_data(&result, buffer)
     }
 
     async fn control_out(
@@ -414,28 +410,58 @@ impl UsbDevice for WebUsbDevice {
     ) -> Result<(), TransportError> {
         check_control_length(data.len())?;
         self.claim_for(&request).await?;
-        // A copy: the memory of the module may move while the transfer is pending.
-        let chunk: JsValue = if data.is_empty() {
-            JsValue::UNDEFINED
-        } else {
-            Uint8Array::from(data).into()
-        };
         let result = wait(
-            self.device.control_transfer_out(&setup(&request), &chunk),
+            self.device
+                .control_transfer_out(&setup(&request), &chunk_of(data)),
             timeout,
             "the control transfer",
         )
         .await?;
+        check_written(&result, data.len())
+    }
+
+    async fn bulk_out(
+        &mut self,
+        endpoint: u8,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        check_bulk_length(data.len())?;
+        // WebUSB sends a zero-length packet for an empty buffer, not for `undefined`.
+        let chunk: JsValue = Uint8Array::from(data).into();
+        let transfer = self.device.transfer_out(endpoint & 0x0f, &chunk);
+        let result = self.bulk(transfer, timeout).await?;
+        check_written(&result, data.len())
+    }
+
+    async fn bulk_in(
+        &mut self,
+        endpoint: u8,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        check_bulk_length(buffer.len())?;
+        // At most 65536, so it fits 32 bits.
+        let length = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        let transfer = self.device.transfer_in(endpoint & 0x0f, length);
+        let result = self.bulk(transfer, timeout).await?;
         check_status(&result)?;
-        match property(&result, "bytesWritten").as_f64() {
-            Some(written) if written < data.len() as f64 => Err(TransportError::Io {
-                message: alloc::format!(
-                    "the device took {written} of the {} bytes of the transfer",
-                    data.len()
-                ),
-            }),
-            _ => Ok(()),
-        }
+        copy_data(&result, buffer)
+    }
+
+    async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+        let direction = if endpoint & 0x80 != 0 { "in" } else { "out" };
+        wait(
+            self.device.clear_halt(direction, endpoint & 0x0f),
+            DEVICE_TIMEOUT,
+            "clearing the halt of the endpoint",
+        )
+        .await
+        .map(drop)
+    }
+
+    fn has_pending_transfer(&self) -> bool {
+        self.pending
     }
 
     async fn select_interface(
@@ -466,6 +492,69 @@ impl UsbDevice for WebUsbDevice {
     fn identity(&self) -> UsbIdentity {
         self.identity.clone()
     }
+}
+
+/// The bytes that the host sends, as WebUSB takes them: a copy, because the memory of the module
+/// may move while the transfer is pending, and `undefined` for none.
+fn chunk_of(data: &[u8]) -> JsValue {
+    if data.is_empty() {
+        JsValue::UNDEFINED
+    } else {
+        Uint8Array::from(data).into()
+    }
+}
+
+/// What a finished transfer that wrote `length` bytes says.
+fn check_written(result: &JsValue, length: usize) -> Result<(), TransportError> {
+    check_status(result)?;
+    match property(result, "bytesWritten").as_f64() {
+        Some(written) if written < length as f64 => Err(TransportError::Io {
+            message: alloc::format!(
+                "the device took {written} of the {length} bytes of the transfer"
+            ),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Copies the `data` of a finished transfer that read into `buffer`, and returns its length.
+fn copy_data(result: &JsValue, buffer: &mut [u8]) -> Result<usize, TransportError> {
+    let data = property(result, "data");
+    if !data.is_object() {
+        return Ok(0);
+    }
+    // A `DataView`, or any view of an `ArrayBuffer`.
+    let memory = property(&data, "buffer");
+    let not_a_view = || TransportError::Io {
+        message: "the device gave data that is not a view of a buffer".to_string(),
+    };
+    let (Some(offset), Some(count)) = (
+        property(&data, "byteOffset").as_f64().and_then(whole),
+        property(&data, "byteLength").as_f64().and_then(whole),
+    ) else {
+        return Err(not_a_view());
+    };
+    if !memory.is_instance_of::<ArrayBuffer>() {
+        return Err(not_a_view());
+    }
+    // The constructor below throws when the range is not inside the buffer.
+    let size = memory.unchecked_ref::<ArrayBuffer>().byte_length();
+    if offset.checked_add(count).is_none_or(|end| end > size) {
+        return Err(not_a_view());
+    }
+    let Some(destination) = buffer.get_mut(..count as usize) else {
+        return Err(TransportError::Io {
+            message: alloc::format!(
+                "the device sent {count} bytes, more than the {} that were asked",
+                buffer.len()
+            ),
+        });
+    };
+    // A buffer that was detached has a size of 0, so an empty view of it needs no copy.
+    if count > 0 {
+        Uint8Array::new_with_byte_offset_and_length(&memory, offset, count).copy_to(destination);
+    }
+    Ok(destination.len())
 }
 
 /// Opens a device again among the devices the page was granted (`navigator.usb.getDevices()`),
