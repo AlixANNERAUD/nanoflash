@@ -11,5 +11,6 @@ coverage:
 ignore:
   # Run only from Node, by the tests of the web package (mise run web).
   - "crates/nanoflash-web"
+  - "crates/nanoflash-web-session"
   - "crates/nanoflash-web-serial"
   - "crates/nanoflash-web-usb"

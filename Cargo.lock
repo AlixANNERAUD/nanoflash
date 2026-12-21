@@ -1838,6 +1838,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanoflash-web-session"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "nanoflash-session",
+ "nanoflash-web-serial",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "nanoflash-web-usb"
 version = "0.3.0"
 dependencies = [

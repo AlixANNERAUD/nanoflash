@@ -218,6 +218,11 @@ git_release_latest = true
 name = "nanoflash-web"
 release = false
 
+# The session module of the browser package is not published either (publish = false).
+[[package]]
+name = "nanoflash-web-session"
+release = false
+
 # The hardware test server is not published (publish = false). It is excluded for the same reason
 # as nanoflash-web.
 [[package]]
