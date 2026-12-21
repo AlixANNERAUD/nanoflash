@@ -131,7 +131,8 @@ mod feature_uf2 {
         Addressing as _, BLOCK_SIZE as _, BootloaderInformation as _, Decoded as _,
         DecodedSegment as _, Family as _, INFORMATION_FILE as _, INFORMATION_LIMIT as _,
         PAYLOAD_SIZE as _, Segment as _, Uf2Error as _, Volume as _, VolumeProvider as _,
-        decode as _, encode as _, family_for_chip as _, family_for_identifier as _, is_uf2 as _,
+        decode as _, encode as _, families as _, family_for_chip as _, family_for_identifier as _,
+        is_uf2 as _,
     };
 }
 

@@ -39,6 +39,13 @@ const FLAG_NOT_MAIN_FLASH: u32 = 0x0000_0001;
 const FLAG_FILE_CONTAINER: u32 = 0x0000_1000;
 /// The last header field is a family identifier.
 const FLAG_FAMILY_IDENTIFIER: u32 = 0x0000_2000;
+/// Extension tags follow the data of the block.
+const FLAG_EXTENSION_TAGS: u32 = 0x0000_8000;
+/// The extension tag of the RP2350 boot ROM that tells it to ignore the block: a tag of 4 bytes
+/// with the type 0x9957e3 (`UF2_EXTENSION_RP2_IGNORE_BLOCK` in `boot/uf2.h` of the Pico SDK).
+/// The files for the RP2350 start with such a block of the family `absolute` at 0x10ffff00, for
+/// the erratum RP2350-E10 of the chip.
+const RP2_IGNORE_BLOCK: u32 = 0x9957_e304;
 
 /// The byte of an erased flash, which fills the end of the last block of a segment.
 const ERASED: u8 = 0xFF;
@@ -213,6 +220,9 @@ pub fn decode(bytes: &[u8], family: Option<u32>) -> Result<Decoded, Uf2Error> {
         if length == 0 || length > MAXIMUM_PAYLOAD_SIZE {
             return Err(invalid("the size of the data is 0 or more than 476 bytes"));
         }
+        if flags & FLAG_EXTENSION_TAGS != 0 && first_tag(block, length) == Some(RP2_IGNORE_BLOCK) {
+            continue;
+        }
         let block_family = (flags & FLAG_FAMILY_IDENTIFIER != 0).then_some(last);
         if let (Some(wanted), Some(found)) = (family, block_family)
             && wanted != found
@@ -251,7 +261,7 @@ pub fn decode(bytes: &[u8], family: Option<u32>) -> Result<Decoded, Uf2Error> {
             if kept.is_empty() {
                 return Err(Uf2Error::NoBlockForFamily {
                     family: wanted,
-                    found: other_families(bytes),
+                    found: self::families(bytes),
                 });
             }
             families.first().copied()
@@ -317,9 +327,17 @@ pub fn decode(bytes: &[u8], family: Option<u32>) -> Result<Decoded, Uf2Error> {
     })
 }
 
-/// The families that the blocks of `bytes` name, for the message of a file that has none for the
-/// family asked.
-fn other_families(bytes: &[u8]) -> Vec<u32> {
+/// The first extension tag of `block`, whose data has `length` bytes: the word after the data, on
+/// a multiple of 4 bytes.
+fn first_tag(block: &[u8; BLOCK_SIZE], length: usize) -> Option<u32> {
+    let start = 32usize.checked_add(length.checked_next_multiple_of(4)?)?;
+    let word = block.get(start..start.checked_add(4)?)?;
+    Some(u32::from_le_bytes(word.try_into().ok()?))
+}
+
+/// The families that the blocks of `bytes` name, in file order, at most 8. The blocks of the
+/// family `absolute` that the files for the RP2350 hold for its erratum E10 count.
+pub fn families(bytes: &[u8]) -> Vec<u32> {
     let mut families = Vec::new();
     for block in bytes
         .as_chunks::<BLOCK_SIZE>()

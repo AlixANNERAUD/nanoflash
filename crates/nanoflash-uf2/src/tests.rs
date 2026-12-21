@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 use proptest::prelude::*;
 
-use crate::{BLOCK_SIZE, DecodedSegment, PAYLOAD_SIZE, Segment, Uf2Error, decode, encode, is_uf2};
+use crate::{
+    BLOCK_SIZE, DecodedSegment, PAYLOAD_SIZE, Segment, Uf2Error, decode, encode, families, is_uf2,
+};
 
 const FAMILY: u32 = 0xe48b_ff56;
 
@@ -262,6 +264,25 @@ fn the_decoder_skips_other_families_and_asks_for_one_when_unsure() {
             found: alloc::vec![1, 2]
         })
     );
+}
+
+#[test]
+fn the_decoder_skips_the_block_of_the_erratum_e10_of_the_rp2350() {
+    // The block that picotool puts first: the family `absolute`, 0xEF bytes at 0x10ffff00, and
+    // the extension tag that tells the boot ROM to ignore it.
+    let mut file = block(0xa000, 0x10ff_ff00, 256, 0xe48b_ff57, 0xEF);
+    file[32 + 256..32 + 260].copy_from_slice(&0x9957_e304u32.to_le_bytes());
+    file.extend(block(0x2000, 0x1000_0000, 256, 0xe48b_ff58, 0x11));
+    let decoded = decode(&file, None).unwrap();
+    assert_eq!(decoded.family, Some(0xe48b_ff58));
+    assert_eq!(decoded.segments[0].address, 0x1000_0000);
+    assert_eq!(families(&file), [0xe48b_ff57, 0xe48b_ff58]);
+    // Another extension tag keeps the block.
+    file[32 + 256] = 0x08;
+    assert!(matches!(
+        decode(&file, None),
+        Err(Uf2Error::SeveralFamilies { .. })
+    ));
 }
 
 #[test]

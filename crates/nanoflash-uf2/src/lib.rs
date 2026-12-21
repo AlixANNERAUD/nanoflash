@@ -21,7 +21,7 @@ mod information;
 mod volume;
 
 pub use block::{
-    BLOCK_SIZE, Decoded, DecodedSegment, PAYLOAD_SIZE, Segment, decode, encode, is_uf2,
+    BLOCK_SIZE, Decoded, DecodedSegment, PAYLOAD_SIZE, Segment, decode, encode, families, is_uf2,
 };
 pub use error::Uf2Error;
 pub use family::{Addressing, Family, family_for_chip, family_for_identifier};
