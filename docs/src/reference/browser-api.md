@@ -32,6 +32,9 @@ modules with these names take a `USBDevice` where the other modules take a `Seri
 `stm32-serial` is the serial bootloader in the ROM of an STM32. The user starts it by hand (BOOT0
 at 1, then reset) before the flash, and `detect` leaves the board in it. The port uses even parity.
 
+On the Nano Every the 1200-baud touch uses the selected Web Serial port. The browser closes
+and reopens that same port at 115200 baud without needing a second permission grant.
+
 ## `Prepared`
 
 | Member | Value |
