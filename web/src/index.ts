@@ -6,6 +6,8 @@ export type { ErrorClass } from "./errors.js";
 export { detect, prepare, requestDevice, requestPort } from "./flash.js";
 export type { Prepared } from "./flash.js";
 export { checkLayout, writeLayout } from "./layout.js";
+export { openSession, Session } from "./session.js";
+export type { AnswerOptions, ExpectOptions, SessionMatch, SessionOptions } from "./session.js";
 export { buildUf2, downloadUf2 } from "./uf2.js";
 export type {
   ChipInformation,
