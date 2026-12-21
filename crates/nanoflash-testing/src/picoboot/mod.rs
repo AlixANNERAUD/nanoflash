@@ -1,15 +1,18 @@
 //! A PICOBOOT device in memory, to test a PICOBOOT engine without a board.
 //!
-//! PICOBOOT is the USB interface of the boot ROM of the RP2350 in BOOTSEL mode: a vendor
-//! interface (class `ff`, subclass `00`, protocol `00`) with one bulk OUT and one bulk IN
-//! endpoint. The host sends a command of 32 bytes on the OUT endpoint, then the data of
+//! PICOBOOT is the USB interface of the boot ROM of the RP2350 (and of the RP2040) in BOOTSEL
+//! mode: a vendor interface (class `ff`, subclass `00`, protocol `00`) with one bulk OUT and one
+//! bulk IN endpoint. The host sends a command of 32 bytes on the OUT endpoint, then the data of
 //! the command in its direction, then a packet without data in the other direction ends it. A
 //! command that fails halts both endpoints, and the control request `GET_COMMAND_STATUS` gives the
 //! reason. The control request `INTERFACE_RESET` clears the halts.
 //!
 //! The simulator is a [`UsbDevice`] and a [`UsbProvider`] over one model of a device. The model
 //! has the descriptors (a mass storage interface first, as the boot ROM has it, then the PICOBOOT
-//! interface with the endpoints `03` and `84`) and a flash in which a write only clears bits.
+//! interface with the endpoints `03` and `84`), a flash in which a write only clears bits, and the
+//! start of the read-only memory, which tells the chip. A `REBOOT2` to the application makes the
+//! device leave the bus once the host reads the end of the command: a handle of the device fails
+//! with `Disconnected` after that.
 //!
 //! The behaviour comes from the "USB PICOBOOT interface" section of the RP2350 datasheet and from
 //! the boot ROM sources of `pico-bootrom-rp2350`; `picotool` is a reference for what a host sends.
@@ -62,13 +65,21 @@ pub enum PicobootOperation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PicobootConfiguration {
     pub(crate) identity: UsbIdentity,
+    /// The major and the minor version of the boot ROM, as the bytes `0x12` and `0x13` of the
+    /// read-only memory say them.
+    pub(crate) rom_version: (u8, u8),
+    /// `PACKAGE_SEL`: 1 is the QFN60 package (RP2350A), 0 the QFN80 package (RP2350B).
+    pub(crate) package: u32,
+    pub(crate) chip_identifier: u64,
+    pub(crate) critical: u32,
     pub(crate) flash_size: usize,
     pub(crate) mass_storage: bool,
     pub(crate) picoboot: bool,
 }
 
 impl PicobootConfiguration {
-    /// An RP2350 in BOOTSEL mode, as on the Raspberry Pi Pico 2, with 4 MiB of flash.
+    /// An RP2350A of revision A2 (boot ROM 2.2) in BOOTSEL mode, as on the Raspberry Pi Pico 2,
+    /// with 4 MiB of flash. The boot ROM of the A2 says `PACKAGE_SEL` 0 (erratum RP2350-E23).
     pub fn rp2350() -> PicobootConfiguration {
         PicobootConfiguration {
             identity: UsbIdentity {
@@ -76,10 +87,41 @@ impl PicobootConfiguration {
                 product: 0x000f,
                 serial_number: Some(String::from("E0C9125B0D9B")),
             },
+            rom_version: (2, 2),
+            package: 1,
+            chip_identifier: 0x5aa5_c3d2_0004_0927,
+            critical: 0,
             flash_size: 4 * 1024 * 1024,
             mass_storage: true,
             picoboot: true,
         }
+    }
+
+    /// An RP2040 of revision B2 (boot ROM 1.3) in BOOTSEL mode, as on the Raspberry Pi Pico, with
+    /// 2 MiB of flash. It has no `GET_INFO` and no `REBOOT2`, and the simulator does not have its
+    /// `REBOOT`.
+    pub fn rp2040() -> PicobootConfiguration {
+        PicobootConfiguration {
+            identity: UsbIdentity {
+                vendor: 0x2e8a,
+                product: 0x0003,
+                serial_number: Some(String::from("E660C0D1C7432F2E")),
+            },
+            rom_version: (1, 3),
+            package: 0,
+            chip_identifier: 0,
+            critical: 0,
+            flash_size: 2 * 1024 * 1024,
+            mass_storage: true,
+            picoboot: true,
+        }
+    }
+
+    /// Another version of the boot ROM: for the RP2350, the minor version 2 is the revision A2,
+    /// 3 is A3 and 4 is A4.
+    pub fn with_rom_version(mut self, major: u8, minor: u8) -> PicobootConfiguration {
+        self.rom_version = (major, minor);
+        self
     }
 
     /// Another size of flash, in bytes.
@@ -115,22 +157,25 @@ pub struct PicobootSimulator {
 }
 
 impl PicobootSimulator {
-    /// A device of this configuration in BOOTSEL mode, with its flash erased.
+    /// A device of this configuration, on the bus in BOOTSEL mode, with its flash erased.
     pub fn new(configuration: PicobootConfiguration) -> PicobootSimulator {
         PicobootSimulator {
             model: Rc::new(RefCell::new(Model::new(configuration))),
         }
     }
 
-    /// A handle of the device.
+    /// A handle of the device. When the device is not on the bus, every call of the handle fails
+    /// with `Disconnected`.
     pub fn device(&self) -> PicobootDevice {
+        let model = self.model.borrow();
         PicobootDevice {
             model: Rc::clone(&self.model),
-            identity: self.model.borrow().configuration.identity.clone(),
+            generation: model.generation,
+            identity: model.configuration.identity.clone(),
         }
     }
 
-    /// The provider that opens the device.
+    /// The provider that opens the device when it is on the bus.
     pub fn provider(&self) -> PicobootProvider {
         PicobootProvider {
             model: Rc::clone(&self.model),
@@ -163,16 +208,53 @@ impl PicobootSimulator {
         self.model.borrow().operations.clone()
     }
 
+    /// Whether the application started: a `REBOOT2` ended the BOOTSEL mode.
+    pub fn application_started(&self) -> bool {
+        self.model.borrow().application_started
+    }
+
+    /// Whether the device is on the bus in BOOTSEL mode.
+    pub fn is_on_bus(&self) -> bool {
+        self.model.borrow().on_bus
+    }
+
     /// The argument of the last `EXCLUSIVE_ACCESS`: 0 when the host has no exclusive access.
     pub fn exclusive_access(&self) -> u8 {
         self.model.borrow().exclusive
+    }
+
+    /// Puts the device on the bus in BOOTSEL mode again, as a new device with its flash, as when
+    /// a user holds BOOTSEL and plugs the board again.
+    pub fn enter_bootsel(&self) {
+        let mut model = self.model.borrow_mut();
+        model.leave();
+        model.on_bus = true;
+        model.application_started = false;
+    }
+
+    /// The time that the host slept, from the clock of the device.
+    pub fn elapsed(&self) -> Duration {
+        Duration::from_millis(self.model.borrow().now)
     }
 }
 
 /// One handle of a simulated PICOBOOT device.
 pub struct PicobootDevice {
     model: Rc<RefCell<Model>>,
+    generation: u32,
     identity: UsbIdentity,
+}
+
+impl PicobootDevice {
+    /// The model, when this handle is the one of the device on the bus.
+    fn current(&self) -> Result<core::cell::RefMut<'_, Model>, TransportError> {
+        let model = self.model.borrow_mut();
+        if model.on_bus && model.generation == self.generation {
+            Ok(model)
+        } else {
+            Err(TransportError::Disconnected)
+        }
+    }
 }
 
 /// Copies an answer of the device into the buffer of the host.
@@ -194,7 +276,7 @@ impl UsbDevice for PicobootDevice {
         _timeout: Duration,
     ) -> Result<usize, TransportError> {
         check_control_length(buffer.len())?;
-        let answer = self.model.borrow_mut().control_in(request, buffer.len())?;
+        let answer = self.current()?.control_in(request, buffer.len())?;
         deliver(&answer, buffer)
     }
 
@@ -205,7 +287,7 @@ impl UsbDevice for PicobootDevice {
         _timeout: Duration,
     ) -> Result<(), TransportError> {
         check_control_length(data.len())?;
-        self.model.borrow_mut().control_out(request, data)
+        self.current()?.control_out(request, data)
     }
 
     async fn select_interface(
@@ -213,7 +295,7 @@ impl UsbDevice for PicobootDevice {
         interface: u8,
         alternate: u8,
     ) -> Result<(), TransportError> {
-        self.model.borrow_mut().select(interface, alternate)
+        self.current()?.select(interface, alternate)
     }
 
     async fn reset(&mut self) -> Result<(), TransportError> {
@@ -222,7 +304,11 @@ impl UsbDevice for PicobootDevice {
         })
     }
 
-    async fn sleep(&mut self, _duration: Duration) {}
+    async fn sleep(&mut self, duration: Duration) {
+        let milliseconds = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        let mut model = self.model.borrow_mut();
+        model.now = model.now.saturating_add(milliseconds);
+    }
 
     fn identity(&self) -> UsbIdentity {
         self.identity.clone()
@@ -235,7 +321,7 @@ impl UsbDevice for PicobootDevice {
         _timeout: Duration,
     ) -> Result<(), TransportError> {
         check_bulk_length(data.len())?;
-        self.model.borrow_mut().bulk_out(endpoint, data)
+        self.current()?.bulk_out(endpoint, data)
     }
 
     async fn bulk_in(
@@ -245,16 +331,17 @@ impl UsbDevice for PicobootDevice {
         _timeout: Duration,
     ) -> Result<usize, TransportError> {
         check_bulk_length(buffer.len())?;
-        let answer = self.model.borrow_mut().bulk_in(endpoint, buffer.len())?;
+        let answer = self.current()?.bulk_in(endpoint, buffer.len())?;
         deliver(&answer, buffer)
     }
 
     async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
-        self.model.borrow_mut().clear_halt(endpoint)
+        self.current()?.clear_halt(endpoint)
     }
 }
 
-/// The provider of a simulated PICOBOOT device: it opens the device when the filter selects it.
+/// The provider of a simulated PICOBOOT device: it opens the device when it is on the bus and the
+/// filter selects it.
 pub struct PicobootProvider {
     model: Rc<RefCell<Model>>,
 }
@@ -268,16 +355,18 @@ impl UsbProvider for PicobootProvider {
         _timeout: Duration,
     ) -> Result<PicobootDevice, TransportError> {
         let model = self.model.borrow();
-        let identity = model.configuration.identity.clone();
-        if !filter.matches(&identity, &model.interfaces()) {
-            return Err(TransportError::NotFound {
+        match model.identity() {
+            Some(identity) if filter.matches(&identity, &model.interfaces()) => {
+                Ok(PicobootDevice {
+                    model: Rc::clone(&self.model),
+                    generation: model.generation,
+                    identity,
+                })
+            }
+            _ => Err(TransportError::NotFound {
                 filter: filter.to_string(),
-            });
+            }),
         }
-        Ok(PicobootDevice {
-            model: Rc::clone(&self.model),
-            identity,
-        })
     }
 }
 

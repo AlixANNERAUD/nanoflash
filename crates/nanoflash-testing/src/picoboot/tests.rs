@@ -14,6 +14,8 @@ const FLASH_ERASE: u8 = 0x03;
 const READ: u8 = 0x84;
 const WRITE: u8 = 0x05;
 const EXIT_XIP: u8 = 0x06;
+const REBOOT2: u8 = 0x0a;
+const GET_INFO: u8 = 0x8b;
 
 fn vendor(request: u8, interface: u16) -> ControlRequest {
     ControlRequest {
@@ -158,6 +160,14 @@ fn the_provider_opens_the_device_by_its_picoboot_interface() {
 }
 
 #[test]
+fn the_read_only_memory_tells_the_version_of_the_boot_rom() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let mut device = simulator.device();
+    let header = block_on(read(&mut device, 0x10, 4)).unwrap();
+    assert_eq!(header, [b'M', b'u', 2, 2]);
+}
+
+#[test]
 fn an_erase_and_a_write_change_the_flash_and_a_read_gives_it_back() {
     let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
     simulator.load_flash(0, &[0u8; 8192]);
@@ -241,6 +251,78 @@ fn the_device_refuses_an_address_outside_the_flash() {
             Err(TransportError::Stall)
         );
         assert_eq!(&status(&mut device).await[4..8], &4u32.to_le_bytes());
+    });
+}
+
+async fn get_info(device: &mut PicobootDevice) -> [u8; 64] {
+    device
+        .bulk_out(
+            OUT,
+            &packet(GET_INFO, 16, 64, &[1, 0, 0, 0, 0x09, 0, 0, 0]),
+            TIMEOUT,
+        )
+        .await
+        .unwrap();
+    let mut data = [0u8; 64];
+    assert_eq!(device.bulk_in(IN, &mut data, TIMEOUT).await.unwrap(), 64);
+    device.bulk_out(OUT, &[], TIMEOUT).await.unwrap();
+    data
+}
+
+#[test]
+fn get_info_tells_the_chip_and_the_flash_device() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350().with_rom_version(2, 4));
+    let data = block_on(get_info(&mut simulator.device()));
+    let word =
+        |index: usize| u32::from_le_bytes(data[index * 4..index * 4 + 4].try_into().unwrap());
+    assert_eq!(
+        (word(0), word(1), word(2), word(3), word(5)),
+        (5, 0x09, 1, 0x0004_0927, 0x0c00)
+    );
+    // The boot ROM of the A2 reads the package as zero (erratum RP2350-E23).
+    let a2 = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    assert_eq!(&block_on(get_info(&mut a2.device()))[8..12], &[0, 0, 0, 0]);
+}
+
+#[test]
+fn reboot2_starts_the_application_and_the_device_leaves_the_bus() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let mut device = simulator.device();
+    block_on(async {
+        simple(&mut device, REBOOT2, 16, &words(&[0, 500, 0xffff_ffff, 0]))
+            .await
+            .unwrap();
+        assert_eq!(
+            simple(&mut device, EXIT_XIP, 0, &[]).await,
+            Err(TransportError::Disconnected)
+        );
+        let error = simulator
+            .provider()
+            .open(&picoboot_filter(0x000f), TIMEOUT)
+            .await;
+        assert!(matches!(error, Err(TransportError::NotFound { .. })));
+    });
+    assert!(simulator.application_started());
+    assert!(!simulator.is_on_bus());
+    simulator.enter_bootsel();
+    assert!(simulator.is_on_bus());
+    assert!(!simulator.application_started());
+}
+
+#[test]
+fn an_rp2040_has_no_get_info() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    let mut device = simulator.device();
+    block_on(async {
+        assert_eq!(
+            read(&mut device, 0x10, 4).await.unwrap(),
+            [b'M', b'u', 1, 3]
+        );
+        device
+            .bulk_out(OUT, &packet(GET_INFO, 16, 64, &[1]), TIMEOUT)
+            .await
+            .unwrap_err();
+        assert_eq!(&status(&mut device).await[4..8], &1u32.to_le_bytes());
     });
 }
 
