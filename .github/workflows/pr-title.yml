@@ -3,19 +3,34 @@ name: PR Title
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
+  # release.yml runs this check on the head of the release PR: a PR that release-plz opens with
+  # GITHUB_TOKEN starts no workflow.
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Title of the pull request"
+        type: string
+        required: true
 
 permissions: {}
 
 jobs:
   pr-title:
+    # Branch protection of `main` requires a check with this name.
+    name: Pull request title
     runs-on: ubuntu-latest
     steps:
       # release-plz builds the changelogs from these titles (squash merges).
       - name: Conventional Commits
         env:
-          TITLE: ${{ github.event.pull_request.title }}
+          TITLE: ${{ github.event.pull_request.title || inputs.title }}
         run: |
           pattern='^(feat|fix|perf|refactor|docs|test|ci|build|conf|chore|style|revert)(\([a-z0-9_-]+\))?!?: [^ ].*$'
+          # grep matches each line alone: refuse a title of more than one line first.
+          if [[ "$TITLE" == *$'\n'* || "$TITLE" == *$'\r'* ]]; then
+            echo "::error::The title of a pull request must be one line."
+            exit 1
+          fi
           if printf '%s' "$TITLE" | grep -Eq "$pattern"; then
             echo "Valid title: $TITLE"
           else

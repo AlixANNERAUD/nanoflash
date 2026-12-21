@@ -135,6 +135,9 @@ jobs:
           fi
           # release-plz writes the branch with GITHUB_TOKEN, and a push with GITHUB_TOKEN starts no
           # workflow, but a workflow_dispatch event does: run the CI on the head of the release PR.
+          # The same holds for the title check, which branch protection requires too.
           if [ "${PERSONAL_TOKEN}" != "true" ]; then
             gh workflow run ci.yml --ref "${branch}"
+            title=$(gh pr view "$(jq -r .number <<< "${PR}")" --json title --jq .title)
+            gh workflow run pr-title.yml --ref "${branch}" -f title="${title}"
           fi

@@ -9,7 +9,12 @@ registries by hand (see "Publish to crates.io and npm").
 1. Every push to `main` runs `.github/workflows/release.yml`. The job `release-plz-pr` opens or
    updates the release pull request (`chore: release vX.Y.Z`). The pull request changes the
    versions and the changelogs of the crates that changed.
-2. Merge the release pull request after the checks pass.
+2. Merge the release pull request after the checks pass. Branch protection of `main` requires
+   the checks `CI passed` and `Pull request title`. A pull request that release-plz opens with
+   `GITHUB_TOKEN` starts no workflow, so `release.yml` starts both checks on its branch each
+   time that release-plz opens or updates it. If a check is missing, start it by hand:
+   `gh workflow run ci.yml --ref <branch>` and
+   `gh workflow run pr-title.yml --ref <branch> -f title="chore: release vX.Y.Z"`.
 3. The push to `main` runs the job `release-plz-release`. release-plz runs in git-only mode
    (`git_only = true` in `release-plz.toml`). It creates two tags and two GitHub releases:
    - `vX.Y.Z` for the library: the facade `nanoflash` and the crates behind it (see "The crates
