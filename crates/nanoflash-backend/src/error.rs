@@ -729,6 +729,16 @@ pub enum Error {
         /// Who can fix it.
         class: ErrorClass,
     },
+    /// A PICOBOOT device refused a command or answered in a way that the engine does not accept.
+    /// The text is made by the crate `nanoflash-picoboot`, so that this enum stays small.
+    #[cfg(feature = "picoboot")]
+    #[error("{message}")]
+    Picoboot {
+        /// What went wrong, with the addresses involved.
+        message: String,
+        /// Who can fix it.
+        class: ErrorClass,
+    },
 }
 
 /// Who can fix an error: the input (exit code 1), the device or its connection (2), or the
@@ -823,6 +833,8 @@ impl Error {
             Error::Uf2 { class, .. } => *class,
             #[cfg(feature = "dfu")]
             Error::Dfu { class, .. } => *class,
+            #[cfg(feature = "picoboot")]
+            Error::Picoboot { class, .. } => *class,
         }
     }
 }
@@ -1228,6 +1240,17 @@ mod tests {
             class: ErrorClass::Device,
         };
         assert_eq!(error.to_string(), "the device reported errVERIFY");
+        assert_eq!(error.class(), ErrorClass::Device);
+    }
+
+    #[cfg(feature = "picoboot")]
+    #[test]
+    fn a_picoboot_error_has_the_text_and_the_class_that_the_engine_gives() {
+        let error = Error::Picoboot {
+            message: "FLASH_ERASE at 0x10000000 failed".to_string(),
+            class: ErrorClass::Device,
+        };
+        assert_eq!(error.to_string(), "FLASH_ERASE at 0x10000000 failed");
         assert_eq!(error.class(), ErrorClass::Device);
     }
 
