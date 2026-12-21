@@ -118,7 +118,7 @@ error for `linker` and `constants`.
 
 A session sends text to a device and waits for what it answers. It has the rules of
 [Sessions](library.md#sessions) of the library: the same engine, compiled to the WebAssembly
-module `session`, which is a module of its own (about 181000 bytes once compressed with `gzip
+module `session`, which is a module of its own (about 186000 bytes once compressed with `gzip
 -9`). The module loads when `openSession` runs.
 
 | Option of `openSession` | Value |
