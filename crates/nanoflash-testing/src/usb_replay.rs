@@ -11,7 +11,7 @@ use super::transcript::{HostToken, OpenFailure};
 use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
 use nanoflash_layout::transport::{
     ControlRequest, Duration, InterfaceFilter, TransportError, UsbDevice, UsbFilter, UsbIdentity,
-    UsbInterface, UsbProvider, check_control_length,
+    UsbInterface, UsbProvider, check_bulk_length, check_control_length,
 };
 
 /// How many bytes of a write that does not match the message of a divergence shows.
@@ -97,7 +97,21 @@ impl State {
             request,
             length: buffer.len(),
         };
-        if self.event() != Some(&expected) {
+        self.read(&expected, buffer)
+    }
+
+    fn bulk_in(&mut self, endpoint: u8, buffer: &mut [u8]) -> Result<usize, TransportError> {
+        check_bulk_length(buffer.len())?;
+        let expected = UsbEvent::BulkIn {
+            endpoint,
+            length: buffer.len(),
+        };
+        self.read(&expected, buffer)
+    }
+
+    /// Consumes `expected`, then its failure or the answer, which fills `buffer`.
+    fn read(&mut self, expected: &UsbEvent, buffer: &mut [u8]) -> Result<usize, TransportError> {
+        if self.event() != Some(expected) {
             return Err(self.unexpected(&expected.to_string()));
         }
         let request_line = self.line();
@@ -130,26 +144,51 @@ impl State {
 
     fn control_out(&mut self, request: ControlRequest, data: &[u8]) -> Result<(), TransportError> {
         check_control_length(data.len())?;
-        let line = self.line();
-        match self.event() {
+        let tokens = match self.event() {
             Some(UsbEvent::Out {
                 request: expected,
                 data: tokens,
-            }) if *expected == request => {
-                match_tokens(tokens, data)
+            }) if *expected == request => Some(tokens.clone()),
+            _ => None,
+        };
+        self.write(tokens, data, |data| UsbEvent::Out { request, data })
+    }
+
+    fn bulk_out(&mut self, endpoint: u8, data: &[u8]) -> Result<(), TransportError> {
+        check_bulk_length(data.len())?;
+        let tokens = match self.event() {
+            Some(UsbEvent::BulkOut {
+                endpoint: expected,
+                data: tokens,
+            }) if *expected == endpoint => Some(tokens.clone()),
+            _ => None,
+        };
+        self.write(tokens, data, |data| UsbEvent::BulkOut { endpoint, data })
+    }
+
+    /// Compares `data` with the `tokens` of the event at the cursor, `None` when the event is not
+    /// the write that the host does. `event` makes the event of the write, for a message.
+    fn write(
+        &mut self,
+        tokens: Option<Vec<HostToken>>,
+        data: &[u8],
+        event: impl FnOnce(Vec<HostToken>) -> UsbEvent,
+    ) -> Result<(), TransportError> {
+        let line = self.line();
+        match tokens {
+            Some(tokens) => {
+                match_tokens(&tokens, data)
                     .map_err(|message| TransportError::Replay { line, message })?;
             }
-            _ => {
+            None => {
                 // A long write is not printed whole: the first bytes and the length tell enough.
                 let shown = data.len().min(MAXIMUM_SHOWN);
-                let got = UsbEvent::Out {
-                    request,
-                    data: data
-                        .iter()
+                let got = event(
+                    data.iter()
                         .take(shown)
                         .map(|byte| HostToken::Byte(*byte))
                         .collect(),
-                };
+                );
                 let more = if shown < data.len() {
                     format!(
                         " and {} more bytes ({} in all)",
@@ -240,6 +279,30 @@ impl UsbDevice for UsbReplayDevice {
 
     async fn reset(&mut self) -> Result<(), TransportError> {
         self.state.borrow_mut().call(&UsbEvent::Reset)
+    }
+
+    async fn bulk_out(
+        &mut self,
+        endpoint: u8,
+        data: &[u8],
+        _timeout: Duration,
+    ) -> Result<(), TransportError> {
+        self.state.borrow_mut().bulk_out(endpoint, data)
+    }
+
+    async fn bulk_in(
+        &mut self,
+        endpoint: u8,
+        buffer: &mut [u8],
+        _timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        self.state.borrow_mut().bulk_in(endpoint, buffer)
+    }
+
+    async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+        self.state
+            .borrow_mut()
+            .call(&UsbEvent::ClearHalt { endpoint })
     }
 
     async fn sleep(&mut self, duration: Duration) {
@@ -379,6 +442,68 @@ mod tests {
             device.reset().await.unwrap();
         });
         provider.finish().unwrap();
+    }
+
+    #[test]
+    fn replay_follows_the_bulk_transfers() {
+        let (mut first, provider) = device(
+            "> bulk-out 03 0b d1 ..2\n\
+             > bulk-in 84 len 64\n< 01 02 03\n\
+             > bulk-in 84 len 64\n<\n\
+             > bulk-out 03\n! stall\n\
+             > clear-halt 03\n\
+             > bulk-in 84 len 2\n< 01 02 03\n",
+        );
+        block_on(async {
+            first
+                .bulk_out(3, &[0x0b, 0xd1, 7, 8], TIMEOUT)
+                .await
+                .unwrap();
+            let mut buffer = [0u8; 64];
+            assert_eq!(first.bulk_in(0x84, &mut buffer, TIMEOUT).await, Ok(3));
+            assert_eq!(&buffer[..3], &[1, 2, 3]);
+            assert_eq!(first.bulk_in(0x84, &mut buffer, TIMEOUT).await, Ok(0));
+            assert_eq!(
+                first.bulk_out(3, &[], TIMEOUT).await,
+                Err(TransportError::Stall)
+            );
+            first.clear_halt(3).await.unwrap();
+            // An answer longer than the buffer is a divergence.
+            let mut short = [0u8; 2];
+            assert!(matches!(
+                first.bulk_in(0x84, &mut short, TIMEOUT).await,
+                Err(TransportError::Replay { line: 11, .. })
+            ));
+        });
+        // The answer that did not fit is not consumed.
+        assert!(provider.finish().is_err());
+        // Another endpoint, other bytes or another length diverge.
+        let (mut other, _) = device("> bulk-out 03 0b\n> bulk-in 84 len 64\n");
+        block_on(async {
+            assert!(matches!(
+                other.bulk_out(2, &[0x0b], TIMEOUT).await,
+                Err(TransportError::Replay { line: 2, .. })
+            ));
+            assert!(matches!(
+                other.bulk_out(3, &[0x0c], TIMEOUT).await,
+                Err(TransportError::Replay { line: 2, .. })
+            ));
+            other.bulk_out(3, &[0x0b], TIMEOUT).await.unwrap();
+            let mut buffer = [0u8; 32];
+            match other.bulk_in(0x84, &mut buffer, TIMEOUT).await {
+                Err(TransportError::Replay { line: 3, message }) => {
+                    assert!(message.contains("> bulk-in 84 len 32"), "{message}");
+                }
+                other => panic!("{other:?}"),
+            }
+        });
+        // A transfer longer than a transcript holds is refused before the transcript is read.
+        let (mut long_reader, _) = device("> bulk-in 84 len 1\n< 01\n");
+        let mut long = alloc::vec![0u8; 65537];
+        assert!(matches!(
+            block_on(long_reader.bulk_in(0x84, &mut long, TIMEOUT)),
+            Err(TransportError::Io { .. })
+        ));
     }
 
     #[test]
