@@ -147,6 +147,7 @@ full example.
 | Arduino AVR | Leonardo, Micro, Pro Micro (ATmega32U4) | AVR109 |
 | UF2 | Raspberry Pi Pico (RP2040), Feather nRF52840, SAMD boards and ESP32 boards with TinyUF2 | Copy of a UF2 file to the drive (accepted, not verified) |
 | USB DFU | STM32 boards in the system bootloader, such as the WeAct Black Pill F411 | DfuSe over USB, from the command and from the browser over WebUSB (checked against a simulator only, not on a board) |
+| PICOBOOT | Boards with an RP2350, such as the Raspberry Pi Pico 2 | PICOBOOT over USB, from the command and from the browser over WebUSB (checked against a simulator only, not on a board) |
 
 CMSIS-DAP and Nordic serial DFU come next. See [supported boards and
 protocols](https://alixanneraud.github.io/nanoflash/reference/supported-boards.html).
@@ -175,6 +176,7 @@ The full guide lives at **<https://alixanneraud.github.io/nanoflash/>**:
   [write a layout](https://alixanneraud.github.io/nanoflash/how-to/write-a-layout.html),
   [write a board manifest](https://alixanneraud.github.io/nanoflash/how-to/write-a-board-manifest.html),
   [flash a board](https://alixanneraud.github.io/nanoflash/how-to/flash-a-board.html),
+  [flash an RP2350 board](https://alixanneraud.github.io/nanoflash/how-to/flash-an-rp2350-board.html),
   [erase](https://alixanneraud.github.io/nanoflash/how-to/erase-the-flash.html),
   [monitor](https://alixanneraud.github.io/nanoflash/how-to/monitor-the-serial-output.html),
   [script a serial session](https://alixanneraud.github.io/nanoflash/how-to/script-a-serial-session.html),
@@ -198,11 +200,12 @@ Its source is in [`docs/src`](docs/src/SUMMARY.md).
 
 ## Status
 
-Layout checks, the table writers and flashing work natively and in the browser. The monitor and
-the Cargo runner work in the command. Flashing is tested against recorded transcripts, Espressif's QEMU, arduino/BOSSA's
-emulated SAM-BA bootloader and the Arduino bootloaders emulated by simavr. The release workflow
-attaches the binaries of the command to its GitHub releases. The crates `nanoflash` and
-`nanoflash-cli` are on crates.io, and the browser package `nanoflash` is on npm.
+Layout checks, the table writers and flashing work natively and in the browser. The monitor and the
+Cargo runner work in the command. USB DFU and PICOBOOT are tested against simulators only. The
+other protocols are tested against recorded transcripts, Espressif's QEMU, arduino/BOSSA's emulated
+SAM-BA bootloader and the Arduino bootloaders emulated by simavr. The release workflow attaches the
+binaries of the command to its GitHub releases. The crates `nanoflash` and `nanoflash-cli` are on
+crates.io, and the browser package `nanoflash` is on npm.
 
 ## Contributing
 

@@ -10,7 +10,11 @@ It lays out the flash of a board and writes `.bin` or Intel HEX (`.hex`) images 
 - the Arduino Nano 33 BLE and the Arduino SAMD21 boards over SAM-BA;
 - the Arduino Uno, Nano and Pro Mini over STK500v1, the Mega 2560 over STK500v2, and the Leonardo,
   Micro and Pro Micro over AVR109;
-- STM32 boards in their system bootloader (USB DFU, DfuSe) over WebUSB.
+- STM32 boards in their system bootloader (USB DFU, DfuSe) over WebUSB;
+- boards with an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico 2 (PICOBOOT), over WebUSB.
+  This module also reads UF2 images.
+
+The two WebUSB protocols are tested against simulators only, not on a board.
 
 ## Install
 
