@@ -14,14 +14,31 @@ import type {
   UsbDeviceLike,
 } from "./types.js";
 
-const PROTOCOLS: readonly Protocol[] = ["espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu"];
+const PROTOCOLS: readonly Protocol[] = [
+  "espressif",
+  "samba",
+  "stk500v1",
+  "stk500v2",
+  "avr109",
+  "dfu",
+  "picoboot",
+];
 
-/** The vendor and the product of the system bootloader of an STM32 chip, in DFU mode. */
+/** The system bootloader of an STM32 chip in DFU mode. */
 const STM32_BOOTLOADER: UsbDeviceFilter = { vendorId: 0x0483, productId: 0xdf11 };
 
-/** How the board of `protocol` reaches the page: a USB device for DFU, a serial port for the rest. */
+/**
+ * The boot ROM of an RP2350 in BOOTSEL mode, and that of an RP2040: the module refuses the second
+ * one with an error that tells how to write it.
+ */
+const PICO_BOOTLOADERS: readonly UsbDeviceFilter[] = [
+  { vendorId: 0x2e8a, productId: 0x000f },
+  { vendorId: 0x2e8a, productId: 0x0003 },
+];
+
+/** How the board of `protocol` reaches the page: a USB device or a serial port. */
 function transportOf(protocol: Protocol): TransportKind {
-  return protocol === "dfu" ? "usb" : "serial";
+  return protocol === "dfu" || protocol === "picoboot" ? "usb" : "serial";
 }
 
 /** The other names a manifest may give a protocol, as Arduino's `boards.txt` does. */
@@ -53,11 +70,11 @@ export interface Prepared {
   /** The devices of the boards that have a serial port, when they are in their bootloader. */
   readonly bootloaderFilters: readonly SerialPortFilter[];
   /**
-   * Filters for `requestDevice`: the devices of the boards with the protocol `dfu`; empty when
+   * Filters for `requestDevice`: the devices of the boards that are a USB device; empty when
    * any of those boards lists none.
    */
   readonly usbFilters: readonly UsbDeviceFilter[];
-  /** The devices of the boards with the protocol `dfu` when they are in the DFU mode. */
+  /** The devices of the boards that are a USB device, when they are in their bootloader. */
   readonly usbBootloaderFilters: readonly UsbDeviceFilter[];
   /** Whether to offer to erase the whole flash. */
   readonly promptErase: boolean;
@@ -188,7 +205,7 @@ function read(value: unknown): Reading {
     const protocol = protocolNamed(board["protocol"]);
     if (protocol === undefined) {
       throw manifestError(
-        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109" or "dfu", found ${JSON.stringify(board["protocol"])}`,
+        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu" or "picoboot", found ${JSON.stringify(board["protocol"])}`,
       );
     }
     if (!protocols.includes(protocol)) protocols.push(protocol);
@@ -234,23 +251,29 @@ function read(value: unknown): Reading {
 }
 
 /**
- * The protocol of the boards that may be the device on `port`, as the library selects them: the
- * boards that list its USB identity, else those that suit a serial bridge.
+ * The protocol of the boards that may be the device `vendor`:`product` on `transport`, as the
+ * library selects them: the boards that list its USB identity, else those that suit a serial
+ * bridge.
  */
-function protocolOf(reading: Reading, port: SerialPortLike): Protocol {
-  const { usbVendorId: vendor, usbProductId: product } = port.getInfo();
+function protocolOf(
+  reading: Reading,
+  transport: TransportKind,
+  vendor: number | undefined,
+  product: number | undefined,
+): Protocol {
   const listed =
     vendor === undefined || product === undefined
       ? []
       : reading.boards.filter((board) =>
-          transportOf(board.protocol) === "serial" &&
+          transportOf(board.protocol) === transport &&
           board.devices.some(
             (device) =>
               device.usbVendorId === vendor &&
               (device.usbProductId === undefined || device.usbProductId === product),
           ),
         );
-  const boards = listed.length > 0 ? listed : reading.boards.filter((board) => board.suitsBridge);
+  const boards =
+    listed.length > 0 || transport === "usb" ? listed : reading.boards.filter((board) => board.suitsBridge);
   const protocols = [...new Set(boards.map((board) => board.protocol))];
   const [only, ...others] = protocols;
   if (only !== undefined && others.length === 0) return only;
@@ -460,15 +483,19 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
           throw new NanoflashError(
             "invalid-argument",
             "input",
-            "a USB device has no baud rate: leave baudRate out for a board with the protocol dfu",
+            "a USB device has no baud rate: leave baudRate out for a board with the protocol dfu or picoboot",
           );
         }
         // The first await: a click handler loses its user activation after others.
         const device = options.device ?? (await requestDevice(reading.usbFilters));
-        assertUsable(moduleKey("dfu"));
-        const backend = await loadBackend("dfu");
+        const protocol =
+          known !== undefined && transportOf(known) === "usb"
+            ? known
+            : protocolOf(reading, "usb", device.vendorId, device.productId);
+        assertUsable(moduleKey(protocol));
+        const backend = await loadBackend(protocol);
         const readFile = fileReader(url);
-        const report = await guard(moduleKey("dfu"), [device], () =>
+        const report = await guard(moduleKey(protocol), [device], () =>
           backend.flash(
             text,
             device,
@@ -486,7 +513,8 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
       // The first await: a click handler loses its user activation after others.
       const port = options.port ?? (await requestPort(reading.filters));
       // With several protocols, the USB identity of the port picks the module to load.
-      const protocol = known ?? protocolOf(reading, port);
+      const { usbVendorId, usbProductId } = known === undefined ? port.getInfo() : {};
+      const protocol = known ?? protocolOf(reading, "serial", usbVendorId, usbProductId);
       assertUsable(moduleKey(protocol));
       const backend = await loadBackend(protocol);
       const readFile = fileReader(url);
@@ -510,11 +538,12 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
 }
 
 /**
- * Tells what chip the device on a port is, or the kind of the USB device (protocol `dfu`).
+ * Tells what chip the device on a port is, or the USB device (protocols `dfu` and `picoboot`).
  *
- * For `dfu`, `device` is the USB device (else the user is asked to choose one among `devices`,
- * the system bootloader of an STM32 chip by default), and `devices` also names, when the device
- * runs an application, the identities it shows in the DFU mode.
+ * For a USB device, `device` is the device, else the user is asked to choose one among `devices`:
+ * by default the system bootloader of an STM32 chip for `dfu`, and the boot ROM of an RP2350 or an
+ * RP2040 for `picoboot`. For `dfu`, `devices` also names, when the device runs an application, the
+ * identities it shows in the DFU mode.
  */
 export async function detect(options: {
   protocol: Protocol;
@@ -526,13 +555,15 @@ export async function detect(options: {
   const key = moduleKey(options.protocol);
   assertUsable(key);
   if (transportOf(options.protocol) === "usb") {
-    const filters = options.devices ?? [STM32_BOOTLOADER];
+    const filters =
+      options.devices ?? (options.protocol === "picoboot" ? PICO_BOOTLOADERS : [STM32_BOOTLOADER]);
     const device = options.device ?? (await requestDevice(filters));
     const backend = await loadBackend(options.protocol);
     const chip = await guard(key, [device], () =>
       backend.detect(
         device,
         JSON.stringify({
+          protocol: options.protocol,
           bootloader_devices: filters.map((filter) => ({
             vendor: filter.vendorId,
             ...(filter.productId === undefined ? {} : { product: filter.productId }),

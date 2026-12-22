@@ -31,6 +31,7 @@ const MODULES: Readonly<Record<Protocol, ModuleName>> = {
   stk500v2: "avr",
   avr109: "avr",
   dfu: "dfu",
+  picoboot: "picoboot",
 };
 
 /** The WebAssembly module that speaks `protocol`: `avr` for the three AVR protocols. */
@@ -44,6 +45,7 @@ const modules: Partial<Record<ModuleName, () => Promise<WasmModule>>> = {
   samba: () => import("./wasm/nanoflash_samba.js"),
   avr: () => import("./wasm/nanoflash_avr.js"),
   dfu: () => import("./wasm/nanoflash_dfu.js"),
+  picoboot: () => import("./wasm/nanoflash_picoboot.js"),
 };
 
 // By module name, so that the protocols of one module share its instance.
