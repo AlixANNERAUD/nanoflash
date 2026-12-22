@@ -1,0 +1,14 @@
+{
+  "board": [
+    {
+      "identifier": "pico-2",
+      "name": "Raspberry Pi Pico 2 (RP2350)",
+      "protocol": "picoboot",
+      "chip": "rp2350",
+      "layout": "../layouts/rp2350-picoboot.toml",
+      "reset": "none",
+      "bootloader-devices": [{ "vendor": "0x2e8a", "product": "0x000f" }],
+      "image": [{ "partition": "application", "path": "../images/rp2350-application.bin" }]
+    }
+  ]
+}
