@@ -17,7 +17,7 @@ import {
   repositoryBytes,
   repositoryFile,
 } from "./environment.mjs";
-import { mockUsb } from "./mock-usb.mjs";
+import { DFU_MODE_INTERFACE, mockUsb } from "./mock-usb.mjs";
 
 const TESTS = "crates/nanoflash/tests";
 const BASE = "https://boards.test/boards";
@@ -85,6 +85,17 @@ test("detects a DFU device over a mocked WebUSB device", async () => {
   assert.deepEqual(mock.log, ["open", "claim 0", "close"]);
   assert.equal(mock.device.opened, false);
   assert.ok(stages.includes("connecting"));
+});
+
+test("selects a setting of an interface that has several", async () => {
+  const { detect: detectDevice } = await loadModule("dfu");
+  // The bootloader of an STM32F411 has four memories, one for each alternate setting.
+  const mock = mockUsb(transcript("stm32f411-detect"), { interfaces: [{ ...DFU_MODE_INTERFACE, settings: 4 }] });
+  restoreNavigator = installUsbNavigator(mock.usb);
+  await detectDevice(mock.device, JSON.stringify({}), () => {});
+  mock.finish();
+  // With one setting, the other tests see no `select`: a device may stall `SET_INTERFACE` then.
+  assert.deepEqual(mock.log, ["open", "claim 0", "select 0 0", "close"]);
 });
 
 test("flashes, verifies and leaves the DFU mode", async () => {

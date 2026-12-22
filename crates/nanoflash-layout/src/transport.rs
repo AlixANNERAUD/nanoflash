@@ -473,6 +473,15 @@ pub fn check_bulk_length(length: usize) -> Result<(), TransportError> {
     Ok(())
 }
 
+/// Whether `select_interface` has to send `SET_INTERFACE` for the setting `alternate` of a claimed
+/// interface that has `settings` alternate settings. An interface with one setting is in it
+/// already, and its device may stall the request (USB 2.0, section 9.4.10): the boot ROM of the
+/// RP2350 does. A count of 0 means that the transport does not know the settings.
+#[doc(hidden)]
+pub fn needs_set_interface(alternate: u8, settings: usize) -> bool {
+    alternate != 0 || settings != 1
+}
+
 /// The error of a transport that has no bulk transfers.
 fn no_bulk_transfers() -> TransportError {
     TransportError::Io {
@@ -515,7 +524,9 @@ pub trait UsbDevice {
         timeout: Duration,
     ) -> Result<(), TransportError>;
 
-    /// Claims `interface` and selects its alternate setting `alternate`.
+    /// Claims `interface` and selects its alternate setting `alternate`. A transport sends no
+    /// `SET_INTERFACE` for the setting 0 of an interface that has no other setting, because the
+    /// device may stall it.
     async fn select_interface(
         &mut self,
         interface: u8,
@@ -755,6 +766,16 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_only_setting_of_an_interface_needs_no_request() {
+        assert!(!needs_set_interface(0, 1));
+        assert!(needs_set_interface(0, 2));
+        assert!(needs_set_interface(1, 2));
+        // The device answers for a setting that its descriptors do not have.
+        assert!(needs_set_interface(1, 1));
+        assert!(needs_set_interface(0, 0));
     }
 
     #[test]
