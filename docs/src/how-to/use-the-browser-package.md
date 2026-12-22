@@ -1,7 +1,7 @@
 # Use the browser package
 
 The npm package `nanoflash` flashes boards from a web page over Web Serial, and over WebUSB for
-STM32 boards in their DFU bootloader. It is the Rust library
+STM32 boards in their DFU bootloader and RP2350 boards in BOOTSEL mode. It is the Rust library
 compiled to WebAssembly, behind a TypeScript API with no runtime dependency. Every export is in
 [Browser API](../reference/browser-api.md).
 
@@ -10,8 +10,9 @@ compiled to WebAssembly, behind a TypeScript API with no runtime dependency. Eve
 - Web Serial and WebUSB exist in Chromium-based browsers only (Chrome, Edge, Opera), on a secure
   origin (`https:` or `localhost`). `isSupported()` (or `isSupported("serial")`) tells whether the browser has Web Serial, and
   `isSupported("usb")` tells whether it has WebUSB. A board with the protocol
-  `dfu` uses WebUSB, the other boards use Web Serial. See [Flash a DFU
-  board](flash-a-dfu-board.md#flash-from-the-browser).
+  `dfu` or `picoboot` uses WebUSB, the other boards use Web Serial. See [Flash a DFU
+  board](flash-a-dfu-board.md#flash-from-the-browser) and [Flash an RP2350
+  board](flash-an-rp2350-board.md#flash-from-the-browser).
 - The browser reads JSON manifests: nanoflash's (the keys of the TOML manifest, with `board` as an
   array) or an esp-web-tools manifest.
 - Install the package with `npm install nanoflash`, or build it from the repository with

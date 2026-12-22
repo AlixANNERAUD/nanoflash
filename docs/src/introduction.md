@@ -2,14 +2,16 @@
 
 nanoflash is a Rust toolkit that **lays out flash and writes firmware** to ESP32 and Arduino
 boards, from the command line, as a Cargo runner and in the browser. One API serves the boards of
-several vendors. In the browser, it uses Web Serial. One layout file describes the partitions of a
+several vendors. In the browser, it uses Web Serial and WebUSB. One layout file describes the partitions of a
 board, one manifest describes what to write, and nanoflash checks every image before it erases a
 byte.
 
 It flashes the ESP32 family (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C5, ESP32-C6,
 ESP32-H2, ESP32-P4) through the Espressif ROM loader, the Arduino Nano 33 BLE and the Arduino SAMD21
 boards through SAM-BA, and Arduino's AVR boards (Uno, Nano, Pro Mini, Mega 2560, Leonardo, Micro,
-Pro Micro) through their STK500v1, STK500v2 and AVR109 bootloaders.
+Pro Micro) through their STK500v1, STK500v2 and AVR109 bootloaders. It flashes STM32 boards over USB DFU and
+RP2350 boards, such as the Raspberry Pi Pico 2, over PICOBOOT: both are checked against a simulator
+only, not on a board.
 
 ## What it does
 
@@ -19,7 +21,7 @@ Pro Micro) through their STK500v1, STK500v2 and AVR109 bootloaders.
   linker regions or Rust constants. Partitions can grow with the flash that the chip reports.
 - **Flashes boards.** One board manifest gives the protocol, chip, layout, images, reset sequence
   and optional SHA-256 digests. Existing esp-web-tools manifests work unchanged. Images can be
-  binary, Intel HEX or ELF files. Nothing is erased before every input is checked.
+  binary, Intel HEX, ELF or UF2 files. Nothing is erased before every input is checked.
 - **Fits the Rust workflow.** `nanoflash run` is a Cargo runner, so `cargo run` builds, flashes and
   opens the serial monitor. `cargo nanoflash` runs every command as a Cargo subcommand. The `build`
   feature gives the `build.rs` of a firmware its layout constants and a whole `memory.x`.

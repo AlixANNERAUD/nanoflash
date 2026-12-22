@@ -50,8 +50,8 @@ divergence. `record_usb` wraps a device and its provider and writes the transcri
 It writes the bytes that the host sent, not wildcards. It writes a transfer that fails with an
 `Io` error as `! timeout`, because the trait gives a timeout that error. `nanoflash flash`, `read`
 and `detect` record a USB session with `--record` and replay one with `--replay`, for a board with
-the protocol `dfu`. `detect --replay` needs `--protocol dfu`, because the file does not say whether
-it is a serial or a USB session.
+the protocol `dfu` or `picoboot`. `detect --replay` finds the kind of the session in the file, and the
+USB identity of the device gives the protocol.
 
 The unit tests are in the crate of each module. The integration tests of the library stay in the
 facade (`crates/nanoflash/tests`), with the transcripts, boards, layouts and images that the unit
@@ -88,6 +88,15 @@ transcript is one such read.
   simulator also runs as a USB gadget of the Linux kernel, so that the command reaches it through
   the native USB transport and a real kernel (the script `hardware/usb-gadget/run.sh`, which needs
   root).
+- **The PICOBOOT simulator** (`PicobootSimulator` in the feature `picoboot` of `nanoflash-testing`), the
+  boot ROM of an RP2350 in memory. It has its own model of the commands, of the flash and of the
+  halts, and it does not depend on the engine. It follows the source of the boot ROM: the abort of the
+  flash, the exclusive access that locks the drive, the limit of `FLASH_DEVINFO`, and an address
+  after the end of the chip that wraps to its start. The transcripts in
+  `crates/nanoflash/tests/transcripts/picoboot` come from it, and their first lines say that they
+  were not recorded on hardware. Nobody has tested PICOBOOT on a real board. Set
+  `NANOFLASH_UPDATE_TRANSCRIPTS=1` to write them again with
+  `cargo test -p nanoflash --features picoboot,testing --test picoboot_transcripts`.
 - **Recordings from real boards**, added as they are made.
 - **Hand-written transcripts** for error paths: timeouts, bad checksums, a wrong chip.
 
@@ -103,9 +112,9 @@ for the Espressif table, `mbrman` and `sfdisk --dump` for the MBR.
 
 The backends and the library build for `wasm32-unknown-unknown` in CI. Replay tests run the
 WebAssembly modules in Node against a Web Serial mock (`mock-serial.mjs`) or a WebUSB mock
-(`mock-usb.mjs`) that a transcript drives. The USB mock plays the DFU transcripts of the
-simulator through a `USBDevice`, so that the module `dfu` and the WebUSB transport run the same
-sessions as the command. The check in a real
+(`mock-usb.mjs`) that a transcript drives. The USB mock plays the DFU and PICOBOOT
+transcripts of the simulators through a `USBDevice`, so that the modules `dfu` and `picoboot` and the
+WebUSB transport run the same sessions as the command. The check in a real
 browser is manual: see [Run the hardware
 tests](../how-to/run-hardware-tests.md#check-the-browser-package).
 

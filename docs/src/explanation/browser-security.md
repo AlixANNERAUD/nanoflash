@@ -3,7 +3,7 @@
 ## Which browsers flash
 
 The browser package flashes over Web Serial, and over WebUSB for the boards with the protocol
-`dfu`. Only Chromium-based browsers implement them (Chrome, Edge, Opera), and only on a secure
+`dfu` or `picoboot`. Only Chromium-based browsers implement them (Chrome, Edge, Opera), and only on a secure
 origin (`https:` or `localhost`). Firefox and Safari do not implement either. In those browsers,
 use the `nanoflash` command, which flashes the same manifests.
 

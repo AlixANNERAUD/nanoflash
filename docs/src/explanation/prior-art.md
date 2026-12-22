@@ -175,6 +175,19 @@ allocation). `uf2-decode` reads our files back in the tests only. Native writes 
 onto the mounted drive. The browser builds the file for a download: a directory picker on the
 drive (File System Access API) needs tests on hardware first.
 
+### PICOBOOT
+
+- [picotool](https://github.com/raspberrypi/picotool) 2.3.1 (BSD-3-Clause, C++, libusb): the tool of
+  Raspberry Pi. A behaviour reference only.
+- [picoboot-rs](https://crates.io/crates/picoboot-rs) 0.3.1 (MIT OR Apache-2.0): over `rusb`, which
+  needs libusb.
+- [picoboot](https://crates.io/crates/picoboot) 0.4.0 with
+  [picoboot-nusb](https://crates.io/crates/picoboot-nusb) 0.1.0 (MIT OR Apache-2.0): over `nusb`, no
+  C code. It needs `std`, its bulk transfers block, and it detaches kernel drivers.
+
+**Decision:** write the engine in nanoflash (`nanoflash-picoboot`, `no_std`), from the RP2350
+datasheet and from observing the source of the boot ROM. No code is ported.
+
 ### CMSIS-DAP and Nordic serial DFU (later)
 
 - The `probe-rs` crate, in the command only. There is no CMSIS-DAP route in the browser: on
@@ -243,6 +256,7 @@ in [`src/const.ts`](https://github.com/esphome/esp-web-tools/blob/main/src/const
 | dfu-core | MIT OR Apache-2.0 | dependency |
 | microsoft/uf2 | MIT | specification and family identifiers |
 | pico-sdk | BSD-3-Clause | family identifiers (cross-check) |
+| pico-bootrom-rp2350, picotool | BSD-3-Clause | behaviour reference for PICOBOOT, no code ported |
 | probe-rs | MIT OR Apache-2.0 | dependency (later) |
 | DAPjs | MIT | **not used** |
 | serialport | MPL-2.0 | dependency only |

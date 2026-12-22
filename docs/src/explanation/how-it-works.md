@@ -45,6 +45,7 @@ The backends are:
 | STK500v2 | Arduino Mega 2560 (the wiring bootloader) |
 | AVR109 | Arduino Leonardo, Micro, Pro Micro (Caterina) |
 | USB DFU (DfuSe), over USB | STM32 system bootloader, such as the WeAct Black Pill F411 |
+| PICOBOOT, over USB | Boards with an RP2350, such as the Raspberry Pi Pico 2 |
 
 UF2 is a copy of one file to a drive. CMSIS-DAP and Nordic serial DFU come later. See
 [Design decisions](design-decisions.md) for the order.
@@ -64,7 +65,7 @@ UF2 is a copy of one file to a drive. CMSIS-DAP and Nordic serial DFU come later
    the reported flash. Every image and erase entry must fit what the chip reports, and the backend
    checks the order of the whole flash.
 6. **Erase, write and verify.** Verification uses MD5 on Espressif, CRC-16 through the `Z` command
-   on SAM-BA, and a read-back on AVR.
+   on SAM-BA, and a read-back on AVR, DFU and PICOBOOT.
 7. **Reset** the board into its application.
 
 Nothing is erased before steps 2 to 5 pass. [Checks before the first erase](checks-before-erase.md)
@@ -101,7 +102,7 @@ The workspace holds the library, the command and the WebAssembly modules, plus t
 | `nanoflash-web` (`crates/nanoflash-web`) | The `wasm-bindgen` bindings, built once per backend into separate WebAssembly modules. It is not published. |
 | `nanoflash-web-session` (`crates/nanoflash-web-session`) | The WebAssembly module `session`: scripted serial sessions. It is not published. |
 
-The crate `nanoflash` is a facade: it holds only re-exports. Its modules are in fifteen crates
+The crate `nanoflash` is a facade: it holds only re-exports. Its modules are in sixteen crates
 behind it, which follow the dependencies between the modules:
 
 | Crate | Modules | Depends on |
@@ -113,6 +114,7 @@ behind it, which follow the dependencies between the modules:
 | `nanoflash-avr` | `avr` | `nanoflash-backend` |
 | `nanoflash-uf2` | `uf2` | |
 | `nanoflash-dfu` | `dfu` | `nanoflash-backend` |
+| `nanoflash-picoboot` | `picoboot` | `nanoflash-backend` |
 | `nanoflash-flash` | `flash`, `backend` (with `Backends`), `MemorySource` | the backend crates of its features |
 | `nanoflash-session` | `session` | `nanoflash-layout` |
 | `nanoflash-native` | `native` | `nanoflash-layout` |
