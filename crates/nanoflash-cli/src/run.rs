@@ -339,7 +339,7 @@ pub fn run_command(arguments: &RunArguments, choice: &BoardChoice) -> Result<Str
     let (mut manifest, source) = source::load_manifest(&choice.manifest)?;
     with_application(&mut manifest, board_identifier, &source.directory, image)?;
     crate::volume::refuse_for_uf2(&manifest, board_identifier, "run")?;
-    crate::usb::refuse_for_dfu(&manifest, board_identifier, "run")?;
+    crate::usb::refuse_for_usb(&manifest, board_identifier, "run")?;
     if !arguments.no_monitor {
         device::refuse_touch_rate(&manifest.boards, arguments.baud_rate)?;
     }
