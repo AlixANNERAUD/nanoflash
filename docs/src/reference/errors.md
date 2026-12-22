@@ -118,6 +118,7 @@ in its `error` field:
 | `not-found` | No device matches the filter. |
 | `not-granted` | The browser has no permission for a device that matches the filter. |
 | `stall` | A USB device answered a request with a stall. |
+| `unsupported` | The host cannot send the request, and the same call fails again. This is not an error of the device. |
 | `replay` | A replayed transcript diverged from what the host did (tests only). |
 
 The browser package gives a `transport` error the kind of the transport error inside it, such as

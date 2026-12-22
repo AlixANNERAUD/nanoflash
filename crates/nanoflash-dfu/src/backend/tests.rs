@@ -2,6 +2,9 @@ use super::*;
 use alloc::string::ToString;
 use alloc::vec;
 use nanoflash_backend::backend::{ChipInformation, Progress, Segment};
+use nanoflash_layout::transport::{
+    ControlRequest, Duration, UsbDevice, UsbFilter, UsbIdentity, UsbProvider,
+};
 use nanoflash_testing::{
     AlternateSetting, DfuConfiguration, DfuSimulator, Fault, MemoryMap, Operation, PageRun,
 };
@@ -432,6 +435,103 @@ fn a_stall_of_the_detach_is_an_error() {
     let error = connect(&simulator, Some(ResetSequence::DfuDetach), options)
         .0
         .unwrap_err();
+    assert!(message(&error).contains("DFU_DETACH"), "{error}");
+}
+
+/// A device that refuses `DFU_DETACH` with `error`, as a host does that cannot send it.
+struct RefusesDetach<D>(D, TransportError);
+
+impl<D: UsbDevice> UsbDevice for RefusesDetach<D> {
+    async fn control_in(
+        &mut self,
+        request: ControlRequest,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        self.0.control_in(request, buffer, timeout).await
+    }
+
+    async fn control_out(
+        &mut self,
+        request: ControlRequest,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        if request.request == 0 {
+            return Err(self.1.clone());
+        }
+        self.0.control_out(request, data, timeout).await
+    }
+
+    async fn select_interface(
+        &mut self,
+        interface: u8,
+        alternate: u8,
+    ) -> Result<(), TransportError> {
+        self.0.select_interface(interface, alternate).await
+    }
+
+    async fn reset(&mut self) -> Result<(), TransportError> {
+        self.0.reset().await
+    }
+
+    async fn sleep(&mut self, duration: Duration) {
+        self.0.sleep(duration).await;
+    }
+
+    fn identity(&self) -> UsbIdentity {
+        self.0.identity()
+    }
+}
+
+struct RefusesDetachProvider<P>(P, TransportError);
+
+impl<P: UsbProvider> UsbProvider for RefusesDetachProvider<P> {
+    type Device = RefusesDetach<P::Device>;
+
+    async fn open(
+        &mut self,
+        filter: &UsbFilter,
+        timeout: Duration,
+    ) -> Result<Self::Device, TransportError> {
+        let device = self.0.open(filter, timeout).await?;
+        Ok(RefusesDetach(device, self.1.clone()))
+    }
+}
+
+#[test]
+fn a_detach_that_the_host_cannot_send_is_an_error_even_with_bit_will_detach() {
+    // `Io` is what a device that resets while it takes the request gives, and the backend waits
+    // for the DFU device then. `Unsupported` is not that: the request never left the host.
+    let simulator = DfuSimulator::new(DfuConfiguration::stm32f411().in_runtime_mode());
+    let refusal = TransportError::Unsupported {
+        message: "no claimed interface".to_string(),
+    };
+    let mut provider = RefusesDetachProvider(simulator.provider(), refusal.clone());
+    let device = RefusesDetach(simulator.device(), refusal);
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x0483, 0xdf11)],
+        ..DfuOptions::default()
+    };
+    let mut backend = DfuBackend::new(
+        device,
+        &mut provider,
+        Some(ResetSequence::DfuDetach),
+        options,
+    )
+    .unwrap();
+    let mut messages: Vec<String> = Vec::new();
+    let error = block_on(backend.connect(&mut Messages(&mut messages))).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Transport {
+                error: TransportError::Unsupported { .. },
+                ..
+            }
+        ),
+        "{error:?}"
+    );
     assert!(message(&error).contains("DFU_DETACH"), "{error}");
 }
 
