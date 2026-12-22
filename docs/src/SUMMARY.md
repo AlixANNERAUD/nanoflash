@@ -17,6 +17,7 @@
 - [Flash a board](how-to/flash-a-board.md)
 - [Flash a UF2 board](how-to/flash-a-uf2-board.md)
 - [Flash a DFU board](how-to/flash-a-dfu-board.md)
+- [Flash an RP2350 board](how-to/flash-an-rp2350-board.md)
 - [Erase the flash](how-to/erase-the-flash.md)
 - [Back up the flash](how-to/back-up-the-flash.md)
 - [Build one flash image](how-to/build-a-flash-image.md)
