@@ -172,6 +172,14 @@ change the driver of an ST-Link, which has another product identifier. STM32Cube
 may stop seeing the device after this change. Zadig or the Device Manager can put the previous
 driver back.
 
+To detach an application, Windows also needs WinUSB on the DFU run-time interface of the
+application, not only on `0483:df11`. The application is usually a composite device: it has
+other interfaces (a serial port, for example) with their own drivers. Install WinUSB for the
+interface that has the class `0xFE`, the subclass 1 and the protocol 1. Zadig lists each
+interface of a composite device. nanoflash claims that interface when it sends `DFU_DETACH`.
+Without the driver, the claim fails and the error names the interface. You can also enter the
+DFU mode by hand and skip the detach.
+
 Windows needs one more rule: **unplug the board and plug it in again** when nanoflash asks for it.
 The host cannot reset the USB bus on Windows. nanoflash needs that reset after it detaches an
 application that has no `bitWillDetach`, and after a download to a DFU 1.1 device that is not
