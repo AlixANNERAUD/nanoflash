@@ -107,7 +107,7 @@ mod feature_dfu {
 
 #[cfg(feature = "picoboot")]
 mod feature_picoboot {
-    use nanoflash::flash::{detect_usb as _, flash_usb as _, read_usb as _};
+    use nanoflash::flash::{detect_picoboot as _, detect_usb as _, flash_usb as _, read_usb as _};
     use nanoflash::picoboot::{
         FLASH_BASE as _, MAXIMUM_FLASH as _, PICOBOOT_CLASS as _, PICOBOOT_PROTOCOL as _,
         PICOBOOT_SUBCLASS as _, PicobootBackend as _, SECTOR as _,

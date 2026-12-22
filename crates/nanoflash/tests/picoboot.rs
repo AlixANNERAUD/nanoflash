@@ -3,9 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use nanoflash::flash::{FlashOptions, FlashReport, Hooks, flash_usb};
+use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect_picoboot, flash_usb};
 use nanoflash::manifest::Manifest;
 use nanoflash::testing::{MemorySource, PicobootConfiguration, PicobootSimulator};
+use nanoflash::transport::UsbIdentity;
 use nanoflash::{Error, ErrorClass};
 use pollster::block_on;
 
@@ -137,4 +138,19 @@ fn a_uf2_image_for_two_architectures_is_refused() {
         "{error}"
     );
     assert!(simulator.operations().is_empty());
+}
+
+#[test]
+fn an_rp2350_with_another_usb_identity_is_detected() {
+    // The OTP of the chip can give the boot ROM the identity of the maker of the board.
+    let simulator =
+        PicobootSimulator::new(PicobootConfiguration::rp2350().with_identity(UsbIdentity {
+            vendor: 0x1209,
+            product: 0x0001,
+            serial_number: None,
+        }));
+    let chip = block_on(detect_picoboot(simulator.device(), &mut ())).unwrap();
+    assert_eq!(chip.chip, "rp2350");
+    assert_eq!(chip.usb.map(|usb| usb.vendor), Some(0x1209));
+    assert!(!simulator.application_started());
 }

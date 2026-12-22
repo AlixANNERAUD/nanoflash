@@ -341,8 +341,8 @@ pub async fn read_usb<U: UsbProvider, S: ImageSource>(
 ///
 /// The device 2e8a:000f is the boot ROM of an RP2350 in BOOTSEL mode, and speaks PICOBOOT: it
 /// stays in BOOTSEL mode, and `provider` is not used. The device 2e8a:0003 (an RP2040) is refused
-/// with an error that says to write it through its drive. Any other device speaks DFU. An RP2350
-/// whose OTP gives the boot ROM another USB identity is not recognized.
+/// with an error that says to write it through its drive. Any other device speaks DFU. For an
+/// RP2350 whose OTP gives the boot ROM another USB identity, call `detect_picoboot`.
 ///
 /// A DFU device that runs its application is detached into the DFU mode to be identified, and the
 /// function resets it into its application afterwards: a failed reset is a message and the chip is
@@ -372,15 +372,33 @@ pub async fn detect_usb<U: UsbProvider>(
         #[cfg(feature = "picoboot")]
         Protocol::Picoboot => {
             let _ = (provider, options);
-            let mut backend = PicobootBackend::new(device, None)?;
-            super::report(progress, Stage::Connecting, 0, 0, 0);
-            backend
-                .connect(progress)
-                .await
-                .map_err(|error| error.during(|| "connecting".into()))
+            detect_picoboot(device, progress).await
         }
         protocol => Err(Error::ProtocolNotEnabled { protocol }),
     }
+}
+
+/// Connects to the boot ROM of an RP2350 in BOOTSEL mode through its PICOBOOT interface, whatever
+/// its USB identity is, and tells what it is. Nothing is written, and the device stays in BOOTSEL
+/// mode. The function releases the exclusive access to the flash at the end, so that the BOOTSEL
+/// drive takes files; when that fails, it says so in a message and returns the chip.
+#[cfg(feature = "picoboot")]
+pub async fn detect_picoboot<D: UsbDevice>(
+    device: D,
+    progress: &mut dyn Progress,
+) -> Result<ChipInformation, Error> {
+    let mut backend = PicobootBackend::new(device, None)?;
+    super::report(progress, Stage::Connecting, 0, 0, 0);
+    let chip = backend
+        .connect(progress)
+        .await
+        .map_err(|error| error.during(|| "connecting".into()))?;
+    if let Err(error) = backend.release().await {
+        progress.message(&format!(
+            "could not release the BOOTSEL drive: {error}; unplug the board before you copy a file to the drive"
+        ));
+    }
+    Ok(chip)
 }
 
 /// [`detect_usb`] for a DFU device.
