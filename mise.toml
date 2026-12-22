@@ -59,6 +59,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features testing --test usb",
   "cargo test -p nanoflash --no-default-features --features dfu,testing --test dfu",
   "cargo test -p nanoflash --no-default-features --features dfu,testing --test dfu_transcripts",
+  "cargo test -p nanoflash --no-default-features --features picoboot,uf2,testing --test picoboot",
   "cargo test -p nanoflash --no-default-features --features elf",
   # The flash tests without the samba feature, so that `disabled_protocol` runs.
   "cargo test -p nanoflash --no-default-features --features espressif,json,testing --test flash",
@@ -124,6 +125,7 @@ run = [
   "cargo test -p nanoflash-flash --no-default-features --features elf",
   "cargo test -p nanoflash-flash --no-default-features --features uf2",
   "cargo test -p nanoflash-flash --no-default-features --features dfu",
+  "cargo test -p nanoflash-flash --no-default-features --features picoboot",
   "cargo test -p nanoflash-testing",
   "cargo test -p nanoflash-testing --features uf2",
   "cargo test -p nanoflash-testing --features dfu",

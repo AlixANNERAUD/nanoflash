@@ -27,6 +27,8 @@ elf = ["nanoflash-backend/elf", "dep:object"]
 uf2 = ["dep:nanoflash-uf2", "nanoflash-backend/touch", "nanoflash-backend/uf2"]
 # Flashing, reading and detecting a board over USB DFU (DFU 1.1 and DfuSe), over the USB traits.
 dfu = ["dep:nanoflash-dfu"]
+# Flashing, reading and detecting an RP2350 over PICOBOOT, the USB interface of its boot ROM.
+picoboot = ["dep:nanoflash-picoboot"]
 
 # docs.rs builds the default features only, which are none: document every feature.
 [package.metadata.docs.rs]
@@ -38,6 +40,7 @@ nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.1" }
 nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.1", optional = true }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.3.1", optional = true }
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.1", features = ["toml", "table-espressif"] }
+nanoflash-picoboot = { path = "../nanoflash-picoboot", version = "0.3.1", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.1", optional = true }
 nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.1", optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
