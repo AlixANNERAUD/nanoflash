@@ -140,3 +140,7 @@ required-features = ["dfu", "testing"]
 [[test]]
 name = "picoboot"
 required-features = ["picoboot", "uf2", "testing"]
+
+[[test]]
+name = "picoboot_transcripts"
+required-features = ["picoboot", "testing"]

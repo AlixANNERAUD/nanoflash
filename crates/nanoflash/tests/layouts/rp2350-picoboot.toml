@@ -1,0 +1,17 @@
+# The flash of a Raspberry Pi Pico 2 for the PICOBOOT tests: 4 MiB at 0x10000000. The boot ROM
+# erases sectors of 4 KiB, so every partition starts on a sector.
+[flash]
+size = "4 MiB"
+alignment = "4 KiB"
+base-address = 0x1000_0000
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "1 MiB"
+
+[[partition]]
+name = "storage"
+role = "storage"
+size = "3 MiB"
