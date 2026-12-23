@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-native-usb"
-version = "0.3.1"
+version = "0.3.2"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -16,7 +16,7 @@ categories = ["embedded", "hardware-support"]
 all-features = true
 
 [dependencies]
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.1" }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.2" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 # No feature: the calls of this crate block, so the crate needs no executor.
 nusb = { version = "0.2.9", default-features = false }

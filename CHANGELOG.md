@@ -5,6 +5,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.1...v0.3.2) - 2026-12-23
+
+### Added
+
+- *(testing)* add a PICOBOOT device simulator ([#40](https://github.com/AlixANNERAUD/nanoflash/pull/40))
+- *(testing)* simulate GET_INFO, the boot ROM version and REBOOT2 ([#41](https://github.com/AlixANNERAUD/nanoflash/pull/41))
+- *(testing)* simulate the flash rules of the RP2350 boot ROM ([#42](https://github.com/AlixANNERAUD/nanoflash/pull/42))
+- *(picoboot)* connect to the PICOBOOT interface of an RP2350 ([#46](https://github.com/AlixANNERAUD/nanoflash/pull/46))
+- *(picoboot)* try a command again when its transfer fails ([#47](https://github.com/AlixANNERAUD/nanoflash/pull/47))
+- *(transport)* add bulk transfers to the USB transports ([#39](https://github.com/AlixANNERAUD/nanoflash/pull/39))
+- *(manifest)* add the protocol picoboot ([#45](https://github.com/AlixANNERAUD/nanoflash/pull/45))
+- *(picoboot)* erase, write, verify and read the flash of an RP2350 ([#48](https://github.com/AlixANNERAUD/nanoflash/pull/48))
+- *(flash)* flash, read and detect an RP2350 over PICOBOOT ([#49](https://github.com/AlixANNERAUD/nanoflash/pull/49))
+- *(picoboot)* refuse a layout that is larger than the flash chip ([#50](https://github.com/AlixANNERAUD/nanoflash/pull/50))
+- *(web)* flash and detect an RP2350 over WebUSB ([#53](https://github.com/AlixANNERAUD/nanoflash/pull/53))
+
+### Documentation
+
+- *(picoboot)* describe flashing an RP2350 board ([#54](https://github.com/AlixANNERAUD/nanoflash/pull/54))
+- *(web)* say that Firefox 151 has Web Serial ([#59](https://github.com/AlixANNERAUD/nanoflash/pull/59))
+
+### Fixed
+
+- *(usb)* send no SET_INTERFACE for the only setting of an interface ([#44](https://github.com/AlixANNERAUD/nanoflash/pull/44))
+
+### Miscellaneous
+
+- *(testing)* add faults to the PICOBOOT simulator ([#43](https://github.com/AlixANNERAUD/nanoflash/pull/43))
+- *(picoboot)* replay sessions of an RP2350 from USB transcripts ([#51](https://github.com/AlixANNERAUD/nanoflash/pull/51))
+
 ## [0.3.1](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.0...v0.3.1) - 2026-12-23
 
 ### Added

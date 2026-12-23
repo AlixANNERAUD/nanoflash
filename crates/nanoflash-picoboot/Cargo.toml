@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-picoboot"
-version = "0.3.1"
+version = "0.3.2"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -16,12 +16,12 @@ categories = ["embedded", "no-std", "hardware-support"]
 all-features = true
 
 [dependencies]
-nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.1", features = ["picoboot"] }
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.1" }
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.2", features = ["picoboot"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.2" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.1", features = ["picoboot"] }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.2", features = ["picoboot"] }
 pollster = "1"
