@@ -55,6 +55,9 @@ pub use nanoflash_native_usb as native_usb;
 #[cfg(feature = "samba")]
 #[doc(inline)]
 pub use nanoflash_samba as samba;
+#[cfg(feature = "session")]
+#[doc(inline)]
+pub use nanoflash_session as session;
 #[cfg(feature = "uf2")]
 #[doc(inline)]
 pub use nanoflash_uf2 as uf2;

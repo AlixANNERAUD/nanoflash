@@ -203,6 +203,21 @@ mod feature_native_usb {
     };
 }
 
+#[cfg(feature = "session")]
+mod feature_session {
+    use nanoflash::session as _;
+    use nanoflash::session::{
+        DEFAULT_BUFFER_LIMIT as _, EXCERPT_LIMIT as _, Error as _, MAXIMUM_BUFFER_LIMIT as _,
+        MINIMUM_BUFFER_LIMIT as _, Match as _, Pattern as _, Receiver as _, Session as _,
+        SessionOptions as _,
+    };
+}
+
+#[cfg(all(feature = "session", feature = "testing"))]
+mod feature_session_testing {
+    use nanoflash::testing::{TimedPort as _, VirtualClock as _};
+}
+
 #[cfg(feature = "web")]
 mod feature_web {
     use nanoflash::web as _;
