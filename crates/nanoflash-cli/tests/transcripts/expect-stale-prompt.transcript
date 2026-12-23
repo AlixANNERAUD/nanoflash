@@ -1,0 +1,14 @@
+# Constructed by hand. A device that prints a prompt and then more text, and stays quiet for 200 ms. The prompt is stale, so the transcript holds no write.
+! signals dtr=0 rts=0
+< "login: "
+< "starting\r\n"
+! timeout
+! timeout
+! timeout
+! timeout
+! timeout
+! timeout
+! timeout
+! timeout
+! timeout
+! timeout

@@ -1,0 +1,4 @@
+# Constructed by hand. A device that prints a prompt and then an error text.
+! signals dtr=0 rts=0
+< "login: "
+< "panic: oops\r\n"

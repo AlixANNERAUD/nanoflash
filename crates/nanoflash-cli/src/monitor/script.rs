@@ -560,3 +560,279 @@ impl<'a> Driver<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(count: u64) -> Duration {
+        Duration::from_millis(count)
+    }
+
+    /// What a step with `bytes` gives from a poll.
+    fn send(step: usize, bytes: &[u8]) -> Poll {
+        Poll::Send {
+            step,
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    /// Gives the driver a read with data.
+    fn data(driver: &mut Driver<'_>, bytes: &[u8], at: u64) {
+        driver.received(bytes, ms(at)).unwrap();
+    }
+
+    /// A read with no data, then a poll.
+    fn quiet_poll(driver: &mut Driver<'_>, at: u64) -> Poll {
+        driver.idle();
+        driver.poll(ms(at))
+    }
+
+    fn script(text: &str) -> Script {
+        parse(text).unwrap()
+    }
+
+    fn error(text: &str) -> String {
+        parse(text).unwrap_err()
+    }
+
+    #[test]
+    fn a_script_has_steps_with_their_limits() {
+        let parsed = script(
+            "# a comment\n\
+             \n\
+             timeout 30s\n\
+             expect 'login: '   # the prompt\n\
+             send \"root\\r\"\n\
+             quiet 200ms\n\
+             expect 'Password: ' timeout 5s\n\
+             answer 'login: ' send \"x\\n\" quiet 100ms timeout 2s\n",
+        );
+        let steps = &parsed.steps;
+        assert_eq!(steps.len(), 4);
+        assert_eq!(steps[0].line, 4);
+        assert_eq!(steps[0].timeout, Duration::from_secs(30));
+        assert!(matches!(&steps[1].action, Action::Send(bytes) if bytes == b"root\r"));
+        assert_eq!(steps[2].timeout, Duration::from_secs(5));
+        assert!(matches!(
+            &steps[3].action,
+            Action::Answer { answer, quiet, .. } if answer == b"x\n" && *quiet == ms(100)
+        ));
+        assert_eq!(steps[3].timeout, Duration::from_secs(2));
+    }
+
+    #[test]
+    fn defaults_apply_until_a_directive_changes_them() {
+        let parsed = script("expect 'a'\nanswer 'b' send \"c\"\n");
+        assert_eq!(parsed.steps[0].timeout, DEFAULT_TIMEOUT);
+        assert!(matches!(
+            &parsed.steps[1].action,
+            Action::Answer { quiet, .. } if *quiet == DEFAULT_QUIET
+        ));
+    }
+
+    #[test]
+    fn double_quotes_have_escapes_and_single_quotes_have_none() {
+        let parsed = script(
+            "send \"a\\r\\n\\t\\e\\0\\\\\\\"\\x41\"\nsend 'a\\r'\nexpect 'a\\d+'\nexpect \"a\\\\d+\"\n",
+        );
+        let Action::Send(first) = &parsed.steps[0].action else {
+            panic!()
+        };
+        assert_eq!(first, b"a\r\n\t\x1b\0\\\"A");
+        let Action::Send(second) = &parsed.steps[1].action else {
+            panic!()
+        };
+        assert_eq!(second, b"a\\r");
+        let patterns: Vec<&str> = parsed.steps[2..].iter().filter_map(Step::pattern).collect();
+        assert_eq!(patterns, ["a\\d+", "a\\d+"]);
+    }
+
+    #[test]
+    fn a_hash_inside_quotes_is_text() {
+        let parsed = script("expect 'a # b'\n");
+        assert_eq!(parsed.steps[0].pattern(), Some("a # b"));
+    }
+
+    #[test]
+    fn errors_name_the_line() {
+        assert_eq!(
+            error("expect 'a'\nfly 'b'\n"),
+            "line 2: unknown keyword \"fly\": use timeout, quiet, send, expect or answer"
+        );
+        assert!(error("expect login\n").contains("line 1: expect needs a text in quotes"));
+        assert!(
+            error("expect 'a\n").contains("line 1: a text that starts with ' has no closing '")
+        );
+        assert!(error("send \"a\\q\"\n").contains("unknown escape \"\\q\""));
+        assert!(error("send \"\\x4\"\n").contains("two hexadecimal digits"));
+        assert!(error("send \"\\x+4\"\n").contains("two hexadecimal digits"));
+        assert!(error("timeout\n").contains("timeout needs one duration"));
+        assert!(error("timeout 0s\n").contains("zero"));
+        assert!(error("expect 'a' timeout\n").contains("timeout needs a duration"));
+        assert!(error("expect 'a' timeout 1s timeout 2s\n").contains("unexpected \"timeout\""));
+        assert!(error("expect 'a' quiet 1s\n").contains("unexpected \"quiet\""));
+        assert!(error("expect '(' \n").contains("line 1:"));
+        assert!(error("answer 'a' \"b\"\n").contains("answer needs a prompt, then send"));
+        assert!(error("send 'a' 'b'\n").contains("send needs one text"));
+        assert!(error("\"send\" 'a'\n").contains("starts with a keyword"));
+    }
+
+    #[test]
+    fn a_script_needs_a_step() {
+        assert!(error("# only a comment\ntimeout 5s\n").contains("no step"));
+    }
+
+    #[test]
+    fn the_size_of_a_script_is_bounded() {
+        assert!(error(&" ".repeat(MAXIMUM_FILE + 1)).contains("the limit is"));
+        let many = "send 'a'\n".repeat(MAXIMUM_STEPS + 1);
+        assert!(error(&many).contains("more than 10000 steps"));
+        let long = format!("send '{}'\n", "a".repeat(MAXIMUM_SEND + 1));
+        assert!(error(&long).contains("the limit is 65536"));
+    }
+
+    #[test]
+    fn expect_waits_then_moves_on_and_a_send_comes_after_it() {
+        let parsed = script("expect 'login: '\nsend \"root\\r\"\nexpect 'ok'\n");
+        let mut driver = Driver::new(&parsed, ms(0));
+        assert_eq!(driver.poll(ms(0)), Poll::Wait);
+        data(&mut driver, b"boot\r\nlogin: ", 100);
+        assert_eq!(driver.poll(ms(100)), send(2, b"root\r"));
+        // The step stays until its bytes are written.
+        assert_eq!(driver.poll(ms(100)), send(2, b"root\r"));
+        assert_eq!(driver.stopped(Cause::ReplayEnd).step, 2);
+        driver.sent(ms(100));
+        assert_eq!(driver.poll(ms(100)), Poll::Wait);
+        data(&mut driver, b"ok", 150);
+        assert_eq!(driver.poll(ms(150)), Poll::Passed);
+    }
+
+    #[test]
+    fn the_time_of_a_write_does_not_count_against_the_next_step() {
+        let parsed = script("send \"x\"\nexpect 'ok' timeout 1s\n");
+        let mut driver = Driver::new(&parsed, ms(0));
+        assert_eq!(driver.poll(ms(0)), send(1, b"x"));
+        // The write took 5 s.
+        driver.sent(ms(5000));
+        assert_eq!(driver.poll(ms(5999)), Poll::Wait);
+        assert!(matches!(driver.poll(ms(6000)), Poll::TimedOut(_)));
+    }
+
+    #[test]
+    fn a_step_times_out_from_its_own_start() {
+        let parsed = script("timeout 1s\nexpect 'a'\nexpect 'never' timeout 2s\n");
+        let mut driver = Driver::new(&parsed, ms(0));
+        data(&mut driver, b"a", 900);
+        assert_eq!(driver.poll(ms(900)), Poll::Wait);
+        // The second step started at 900 ms: its limit of 2 s ends at 2900 ms.
+        assert_eq!(driver.poll(ms(2899)), Poll::Wait);
+        let Poll::TimedOut(stopped) = driver.poll(ms(2900)) else {
+            panic!()
+        };
+        assert_eq!(stopped.step, 2);
+        assert_eq!(stopped.steps, 2);
+        assert_eq!(stopped.pattern.as_deref(), Some("never"));
+        assert_eq!(stopped.cause, Cause::Step);
+        assert!(
+            stopped
+                .sentence()
+                .contains("step 2 of 2 (line 3, expect \"never\") did not finish within 2 s")
+        );
+    }
+
+    #[test]
+    fn the_sentence_shows_the_last_text_or_says_there_is_none() {
+        let parsed = script("expect 'never'\n");
+        let mut driver = Driver::new(&parsed, ms(0));
+        let none = driver.stopped(Cause::Step).sentence();
+        assert!(none.contains("no text was received"), "{none}");
+        data(&mut driver, b"boot\r\n", 1);
+        let some = driver
+            .stopped(Cause::Run(Duration::from_secs(60)))
+            .sentence();
+        assert_eq!(
+            some,
+            "the time limit of 60 s passed during step 1 of 1 (line 1, expect \"never\"); the text received since the last match was \"boot\\r\\n\""
+        );
+        let ended = driver.stopped(Cause::ReplayEnd).sentence();
+        assert!(
+            ended.starts_with("the replay ended during step 1 of 1"),
+            "{ended}"
+        );
+    }
+
+    #[test]
+    fn answer_sends_once_when_the_device_is_quiet() {
+        let parsed = script(
+            "quiet 300ms\nanswer 'login: ' send \"root\\r\"\nanswer 'login: ' send \"again\\r\"\n",
+        );
+        let mut driver = Driver::new(&parsed, ms(0));
+        data(&mut driver, b"login: ", 100);
+        assert_eq!(quiet_poll(&mut driver, 399), Poll::Wait);
+        assert_eq!(quiet_poll(&mut driver, 400), send(1, b"root\r"));
+        driver.sent(ms(400));
+        // The prompt is used up: the next answer waits for a new one.
+        assert_eq!(quiet_poll(&mut driver, 2000), Poll::Wait);
+        data(&mut driver, b"login: ", 2100);
+        assert_eq!(quiet_poll(&mut driver, 2400), send(2, b"again\r"));
+        driver.sent(ms(2400));
+        assert_eq!(driver.poll(ms(2400)), Poll::Passed);
+    }
+
+    #[test]
+    fn answer_waits_for_a_read_with_no_data() {
+        let parsed = script("answer 'login: ' send \"x\" quiet 300ms\n");
+        let mut driver = Driver::new(&parsed, ms(0));
+        data(&mut driver, b"login: ", 100);
+        // The host was busy: the time passed, but the port was not read.
+        assert_eq!(driver.poll(ms(5000)), Poll::Wait);
+        assert_eq!(quiet_poll(&mut driver, 5000), send(1, b"x"));
+    }
+
+    #[test]
+    fn the_quiet_time_starts_again_after_a_send() {
+        let parsed = script("send \"a\"\nanswer 'login: ' send \"b\" quiet 300ms\n");
+        let mut driver = Driver::new(&parsed, ms(0));
+        data(&mut driver, b"login: ", 0);
+        assert_eq!(driver.poll(ms(1000)), send(1, b"a"));
+        driver.sent(ms(1000));
+        assert_eq!(quiet_poll(&mut driver, 1299), Poll::Wait);
+        assert_eq!(quiet_poll(&mut driver, 1300), send(2, b"b"));
+    }
+
+    #[test]
+    fn a_reconnect_discards_the_old_text_and_keeps_the_step_and_its_limit() {
+        let parsed = script("answer 'login: ' send \"x\" quiet 300ms timeout 2s\n");
+        let mut driver = Driver::new(&parsed, ms(0));
+        data(&mut driver, b"login: ", 100);
+        driver.reconnected(ms(1000));
+        assert_eq!(quiet_poll(&mut driver, 1999), Poll::Wait);
+        let Poll::TimedOut(stopped) = quiet_poll(&mut driver, 2000) else {
+            panic!()
+        };
+        assert_eq!(stopped.received, "");
+    }
+
+    #[test]
+    fn a_quiet_time_not_shorter_than_the_limit_is_refused() {
+        for text in [
+            "answer 'a' send 'b' quiet 2s timeout 2s\n",
+            "timeout 500ms\nanswer 'a' send 'b'\n",
+        ] {
+            assert!(error(text).contains("must be shorter"), "{text}");
+        }
+        script("answer 'a' send 'b' quiet 499ms timeout 500ms\n");
+    }
+
+    #[test]
+    fn answer_never_answers_a_stale_prompt() {
+        let parsed = script("quiet 300ms\nanswer 'login: ' send \"root\\r\"\n");
+        let mut driver = Driver::new(&parsed, ms(0));
+        data(&mut driver, b"login: ", 100);
+        data(&mut driver, b"starting\r\n", 150);
+        assert_eq!(quiet_poll(&mut driver, 1000), Poll::Wait);
+        data(&mut driver, b"login: ", 1100);
+        assert_eq!(quiet_poll(&mut driver, 1400), send(1, b"root\r"));
+    }
+}
