@@ -74,9 +74,11 @@ release of the command also releases the library. The line was added after `v0.1
 tag that contains these crates: with an older tag, release-plz stops with `cannot find package`.
 `nanoflash-uf2`, `nanoflash-dfu` and `nanoflash-native-usb` got the line after `v0.3.0`, the
 first tag that contains them. `nanoflash-session` and `nanoflash-web-usb` got it after `v0.3.1`.
-`nanoflash-picoboot` has no such line yet: add it after the first tag that contains the crate.
+`nanoflash-picoboot` got it after `v0.3.2`.
 A new crate behind the facade gets the line only after the first tag that contains it: while no
-tag contains the crate, release-plz stops with `cannot find package`.
+tag contains the crate, release-plz stops with `cannot find package`. Add the line immediately after
+that tag. Between the tag and this change, release-plz opens a release pull request for the whole
+library that contains no new change. Do not merge it.
 
 ## Assets of the release of the command
 
