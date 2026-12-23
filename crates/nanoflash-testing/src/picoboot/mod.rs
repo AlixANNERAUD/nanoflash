@@ -14,6 +14,15 @@
 //! device leave the bus once the host reads the end of the command: a handle of the device fails
 //! with `Disconnected` after that.
 //!
+//! The boot ROM aborts the flash when the host configures the device, and when an
+//! `INTERFACE_RESET` ends a command in progress. `EXIT_XIP` and `GET_INFO` end the abort. Until
+//! then a read of the flash gives zeros, and an erase or a write changes nothing and ends well:
+//! the simulator does the same.
+//!
+//! The boot ROM does not know the size of the flash chip. It takes the addresses that the flash
+//! device information (`FLASH_DEVINFO`) has, 16 MiB by default, and refuses the others with
+//! `PICOBOOT_NOT_PERMITTED`. An address after the end of the chip wraps to its start.
+//!
 //! The behaviour comes from the "USB PICOBOOT interface" section of the RP2350 datasheet and from
 //! the boot ROM sources of `pico-bootrom-rp2350`; `picotool` is a reference for what a host sends.
 //! No code of them is copied: the files of this module state facts, values and command sequences
@@ -61,6 +70,10 @@ pub enum PicobootOperation {
     },
 }
 
+/// The flash device information that the boot ROM uses when the OTP does not set one: 16 MiB on
+/// the first chip select, whatever the size of the chip is, and nothing on the second one.
+const DEFAULT_FLASH_DEVICE_INFORMATION: u16 = 0x0c00;
+
 /// What a simulated device is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PicobootConfiguration {
@@ -73,6 +86,8 @@ pub struct PicobootConfiguration {
     pub(crate) chip_identifier: u64,
     pub(crate) critical: u32,
     pub(crate) flash_size: usize,
+    /// `FLASH_DEVINFO`: it bounds the flash that the boot ROM reads, erases and writes.
+    pub(crate) flash_device_information: u16,
     pub(crate) mass_storage: bool,
     pub(crate) picoboot: bool,
 }
@@ -92,6 +107,7 @@ impl PicobootConfiguration {
             chip_identifier: 0x5aa5_c3d2_0004_0927,
             critical: 0,
             flash_size: 4 * 1024 * 1024,
+            flash_device_information: DEFAULT_FLASH_DEVICE_INFORMATION,
             mass_storage: true,
             picoboot: true,
         }
@@ -112,6 +128,7 @@ impl PicobootConfiguration {
             chip_identifier: 0,
             critical: 0,
             flash_size: 2 * 1024 * 1024,
+            flash_device_information: DEFAULT_FLASH_DEVICE_INFORMATION,
             mass_storage: true,
             picoboot: true,
         }
@@ -124,7 +141,16 @@ impl PicobootConfiguration {
         self
     }
 
-    /// Another size of flash, in bytes.
+    /// Another flash device information, as the row `FLASH_DEVINFO` of the OTP gives it: bits 11
+    /// to 8 are the size of the first chip select (4 KiB shifted left by the value, 0 for none),
+    /// bits 15 to 12 the size of the second one.
+    pub fn with_flash_device_information(mut self, information: u16) -> PicobootConfiguration {
+        self.flash_device_information = information;
+        self
+    }
+
+    /// Another size of the flash chip, in bytes, a power of two. It does not change the flash
+    /// device information.
     pub fn with_flash_size(mut self, size: usize) -> PicobootConfiguration {
         self.flash_size = size;
         self
@@ -221,6 +247,14 @@ impl PicobootSimulator {
     /// The argument of the last `EXCLUSIVE_ACCESS`: 0 when the host has no exclusive access.
     pub fn exclusive_access(&self) -> u8 {
         self.model.borrow().exclusive
+    }
+
+    /// Whether a file that the user copies to the BOOTSEL drive reaches the flash: the exclusive
+    /// access of a host stops the writes of the drive until the host gives it back or resets the
+    /// interface.
+    pub fn drive_is_writable(&self) -> bool {
+        let model = self.model.borrow();
+        model.on_bus && model.configuration.mass_storage && model.exclusive == 0
     }
 
     /// Puts the device on the bus in BOOTSEL mode again, as a new device with its flash, as when

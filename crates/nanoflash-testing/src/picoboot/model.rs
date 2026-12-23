@@ -16,6 +16,8 @@ use super::{PicobootConfiguration, PicobootOperation as Operation};
 
 /// The address of the first byte of flash in the memory map.
 const FLASH_BASE: u32 = 0x1000_0000;
+/// The flash addresses from `FLASH_BASE` that the boot ROM takes: 16 MiB for each chip select.
+const ADDRESSABLE_FLASH: u32 = 32 * 1024 * 1024;
 /// The sector that `FLASH_ERASE` erases.
 const SECTOR: u32 = 4096;
 /// The page that `WRITE` programs and that a flash `READ` starts on.
@@ -62,9 +64,6 @@ const CPU_INFO: u32 = 0x04;
 const FLASH_DEVICE_INFO: u32 = 0x08;
 const BOOT_RANDOM: u32 = 0x10;
 const BOOT_INFO: u32 = 0x40;
-/// The flash device information that the boot ROM gives when the OTP does not set one: a device
-/// of 16 MiB on chip select 0.
-const DEFAULT_FLASH_DEVICE_INFO: u32 = 0x0c00;
 
 /// Where the host is in a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +100,11 @@ pub(super) struct Model {
     phase: Phase,
     /// A `REBOOT2` waits for the host to read its end.
     reboot: bool,
+    /// Whether the input of the flash is held low: the boot ROM aborts the flash when the host
+    /// configures the device, and when `INTERFACE_RESET` ends a command in progress. `EXIT_XIP`
+    /// and `GET_INFO` end the abort. An aborted flash reads as zeros, and an erase or a write
+    /// changes nothing and ends well.
+    aborted: bool,
     /// The status of the last command: token, status, command, in progress.
     status: (u32, u32, u8, bool),
 }
@@ -135,6 +139,7 @@ impl Model {
             halted_out: false,
             phase: Phase::Command,
             reboot: false,
+            aborted: true,
             status: (0, OK, 0, false),
         }
     }
@@ -242,6 +247,7 @@ impl Model {
             self.halted_in = false;
             self.halted_out = false;
             self.phase = Phase::Command;
+            self.aborted |= self.status.3;
             self.status = (0, OK, 0, false);
             self.exclusive = 0;
             return Ok(());
@@ -285,6 +291,7 @@ impl Model {
 
     /// Ends the execution of a command that went well.
     fn succeed(&mut self, _command: u8, next: Phase) {
+        self.status.3 = matches!(next, Phase::DataIn { .. });
         self.phase = next;
     }
 
@@ -342,6 +349,7 @@ impl Model {
                 let count = length.min(data.len());
                 let rest = data.split_off(count);
                 self.phase = if rest.is_empty() {
+                    self.status.3 = false;
                     Phase::AcknowledgeOut
                 } else {
                     Phase::DataIn { data: rest }
@@ -349,7 +357,6 @@ impl Model {
                 Ok(data)
             }
             Phase::AcknowledgeIn => {
-                self.status.3 = false;
                 if self.reboot {
                     self.leave();
                     self.application_started = true;
@@ -369,6 +376,7 @@ impl Model {
         self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Command;
         self.reboot = false;
+        self.aborted = true;
         self.halted_in = false;
         self.halted_out = false;
         self.status = (0, OK, 0, false);
@@ -409,7 +417,11 @@ impl Model {
         if expected_transfer != Some(transfer) {
             return Err(self.fail(INVALID_TRANSFER_LENGTH));
         }
-        self.status = (token, OK, id, true);
+        // `REBOOT2` is not a task of the flash: it is never in progress.
+        self.status = (token, OK, id, id != REBOOT2);
+        if matches!(id, EXIT_XIP | GET_INFO) {
+            self.aborted = false;
+        }
         self.operations.push(Operation::Command {
             id,
             arguments,
@@ -447,41 +459,82 @@ impl Model {
         Ok(())
     }
 
-    /// The range of flash of `size` bytes at `address`, as indices of `flash`.
-    fn flash_range(&self, address: u32, size: u32) -> Option<core::ops::Range<usize>> {
-        let start = usize::try_from(address.checked_sub(FLASH_BASE)?).ok()?;
-        let end = start.checked_add(usize::try_from(size).ok()?)?;
-        (end <= self.flash.len()).then_some(start..end)
+    /// The flash offset of `address` when the `size` bytes from it are in the 32 MiB that the boot
+    /// ROM takes as flash addresses.
+    fn flash_offset(&self, address: u32, size: u32) -> Option<u32> {
+        let offset = address.checked_sub(FLASH_BASE)?;
+        let end = offset.checked_add(size)?;
+        (end <= ADDRESSABLE_FLASH).then_some(offset)
     }
 
+    /// Whether the flash device information has the flash offset `offset`: bits 11 to 8 give the
+    /// size of the first chip select, bits 15 to 12 the size of the second one, at 16 MiB. The
+    /// size is 4 KiB shifted left by the value, and 0 means no device.
+    fn is_in_bounds(&self, offset: u32) -> bool {
+        let information = u32::from(self.configuration.flash_device_information);
+        let size = |shift: u32| match (information >> shift) & 0x0f {
+            0 => 0,
+            value => 0x1000u32 << value,
+        };
+        match offset >> 24 {
+            0 => offset < size(8),
+            1 => offset & 0x00ff_ffff < size(12),
+            _ => false,
+        }
+    }
+
+    /// The page of flash at `offset`. The chip ignores the bits of an address above its size, so
+    /// an offset after its end reaches the chip from its start again.
+    fn page(&mut self, offset: u32) -> Option<&mut [u8]> {
+        let start = (offset as usize).checked_rem(self.flash.len())?;
+        self.flash.get_mut(start..start.checked_add(PAGE as usize)?)
+    }
+
+    /// Erases one sector after the other: the sectors before one that is out of bounds are erased.
     fn erase(&mut self, address: u32, size: u32) -> Result<(), TransportError> {
         if !address.is_multiple_of(SECTOR) || !size.is_multiple_of(SECTOR) {
             return Err(self.fail(BAD_ALIGNMENT));
         }
-        let Some(range) = self.flash_range(address, size) else {
+        let Some(start) = self.flash_offset(address, size) else {
             return Err(self.fail(INVALID_ADDRESS));
         };
-        if let Some(bytes) = self.flash.get_mut(range) {
-            bytes.fill(0xff);
+        for offset in (start..start + size).step_by(PAGE as usize) {
+            if !self.is_in_bounds(offset) {
+                return Err(self.fail(NOT_PERMITTED));
+            }
+            if self.aborted {
+                continue;
+            }
+            if let Some(page) = self.page(offset) {
+                page.fill(0xff);
+            }
         }
         self.succeed(FLASH_ERASE, Phase::AcknowledgeIn);
         Ok(())
     }
 
+    /// Programs one page after the other. The last page is filled with zeros to its end.
     fn write(&mut self, address: u32, data: &[u8]) -> Result<(), TransportError> {
+        let size = u32::try_from(data.len()).unwrap_or(u32::MAX);
+        let Some(start) = self.flash_offset(address, size) else {
+            return Err(self.fail(INVALID_ADDRESS));
+        };
         if !address.is_multiple_of(PAGE) {
             return Err(self.fail(BAD_ALIGNMENT));
         }
-        // The last page is filled with zeros to its end.
-        let padded = data.len().div_ceil(PAGE as usize) * PAGE as usize;
-        let size = u32::try_from(padded).unwrap_or(u32::MAX);
-        let Some(range) = self.flash_range(address, size) else {
-            return Err(self.fail(INVALID_ADDRESS));
-        };
-        if let Some(bytes) = self.flash.get_mut(range) {
-            // Programming only clears bits.
-            for (index, byte) in bytes.iter_mut().enumerate() {
-                *byte &= data.get(index).copied().unwrap_or(0);
+        for (offset, bytes) in (start..)
+            .step_by(PAGE as usize)
+            .zip(data.chunks(PAGE as usize))
+        {
+            if !self.is_in_bounds(offset) {
+                return Err(self.fail(NOT_PERMITTED));
+            }
+            if self.aborted {
+                continue;
+            }
+            for (index, byte) in self.page(offset).into_iter().flatten().enumerate() {
+                // Programming only clears bits.
+                *byte &= bytes.get(index).copied().unwrap_or(0);
             }
         }
         self.succeed(WRITE, Phase::AcknowledgeIn);
@@ -489,22 +542,26 @@ impl Model {
     }
 
     fn read(&mut self, address: u32, size: u32) -> Result<(), TransportError> {
-        let data = if let Some(range) = self.flash_range(address, size) {
+        let mut data = Vec::new();
+        if let Some(start) = self.flash_offset(address, size) {
             if !address.is_multiple_of(PAGE) {
                 return Err(self.fail(BAD_ALIGNMENT));
             }
-            self.flash
-                .get(range)
-                .map(<[u8]>::to_vec)
-                .unwrap_or_default()
+            for offset in (start..start + size).step_by(PAGE as usize) {
+                if !self.is_in_bounds(offset) {
+                    return Err(self.fail(NOT_PERMITTED));
+                }
+                let aborted = self.aborted;
+                let page = self.page(offset).into_iter().flatten();
+                data.extend(page.map(|byte| if aborted { 0 } else { *byte }));
+            }
+            data.truncate(size as usize);
         } else if address.checked_add(size).is_some_and(|end| end <= ROM_SIZE) {
             let rom = self.rom();
-            (address..address + size)
-                .map(|at| rom.get(at as usize).copied().unwrap_or(0))
-                .collect()
+            data.extend((address..address + size).map(|at| rom.get(at as usize).unwrap_or(&0)));
         } else {
             return Err(self.fail(INVALID_ADDRESS));
-        };
+        }
         if data.is_empty() {
             self.succeed(READ, Phase::AcknowledgeOut);
         } else {
@@ -548,7 +605,7 @@ impl Model {
             words.push(0);
         }
         if supported & FLASH_DEVICE_INFO != 0 {
-            words.push(DEFAULT_FLASH_DEVICE_INFO);
+            words.push(u32::from(self.configuration.flash_device_information));
         }
         if supported & BOOT_RANDOM != 0 {
             words.extend_from_slice(&[0; 4]);
