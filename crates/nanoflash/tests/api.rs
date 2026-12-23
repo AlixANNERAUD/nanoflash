@@ -105,6 +105,22 @@ mod feature_dfu {
     use nanoflash::flash::{detect_usb as _, flash_usb as _, read_usb as _};
 }
 
+#[cfg(feature = "picoboot")]
+mod feature_picoboot {
+    use nanoflash::picoboot::{
+        FLASH_BASE as _, MAXIMUM_FLASH as _, PICOBOOT_CLASS as _, PICOBOOT_PROTOCOL as _,
+        PICOBOOT_SUBCLASS as _, PicobootBackend as _, SECTOR as _,
+    };
+}
+
+#[cfg(all(feature = "picoboot", feature = "testing"))]
+mod feature_picoboot_testing {
+    use nanoflash::testing::{
+        PicobootConfiguration as _, PicobootDevice as _, PicobootFault as _,
+        PicobootOperation as _, PicobootProvider as _, PicobootSimulator as _,
+    };
+}
+
 #[cfg(feature = "uf2")]
 mod feature_uf2 {
     use nanoflash::flash::{

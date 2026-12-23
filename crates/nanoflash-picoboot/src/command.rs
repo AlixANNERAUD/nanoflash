@@ -8,8 +8,11 @@ const MAGIC: u32 = 0x431f_d10b;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommandId {
     ExclusiveAccess = 0x01,
+    FlashErase = 0x03,
     ExitXip = 0x06,
     Read = 0x84,
+    Write = 0x05,
+    Reboot2 = 0x0a,
     GetInfo = 0x8b,
 }
 
@@ -17,8 +20,11 @@ impl CommandId {
     pub(crate) fn name(self) -> &'static str {
         match self {
             CommandId::ExclusiveAccess => "EXCLUSIVE_ACCESS",
+            CommandId::FlashErase => "FLASH_ERASE",
             CommandId::ExitXip => "EXIT_XIP",
             CommandId::Read => "READ",
+            CommandId::Write => "WRITE",
+            CommandId::Reboot2 => "REBOOT2",
             CommandId::GetInfo => "GET_INFO",
         }
     }
@@ -47,6 +53,11 @@ impl Command {
         Command::new(CommandId::ExclusiveAccess, 1, [u32::from(mode), 0, 0, 0], 0)
     }
 
+    /// `FLASH_ERASE` of `size` bytes at the address `address`, both multiples of 4096.
+    pub(crate) fn erase(address: u32, size: u32) -> Command {
+        Command::new(CommandId::FlashErase, 8, [address, size, 0, 0], 0)
+    }
+
     /// `EXIT_XIP`: it ends an abort of the flash. The datasheet says that it does nothing on the
     /// RP2350, but the boot ROM connects the flash again for it.
     pub(crate) fn exit_xip() -> Command {
@@ -56,6 +67,17 @@ impl Command {
     /// `READ` of `size` bytes at `address`.
     pub(crate) fn read(address: u32, size: u32) -> Command {
         Command::new(CommandId::Read, 8, [address, size, 0, 0], size)
+    }
+
+    /// `WRITE` of `size` bytes at `address`, a multiple of 256 in flash.
+    pub(crate) fn write(address: u32, size: u32) -> Command {
+        Command::new(CommandId::Write, 8, [address, size, 0, 0], size)
+    }
+
+    /// `REBOOT2` with its flags, its delay in milliseconds and its two parameters.
+    pub(crate) fn reboot2(flags: u32, delay: u32, parameters: [u32; 2]) -> Command {
+        let [first, second] = parameters;
+        Command::new(CommandId::Reboot2, 16, [flags, delay, first, second], 0)
     }
 
     /// `GET_INFO` of the kind `INFO_SYS` (1) with the items `flags`, into `transfer` bytes.
@@ -74,7 +96,11 @@ impl Command {
 
     /// The address of a command that has one.
     pub(crate) fn address(&self) -> Option<u32> {
-        (self.id == CommandId::Read).then_some(self.arguments[0])
+        matches!(
+            self.id,
+            CommandId::FlashErase | CommandId::Read | CommandId::Write
+        )
+        .then_some(self.arguments[0])
     }
 
     /// The second argument: the size of a command that has an address.
@@ -163,7 +189,9 @@ pub(crate) fn status_hint(code: u32) -> &'static str {
         6 => {
             ": the BOOTSEL drive wrote at the same time; do not copy files to it while nanoflash writes"
         }
-        10 => ": the OTP or the secure boot configuration of the chip does not permit it",
+        10 => {
+            ": the address is after the end of the flash that FLASH_DEVINFO in the OTP gives (16 MiB by default), or the partition table of the chip, its OTP or its secure boot does not permit the access"
+        }
         _ => "",
     }
 }

@@ -87,6 +87,13 @@ impl Link {
             .map_err(Error::from)
     }
 
+    /// Whether the device does not answer any more, `wait` after it took a command that starts the
+    /// application.
+    pub(crate) async fn left<D: UsbDevice>(&self, device: &mut D, wait: Duration) -> bool {
+        device.sleep(wait).await;
+        self.status(device).await.is_err()
+    }
+
     /// The status of the last command.
     async fn status<D: UsbDevice>(&self, device: &mut D) -> Result<CommandStatus, TransportError> {
         let mut answer = [0u8; 16];

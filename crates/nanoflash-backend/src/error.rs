@@ -1097,6 +1097,11 @@ fn fmt_above_writable_flash(
             formatter,
             "the {what} ends at 0x{end:x}, past 0x{writable_to:x}: the STK500v2 bootloader of the Mega 2560 erases pages only below 0x{writable_to:x}, 16 KiB under the end of flash although it occupies only the last 8 KiB, so the pages past 0x{writable_to:x} would be programmed without being erased; remove it from the manifest or make it end at 0x{writable_to:x} or below"
         )
+    } else if cfg!(feature = "picoboot") && *protocol == Protocol::Picoboot {
+        write!(
+            formatter,
+            "the {what} ends at 0x{end:x}, past 0x{writable_to:x}: the boot ROM of the RP2350 lets PICOBOOT use the flash below 0x{writable_to:x} only, the size that FLASH_DEVINFO in the OTP of the chip gives (16 MiB by default); make it end at 0x{writable_to:x} or below"
+        )
     } else {
         write!(
             formatter,
