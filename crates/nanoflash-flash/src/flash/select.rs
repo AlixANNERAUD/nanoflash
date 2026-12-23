@@ -85,6 +85,11 @@ pub fn protocol_for_identity(identity: &UsbIdentity) -> Option<Protocol> {
     if (identity.vendor, identity.product) == (0x0483, 0xdf11) {
         return Some(Protocol::Dfu);
     }
+    // The boot ROM of the RP2350 in BOOTSEL mode, with its PICOBOOT interface. The RP2040 has
+    // 0003, and nanoflash writes it through its drive (UF2).
+    if (identity.vendor, identity.product) == (0x2e8a, 0x000f) {
+        return Some(Protocol::Picoboot);
+    }
     if let Some((_, _, protocol)) = ARDUINO_AVR
         .iter()
         .find(|(vendor, product, _)| *vendor == identity.vendor && *product == identity.product)
@@ -431,6 +436,12 @@ path = "a.bin"
         );
         assert_eq!(protocol_for_identity(&identity(0x0483, 0x5740)), None);
         assert_eq!(protocol_for_identity(&identity(0x0483, 0x374b)), None);
+        // The boot ROM of the RP2350 speaks PICOBOOT. The RP2040 is written through its drive.
+        assert_eq!(
+            protocol_for_identity(&identity(0x2e8a, 0x000f)),
+            Some(Protocol::Picoboot)
+        );
+        assert_eq!(protocol_for_identity(&identity(0x2e8a, 0x0003)), None);
     }
 
     #[test]

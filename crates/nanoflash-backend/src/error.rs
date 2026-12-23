@@ -474,6 +474,17 @@ pub enum Error {
         /// The protocol.
         protocol: Protocol,
     },
+    /// A USB device was given for a board that is written through a serial port.
+    #[cfg(any(feature = "dfu", feature = "picoboot"))]
+    #[error(
+        "the board \"{board}\" has the protocol {protocol}: a USB device is flashed with the protocol dfu or picoboot, and a serial port with the other protocols"
+    )]
+    NotUsbProtocol {
+        /// The identifier of the board.
+        board: String,
+        /// The protocol of the board.
+        protocol: Protocol,
+    },
     /// The size of the flash is needed and neither the layout nor the chip gave it.
     #[error(
         "the size of the flash is unknown: add a layout to the board, or connect to a chip that reports it"
@@ -829,6 +840,8 @@ impl Error {
             Error::VerificationFailed { .. }
             | Error::ReadBackDiffers { .. }
             | Error::ReadChecksumMismatch { .. } => ErrorClass::Verification,
+            #[cfg(any(feature = "dfu", feature = "picoboot"))]
+            Error::NotUsbProtocol { .. } => ErrorClass::Input,
             #[cfg(feature = "uf2")]
             Error::Uf2 { class, .. } => *class,
             #[cfg(feature = "dfu")]
@@ -1246,6 +1259,21 @@ mod tests {
         };
         assert_eq!(error.to_string(), "the device reported errVERIFY");
         assert_eq!(error.class(), ErrorClass::Device);
+    }
+
+    #[cfg(any(feature = "dfu", feature = "picoboot"))]
+    #[test]
+    fn a_usb_device_for_a_serial_board_is_an_error_of_the_input() {
+        let error = Error::NotUsbProtocol {
+            board: "nano".to_string(),
+            protocol: Protocol::Samba,
+        };
+        assert_eq!(error.class(), ErrorClass::Input);
+        let text = error.to_string();
+        assert!(
+            text.contains("\"nano\"") && text.contains("samba"),
+            "{text}"
+        );
     }
 
     #[cfg(feature = "picoboot")]

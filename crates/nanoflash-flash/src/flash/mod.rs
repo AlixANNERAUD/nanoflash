@@ -14,7 +14,7 @@ mod uf2_build;
 mod uf2_flash;
 #[cfg(feature = "uf2")]
 mod uf2_image;
-#[cfg(feature = "dfu")]
+#[cfg(any(feature = "dfu", feature = "picoboot"))]
 mod usb;
 
 use alloc::format;
@@ -46,7 +46,9 @@ pub use select::{Selection, protocol_for_identity, select};
 pub use uf2_build::image_build_uf2;
 #[cfg(feature = "uf2")]
 pub use uf2_flash::{UF2_FILE_NAME, Uf2Options, flash_uf2};
-#[cfg(feature = "dfu")]
+#[cfg(feature = "picoboot")]
+pub use usb::detect_picoboot;
+#[cfg(any(feature = "dfu", feature = "picoboot"))]
 pub use usb::{detect_usb, flash_usb, read_usb};
 
 /// Whether `bytes` start with the magic of an ELF file (`7f 45 4c 46`).

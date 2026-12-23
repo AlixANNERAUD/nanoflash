@@ -11,7 +11,17 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use nanoflash_backend::error::Error;
-use nanoflash_uf2::{Addressing, Family, decode, family_for_chip, family_for_identifier};
+use nanoflash_uf2::{Addressing, Family, decode, families, family_for_chip, family_for_identifier};
+
+/// The family `data` of the RP2350: blocks for the addresses that they name, for any architecture.
+const RP2350_DATA: u32 = 0xe48b_ff58;
+/// The families of the images of the RP2350 boot ROM: Arm secure, RISC-V and Arm non-secure
+/// (`boot/uf2.h` of the Pico SDK). The families `absolute` (0xe48bff57) and `data` (0xe48bff58)
+/// have no architecture.
+const RP2350_IMAGES: [u32; 3] = [0xe48b_ff59, 0xe48b_ff5a, 0xe48b_ff5b];
+
+/// The address of the flash of the RP2350 in its memory map.
+const RP2350_FLASH: u64 = 0x1000_0000;
 
 /// A UF2 image as a flat image.
 #[derive(Debug)]
@@ -36,7 +46,8 @@ fn rejected(path: &str, reason: String) -> Error {
 
 /// Reads the UF2 file `path` for the chip `chip`.
 ///
-/// The blocks of other families are skipped when the table knows a family for the chip. The
+/// The blocks of other families are skipped when the table knows a family for the chip, and on an
+/// RP2350 when the file has the image of one architecture (see [`rp2350_family`]). The
 /// first byte of the image must be at the address that the placement gives: `base_address` plus
 /// `offset` for a file of the memory map, 0 for a file of an application (the file of an
 /// Espressif chip). `maximum_span` bounds the size of the image and is checked before the image is
@@ -50,8 +61,15 @@ pub(crate) fn uf2_image(
     maximum_span: u64,
 ) -> Result<FlatImage, Error> {
     let family = family_for_chip(chip);
-    let decoded = decode(bytes, family.map(|family| family.identifier))
+    let rp2350 = is_rp2350(chip);
+    let wanted = match family {
+        Some(family) => Some(family.identifier),
+        None if rp2350 => rp2350_family(path, bytes)?,
+        None => None,
+    };
+    let decoded = decode(bytes, wanted)
         .map_err(|error| rejected(path, format!("the UF2 file is invalid: {error}")))?;
+    let base_address = base_address.or(rp2350.then_some(RP2350_FLASH));
     let family: Option<Family> = family.or_else(|| decoded.family.and_then(family_for_identifier));
     // The file names a family of the table, and the chip of the board has none: the board must
     // be a chip of that family, or the image of another chip would be written. A chip written as
@@ -135,6 +153,52 @@ pub(crate) fn uf2_image(
         memory_addresses,
         data,
     })
+}
+
+/// Whether `chip` is an RP2350, as a manifest writes it.
+fn is_rp2350(chip: &str) -> bool {
+    chip.bytes()
+        .filter(|byte| !matches!(byte, b'-' | b'_'))
+        .map(|byte| byte.to_ascii_lowercase())
+        .eq(*b"rp2350")
+}
+
+/// The family of the blocks to read from the UF2 file of an RP2350: the one family of an image
+/// that the file has. A file without one (the families `absolute` and `data`) is read whole, as
+/// the boot ROM writes these blocks at their addresses.
+///
+/// The boot ROM writes the image of the architecture that it runs, and nanoflash cannot tell
+/// which one runs: a file with several is refused. A file that has blocks of the family `data`
+/// beside an image is refused too: the decoder reads one family, and the data would be lost. The
+/// blocks `absolute` beside an image are the workaround of the erratum RP2350-E10, and are skipped.
+fn rp2350_family(path: &str, bytes: &[u8]) -> Result<Option<u32>, Error> {
+    let families = families(bytes);
+    let images: Vec<u32> = families
+        .iter()
+        .copied()
+        .filter(|family| RP2350_IMAGES.contains(family))
+        .collect();
+    match images.as_slice() {
+        [] => Ok(None),
+        [one] if families.contains(&RP2350_DATA) => Err(rejected(
+            path,
+            format!(
+                "the UF2 file holds blocks of the family data (0x{RP2350_DATA:08x}) beside the image of the family 0x{one:08x}: put the data in a file of its own, and give each file its place in the manifest"
+            ),
+        )),
+        [one] => Ok(Some(*one)),
+        several => Err(rejected(
+            path,
+            format!(
+                "the UF2 file holds images for several RP2350 families ({}): build a file for one architecture",
+                several
+                    .iter()
+                    .map(|family| format!("0x{family:08x}"))
+                    .collect::<Vec<String>>()
+                    .join(", ")
+            ),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -241,5 +305,52 @@ mod tests {
         let error = uf2_image("a.uf2", &[0; 100], "rp2040", None, 0, 0x1000).unwrap_err();
         let text = error.to_string();
         assert!(text.contains("a.uf2") && text.contains("invalid"), "{text}");
+    }
+
+    fn rp2350_file(segments: &[(u64, u32)]) -> Vec<u8> {
+        let mut file = Vec::new();
+        for &(address, family) in segments {
+            let data = [0x5A; 256];
+            file.extend(
+                encode(
+                    &[Segment {
+                        address,
+                        data: &data,
+                    }],
+                    family,
+                )
+                .unwrap(),
+            );
+        }
+        file
+    }
+
+    #[test]
+    fn an_rp2350_file_gives_the_image_of_its_one_architecture() {
+        // An Arm image at 0x10000000 and blocks of the family `absolute` at the end of 16 MiB.
+        let file = rp2350_file(&[(0x10ff_ff00, 0xe48b_ff57), (0x1000_0000, 0xe48b_ff59)]);
+        let image = uf2_image("a.uf2", &file, "rp2350", None, 0, 0x200_0000).unwrap();
+        assert_eq!(image.bytes, [0x5A; 256]);
+        // The family `data` alone is read at its addresses.
+        let file = rp2350_file(&[(0x1000_1000, 0xe48b_ff58)]);
+        assert!(uf2_image("a.uf2", &file, "RP2350", None, 0x1000, 0x200_0000).is_ok());
+    }
+
+    #[test]
+    fn an_rp2350_file_for_two_architectures_or_the_ram_is_refused() {
+        let file = rp2350_file(&[(0x1000_0000, 0xe48b_ff59), (0x1010_0000, 0xe48b_ff5a)]);
+        let text = uf2_image("a.uf2", &file, "rp2350", None, 0, 0x200_0000)
+            .unwrap_err()
+            .to_string();
+        assert!(text.contains("0xe48bff59, 0xe48bff5a"), "{text}");
+        // A file for the RAM (a `no_flash` build) does not start on the flash.
+        let file = rp2350_file(&[(0x2000_0000, 0xe48b_ff59)]);
+        let text = uf2_image("a.uf2", &file, "rp2350", None, 0, 0x200_0000)
+            .unwrap_err()
+            .to_string();
+        assert!(text.contains("starts at 0x20000000"), "{text}");
+        // A file of the RP2040 is not for an RP2350.
+        let file = rp2350_file(&[(0x1000_0000, 0xe48b_ff56)]);
+        assert!(uf2_image("a.uf2", &file, "rp2350", None, 0, 0x200_0000).is_err());
     }
 }
