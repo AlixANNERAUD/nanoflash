@@ -1703,6 +1703,7 @@ dependencies = [
  "esp-idf-part",
  "mbrman",
  "md-5 0.11.0",
+ "pollster",
  "proptest",
  "serde",
  "serde_json",

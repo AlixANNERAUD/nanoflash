@@ -1,4 +1,5 @@
-//! The text format of a USB session: control transfers, interface selections, resets.
+//! The text format of a USB session: control transfers, bulk transfers, interface selections,
+//! resets.
 //!
 //! A line starts with `>` (the host calls the device), `<` (the answer of the device), `!` (a
 //! directive) or `#` (a comment). The first line that is not a comment is `! identity`.
@@ -16,11 +17,20 @@
 //! ! stall
 //! > reset
 //! ! reopen 0483:df11 377A35643238 class=fe/01
+//! > bulk-out 03 0b d1 1f 43 ..28
+//! > bulk-in 84 len 64
+//! <
+//! > clear-halt 84
 //! ```
 //!
-//! After `> in`, the next line is the outcome: `<` with the bytes of the answer (none is a
-//! valid answer), `! stall`, `! timeout` or `! disconnect`. After `> out`, `> select` and
-//! `> reset`, the same three directives make the call fail. Without one, the call succeeds.
+//! After `> in` and `> bulk-in`, the next line is the outcome: `<` with the bytes of the answer
+//! (none is a valid answer), `! stall`, `! timeout` or `! disconnect`. After `> out`,
+//! `> bulk-out`, `> clear-halt`, `> select` and `> reset`, the same three directives make the
+//! call fail. Without one, the call succeeds.
+//!
+//! A bulk line names the address of the endpoint in hexadecimal, with bit 7 set for an IN
+//! endpoint. `> bulk-in` gives the length of the buffer, at most 65536. `> bulk-out` gives the
+//! bytes as `> out` does: no bytes is a zero-length packet.
 //!
 //! `! reopen` ends with the interfaces of the device. Each one is a word `class=fe/01/02`: the
 //! class, the subclass and the protocol, in hexadecimal. The subclass and the protocol are
@@ -39,7 +49,8 @@ use super::transcript::{
     pieces, tokens_from, write_identity,
 };
 use nanoflash_layout::transport::{
-    ControlRequest, Duration, InterfaceFilter, Recipient, RequestKind, UsbIdentity,
+    ControlRequest, Duration, InterfaceFilter, MAXIMUM_BULK_LENGTH, Recipient, RequestKind,
+    UsbIdentity,
 };
 
 /// One thing that happened on the device.
@@ -60,8 +71,27 @@ pub enum UsbEvent {
         /// The bytes that the host sends.
         data: Vec<HostToken>,
     },
-    /// The bytes that the device answers to the `In` before it.
+    /// The bytes that the device answers to the `In` or the `BulkIn` before it.
     Answer(Vec<u8>),
+    /// `bulk_in` with a buffer of `length` bytes.
+    BulkIn {
+        /// The address of the endpoint.
+        endpoint: u8,
+        /// The length of the buffer.
+        length: usize,
+    },
+    /// `bulk_out` with these bytes.
+    BulkOut {
+        /// The address of the endpoint.
+        endpoint: u8,
+        /// The bytes that the host sends.
+        data: Vec<HostToken>,
+    },
+    /// `clear_halt`.
+    ClearHalt {
+        /// The address of the endpoint.
+        endpoint: u8,
+    },
     /// `select_interface`.
     Select {
         /// The interface number.
@@ -187,11 +217,24 @@ fn parse_decimal(text: &str, what: &str) -> Result<u8, String> {
         .map_err(|_| format!("`{text}` is not {what}, write a number from 0 to 255"))
 }
 
+fn parse_bulk_length(text: &str) -> Result<usize, String> {
+    text.parse::<usize>()
+        .ok()
+        .filter(|length| *length <= MAXIMUM_BULK_LENGTH)
+        .ok_or_else(|| format!("`{text}` is not a length from 0 to {MAXIMUM_BULK_LENGTH}"))
+}
+
 fn parse_host(text: &str) -> Result<UsbEvent, String> {
     let mut pieces = pieces(text)?.into_iter();
     let action = match pieces.next() {
         Some(Piece::Word(action)) => action,
-        _ => return Err("a `>` line needs `in`, `out`, `select` or `reset`".to_string()),
+        _ => {
+            return Err(
+                "a `>` line needs `in`, `out`, `bulk-in`, `bulk-out`, `clear-halt`, `select` or \
+                 `reset`"
+                    .to_string(),
+            );
+        }
     };
     let event = match action {
         "in" => {
@@ -224,10 +267,39 @@ fn parse_host(text: &str) -> Result<UsbEvent, String> {
                 _ => return Err("expected an interface and an alternate setting".to_string()),
             }
         }
+        "bulk-in" => {
+            let words = take_words(&mut pieces, 3, "an endpoint, `len` and a length")?;
+            match words.as_slice() {
+                [endpoint, "len", length] => UsbEvent::BulkIn {
+                    endpoint: parse_byte(endpoint)?,
+                    length: parse_bulk_length(length)?,
+                },
+                _ => return Err("expected an endpoint, `len` and a length".to_string()),
+            }
+        }
+        "bulk-out" => {
+            let words = take_words(&mut pieces, 1, "an endpoint")?;
+            let endpoint = match words.as_slice() {
+                [endpoint] => parse_byte(endpoint)?,
+                _ => return Err("expected an endpoint".to_string()),
+            };
+            let data = tokens_from(pieces.by_ref().collect())?;
+            return Ok(UsbEvent::BulkOut { endpoint, data });
+        }
+        "clear-halt" => {
+            let words = take_words(&mut pieces, 1, "an endpoint")?;
+            match words.as_slice() {
+                [endpoint] => UsbEvent::ClearHalt {
+                    endpoint: parse_byte(endpoint)?,
+                },
+                _ => return Err("expected an endpoint".to_string()),
+            }
+        }
         "reset" => UsbEvent::Reset,
         other => {
             return Err(format!(
-                "`{other}` is not an action, use in, out, select or reset"
+                "`{other}` is not an action, use in, out, bulk-in, bulk-out, clear-halt, select \
+                 or reset"
             ));
         }
     };
@@ -402,6 +474,17 @@ fn write_request(formatter: &mut fmt::Formatter<'_>, request: &ControlRequest) -
     )
 }
 
+fn write_tokens(formatter: &mut fmt::Formatter<'_>, data: &[HostToken]) -> fmt::Result {
+    for token in data {
+        match token {
+            HostToken::Byte(byte) => write!(formatter, " {byte:02x}")?,
+            HostToken::Any => formatter.write_str(" ..")?,
+            HostToken::Count(count) => write!(formatter, " ..{count}")?,
+        }
+    }
+    Ok(())
+}
+
 impl fmt::Display for UsbEvent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -413,15 +496,16 @@ impl fmt::Display for UsbEvent {
             UsbEvent::Out { request, data } => {
                 formatter.write_str("> out ")?;
                 write_request(formatter, request)?;
-                for token in data {
-                    match token {
-                        HostToken::Byte(byte) => write!(formatter, " {byte:02x}")?,
-                        HostToken::Any => formatter.write_str(" ..")?,
-                        HostToken::Count(count) => write!(formatter, " ..{count}")?,
-                    }
-                }
-                Ok(())
+                write_tokens(formatter, data)
             }
+            UsbEvent::BulkIn { endpoint, length } => {
+                write!(formatter, "> bulk-in {endpoint:02x} len {length}")
+            }
+            UsbEvent::BulkOut { endpoint, data } => {
+                write!(formatter, "> bulk-out {endpoint:02x}")?;
+                write_tokens(formatter, data)
+            }
+            UsbEvent::ClearHalt { endpoint } => write!(formatter, "> clear-halt {endpoint:02x}"),
             UsbEvent::Answer(bytes) => {
                 formatter.write_str("<")?;
                 for byte in bytes {
@@ -501,7 +585,13 @@ mod tests {
         ! disconnect\n\
         ! reopen 0483:df11 abc class=03 class=fe/01 class=fe/01/02\n\
         ! open-fails not-found\n\
-        ! open-fails not-granted\n";
+        ! open-fails not-granted\n\
+        > bulk-out 03 0b d1 ..2\n\
+        > bulk-out 03\n\
+        > bulk-in 84 len 65536\n\
+        < 01 02\n\
+        > clear-halt 84\n\
+        ! stall\n";
 
     #[test]
     fn parses_every_event_kind() {
@@ -512,7 +602,7 @@ mod tests {
             Some("377A35643238")
         );
         let events: Vec<&UsbEvent> = transcript.events.iter().map(|e| &e.event).collect();
-        assert_eq!(events.len(), 15);
+        assert_eq!(events.len(), 21);
         assert_eq!(
             *events[0],
             UsbEvent::In {
@@ -571,6 +661,33 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+        assert_eq!(
+            *events[15],
+            UsbEvent::BulkOut {
+                endpoint: 3,
+                data: alloc::vec![
+                    HostToken::Byte(0x0b),
+                    HostToken::Byte(0xd1),
+                    HostToken::Count(2)
+                ]
+            }
+        );
+        assert_eq!(
+            *events[16],
+            UsbEvent::BulkOut {
+                endpoint: 3,
+                data: Vec::new()
+            }
+        );
+        assert_eq!(
+            *events[17],
+            UsbEvent::BulkIn {
+                endpoint: 0x84,
+                length: 65536
+            }
+        );
+        assert_eq!(*events[19], UsbEvent::ClearHalt { endpoint: 0x84 });
+        assert_eq!(*events[20], UsbEvent::Stall);
         // The line numbers count the comments and the identity.
         assert_eq!(transcript.events[0].line, 3);
     }
@@ -579,7 +696,10 @@ mod tests {
     fn display_gives_the_text_again() {
         let transcript = UsbTranscript::parse(EVERY_KIND).unwrap();
         let text = transcript.to_string();
-        assert_eq!(UsbTranscript::parse(&text).unwrap().events.len(), 15);
+        assert_eq!(UsbTranscript::parse(&text).unwrap().events.len(), 21);
+        assert!(text.contains("> bulk-out 03 0b d1 ..2\n"), "{text}");
+        assert!(text.contains("> bulk-in 84 len 65536\n"), "{text}");
+        assert!(text.contains("> clear-halt 84\n"), "{text}");
         let again = UsbTranscript::parse(&text).unwrap();
         let events = |t: &UsbTranscript| -> Vec<UsbEvent> {
             t.events.iter().map(|e| e.event.clone()).collect()
@@ -614,6 +734,14 @@ mod tests {
             ("> select 0 256", "0 to 255"),
             ("> reset now", "no more arguments"),
             ("> poke", "not an action"),
+            ("> bulk-in 84 len 65537", "from 0 to 65536"),
+            ("> bulk-in 84 65536", "`len`"),
+            ("> bulk-in 4 len 1", "odd number"),
+            ("> bulk-in 84 len 1 extra", "no more arguments"),
+            ("> bulk-out", "an endpoint"),
+            ("> bulk-out 3", "odd number"),
+            ("> clear-halt", "an endpoint"),
+            ("> clear-halt 84 85", "no more arguments"),
             ("< ..2", "only allowed in a `>` line"),
             ("< 1", "odd number"),
             ("! sleep fast", "milliseconds"),

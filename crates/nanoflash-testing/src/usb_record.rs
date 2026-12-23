@@ -11,7 +11,7 @@ use super::transcript::{HostToken, OpenFailure};
 use super::usb_transcript::{UsbEntry, UsbEvent, UsbTranscript};
 use nanoflash_layout::transport::{
     ControlRequest, Duration, TransportError, UsbDevice, UsbFilter, UsbIdentity, UsbProvider,
-    check_control_length,
+    check_bulk_length, check_control_length,
 };
 
 struct Recording {
@@ -160,6 +160,51 @@ impl<D: UsbDevice> UsbDevice for UsbRecordingDevice<D> {
         result
     }
 
+    async fn bulk_out(
+        &mut self,
+        endpoint: u8,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        check_bulk_length(data.len())?;
+        let result = self.inner.bulk_out(endpoint, data, timeout).await;
+        let data = data.iter().map(|byte| HostToken::Byte(*byte)).collect();
+        self.recording
+            .borrow_mut()
+            .call(UsbEvent::BulkOut { endpoint, data }, &result, |_| None);
+        result
+    }
+
+    async fn bulk_in(
+        &mut self,
+        endpoint: u8,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        check_bulk_length(buffer.len())?;
+        let length = buffer.len();
+        let result = self.inner.bulk_in(endpoint, buffer, timeout).await;
+        self.recording
+            .borrow_mut()
+            .call(UsbEvent::BulkIn { endpoint, length }, &result, |count| {
+                let received = buffer.get(..*count).unwrap_or(&[]);
+                Some(UsbEvent::Answer(received.to_vec()))
+            });
+        result
+    }
+
+    async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+        let result = self.inner.clear_halt(endpoint).await;
+        self.recording
+            .borrow_mut()
+            .call(UsbEvent::ClearHalt { endpoint }, &result, |_| None);
+        result
+    }
+
+    fn has_pending_transfer(&self) -> bool {
+        self.inner.has_pending_transfer()
+    }
+
     async fn sleep(&mut self, duration: Duration) {
         self.inner.sleep(duration).await;
         self.recording
@@ -263,6 +308,12 @@ mod tests {
              ! reopen 0483:df11 abc class=fe/01\n\
              > in class interface 05 0000 0000 len 1\n\
              < 02\n\
+             > bulk-out 03 0b d1\n\
+             > bulk-in 84 len 4\n\
+             < 01 02\n\
+             > bulk-out 03\n\
+             ! stall\n\
+             > clear-halt 03\n\
              ! open-fails not-found\n\
              ! open-fails not-granted\n",
         )
@@ -316,6 +367,14 @@ mod tests {
                     .await,
                 Ok(1)
             );
+            reopened.bulk_out(3, &[0x0b, 0xd1], TIMEOUT).await.unwrap();
+            let mut bulk = [0u8; 4];
+            assert_eq!(reopened.bulk_in(0x84, &mut bulk, TIMEOUT).await, Ok(2));
+            assert_eq!(
+                reopened.bulk_out(3, &[], TIMEOUT).await,
+                Err(TransportError::Stall)
+            );
+            reopened.clear_halt(3).await.unwrap();
             assert!(matches!(
                 provider.open(&filter, TIMEOUT).await,
                 Err(TransportError::NotFound { .. })

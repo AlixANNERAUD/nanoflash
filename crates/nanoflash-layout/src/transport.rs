@@ -2,7 +2,7 @@
 //!
 //! A [`SerialPort`] is one open port; a [`PortProvider`] finds or reopens a port for resets that
 //! make the device appear again as a new one. A [`UsbDevice`] is one open USB device that carries
-//! control transfers; a [`UsbProvider`] finds or reopens such a device.
+//! control transfers and bulk transfers; a [`UsbProvider`] finds or reopens such a device.
 
 use alloc::string::String;
 use core::fmt;
@@ -456,11 +456,40 @@ pub fn check_control_length(length: usize) -> Result<u16, TransportError> {
     })
 }
 
-/// One open USB device, which carries control transfers.
+/// The largest length of one bulk transfer that a backend sends or asks for. A backend splits a
+/// longer transfer. The limit bounds the buffers that a transport allocates for one transfer.
+pub const MAXIMUM_BULK_LENGTH: usize = 65536;
+
+/// Checks the length of a bulk transfer, so that every transport refuses a long one with the same
+/// error, before it reaches a device.
+pub fn check_bulk_length(length: usize) -> Result<(), TransportError> {
+    if length > MAXIMUM_BULK_LENGTH {
+        return Err(TransportError::Io {
+            message: alloc::format!(
+                "a bulk transfer holds at most {MAXIMUM_BULK_LENGTH} bytes, not {length}"
+            ),
+        });
+    }
+    Ok(())
+}
+
+/// The error of a transport that has no bulk transfers.
+fn no_bulk_transfers() -> TransportError {
+    TransportError::Io {
+        message: "this USB transport has no bulk transfers".into(),
+    }
+}
+
+/// One open USB device, which carries control transfers and bulk transfers.
 ///
 /// A backend reads the descriptors itself with standard `GET_DESCRIPTOR` requests, so that the
-/// same code runs natively and in the browser. Bulk and interrupt transfers are not part of the
-/// trait: the first backend that needs them adds them.
+/// same code runs natively and in the browser. It also finds the addresses of the bulk endpoints
+/// in the configuration descriptor. Interrupt and isochronous transfers are not part of the
+/// trait.
+///
+/// The bulk transfers have default implementations that fail, so that a transport written before
+/// them still compiles. A bulk transfer goes to an endpoint of an interface that
+/// [`UsbDevice::select_interface`] claimed first.
 // Futures are not Send: browser APIs are single-threaded
 // (docs/src/explanation/design-decisions.md, Constraints).
 #[allow(async_fn_in_trait)]
@@ -495,6 +524,50 @@ pub trait UsbDevice {
 
     /// Resets the device on the bus. The device can appear again as a new device.
     async fn reset(&mut self) -> Result<(), TransportError>;
+
+    /// Sends all of `data` to the bulk OUT endpoint with the address `endpoint` (bit 7 clear).
+    /// Empty `data` sends a zero-length packet. A device that stalls gives
+    /// [`TransportError::Stall`]. A transfer that does not end within `timeout`, or a device that
+    /// takes fewer bytes, gives [`TransportError::Io`]. `data` holds at most
+    /// [`MAXIMUM_BULK_LENGTH`] bytes.
+    async fn bulk_out(
+        &mut self,
+        endpoint: u8,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        let _ = (endpoint, data, timeout);
+        Err(no_bulk_transfers())
+    }
+
+    /// Reads from the bulk IN endpoint with the address `endpoint` (bit 7 set) until the device
+    /// ends the transfer with a short packet or `buffer` is full. Fills the start of `buffer` and
+    /// returns the number of bytes that the device sent: 0 for a zero-length packet. A device that
+    /// sends more than `buffer` holds gives [`TransportError::Io`]. The other errors are those of
+    /// [`UsbDevice::bulk_out`].
+    async fn bulk_in(
+        &mut self,
+        endpoint: u8,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        let _ = (endpoint, buffer, timeout);
+        Err(no_bulk_transfers())
+    }
+
+    /// Clears the halt (stall) of the bulk endpoint with the address `endpoint`, on the device and
+    /// on the host, with the standard request `CLEAR_FEATURE(ENDPOINT_HALT)`.
+    async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+        let _ = endpoint;
+        Err(no_bulk_transfers())
+    }
+
+    /// Whether a bulk transfer that passed its timeout is still pending in the host. It takes the
+    /// next data of its endpoint, so a new transfer on that endpoint cannot work: do not try
+    /// again. A transport that cancels a transfer at its timeout keeps the default, `false`.
+    fn has_pending_transfer(&self) -> bool {
+        false
+    }
 
     /// Waits for `duration`.
     async fn sleep(&mut self, duration: Duration);
@@ -667,6 +740,65 @@ mod tests {
             protocol_only.to_string(),
             "303a:1001 with an interface of class 0xfe and protocol 0x02"
         );
+    }
+
+    #[test]
+    fn a_bulk_transfer_holds_at_most_65536_bytes() {
+        assert_eq!(check_bulk_length(0), Ok(()));
+        assert_eq!(check_bulk_length(65536), Ok(()));
+        match check_bulk_length(65537) {
+            Err(TransportError::Io { message }) => {
+                assert_eq!(
+                    message,
+                    "a bulk transfer holds at most 65536 bytes, not 65537"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_transport_without_bulk_transfers_refuses_them() {
+        struct ControlOnly;
+        impl UsbDevice for ControlOnly {
+            async fn control_in(
+                &mut self,
+                _: ControlRequest,
+                _: &mut [u8],
+                _: Duration,
+            ) -> Result<usize, TransportError> {
+                Ok(0)
+            }
+            async fn control_out(
+                &mut self,
+                _: ControlRequest,
+                _: &[u8],
+                _: Duration,
+            ) -> Result<(), TransportError> {
+                Ok(())
+            }
+            async fn select_interface(&mut self, _: u8, _: u8) -> Result<(), TransportError> {
+                Ok(())
+            }
+            async fn reset(&mut self) -> Result<(), TransportError> {
+                Ok(())
+            }
+            async fn sleep(&mut self, _: Duration) {}
+            fn identity(&self) -> UsbIdentity {
+                identity(None)
+            }
+        }
+        let mut device = ControlOnly;
+        let timeout = Duration::from_millis(1);
+        let refused = |result: Result<(), TransportError>| match result {
+            Err(TransportError::Io { message }) => {
+                assert!(message.contains("no bulk"), "{message}")
+            }
+            other => panic!("{other:?}"),
+        };
+        refused(pollster::block_on(device.bulk_out(1, &[0], timeout)));
+        refused(pollster::block_on(device.bulk_in(0x81, &mut [0; 4], timeout)).map(drop));
+        refused(pollster::block_on(device.clear_halt(0x81)));
     }
 
     #[test]

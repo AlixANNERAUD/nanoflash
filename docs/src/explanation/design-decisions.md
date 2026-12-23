@@ -133,10 +133,16 @@ Timeouts are part of `read`, so `no_std` backends need no timer of their own.
 USB devices get a second family of traits in `nanoflash-layout::transport`: `UsbDevice` and
 `UsbProvider`. The traits are additive. No existing path changes.
 
-- The traits carry control transfers only: `control_in`, `control_out`, the selection of an
-  interface and its alternate setting, a bus reset, `sleep` and the identity. DFU and the reset
-  interface of the Raspberry Pi RP2040 need nothing else. Bulk transfers come with the first
-  backend that needs them.
+- The traits carry control transfers: `control_in`, `control_out`, the selection of an interface
+  and its alternate setting, a bus reset, `sleep` and the identity. DFU needs nothing else.
+- Bulk transfers (`bulk_in`, `bulk_out`, `clear_halt`) came later, for PICOBOOT. They have default
+  implementations that fail, so that a transport written before them still compiles. The backend
+  finds the addresses of the endpoints in the configuration descriptor, as it finds the
+  interfaces. One transfer holds at most 65536 bytes (`check_bulk_length`), and every transport
+  refuses a longer one with the same error. The native transport cancels a transfer that does not
+  end within its timeout. WebUSB cannot cancel a transfer: the transfer stays pending, and a bulk
+  IN transfer that stays pending takes the next data of its endpoint. `has_pending_transfer` tells
+  the backend, which then does not try the command again.
 - A stalled request is the variant `TransportError::Stall`. A backend can then tell a stall from
   another failure, which a message inside `TransportError::Io` does not allow.
 - The backend reads the descriptors itself with standard `GET_DESCRIPTOR` requests. WebUSB does

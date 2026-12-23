@@ -21,19 +21,25 @@
 //!
 //! Another driver or program that holds an interface makes `select_interface` fail. This crate
 //! never detaches a driver.
+//!
+//! A bulk transfer goes to an endpoint of the interface that `select_interface` claimed. A
+//! transfer that does not end within its timeout is cancelled. The call then waits for the
+//! cancellation, at most 5 seconds.
 
 #![forbid(unsafe_code)]
 
 use std::time::Instant;
 
-use nusb::transfer::TransferError;
-use nusb::transfer::{ControlIn, ControlOut, ControlType, Recipient as NusbRecipient};
-use nusb::{ErrorKind, MaybeFuture};
+use nusb::transfer::{
+    Buffer, Bulk, Completion, ControlIn, ControlOut, ControlType, EndpointDirection, In, Out,
+    Recipient as NusbRecipient, TransferError,
+};
+use nusb::{Endpoint, ErrorKind, MaybeFuture};
 use serde::Serialize;
 
 use nanoflash_layout::transport::{
     ControlRequest, Duration, Recipient, RequestKind, TransportError, UsbDevice, UsbFilter,
-    UsbIdentity, UsbInterface, UsbProvider, check_control_length,
+    UsbIdentity, UsbInterface, UsbProvider, check_bulk_length, check_control_length,
 };
 
 /// How often the provider looks for a device that has not appeared yet.
@@ -41,6 +47,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The standard request `GET_DESCRIPTOR`.
 const GET_DESCRIPTOR: u8 = 0x06;
+
+/// How many times the call waits one second for a bulk transfer that it cancelled.
+const CANCEL_WAITS: u32 = 5;
 
 /// A USB device found on the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -335,6 +344,83 @@ impl NativeUsbDevice {
     }
 }
 
+/// The error of a bulk transfer before an interface was claimed.
+fn needs_claimed_interface() -> TransportError {
+    TransportError::Io {
+        message: "a bulk transfer goes through a claimed interface: select the interface of the \
+                  endpoint first"
+            .to_string(),
+    }
+}
+
+/// The length of the buffer of an IN transfer of `length` bytes: `nusb` asks for a multiple of
+/// the largest packet of the endpoint, at least one packet. A zero-length packet needs a buffer
+/// too.
+fn in_length(length: usize, packet: usize) -> Option<usize> {
+    let packet = packet.max(1);
+    length.max(1).div_ceil(packet).checked_mul(packet)
+}
+
+/// Submits `buffer` on `endpoint` and waits for the transfer at most `timeout`. A transfer that
+/// does not end in time is cancelled, and the call waits for the cancellation at most
+/// `CANCEL_WAITS` seconds: a cancelled transfer completes with `TransferError::Cancelled`.
+fn transfer<D: EndpointDirection>(
+    endpoint: &mut Endpoint<Bulk, D>,
+    buffer: Buffer,
+    timeout: Duration,
+) -> Result<Completion, TransportError> {
+    endpoint.submit(buffer);
+    if let Some(completion) = endpoint.wait_next_complete(timeout) {
+        return Ok(completion);
+    }
+    endpoint.cancel_all();
+    for _ in 0..CANCEL_WAITS {
+        if let Some(completion) = endpoint.wait_next_complete(Duration::from_secs(1)) {
+            return Ok(completion);
+        }
+    }
+    Err(TransportError::Io {
+        message: "the bulk transfer did not stop after it was cancelled".to_string(),
+    })
+}
+
+/// Checks the bytes of an IN transfer: at most `wanted`.
+fn check_received(received: usize, wanted: usize) -> Result<(), TransportError> {
+    if received > wanted {
+        return Err(TransportError::Io {
+            message: format!("the device sent {received} bytes, more than the {wanted} asked"),
+        });
+    }
+    Ok(())
+}
+
+/// Checks the bytes of an OUT transfer: all of `sent`.
+fn check_sent(taken: usize, sent: usize) -> Result<(), TransportError> {
+    if taken != sent {
+        return Err(TransportError::Io {
+            message: format!("the device took {taken} of the {sent} bytes of the transfer"),
+        });
+    }
+    Ok(())
+}
+
+impl NativeUsbDevice {
+    /// The claimed interface.
+    fn claimed(&self) -> Result<&nusb::Interface, TransportError> {
+        self.interface.as_ref().ok_or_else(needs_claimed_interface)
+    }
+
+    /// Opens the bulk endpoint `address` of the claimed interface.
+    fn endpoint<D: EndpointDirection>(
+        &self,
+        address: u8,
+    ) -> Result<Endpoint<Bulk, D>, TransportError> {
+        self.claimed()?
+            .endpoint::<Bulk, D>(address)
+            .map_err(|error| error_of(&format!("cannot open the endpoint 0x{address:02x}"), &error))
+    }
+}
+
 impl UsbDevice for NativeUsbDevice {
     async fn control_in(
         &mut self,
@@ -428,6 +514,52 @@ impl UsbDevice for NativeUsbDevice {
             .reset()
             .wait()
             .map_err(|error| reset_error(error.kind(), cfg!(windows), &error.to_string()))
+    }
+
+    async fn bulk_out(
+        &mut self,
+        endpoint: u8,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        check_bulk_length(data.len())?;
+        let mut opened = self.endpoint::<Out>(endpoint)?;
+        let completion = transfer(&mut opened, Buffer::from(data.to_vec()), timeout)?;
+        completion.status.map_err(transfer_error)?;
+        check_sent(completion.actual_len, data.len())
+    }
+
+    async fn bulk_in(
+        &mut self,
+        endpoint: u8,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        check_bulk_length(buffer.len())?;
+        let mut opened = self.endpoint::<In>(endpoint)?;
+        let length = in_length(buffer.len(), opened.max_packet_size()).ok_or_else(|| {
+            TransportError::Io {
+                message: "the bulk transfer is too long".to_string(),
+            }
+        })?;
+        let completion = transfer(&mut opened, Buffer::new(length), timeout)?;
+        completion.status.map_err(transfer_error)?;
+        let received: &[u8] = &completion.buffer;
+        check_received(received.len(), buffer.len())?;
+        if let Some(destination) = buffer.get_mut(..received.len()) {
+            destination.copy_from_slice(received);
+        }
+        Ok(received.len())
+    }
+
+    async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+        let context = format!("cannot clear the halt of the endpoint 0x{endpoint:02x}");
+        let result = if endpoint & 0x80 != 0 {
+            self.endpoint::<In>(endpoint)?.clear_halt().wait()
+        } else {
+            self.endpoint::<Out>(endpoint)?.clear_halt().wait()
+        };
+        result.map_err(|error| error_of(&context, &error))
     }
 
     async fn sleep(&mut self, duration: Duration) {
@@ -623,6 +755,42 @@ mod tests {
         assert_eq!(standard.recipient, NusbRecipient::Other);
         let device = request_in(request(RequestKind::Standard, Recipient::Device, 6), 0);
         assert_eq!(device.recipient, NusbRecipient::Device);
+    }
+
+    #[test]
+    fn an_in_transfer_asks_for_whole_packets() {
+        assert_eq!(in_length(0, 64), Some(64));
+        assert_eq!(in_length(1, 64), Some(64));
+        assert_eq!(in_length(64, 64), Some(64));
+        assert_eq!(in_length(65, 64), Some(128));
+        assert_eq!(in_length(4096, 512), Some(4096));
+        // A descriptor that gives no packet size does not divide by zero.
+        assert_eq!(in_length(3, 0), Some(3));
+        assert_eq!(in_length(usize::MAX, 64), None);
+    }
+
+    #[test]
+    fn a_bulk_transfer_checks_its_length() {
+        assert_eq!(check_received(64, 64), Ok(()));
+        assert_eq!(check_received(0, 64), Ok(()));
+        match check_received(65, 64) {
+            Err(TransportError::Io { message }) => assert!(message.contains("65 bytes")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(check_sent(32, 32), Ok(()));
+        match check_sent(16, 32) {
+            Err(TransportError::Io { message }) => {
+                assert_eq!(
+                    message,
+                    "the device took 16 of the 32 bytes of the transfer"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            needs_claimed_interface(),
+            TransportError::Io { .. }
+        ));
     }
 
     #[test]

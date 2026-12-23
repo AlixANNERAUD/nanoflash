@@ -102,9 +102,12 @@ pub trait PortProvider {
 }
 ```
 
-The traits of USB devices are in the same module. They carry control transfers only. A backend
-reads the descriptors itself with `GET_DESCRIPTOR`, so that the same code runs natively and in the
-browser.
+The traits of USB devices are in the same module. They carry control transfers and bulk
+transfers. A backend reads the descriptors itself with `GET_DESCRIPTOR`, so that the same code
+runs natively and in the browser. It finds the addresses of the bulk endpoints in the
+configuration descriptor. The bulk transfers have default implementations that fail, so that a
+transport without them still compiles. One bulk transfer holds at most `MAXIMUM_BULK_LENGTH`
+(65536) bytes.
 
 ```rust
 pub trait UsbDevice {
@@ -116,6 +119,15 @@ pub trait UsbDevice {
     async fn select_interface(&mut self, interface: u8, alternate: u8) -> Result<(), TransportError>;
     /// Resets the device on the bus; it can appear again as a new device.
     async fn reset(&mut self) -> Result<(), TransportError>;
+    /// Sends `data` to a bulk OUT endpoint of the claimed interface; no data is a zero-length
+    /// packet.
+    async fn bulk_out(&mut self, endpoint: u8, data: &[u8], timeout: Duration) -> Result<(), TransportError>;
+    /// Reads from a bulk IN endpoint until a short packet or a full buffer.
+    async fn bulk_in(&mut self, endpoint: u8, buffer: &mut [u8], timeout: Duration) -> Result<usize, TransportError>;
+    /// Clears the halt of an endpoint, on the device and on the host.
+    async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError>;
+    /// Whether a bulk transfer that passed its timeout is still pending in the host (WebUSB).
+    fn has_pending_transfer(&self) -> bool;
     async fn sleep(&mut self, duration: Duration);
     fn identity(&self) -> UsbIdentity;
 }
