@@ -264,6 +264,7 @@ impl Layout {
                 }
             }
         }
+        check_below_growth(&resolved, &mut errors);
         for partition in &resolved {
             if partition.end() > size {
                 errors.push(LayoutError::ExceedsFlash {
@@ -596,6 +597,32 @@ fn check_fixed_offsets_ascend(partitions: &[Partition], errors: &mut Vec<LayoutE
             });
         }
         previous = Some((partition, offset));
+    }
+}
+
+/// No partition may lie above a partition after it in file order that grows with the flash (only in
+/// a `detect` layout): the alignment of a partition can put it above the next fixed offset. Growth
+/// starts at the minimum end of the first partition that grows, and nothing below this end moves.
+fn check_below_growth(resolved: &[ResolvedPartition], errors: &mut Vec<LayoutError>) {
+    let Some(growing) = resolved.iter().find(|placed| placed.grows_with_flash) else {
+        return;
+    };
+    let growth_start = growing
+        .offset
+        .saturating_add(growing.definition.size.minimum());
+    for placed in resolved
+        .iter()
+        .take_while(|placed| !placed.grows_with_flash)
+    {
+        // A fixed offset above the last segment has its own error.
+        if placed.definition.offset.is_none() && placed.offset >= growth_start {
+            errors.push(LayoutError::AboveGrowingPartition {
+                partition: placed.definition.name.clone(),
+                offset: placed.offset,
+                growing: growing.definition.name.clone(),
+                growing_offset: growing.offset,
+            });
+        }
     }
 }
 
@@ -1015,6 +1042,68 @@ mod tests {
         // A fixed flash size keeps any order.
         layout.flash.detect = false;
         assert!(layout.resolve().is_ok());
+    }
+
+    #[test]
+    fn a_partition_stays_below_a_partition_after_it_that_grows() {
+        // The alignment of `next` puts it above `last`, which grows with the flash.
+        let mut layout = Layout {
+            flash: Flash {
+                size: 0x2_1000,
+                alignment: 0x1000,
+                detect: true,
+                base_address: 0,
+            },
+            partitions: vec![
+                partition("first", Some(0x1_8000), Size::Bytes(0x1000)),
+                aligned(partition("next", None, Size::Bytes(0x1000)), 0x8000),
+                aligned(
+                    partition("last", Some(0x1_A000), grow(0x2000, 1, None)),
+                    0x2000,
+                ),
+            ],
+        };
+        let expected = LayoutError::AboveGrowingPartition {
+            partition: "next".into(),
+            offset: 0x2_0000,
+            growing: "last".into(),
+            growing_offset: 0x1_A000,
+        };
+        assert_eq!(errors_of(&layout), vec![expected.clone()]);
+        // On a larger flash, `last` would also grow over `next`.
+        let larger = layout.resolve_for(Some(0x2_2000)).unwrap_err().0;
+        assert!(larger.contains(&expected), "{larger:?}");
+        assert_eq!(
+            expected.to_string(),
+            "partition \"next\" is placed at 0x20000, above \"last\" at 0x1a000, which grows with the flash of the device: give \"next\" a fixed offset below \"last\", or a smaller alignment"
+        );
+        // A fixed flash size keeps any order.
+        layout.flash.detect = false;
+        assert!(layout.resolve().is_ok());
+        layout.flash.detect = true;
+
+        // An overlap at the minimum is the only error.
+        layout.partitions[2].size = grow(0x7000, 1, None);
+        let errors = errors_of(&layout);
+        assert!(
+            matches!(errors.as_slice(), [LayoutError::Overlap { .. }]),
+            "{errors:?}"
+        );
+
+        // Without growth, nothing reaches `next`.
+        layout.partitions[2].size = Size::Bytes(0x2000);
+        assert!(layout.resolve().is_ok());
+        assert!(layout.resolve_for(Some(0x4_0000)).is_ok());
+
+        // Neither does a partition of the last segment that grows from above `next`.
+        layout.partitions[1].alignment = Some(0x1_0000);
+        layout.partitions.push(aligned(
+            partition("data", None, grow(0x1000, 1, None)),
+            0x4_0000,
+        ));
+        layout.flash.size = 0x4_1000;
+        assert!(layout.resolve().is_ok());
+        assert!(layout.resolve_for(Some(0x8_0000)).is_ok());
     }
 
     fn grow(minimum: u64, weight: u32, maximum: Option<u64>) -> Size {

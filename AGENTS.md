@@ -171,16 +171,16 @@ of the simulator against the flashed images and undoes every change), and
   is always there, because `Protocol` is `#[non_exhaustive]`). The ELF images in `prepare` do it
   (`ElfNotEnabled`) with a function that has a `#[cfg(feature = ...)]` body and a
   `#[cfg(not(feature = ...))]` body that returns the error.
-- Layouts with `size = "detect"`: fixed offsets ascend in file order (only the last segment
-  depends on the flash). Offline outputs (`layout check`, constants, linker regions, `build`,
-  `image build` without `--flash-size`) resolve at the minimum, and the constants and linker
-  writers refuse any other size (`NotAtMinimum`). Before connecting, inputs are checked at the
-  minimum (image sizes included). After `connect`, and before any check against the chip or any
-  erase, the layout is resolved again for the reported flash, partition-named images and erase
-  entries are placed again, the table is regenerated and every plan check runs again. Anything
-  tied to an offset (offset images and erases, Intel HEX, ELF decoded into flat segments, a manifest
-  table image) never sits on
-  a partition that moves.
+- Layouts with `size = "detect"`: fixed offsets ascend in file order, and no partition lies above a
+  partition after it that grows with the flash (only the last segment depends on the flash). Offline
+  outputs (`layout check`, constants, linker regions, `build`, `image build` without `--flash-size`)
+  resolve at the minimum, and the constants and linker writers refuse any other size
+  (`NotAtMinimum`). Before connecting, inputs are checked at the minimum (image sizes included).
+  After `connect`, and before any check against the chip or any erase, the layout is resolved again
+  for the reported flash, partition-named images and erase entries are placed again, the table is
+  regenerated and every plan check runs again. Anything tied to an offset (offset images and erases,
+  Intel HEX, ELF decoded into flat segments, a manifest table image) never sits on a partition that
+  moves.
 - Every error message names the partitions and addresses involved; addresses print as `0x`
   hexadecimal.
 
