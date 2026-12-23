@@ -245,6 +245,42 @@ image of a given size from a list of files. Nothing depends on it: a manifest im
 terminal and threads, and it must not reach the WebAssembly modules. [The serial monitor and
 defmt](monitor.md) explains how it works.
 
+## Sessions: a clock and a regular expression engine
+
+A scripted session sends text and waits for a pattern with a time limit. This needs two things
+that the library did not have.
+
+**A clock.** The library has no clock: `SerialPort::read` takes a time limit for one read, and the
+backends count reads. A limit for a wait for a pattern is different. A device can send text that
+does not match, so every read returns data at once, and the number of reads says nothing about the
+time. The session needs the time that passed. The choices were:
+
+- A method `now` on `SerialPort`. Rejected: every port, replay port and recording port would have
+  to implement it, and a port is not the owner of the time.
+- A time source in the crates, such as `std::time::Instant` or the `web-time` crate. Rejected: the
+  library is `no_std`, and the browser has its own clock.
+- A small trait `Clock` in `nanoflash::transport`, which the caller gives. Chosen. The host has
+  `SystemClock`, the browser has `BrowserClock` (`performance.now()`, through `js-sys`, with no
+  `web-sys`), and the tests have `VirtualClock`. The virtual clock moves only when the fake device
+  waits, so the tests of time limits and quiet times are fast and do not depend on the speed of
+  the machine. A session stops with `ClockStopped` when a port returns no data 1000 times while
+  the clock does not move, so a wrong pair of port and clock cannot make a wait endless.
+
+**A regular expression engine.** The brief was to reuse a reliable crate. The crate `regex-lite`
+is the smallest, but its version 0.1.9 has a compile error without `std` (`'std' is currently a
+required feature`). The crate `regex-automata` builds without `std`, builds no C code, and its
+`meta` engine is the engine of the `regex` crate. The session enables `alloc`, `syntax`, `meta`,
+the Pike VM, the bounded backtracker and the lazy DFA, and no Unicode feature. The lazy DFA keeps
+the search of a buffer of 64 KiB fast when a device sends a lot of text. Without the Unicode
+tables the classes are ASCII classes, which suit prompts and logs, and the pattern matches bytes,
+so text that is not UTF-8 cannot make a search fail.
+
+**Where the session code is.** `Session` is generic over `SerialPort` and `Clock` and works in the
+browser and on the host. The monitor of the command already owns the port and its loop, so the
+command cannot hand the port to a `Session`. The rules of a match are in `Receiver`, a type that
+does no input or output and reads no clock. `Session` and the command both use it, so the rules of
+`expect` and of the quiet helper are the same in the library and in `nanoflash run --expect`.
+
 ## Roadmap
 
 The work came in stacked deliverables, one pull request each:

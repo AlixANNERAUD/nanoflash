@@ -30,7 +30,8 @@ No feature is enabled by default. Every feature only adds code.
 | `elf` | Reading the loadable segments of ELF images, over the `object` crate. Implies `flash`. | no |
 | `uf2` | The UF2 file format: an encoder and a decoder for UF2 files, the table of chip families, the information file of a UF2 bootloader and the traits of its drive. Image preparation reads UF2 images. Implies `flash`. | no |
 | `dfu` | The USB DFU engine (DFU 1.1 and DfuSe) and the orchestration over a USB device: `flash_usb`, `read_usb` and `detect_usb`. Implies `flash`. | no |
-| `testing` | Transcript replay and recording transports, and `MemorySource`. With `dfu`, the simulator of a DFU device. | no |
+| `session` | Scripted serial sessions: send text, wait for a regular expression with a time limit, answer a prompt when the device is quiet. | no |
+| `testing` | Transcript replay and recording transports, and `MemorySource`. With `dfu`, the simulator of a DFU device. With `session`, a fake device on a virtual clock. | no |
 | `native` | The host serial port over the `serialport` crate, and port listing. | yes |
 | `native-usb` | The USB transport of the host over the `nusb` crate (control transfers), and device listing. | yes |
 | `web` | The serial port of the browser over Web Serial, through hand-written `wasm-bindgen` bindings, without `web-sys`. No `web_sys_unstable_apis` flag is needed downstream. | no |
@@ -51,7 +52,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `table` | `table-*` | `nanoflash-layout` | The table writers. |
 | `quantity` | | `nanoflash-layout` | Sizes and offsets as integers, hexadecimal or numbers with a binary unit. |
 | `manifest` | | `nanoflash-layout` | Board manifests (TOML, JSON) and esp-web-tools manifests (`json`). |
-| `transport` | | `nanoflash-layout` | The `SerialPort`, `PortProvider`, `UsbDevice` and `UsbProvider` traits, `DeviceFilter`, transport errors. |
+| `transport` | | `nanoflash-layout` | The `SerialPort`, `PortProvider`, `UsbDevice` and `UsbProvider` traits, the `Clock` trait, `DeviceFilter`, transport errors. |
 | `backend`, `error` | `flash` | `nanoflash-backend`, `nanoflash-flash` | The `Backend` trait, progress events, the errors and their class. `Backends` is in `nanoflash-flash`. |
 | `flash` | `flash` | `nanoflash-flash` | Board selection, image preparation and checks (Intel HEX for every protocol, ELF decoded into flat segments or built into Espressif application images by the image source), the flash, read and detect orchestration, `image_build`, and with `uf2`: UF2 images, `image_build_uf2` and `flash_uf2` (a UF2 drive, outside the `Backend` trait), `touch_for_volume`; with `dfu`: `flash_usb`, `read_usb` and `detect_usb` (a USB device, with the partition-versus-page check after the connection). |
 | `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, reads, the loading of a flasher stub into RAM and the read through it (the stubs with `espressif-stub`). |
@@ -59,11 +60,12 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
 | `uf2` | `uf2` | `nanoflash-uf2` | The UF2 file format: `encode` and `decode` for the blocks of a file, the table of chip families, `BootloaderInformation` (`INFO_UF2.TXT`), and the traits `Volume` and `VolumeProvider`. |
 | `dfu` | `dfu` | `nanoflash-dfu` | The USB DFU engine over `UsbDevice` and `UsbProvider`: the descriptors, the DfuSe memory layout, the requests and `DfuBackend`, which implements `Backend`. |
-| `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
+| `session` | `session` | `nanoflash-session` | Scripted serial sessions: `Session`, `Pattern`, `Match`, `Receiver` and the errors of a session. See [Sessions](#sessions). |
+| `native` | `native` | `nanoflash-native` | The host serial port over `serialport`, and `SystemClock`. |
 | `native_usb` | `native-usb` | `nanoflash-native-usb` | The USB transport of the host over `nusb`: `NativeUsbDevice`, `NativeUsbProvider` and `list_devices`. |
-| `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |
+| `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, the provider that finds a device again among the granted ports, and `BrowserClock`. |
 | `web_usb` | `web-usb` | `nanoflash-web-usb` | The USB device of the browser over WebUSB (control transfers), and the provider that finds a device again among the granted devices. |
-| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording for serial and USB sessions, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`), `DfuSimulator` (with `dfu`). |
+| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording for serial and USB sessions, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`), `DfuSimulator` (with `dfu`), `TimedPort` and `VirtualClock` (with `session`). |
 | `build` | `build` | `nanoflash-build` | Constants and linker regions for a `build.rs`, from a layout file or from the board of the package, and a whole `memory.x`. See [Build and cargo features](build-and-cargo.md). |
 | `cargo` | `cargo` | `nanoflash-build` | Finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest. |
 
@@ -142,8 +144,97 @@ interface children in IOKit).
 `Interface`, `Endpoint` or `Other`), `request`, `value` and `index`. The direction is the function
 that sends it, and the length is the length of the buffer.
 
+A `Clock` gives the time to code that bounds a wait by the time that passed. A read of a
+`SerialPort` has its own time limit, but a loop of reads that return text at once has none. The
+caller gives the clock: `SystemClock` (`native`), `BrowserClock` (`web`) or `VirtualClock`
+(`testing` with `session`).
+
+```rust
+pub trait Clock {
+    /// The time since an origin that does not change. It never goes back.
+    fn now(&self) -> Duration;
+}
+```
+
 Public traits with `async fn` carry `#[allow(async_fn_in_trait)]` and have no `Send` bound,
 because browser APIs are single-threaded.
+
+## Sessions
+
+The feature `session` adds `nanoflash::session`. A `Session` owns a `SerialPort` and a `Clock`:
+
+```rust
+use nanoflash::session::{Pattern, Session};
+use nanoflash::transport::Duration;
+
+let mut session = Session::new(port, clock);
+let login = Pattern::new("login: ")?;
+session
+    .answer_when_quiet(&login, "root\r", Duration::from_millis(500), Duration::from_secs(30))
+    .await?;
+let found = session
+    .expect(&Pattern::new(r"version (\d+\.\d+)\r\n")?, Duration::from_secs(5))
+    .await?;
+// `found.before` is the text before the match, `found.matched` the match and
+// `found.groups` the groups of the pattern.
+```
+
+| Item | Behaviour |
+| --- | --- |
+| `Pattern::new(text)` | Compiles a regular expression with the crate `regex-automata`. The pattern matches bytes. `.` matches any byte but `\n`. `\d`, `\w`, `\s` and `\b` are ASCII classes, and a class with a non-ASCII character, such as `[é]`, is refused. A literal non-ASCII character outside a class matches its UTF-8 bytes. Look-around and back references are not supported. The compiled size and the nesting of groups are bounded, so a pattern from an untrusted script cannot use much memory. A search takes time proportional to the size of the text times the size of the pattern at the most. |
+| `Session::send(text)`, `send_bytes(bytes)` | Write to the port. |
+| `Session::expect(pattern, timeout)` | Reads until the pattern matches the text that waits. The match is the first one. The text up to its end leaves the buffer, so the next call starts after it. The result holds the text before the match, the match and its groups. |
+| `Session::answer_when_quiet(pattern, answer, quiet, timeout)` | Waits until the device has sent nothing for `quiet`, then sends `answer` if the last text of the device is a prompt. See the rules below. |
+
+The bytes of the device are decoded as UTF-8 in the result, and a byte that is not valid becomes
+U+FFFD. The session reads the port only inside these two calls. Between two calls the operating
+system or the browser keeps the bytes of the device.
+
+**Time limits.** Every wait is bounded by `timeout`, which the clock measures. The limit holds when
+the device sends text that does not match. A wait with `timeout` zero looks at the text that waits
+once. A clock that does not move while the port returns ends the wait with `ClockStopped`: after 1000
+reads with no data, or after 10000 reads with data.
+
+**The buffer.** A session keeps at most `SessionOptions::buffer_limit` bytes (default 64 KiB,
+between 1 KiB and 16 MiB). When more bytes come, the session drops the oldest bytes first and
+counts them (`Session::dropped`). A pattern is searched in all the bytes that wait each time that
+bytes arrive. A match is missed only when it starts in dropped bytes: when it is longer than the
+limit minus one read of 4096 bytes.
+
+**Partial reads.** A pattern can match a part of a text that the device has not finished to send.
+`version (\d+\.\d+)` can return `1.1` while the device sends `1.12`, and `$` means the end of the
+text received so far. Match a delimiter after the value, such as `version (\d+\.\d+)\r\n`.
+
+**The quiet helper.** The helper is for a device that sends text for an unknown time, such as the
+boot messages of a board. An answer that the host sends early is lost, or it answers a prompt that
+is gone. The rules are:
+
+1. The helper sends nothing while the device is not quiet. The quiet time counts from the latest of
+   the start of the call, the last send and the last byte that the device sent. A send is always
+   before the call. So the helper observes a silence of `quiet` through its own reads, after the
+   call started. It answers only after a read that returned no data. Text that waits in the port,
+   such as the reply to the last send, is read first. Time between two calls is never quiet time.
+   The call still ends at `timeout`, so a `timeout` that is not longer than `quiet` almost never
+   gives an answer.
+2. The prompt is the last match of the pattern in the text that waits, and only ASCII white space
+   may follow it. When the device printed other text after the prompt, the prompt is stale. The
+   helper does not answer it and waits for the device to print a prompt again.
+3. The helper answers once. All the text that waited leaves the buffer. The same prompt is not
+   answered again, and an earlier prompt in the same text is not answered at all.
+
+`quiet` must be longer than the longest pause of the device while it is not at its prompt. If
+the device prints a prompt, stays quiet for longer than `quiet` and prints a second prompt, the
+helper answers the first one when it is quiet, and a second call answers the second one.
+
+**Errors.** `session::Error` is not `nanoflash::Error`, and has no class. `Timeout` names the
+pattern, gives the limit in milliseconds and shows the last text that did not match (at most 512
+bytes, with `...` at the start when the text is longer). `Disconnected` names the pattern that the
+session waited for, if there was one, and shows the same text. See [Errors and
+warnings](errors.md#session-errors).
+
+**`Receiver`.** The part of a session that does no input or output: the bounded buffer, `find`
+(the rule of `expect`) and `prompt` (the rule of `answer_when_quiet`). The caller gives the bytes
+and the time. The command `nanoflash run --expect` uses it inside the loop of the monitor.
 
 ## Backend trait
 

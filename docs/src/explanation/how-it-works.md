@@ -100,7 +100,7 @@ The workspace holds the library, the command and the WebAssembly modules, plus t
 | `nanoflash-cli` (`crates/nanoflash-cli`) | The `nanoflash` command and its twin `cargo-nanoflash`. Both binaries call `main_with` of the library of the crate, which holds all the code. It is `#[doc(hidden)]`: the command is the interface. |
 | `nanoflash-web` (`crates/nanoflash-web`) | The `wasm-bindgen` bindings, built once per backend into separate WebAssembly modules. It is not published. |
 
-The crate `nanoflash` is a facade: it holds only re-exports. Its modules are in fourteen crates
+The crate `nanoflash` is a facade: it holds only re-exports. Its modules are in fifteen crates
 behind it, which follow the dependencies between the modules:
 
 | Crate | Modules | Depends on |
@@ -113,6 +113,7 @@ behind it, which follow the dependencies between the modules:
 | `nanoflash-uf2` | `uf2` | |
 | `nanoflash-dfu` | `dfu` | `nanoflash-backend` |
 | `nanoflash-flash` | `flash`, `backend` (with `Backends`), `MemorySource` | the backend crates of its features |
+| `nanoflash-session` | `session` | `nanoflash-layout` |
 | `nanoflash-native` | `native` | `nanoflash-layout` |
 | `nanoflash-native-usb` | `native_usb` | `nanoflash-layout` |
 | `nanoflash-web-serial` | `web` | `nanoflash-layout` |

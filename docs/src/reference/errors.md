@@ -124,6 +124,20 @@ in its `error` field:
 The browser package gives a `transport` error the kind of the transport error inside it, such as
 `not-granted` or `disconnected`.
 
+### Session errors
+
+The errors of `nanoflash::session` (feature `session`) are not `nanoflash::Error`, and they have
+no class. Their `kind` is:
+
+| Kind | Meaning |
+| --- | --- |
+| `pattern` | The text is not a valid regular expression, or it is too large. The error holds the pattern and the reason. |
+| `timeout` | The time limit passed before the pattern matched. The error holds the pattern, the limit in milliseconds (`timeout_ms`) and the end of the received text that did not match (`received`, at most 512 bytes). |
+| `disconnected` | The device left. The error holds the pattern that the session waited for (`waiting_for`, `null` for a write) and the received text. |
+| `transport` | The port failed in another way. The error holds the `message` of the port. |
+| `clock-stopped` | The clock did not move while the port returned from 1000 reads in a row with no data, or from 10000 reads in a row with data. |
+| `out-of-memory` | The buffer of received text cannot grow. The error holds the number of `bytes` that it asked for. |
+
 ### Browser package only
 
 | Kind | Class | Meaning |
