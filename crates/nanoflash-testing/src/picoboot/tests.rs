@@ -208,6 +208,7 @@ fn a_write_only_clears_bits() {
     let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
     simulator.load_flash(0, &[0x0f; 256]);
     let mut device = simulator.device();
+    block_on(simple(&mut device, EXIT_XIP, 0, &[])).unwrap();
     block_on(write(&mut device, BASE, &[0xf1; 256])).unwrap();
     assert!(simulator.flash()[..256].iter().all(|byte| *byte == 0x01));
 }
@@ -336,4 +337,35 @@ fn a_command_with_a_bad_magic_number_stalls() {
         block_on(device.bulk_out(OUT, &command, TIMEOUT)),
         Err(TransportError::Stall)
     );
+}
+
+#[test]
+fn an_aborted_flash_reads_zeros_and_keeps_its_bytes_until_exit_xip() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    simulator.load_flash(0, &[0x55; 4096]);
+    let mut device = simulator.device();
+    block_on(async {
+        // The configuration of the device aborted the flash.
+        assert_eq!(read(&mut device, BASE, 256).await.unwrap(), [0; 256]);
+        let sector = words(&[BASE, 4096]);
+        simple(&mut device, FLASH_ERASE, 8, &sector).await.unwrap();
+        write(&mut device, BASE, &[0; 256]).await.unwrap();
+        assert_eq!(simulator.flash()[..4096], [0x55; 4096]);
+        simple(&mut device, EXIT_XIP, 0, &[]).await.unwrap();
+        assert_eq!(read(&mut device, BASE, 256).await.unwrap(), [0x55; 256]);
+        // A reset between two commands does not abort the flash.
+        interface_reset(&mut device).await;
+        assert_eq!(read(&mut device, BASE, 256).await.unwrap(), [0x55; 256]);
+        // A reset in the middle of a command does: here the host reads a part of the data.
+        let command = packet(READ, 8, 512, &words(&[BASE, 512]));
+        device.bulk_out(OUT, &command, TIMEOUT).await.unwrap();
+        let mut part = [0u8; 256];
+        device.bulk_in(IN, &mut part, TIMEOUT).await.unwrap();
+        assert_eq!(status(&mut device).await[9], 1);
+        interface_reset(&mut device).await;
+        assert_eq!(read(&mut device, BASE, 256).await.unwrap(), [0; 256]);
+        // `GET_INFO` ends the abort too.
+        get_info(&mut device).await;
+        assert_eq!(read(&mut device, BASE, 256).await.unwrap(), [0x55; 256]);
+    });
 }

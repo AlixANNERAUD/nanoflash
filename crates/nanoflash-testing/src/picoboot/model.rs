@@ -101,6 +101,11 @@ pub(super) struct Model {
     phase: Phase,
     /// A `REBOOT2` waits for the host to read its end.
     reboot: bool,
+    /// Whether the input of the flash is held low: the boot ROM aborts the flash when the host
+    /// configures the device, and when `INTERFACE_RESET` ends a command in progress. `EXIT_XIP`
+    /// and `GET_INFO` end the abort. An aborted flash reads as zeros, and an erase or a write
+    /// changes nothing and ends well.
+    aborted: bool,
     /// The status of the last command: token, status, command, in progress.
     status: (u32, u32, u8, bool),
 }
@@ -135,6 +140,7 @@ impl Model {
             halted_out: false,
             phase: Phase::Command,
             reboot: false,
+            aborted: true,
             status: (0, OK, 0, false),
         }
     }
@@ -242,6 +248,7 @@ impl Model {
             self.halted_in = false;
             self.halted_out = false;
             self.phase = Phase::Command;
+            self.aborted |= self.status.3;
             self.status = (0, OK, 0, false);
             self.exclusive = 0;
             return Ok(());
@@ -285,6 +292,7 @@ impl Model {
 
     /// Ends the execution of a command that went well.
     fn succeed(&mut self, _command: u8, next: Phase) {
+        self.status.3 = matches!(next, Phase::DataIn { .. });
         self.phase = next;
     }
 
@@ -342,6 +350,7 @@ impl Model {
                 let count = length.min(data.len());
                 let rest = data.split_off(count);
                 self.phase = if rest.is_empty() {
+                    self.status.3 = false;
                     Phase::AcknowledgeOut
                 } else {
                     Phase::DataIn { data: rest }
@@ -349,7 +358,6 @@ impl Model {
                 Ok(data)
             }
             Phase::AcknowledgeIn => {
-                self.status.3 = false;
                 if self.reboot {
                     self.leave();
                     self.application_started = true;
@@ -369,6 +377,7 @@ impl Model {
         self.generation = self.generation.wrapping_add(1);
         self.phase = Phase::Command;
         self.reboot = false;
+        self.aborted = true;
         self.halted_in = false;
         self.halted_out = false;
         self.status = (0, OK, 0, false);
@@ -409,7 +418,11 @@ impl Model {
         if expected_transfer != Some(transfer) {
             return Err(self.fail(INVALID_TRANSFER_LENGTH));
         }
-        self.status = (token, OK, id, true);
+        // `REBOOT2` is not a task of the flash: it is never in progress.
+        self.status = (token, OK, id, id != REBOOT2);
+        if matches!(id, EXIT_XIP | GET_INFO) {
+            self.aborted = false;
+        }
         self.operations.push(Operation::Command {
             id,
             arguments,
@@ -461,7 +474,7 @@ impl Model {
         let Some(range) = self.flash_range(address, size) else {
             return Err(self.fail(INVALID_ADDRESS));
         };
-        if let Some(bytes) = self.flash.get_mut(range) {
+        if let (false, Some(bytes)) = (self.aborted, self.flash.get_mut(range)) {
             bytes.fill(0xff);
         }
         self.succeed(FLASH_ERASE, Phase::AcknowledgeIn);
@@ -478,7 +491,7 @@ impl Model {
         let Some(range) = self.flash_range(address, size) else {
             return Err(self.fail(INVALID_ADDRESS));
         };
-        if let Some(bytes) = self.flash.get_mut(range) {
+        if let (false, Some(bytes)) = (self.aborted, self.flash.get_mut(range)) {
             // Programming only clears bits.
             for (index, byte) in bytes.iter_mut().enumerate() {
                 *byte &= data.get(index).copied().unwrap_or(0);
@@ -493,10 +506,11 @@ impl Model {
             if !address.is_multiple_of(PAGE) {
                 return Err(self.fail(BAD_ALIGNMENT));
             }
-            self.flash
-                .get(range)
-                .map(<[u8]>::to_vec)
-                .unwrap_or_default()
+            match self.flash.get(range) {
+                Some(bytes) if !self.aborted => bytes.to_vec(),
+                Some(bytes) => vec![0; bytes.len()],
+                None => Vec::new(),
+            }
         } else if address.checked_add(size).is_some_and(|end| end <= ROM_SIZE) {
             let rom = self.rom();
             (address..address + size)

@@ -14,6 +14,11 @@
 //! device leave the bus once the host reads the end of the command: a handle of the device fails
 //! with `Disconnected` after that.
 //!
+//! The boot ROM aborts the flash when the host configures the device, and when an
+//! `INTERFACE_RESET` ends a command in progress. `EXIT_XIP` and `GET_INFO` end the abort. Until
+//! then a read of the flash gives zeros, and an erase or a write changes nothing and ends well:
+//! the simulator does the same.
+//!
 //! The behaviour comes from the "USB PICOBOOT interface" section of the RP2350 datasheet and from
 //! the boot ROM sources of `pico-bootrom-rp2350`; `picotool` is a reference for what a host sends.
 //! No code of them is copied: the files of this module state facts, values and command sequences
