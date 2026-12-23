@@ -241,17 +241,77 @@ fn a_failed_command_halts_the_endpoints_until_an_interface_reset() {
     });
 }
 
+/// The status code of the last command. It resets the interface, so that another one can start.
+async fn status_code(device: &mut PicobootDevice) -> u8 {
+    let code = status(device).await[4];
+    interface_reset(device).await;
+    code
+}
+
 #[test]
-fn the_device_refuses_an_address_outside_the_flash() {
+fn the_flash_device_information_bounds_the_flash() {
+    const MIB: u32 = 1024 * 1024;
     let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
     let mut device = simulator.device();
     block_on(async {
+        // The address is no flash address, then the default of 16 MiB does not have it.
+        for (offset, code) in [(32 * MIB, 4), (16 * MIB, 10), (16 * MIB - 256, 10)] {
+            let result = read(&mut device, BASE + offset, 512).await;
+            assert_eq!(result, Err(TransportError::Stall));
+            assert_eq!(status_code(&mut device).await, code, "0x{offset:x}");
+        }
+        // An erase reaches the sectors before the bound: the chip of 4 MiB wraps them.
+        simulator.load_flash(4 * MIB as usize - 4096, &[0; 4096]);
+        simple(&mut device, EXIT_XIP, 0, &[]).await.unwrap();
+        let sectors = words(&[BASE + 16 * MIB - 4096, 8192]);
+        let result = simple(&mut device, FLASH_ERASE, 8, &sectors).await;
+        assert_eq!(result, Err(TransportError::Stall));
+        assert_eq!(status_code(&mut device).await, 10);
+        assert!(simulator.flash().iter().all(|byte| *byte == 0xff));
+    });
+    // 2 MiB on the first chip select, 8 KiB on the second one.
+    let configuration = PicobootConfiguration::rp2350().with_flash_device_information(0x1900);
+    let mut device = PicobootSimulator::new(configuration).device();
+    block_on(async {
+        assert!(read(&mut device, BASE + 2 * MIB, 256).await.is_err());
+        assert_eq!(status_code(&mut device).await, 10);
+        assert!(read(&mut device, BASE + 16 * MIB, 8192).await.is_ok());
+    });
+}
+
+#[test]
+fn an_address_after_the_end_of_the_chip_wraps_to_its_start() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    simulator.load_flash(0, &[0x55; 256]);
+    let mut device = simulator.device();
+    block_on(async {
+        simple(&mut device, EXIT_XIP, 0, &[]).await.unwrap();
         let end = BASE + 4 * 1024 * 1024;
-        assert_eq!(
-            read(&mut device, end, 256).await,
-            Err(TransportError::Stall)
-        );
-        assert_eq!(&status(&mut device).await[4..8], &4u32.to_le_bytes());
+        assert_eq!(read(&mut device, end, 256).await.unwrap(), [0x55; 256]);
+        write(&mut device, end, &[0; 256]).await.unwrap();
+    });
+    assert_eq!(simulator.flash()[..256], [0; 256]);
+}
+
+#[test]
+fn the_drive_takes_no_write_during_the_exclusive_access() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let mut device = simulator.device();
+    assert!(simulator.drive_is_writable());
+    block_on(async {
+        simple(&mut device, EXCLUSIVE_ACCESS, 1, &[1])
+            .await
+            .unwrap();
+        assert!(!simulator.drive_is_writable());
+        simple(&mut device, EXCLUSIVE_ACCESS, 1, &[0])
+            .await
+            .unwrap();
+        assert!(simulator.drive_is_writable());
+        simple(&mut device, EXCLUSIVE_ACCESS, 1, &[1])
+            .await
+            .unwrap();
+        interface_reset(&mut device).await;
+        assert!(simulator.drive_is_writable());
     });
 }
 
