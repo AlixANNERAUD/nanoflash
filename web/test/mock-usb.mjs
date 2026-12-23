@@ -137,7 +137,10 @@ export function parseUsbTranscript(text) {
   return { identity, events };
 }
 
-/** A `USBDevice` whose configuration has these interfaces (`interfaceNumber` from 0). */
+/**
+ * A `USBDevice` whose configuration has these interfaces (`interfaceNumber` from 0), each with
+ * `settings` alternate settings (1 by default).
+ */
 class MockUsbDevice {
   constructor(session, identity, interfaces) {
     this.session = session;
@@ -147,10 +150,10 @@ class MockUsbDevice {
     this.opened = false;
     const configuration = {
       configurationValue: 1,
-      interfaces: interfaces.map((alternate, number) => ({
+      interfaces: interfaces.map(({ settings = 1, ...alternate }, number) => ({
         interfaceNumber: number,
         claimed: false,
-        alternates: [{ alternateSetting: 0, ...alternate }],
+        alternates: Array.from({ length: settings }, (_, setting) => ({ alternateSetting: setting, ...alternate })),
       })),
     };
     this.configurations = [configuration];
@@ -178,9 +181,13 @@ class MockUsbDevice {
     const entry = this.configuration?.interfaces.find((candidate) => candidate.interfaceNumber === number);
     if (entry === undefined) throw new DOMException("The interface number is not valid.", "NotFoundError");
     entry.claimed = true;
+    // The transport selects no setting of an interface that has one, so the claim is the whole
+    // `select` of the transcript.
+    if (entry.alternates.length === 1) this.session.passSelect(number);
   }
 
   async selectAlternateInterface(number, alternate) {
+    this.session.log.push(`select ${number} ${alternate}`);
     return this.session.call(this, "select", `select ${number} ${alternate}`, (event) => {
       return event.interface === number && event.alternate === alternate;
     });
@@ -227,7 +234,8 @@ class MockUsbDevice {
  * `usb` is the object to install as `navigator.usb`: `getDevices()`
  * gives the granted devices (the first one, then the one that a `! reopen` makes appear), and
  * `requestDevice(options)` calls `onRequestDevice(options)` and gives its result, else the first
- * device. `log` holds the calls that are not transfers (`open`, `claim 0`, `close`).
+ * device. `log` holds the calls that are not transfers (`open`, `claim 0`, `select 0 1`,
+ * `close`).
  */
 export function mockUsb(transcriptText, { interfaces = [DFU_MODE_INTERFACE], onRequestDevice } = {}) {
   const { identity, events } = parseUsbTranscript(transcriptText);
@@ -259,6 +267,12 @@ export function mockUsb(transcriptText, { interfaces = [DFU_MODE_INTERFACE], onR
         }
       }
       return position === sent.length;
+    },
+    // Passes the event `select <number> 0` when it is the next one.
+    passSelect(number) {
+      skipSleeps();
+      const event = current();
+      if (event?.kind === "select" && event.interface === number && event.alternate === 0) next += 1;
     },
     // One call of the device: it must be the next event, of the kind `kind` and accepted by
     // `accepts`; the events that follow tell how it ends. `host` says what the host did.

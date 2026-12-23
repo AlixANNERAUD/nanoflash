@@ -32,6 +32,7 @@ use wasm_bindgen_futures::JsFuture;
 use nanoflash_layout::transport::{
     ControlRequest, Duration, Recipient, RequestKind, TransportError, UsbDevice, UsbFilter,
     UsbIdentity, UsbInterface, UsbProvider, check_bulk_length, check_control_length,
+    needs_set_interface,
 };
 
 /// How long opening, closing, claiming, selecting or listing may take.
@@ -241,14 +242,26 @@ fn interfaces_of(device: &bindings::Device) -> Vec<UsbInterface> {
         .collect()
 }
 
+/// The interface `number` of the selected configuration of `device`, a `USBInterface`.
+fn interface_of(device: &bindings::Device, number: u8) -> Option<JsValue> {
+    items(&property(&device.configuration(), "interfaces"))
+        .into_iter()
+        .find(|interface| {
+            identifier(&property(interface, "interfaceNumber")) == Some(u16::from(number))
+        })
+}
+
 /// Whether the page claimed the interface `number` of `device`.
 fn is_claimed(device: &bindings::Device, number: u8) -> bool {
-    items(&property(&device.configuration(), "interfaces"))
-        .iter()
-        .any(|interface| {
-            identifier(&property(interface, "interfaceNumber")) == Some(u16::from(number))
-                && property(interface, "claimed").as_bool() == Some(true)
-        })
+    interface_of(device, number)
+        .is_some_and(|interface| property(&interface, "claimed").as_bool() == Some(true))
+}
+
+/// How many alternate settings the interface `number` of `device` has, 0 when it is not there.
+fn setting_count(device: &bindings::Device, number: u8) -> usize {
+    interface_of(device, number).map_or(0, |interface| {
+        items(&property(&interface, "alternates")).len()
+    })
 }
 
 /// The `bConfigurationValue` of the first configuration of `device`, 1 when it lists none.
@@ -470,6 +483,9 @@ impl UsbDevice for WebUsbDevice {
         alternate: u8,
     ) -> Result<(), TransportError> {
         self.claim(interface).await?;
+        if !needs_set_interface(alternate, setting_count(&self.device, interface)) {
+            return Ok(());
+        }
         wait(
             self.device.select_alternate_interface(interface, alternate),
             DEVICE_TIMEOUT,

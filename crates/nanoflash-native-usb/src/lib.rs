@@ -40,6 +40,7 @@ use serde::Serialize;
 use nanoflash_layout::transport::{
     ControlRequest, Duration, Recipient, RequestKind, TransportError, UsbDevice, UsbFilter,
     UsbIdentity, UsbInterface, UsbProvider, check_bulk_length, check_control_length,
+    needs_set_interface,
 };
 
 /// How often the provider looks for a device that has not appeared yet.
@@ -497,13 +498,17 @@ impl UsbDevice for NativeUsbDevice {
             .claim_interface(interface)
             .wait()
             .map_err(|error| error_of(&format!("cannot claim interface {interface}"), &error))?;
-        claimed.set_alt_setting(alternate).wait().map_err(|error| {
-            alternate_error(
-                &format!("cannot select alternate setting {alternate} of interface {interface}"),
-                &error,
-                STALL_CODE,
-            )
-        })?;
+        if needs_set_interface(alternate, claimed.descriptors().count()) {
+            claimed.set_alt_setting(alternate).wait().map_err(|error| {
+                alternate_error(
+                    &format!(
+                        "cannot select alternate setting {alternate} of interface {interface}"
+                    ),
+                    &error,
+                    STALL_CODE,
+                )
+            })?;
+        }
         self.interface = Some(claimed);
         Ok(())
     }
