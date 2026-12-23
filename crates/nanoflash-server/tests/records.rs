@@ -78,6 +78,14 @@ fn records_are_told_apart() {
             "DisconnectedRecord",
         ),
         (
+            json!({"timestamp": time, "event": "sent", "step": 1, "bytes": 5}),
+            "SentRecord",
+        ),
+        (
+            json!({"timestamp": time, "event": "result", "result": "timed-out", "step": 2, "steps": 3, "line_number": 7, "action": "expect \"login: \"", "pattern": "login: ", "limit_ms": 5000, "cause": "step-limit", "received": "boot\r\n"}),
+            "ResultRecord",
+        ),
+        (
             json!({"record": "server-log", "text": "warning"}),
             "ServerLogRecord",
         ),

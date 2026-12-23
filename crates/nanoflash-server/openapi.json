@@ -456,19 +456,64 @@
           ],
           "matched": [
             "line"
+          ],
+          "step": [
+            "steps",
+            "line_number",
+            "action",
+            "limit_ms",
+            "cause",
+            "received"
           ]
         },
         "description": "How the run of `nanoflash` ended, when it ended with a result. It comes after the output of the board.",
         "properties": {
+          "action": {
+            "description": "What the step does, such as `expect \"login: \"`. A `send` step shows its number of bytes, not its content.",
+            "type": "string"
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "enum": [
+                  "step-limit",
+                  "run-limit",
+                  "replay-end"
+                ]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Why the step did not finish. `step-limit`: the time limit of the step passed. `run-limit`: the time limit of the run (`--timeout`) passed. `replay-end`: a replayed session ended. A later version can add values."
+          },
           "event": {
             "const": "result"
+          },
+          "limit_ms": {
+            "description": "The time limit of the step, in milliseconds.",
+            "minimum": 0,
+            "type": "integer"
           },
           "line": {
             "description": "The line that contained the text. Present with `matched`.",
             "type": "string"
           },
+          "line_number": {
+            "description": "The line of the script file that holds the step, from 1.",
+            "minimum": 1,
+            "type": "integer"
+          },
           "matched": {
             "description": "The text that decided the result. Present when a line decided.",
+            "type": "string"
+          },
+          "pattern": {
+            "description": "The regular expression that the step waited for. Absent for a `send` step.",
+            "type": "string"
+          },
+          "received": {
+            "description": "The end of the text that the board sent since the last match, at most 512 bytes, with `...` before it when it is cut.",
             "type": "string"
           },
           "result": {
@@ -489,7 +534,17 @@
                 ]
               }
             ],
-            "description": "How the run ended. `passed`: the `until` text appeared, or the time limit passed without a `fail-on` text and without an `until` text, or a replay ended without an `until` text. `failed`: a `fail-on` text appeared. `timed-out`: the time limit passed before the `until` text appeared, or a replay ended before it appeared. `interrupted`: a signal, a closed pipe or the user stopped a run that had end conditions. `null`: the run stopped without end conditions. `null` comes only from `nanoflash monitor --json`, never through the server, which always passes a time limit. A later version can add values."
+            "description": "How the run ended. `passed`: the `until` text appeared, or every step of the `--expect` script finished, or the time limit passed without a `fail-on` text and without an `until` text, or a replay ended without an `until` text. `failed`: a `fail-on` text appeared. `timed-out`: the time limit passed before the `until` text appeared, or a replay ended before it appeared, or a step of the `--expect` script did not finish (the members `step` to `received` tell which one). `interrupted`: a signal, a closed pipe or the user stopped a run that had end conditions. `null`: the run stopped without end conditions. `null` comes only from `nanoflash monitor --json`, never through the server, which always passes a time limit. A later version can add values."
+          },
+          "step": {
+            "description": "The number of the step of the `--expect` script that did not finish, from 1. Present with `steps`, `line_number`, `action`, `limit_ms`, `cause` and `received` when a step did not finish.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "steps": {
+            "description": "The number of steps of the script.",
+            "minimum": 1,
+            "type": "integer"
           },
           "timestamp": {
             "$ref": "#/components/schemas/Timestamp"
@@ -626,6 +681,34 @@
         ],
         "type": "object"
       },
+      "SentRecord": {
+        "description": "The script of `nanoflash run --expect` or `nanoflash monitor --expect` sent bytes to the board. The record tells the number of bytes and never the bytes, because a script can hold a password.",
+        "properties": {
+          "bytes": {
+            "description": "The number of bytes that the step sent. It tells the length of a secret.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "event": {
+            "const": "sent"
+          },
+          "step": {
+            "description": "The number of the step of the script that sent the bytes, from 1.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "timestamp": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "timestamp",
+          "event",
+          "step",
+          "bytes"
+        ],
+        "type": "object"
+      },
       "ServerLogRecord": {
         "description": "A note of the server for the client: a line that the command wrote on standard error, or a note that the server writes about the run (the deadline of the run passed and the server stopped the command, the server stops and stopped the command, the output stayed open after the command ended, or a line of the command was dropped because it was too long). It is not a record of `nanoflash`.",
         "properties": {
@@ -718,6 +801,9 @@
           },
           {
             "$ref": "#/components/schemas/DisconnectedRecord"
+          },
+          {
+            "$ref": "#/components/schemas/SentRecord"
           },
           {
             "$ref": "#/components/schemas/FlashedRecord"

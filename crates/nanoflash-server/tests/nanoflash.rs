@@ -250,6 +250,31 @@ targets = [\"*\"]
             }
         }
 
+        // The records of a script of `--expect`: one that sends bytes and passes, and one whose
+        // step does not finish.
+        let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let passing = directory.path().join("passing.script");
+        std::fs::write(
+            &passing,
+            "quiet 100ms\nanswer 'login: ' send \"root\\r\" timeout 5s\nexpect 'Welcome' timeout 1s\n",
+        )
+        .unwrap();
+        let stopped = directory.path().join("stopped.script");
+        std::fs::write(&stopped, "expect 'boot'\nexpect 'never'\n").unwrap();
+        for (name, script, code) in [
+            ("expect-slow-boot.transcript", &passing, 0),
+            ("expect-short.transcript", &stopped, 5),
+        ] {
+            let transcript = transcript(name);
+            let records =
+                monitor_ending(&transcript, &["--expect", script.to_str().unwrap()], code);
+            for record in &records {
+                lines
+                    .check(record)
+                    .unwrap_or_else(|message| panic!("{name}: {message}"));
+            }
+        }
+
         let missing = lines.missing();
         assert!(
             missing.is_empty(),
@@ -374,6 +399,11 @@ targets = [\"*\"]
 
     /// The records of `nanoflash monitor --json` on `transcript`. This program is the command.
     fn monitor(transcript: &Path, extra: &[&str]) -> Vec<Value> {
+        monitor_ending(transcript, extra, 0)
+    }
+
+    /// The records of `nanoflash monitor --json` on `transcript`, which must end with `code`.
+    fn monitor_ending(transcript: &Path, extra: &[&str], code: i32) -> Vec<Value> {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .env(TRANSCRIPT, transcript)
             .args(["monitor", "--replay"])
@@ -383,8 +413,9 @@ targets = [\"*\"]
             .stdin(std::process::Stdio::null())
             .output()
             .unwrap();
-        assert!(
-            output.status.success(),
+        assert_eq!(
+            output.status.code(),
+            Some(code),
             "{}: {}",
             transcript.display(),
             String::from_utf8_lossy(&output.stderr)
