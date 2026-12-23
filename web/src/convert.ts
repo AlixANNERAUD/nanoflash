@@ -22,7 +22,7 @@ export function camelize<T>(value: unknown): T {
 
 /**
  * Whether the browser has Web Serial (`"serial"`, the default) or WebUSB (`"usb"`). Chromium based
- * browsers only.
+ * browsers have both, and Firefox has Web Serial since version 151.
  */
 export function isSupported(transport: "serial" | "usb" = "serial"): boolean {
   return typeof navigator !== "undefined" && transport in navigator;

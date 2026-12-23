@@ -3,9 +3,18 @@
 ## Which browsers flash
 
 The browser package flashes over Web Serial, and over WebUSB for the boards with the protocol
-`dfu` or `picoboot`. Only Chromium-based browsers implement them (Chrome, Edge, Opera), and only on a secure
-origin (`https:` or `localhost`). Firefox and Safari do not implement either. In those browsers,
-use the `nanoflash` command, which flashes the same manifests.
+`dfu` or `picoboot`. Both need a secure origin (`https:` or `localhost`).
+
+| Browser | Web Serial | WebUSB |
+| --- | --- | --- |
+| Chrome, Edge, Opera | yes | yes |
+| Firefox | since version 151, not on Android | no |
+| Safari | no | no |
+
+Before Firefox gives a page access to serial ports, the user must install a site permission add-on,
+which Firefox generates for the page. Firefox 151 has every function of Web Serial that nanoflash
+uses. Nobody has tested nanoflash in Firefox with a board. Where a browser does not have the transport
+of a board, use the `nanoflash` command, which flashes the same manifests.
 
 `isSupported()` and `isSupported("serial")` tell whether the browser has Web Serial, and
 `isSupported("usb")` tells whether it has WebUSB. The `<nanoflash-button>` element loads when the

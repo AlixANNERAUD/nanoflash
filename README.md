@@ -155,8 +155,9 @@ protocols](https://alixanneraud.github.io/nanoflash/reference/supported-boards.h
 ## Flash from the browser
 
 The [flasher page](https://alixanneraud.github.io/nanoflash/flasher/) flashes a board from a
-manifest URL or from files on your computer, in Chrome, Edge or Opera, with nothing to install. To
-put a flash button on your own page:
+manifest URL or from files on your computer, in Chrome, Edge or Opera, with nothing to install.
+Firefox 151 or later on a computer has Web Serial too, for the serial boards, after you install the
+site permission add-on that it proposes. To put a flash button on your own page:
 
 ```html
 <script type="module">import "nanoflash/button";</script>

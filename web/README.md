@@ -22,9 +22,10 @@ The two WebUSB protocols are tested against simulators only, not on a board.
 npm install nanoflash
 ```
 
-Web Serial and WebUSB exist in Chromium-based browsers only (Chrome, Edge, Opera), on a secure origin
-(`https:` or `localhost`). Elsewhere, use the `nanoflash` command line, which flashes the same
-manifests.
+Chromium-based browsers (Chrome, Edge, Opera) have Web Serial and WebUSB. Firefox on a
+computer has Web Serial since version 151, and no WebUSB. Both need a secure origin (`https:` or
+`localhost`). Elsewhere,
+use the `nanoflash` command line, which flashes the same manifests.
 
 ## Add a flash button
 
@@ -41,7 +42,7 @@ The manifest is a nanoflash board manifest or an
 ```ts
 import { isSupported, prepare, NanoflashError } from "nanoflash";
 
-if (!isSupported()) showMessage("Use a Chromium based browser, or the command line.");
+if (!isSupported()) showMessage("Use Chrome, Edge or Firefox 151 or later, or the command line.");
 // Before the click: reads the manifest and starts loading the WebAssembly module.
 const prepared = await prepare("/boards/esp32-s3.json");
 
