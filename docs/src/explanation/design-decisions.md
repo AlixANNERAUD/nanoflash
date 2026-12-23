@@ -281,6 +281,45 @@ command cannot hand the port to a `Session`. The rules of a match are in `Receiv
 does no input or output and reads no clock. `Session` and the command both use it, so the rules of
 `expect` and of the quiet helper are the same in the library and in `nanoflash run --expect`.
 
+### Scripted sessions in the command
+
+`nanoflash monitor --expect <file>` and `nanoflash run --expect <file>` run a script. The choices
+were these.
+
+- **In the monitor loop, not in a new command.** The monitor already owns the port, the reconnect
+  after a device left, the end conditions, the JSON records and the replay of transcripts. A
+  `session` command would copy all of it. `run` needs the script after the flash, which only the
+  monitor of `run` knows.
+- **A small line format, not TOML or JSON.** A script is mostly texts with escapes (`"root\r"`) and
+  regular expressions (`'login: $'`). A line format with single quotes without escapes and double
+  quotes with escapes needs no second level of quoting. The parser reads the whole file before a
+  device is touched, and names the line of every error.
+- **The state machine has no input, output or clock.** `Driver` gets the bytes and the time and
+  answers `Wait`, `Send`, `Passed` or `TimedOut`. The monitor loop does the input and output. The
+  tests of the parser and of the driver need no device, and the quiet time is tested at the
+  millisecond. The driver uses `Receiver` of `nanoflash::session`, so the command and the library
+  have one set of rules for a match, a stale prompt and the bound of the buffer.
+- **The exit code 5 is reused.** A step that does not finish means that the device did not do what
+  the run waited for, as when an `--until` text does not appear. A new code would make every CI job
+  that reads the codes learn a new case with the same meaning. The result record tells the step.
+- **The keyboard is off.** A key from the keyboard between two steps could reach the device in the
+  middle of a prompt. With `--expect` the console reads no standard input, and a signal still stops
+  the run (exit code 6).
+- **`--fail-on` wins.** A line with a `--fail-on` text ends the run before the script reads the
+  text. A script cannot hide a failure text from the run.
+- **The record `sent` has the step and a number, not the bytes.** A script can hold a password, and
+  the output of a CI job is kept. The number still tells the length of a password. The result record shows the received text instead, at most 512 bytes, because
+  that text is what a person needs to see why a step did not finish.
+- **An answer needs an empty read.** The host can be busy between two reads, for example while its
+  output is blocked. The time that passes then is not a silence of the device. So an `answer` step
+  sends only after a read that returned no data.
+- **A reconnect keeps the step and its time limit.** A board that resets again and again must not
+  keep a step running for ever, so the limit counts from the start of the step. The text of the old
+  connection is discarded, because its prompt is gone.
+- **Replay time.** A replayed session has no clock. Each read that returns no data counts as 20 ms,
+  for the time limits of the steps and for `--timeout`, so a transcript that holds `! timeout`
+  lines tests a quiet time exactly and the tests do not depend on the speed of the machine.
+
 ## Roadmap
 
 The work came in stacked deliverables, one pull request each:
