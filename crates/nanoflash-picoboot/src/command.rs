@@ -158,6 +158,9 @@ impl CommandStatus {
     }
 }
 
+/// The status of a command that the chip does not permit, `PICOBOOT_NOT_PERMITTED`.
+pub(crate) const NOT_PERMITTED: u32 = 10;
+
 /// The name of a status code, as the datasheet gives it.
 pub(crate) fn status_name(code: u32) -> &'static str {
     match code {
@@ -171,7 +174,7 @@ pub(crate) fn status_name(code: u32) -> &'static str {
         7 => "PICOBOOT_REBOOTING",
         8 => "PICOBOOT_UNKNOWN_ERROR",
         9 => "PICOBOOT_INVALID_STATE",
-        10 => "PICOBOOT_NOT_PERMITTED",
+        NOT_PERMITTED => "PICOBOOT_NOT_PERMITTED",
         11 => "PICOBOOT_INVALID_ARG",
         12 => "PICOBOOT_BUFFER_TOO_SMALL",
         13 => "PICOBOOT_PRECONDITION_NOT_MET",
@@ -189,7 +192,7 @@ pub(crate) fn status_hint(code: u32) -> &'static str {
         6 => {
             ": the BOOTSEL drive wrote at the same time; do not copy files to it while nanoflash writes"
         }
-        10 => {
+        NOT_PERMITTED => {
             ": the address is after the end of the flash that FLASH_DEVINFO in the OTP gives (16 MiB by default), or the partition table of the chip, its OTP or its secure boot does not permit the access"
         }
         _ => "",

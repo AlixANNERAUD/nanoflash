@@ -270,3 +270,28 @@ fn a_second_part_that_the_chip_does_not_permit_ends_with_a_normal_start() {
         })
     );
 }
+
+#[test]
+fn a_layout_that_is_larger_than_the_chip_is_refused_before_the_first_erase() {
+    // The chip has 512 KiB, and the image of 600 KiB fits the layout only.
+    let configuration = PicobootConfiguration::rp2350().with_flash_size(512 * 1024);
+    let simulator = PicobootSimulator::new(configuration.clone());
+    let old: Vec<u8> = (0..5000).map(|index| (index % 251) as u8).collect();
+    simulator.load_flash(0, &old);
+    let layout = layout("0x1000_0000", "1 MiB");
+    let image = vec![1; 600 * 1024];
+    let error = flash_on(&simulator, &layout, "a.bin", image.clone()).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Input);
+    let message = error.to_string();
+    assert!(
+        message.contains("a flash of 4096 KiB") && message.contains("every 512 KiB"),
+        "{message}"
+    );
+    assert_eq!(simulator.flash()[..5000], old[..]);
+    // An erased flash does not show its size: the check of what was written finds the error.
+    let simulator = PicobootSimulator::new(configuration);
+    let mut image = image;
+    image[..4096].fill(2);
+    let error = flash_on(&simulator, &layout, "a.bin", image).unwrap_err();
+    assert!(matches!(error, Error::ReadBackDiffers { .. }), "{error}");
+}
