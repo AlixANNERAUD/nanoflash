@@ -130,6 +130,8 @@ enum ProtocolArgument {
     Avr109,
     /// USB DFU: the system bootloader of an STM32, found by its USB identity, not a serial port.
     Dfu,
+    /// PICOBOOT: the USB interface of the boot ROM of an RP2350 in BOOTSEL mode, not a serial port.
+    Picoboot,
 }
 
 #[derive(Debug, Subcommand)]

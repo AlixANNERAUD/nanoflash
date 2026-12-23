@@ -1,14 +1,14 @@
-//! The commands for a board with the protocol `dfu`: its device is a USB device, not a serial
-//! port, so it is found by its USB identity, and a session is a USB transcript.
+//! The commands for a board with the protocol `dfu` or `picoboot`: its device is a USB device, not
+//! a serial port, so it is found by its USB identity, and a session is a USB transcript.
 
-use crate::ProgressFormat;
 use crate::arguments::DetectArguments;
 use crate::device::{Reporter, progress_format};
 use crate::output::Failure;
 use crate::source::FileSource;
+use crate::{ProgressFormat, ProtocolArgument};
 use nanoflash::Error;
 use nanoflash::backend::{BackendOptions, ChipInformation};
-use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect_usb, flash_usb};
+use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect_picoboot, detect_usb, flash_usb};
 use nanoflash::manifest::{Manifest, Protocol};
 use nanoflash::native_usb::{NativeUsbProvider, UsbDeviceInformation, list_devices};
 use nanoflash::testing::{UsbTranscript, record_usb, replay_usb};
@@ -47,10 +47,15 @@ fn input(message: String) -> Failure {
     Failure::Input(message)
 }
 
-/// Whether every board that the command may use has the protocol `dfu`.
+/// Whether the device of a board with the protocol `protocol` is a USB device, not a serial port.
+pub(crate) fn is_usb_protocol(protocol: Protocol) -> bool {
+    matches!(protocol, Protocol::Dfu | Protocol::Picoboot)
+}
+
+/// Whether the device of every board that the command may use is a USB device.
 pub(crate) fn is_usb_flash(manifest: &Manifest, board_identifier: Option<&str>) -> bool {
     let mut boards = candidates(manifest, board_identifier).peekable();
-    boards.peek().is_some() && boards.all(|board| board.protocol == Protocol::Dfu)
+    boards.peek().is_some() && boards.all(|board| is_usb_protocol(board.protocol))
 }
 
 /// The boards of `manifest` that `board_identifier` allows.
@@ -63,18 +68,18 @@ fn candidates<'m>(
     })
 }
 
-/// Refuses a manifest that has a board with the protocol `dfu` among other candidate boards: the
-/// command cannot tell whether the device is a USB device or a serial port. The user chooses.
+/// Refuses a manifest that has a board with a USB device among other candidate boards: the command
+/// cannot tell whether the device is a USB device or a serial port. The user chooses.
 pub(crate) fn refuse_mixed(
     manifest: &Manifest,
     board_identifier: Option<&str>,
 ) -> Result<(), Failure> {
     let boards: Vec<_> = candidates(manifest, board_identifier).collect();
-    let dfu = boards
+    let usb = boards
         .iter()
-        .filter(|board| board.protocol == Protocol::Dfu)
+        .filter(|board| is_usb_protocol(board.protocol))
         .count();
-    if dfu == 0 || dfu == boards.len() {
+    if usb == 0 || usb == boards.len() {
         return Ok(());
     }
     let names: Vec<String> = boards
@@ -82,7 +87,7 @@ pub(crate) fn refuse_mixed(
         .map(|board| format!("\"{}\" ({})", board.identifier, board.protocol))
         .collect();
     Err(input(format!(
-        "the manifest has a board with the protocol dfu and other boards, and a USB device is not a serial port: pass --board-identifier with one of {}",
+        "the manifest has a board with the protocol dfu or picoboot and other boards, and a USB device is not a serial port: pass --board-identifier with one of {}",
         names.join(", ")
     )))
 }
@@ -111,7 +116,12 @@ fn is_usb_transcript(text: &str) -> bool {
     text.lines()
         .find_map(|line| line.strip_prefix("> "))
         .and_then(|rest| rest.split_whitespace().next())
-        .is_some_and(|word| matches!(word, "in" | "out" | "select" | "reset"))
+        .is_some_and(|word| {
+            matches!(
+                word,
+                "in" | "out" | "select" | "reset" | "bulk-in" | "bulk-out" | "clear-halt"
+            )
+        })
 }
 
 /// What the file `replay` holds, when it can be read: `Some(true)` for a USB transcript and
@@ -128,27 +138,27 @@ pub(crate) fn replay_is_usb(replay: &Path) -> Option<bool> {
 pub(crate) fn check_replay(replay: Option<&Path>, usb: bool) -> Result<(), Failure> {
     match (replay.and_then(replay_is_usb), usb) {
         (Some(true), false) => Err(input(format!(
-            "{} is a USB transcript: use it with a board whose protocol is dfu, or with `detect --protocol dfu`",
+            "{} is a USB transcript: use it with a board whose protocol is dfu or picoboot, or with `detect --protocol dfu` or `detect --protocol picoboot`",
             replay.map_or_else(String::new, |path| path.display().to_string())
         ))),
         (Some(false), true) => Err(input(format!(
-            "{} is a serial transcript, and a board with the protocol dfu has a USB device: replay a USB transcript",
+            "{} is a serial transcript, and a board with the protocol dfu or picoboot has a USB device: replay a USB transcript",
             replay.map_or_else(String::new, |path| path.display().to_string())
         ))),
         _ => Ok(()),
     }
 }
 
-/// Refuses `command` for a board with the protocol `dfu`: nanoflash cannot run the application
-/// of such a board, because the device is not a serial port.
-pub(crate) fn refuse_for_dfu(
+/// Refuses `command` for a board whose device is a USB device: nanoflash cannot watch the
+/// application of such a board, because the device is not a serial port.
+pub(crate) fn refuse_for_usb(
     manifest: &Manifest,
     board_identifier: Option<&str>,
     command: &str,
 ) -> Result<(), Failure> {
     if is_usb_flash(manifest, board_identifier) {
         return Err(input(format!(
-            "`{command}` does not work with a board whose protocol is dfu: its device is a USB device that has no serial port in the bootloader, so nanoflash cannot watch the application; use `nanoflash flash`"
+            "`{command}` does not work with a board whose protocol is dfu or picoboot: its device is a USB device that has no serial port in the bootloader, so nanoflash cannot watch the application; use `nanoflash flash`"
         )));
     }
     Ok(())
@@ -232,7 +242,7 @@ fn select_device(
         [] => {
             let names: Vec<String> = wanted.iter().map(ToString::to_string).collect();
             Err(input(format!(
-                "no USB device matches {}: plug the board in the DFU mode (hold BOOT0 while you reset it), or pass --usb-device. USB devices found: {}",
+                "no USB device matches {}: put the board in its bootloader (DFU: hold BOOT0 while you reset the board; PICOBOOT: hold BOOTSEL while you plug the board in), or pass --usb-device. USB devices found: {}",
                 if names.is_empty() {
                     "the board".to_string()
                 } else {
@@ -364,7 +374,7 @@ pub(crate) fn filters(manifest: &Manifest, board_identifier: Option<&str>) -> Ve
     crate::device::board_filters(manifest, board_identifier)
 }
 
-/// Flashes a DFU board and returns the sentences to print.
+/// Flashes a board with a USB device and returns the sentences to print.
 pub(crate) fn flash_command(arguments: UsbFlashArguments<'_>) -> Result<String, Failure> {
     let connection = UsbConnection {
         device: arguments.usb_device,
@@ -391,6 +401,8 @@ pub(crate) fn flash_command(arguments: UsbFlashArguments<'_>) -> Result<String, 
 }
 
 struct DetectOperation {
+    /// Whether the user asked for PICOBOOT: else the USB identity of the device tells the protocol.
+    picoboot: bool,
     progress: ProgressFormat,
 }
 
@@ -403,35 +415,51 @@ impl UsbOperation for DetectOperation {
         provider: &mut U,
     ) -> Result<ChipInformation, Error> {
         let mut reporter = Reporter::new(self.progress);
+        if self.picoboot {
+            return detect_picoboot(device, &mut reporter).await;
+        }
         detect_usb(device, provider, &BackendOptions::default(), &mut reporter).await
     }
 }
 
-/// The system bootloader of an STM32: the device that `detect` looks for when it is not told.
-fn default_filters() -> Vec<DeviceFilter> {
-    vec![DeviceFilter {
-        vendor: 0x0483,
-        product: Some(0xdf11),
-        serial_number: None,
-    }]
+/// The devices that `detect` looks for when it is not told: the system bootloader of an STM32, or
+/// for PICOBOOT the boot ROM of an RP2350 (000f). The boot ROM of an RP2040 (0003) is there too,
+/// so that the error tells how to write that chip.
+fn default_filters(picoboot: bool) -> Vec<DeviceFilter> {
+    let devices: &[(u16, u16)] = if picoboot {
+        &[(0x2e8a, 0x000f), (0x2e8a, 0x0003)]
+    } else {
+        &[(0x0483, 0xdf11)]
+    };
+    devices
+        .iter()
+        .map(|&(vendor, product)| DeviceFilter {
+            vendor,
+            product: Some(product),
+            serial_number: None,
+        })
+        .collect()
 }
 
-/// Tells what chip a DFU device is.
+/// Tells what chip a USB device is.
 pub(crate) fn detect_chip(arguments: &DetectArguments) -> Result<ChipInformation, Failure> {
     if arguments.port.is_some() {
         return Err(input(
-            "a device of the protocol dfu has no serial port: use --usb-device".to_string(),
+            "a device of the protocol dfu or picoboot has no serial port: use --usb-device"
+                .to_string(),
         ));
     }
+    let picoboot = arguments.protocol == Some(ProtocolArgument::Picoboot);
     let connection = UsbConnection {
         device: arguments.usb_device.as_deref(),
         replay: arguments.replay.as_deref(),
         record: arguments.reporting.record.as_deref(),
-        filters: default_filters(),
+        filters: default_filters(picoboot),
     };
     connect(
         &connection,
         DetectOperation {
+            picoboot,
             progress: progress_format(arguments.reporting.progress, arguments.reporting.json),
         },
     )
@@ -507,6 +535,7 @@ mod tests {
         assert!(message.contains("0483:df11"), "{message}");
         assert!(message.contains("1d6b:0002"), "{message}");
         assert!(message.contains("BOOT0"), "{message}");
+        assert!(message.contains("BOOTSEL"), "{message}");
         let failure = select_device(None, &[], &[filter(0x0483, 0xdf11)]).unwrap_err();
         assert!(failure.human().contains("USB devices found: none"));
     }

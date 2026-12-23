@@ -615,7 +615,7 @@ fn flash_summary(report: &Value) -> Option<FlashSummary> {
             .get("secure_download_mode")
             .and_then(Value::as_bool)
             .unwrap_or(false),
-        // The server runs `run`, which refuses a DFU board: no run has such a report.
+        // The server runs `run`, which refuses a board with a USB device: no run has such a report.
         cannot_read_back: false,
         verified: report
             .get("verified")

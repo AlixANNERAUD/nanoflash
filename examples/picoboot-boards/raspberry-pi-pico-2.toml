@@ -1,0 +1,21 @@
+# A Raspberry Pi Pico 2, a board with an RP2350. The boot ROM of the chip speaks PICOBOOT over USB
+# in BOOTSEL mode. Hold the button BOOTSEL while you plug the board in, then release it: the board
+# shows the USB device 2e8a:000f, and a drive that nanoflash does not use.
+#
+# The USB identity, the commands and the memory map are those of the RP2350 datasheet and of the
+# source of the boot ROM. They were not checked on a board: nanoflash tests PICOBOOT against a
+# simulator only.
+[[board]]
+identifier = "raspberry-pi-pico-2"
+name = "Raspberry Pi Pico 2 (RP2350)"
+protocol = "picoboot"
+chip = "rp2350"
+layout = "raspberry-pi-pico-2.layout.toml"
+# The board is in BOOTSEL mode already: nanoflash cannot start this mode.
+reset = "none"
+bootloader-devices = [{ vendor = 0x2e8a, product = 0x000f }]
+
+# A binary image, or the .uf2, .elf or .hex file of the build.
+[[board.image]]
+partition = "application"
+path = "firmware.bin"

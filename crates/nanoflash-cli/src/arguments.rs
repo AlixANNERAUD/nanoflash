@@ -34,7 +34,7 @@ pub(crate) struct FlashArguments {
     /// The directory where the system mounted the drive of a UF2 bootloader; by default the FAT drive that has INFO_UF2.TXT.
     #[arg(long, value_name = "DIRECTORY", conflicts_with = "replay")]
     pub(crate) volume: Option<PathBuf>,
-    /// The USB device of a board with the protocol dfu, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only USB device that the board lists.
+    /// The USB device of a board with the protocol dfu or picoboot, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only USB device that the board lists.
     #[arg(
         long,
         value_name = "DEVICE",
@@ -69,7 +69,7 @@ pub(crate) struct ReadArguments {
     /// The serial port; by default the only one that suits the board.
     #[arg(long, conflicts_with = "replay")]
     pub(crate) port: Option<String>,
-    /// The USB device of a board with the protocol dfu, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only USB device that the board lists.
+    /// The USB device of a board with the protocol dfu or picoboot, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only USB device that the board lists.
     #[arg(
         long,
         value_name = "DEVICE",
@@ -109,10 +109,10 @@ pub(crate) struct ReadArguments {
 
 #[derive(Debug, GetArgs)]
 pub(crate) struct DetectArguments {
-    /// The serial port. Not needed with --replay, with --usb-device or with --protocol dfu.
+    /// The serial port. Not needed with --replay, with --usb-device or with --protocol dfu or picoboot.
     #[arg(long, conflicts_with = "replay", conflicts_with = "usb_device")]
     pub(crate) port: Option<String>,
-    /// The USB device of the protocol dfu, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only device 0483:df11 (the system bootloader of an STM32).
+    /// The USB device of the protocol dfu or picoboot, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only device 0483:df11 (the system bootloader of an STM32) for dfu, and the only device 2e8a:000f (an RP2350 in BOOTSEL mode) for picoboot.
     #[arg(
         long,
         value_name = "DEVICE",
@@ -120,7 +120,7 @@ pub(crate) struct DetectArguments {
         conflicts_with = "replay"
     )]
     pub(crate) usb_device: Option<String>,
-    /// The protocol of the device, when its USB identity does not tell. With --replay, "dfu" tells that the transcript is a USB session.
+    /// The protocol of the device, when its USB identity does not tell. With --replay, "dfu" and "picoboot" tell that the transcript is a USB session.
     #[arg(long, value_enum)]
     pub(crate) protocol: Option<ProtocolArgument>,
     #[command(flatten)]

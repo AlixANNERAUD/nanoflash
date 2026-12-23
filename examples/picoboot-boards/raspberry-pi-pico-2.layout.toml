@@ -1,0 +1,20 @@
+# The flash of a Raspberry Pi Pico 2: 4 MiB. The boot ROM of the RP2350 erases sectors of 4 KiB, so
+# every partition starts and ends on a sector boundary.
+[flash]
+size = "4 MiB"
+alignment = "4 KiB"
+# The flash starts at 0x10000000 in the memory map of the RP2350, and nanoflash refuses a layout
+# with another base address.
+base-address = 0x1000_0000
+
+# The boot ROM looks for the image definition block of the application in the first 4 KiB.
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "3 MiB"
+
+[[partition]]
+name = "storage"
+role = "storage"
+size = "1 MiB"
