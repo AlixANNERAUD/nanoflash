@@ -2,13 +2,14 @@
 // 5.6) and the boot ROM sources of `pico-bootrom-rp2350` (`src/nsboot`), which are a behaviour
 // reference only: this file states facts, values and command sequences, and copies no code.
 
-//! The model of a PICOBOOT device: its descriptors, the phases of a command and its flash.
+//! The model of a PICOBOOT device: its descriptors, the phases of a command, its flash and its
+//! read-only memory.
 
 use alloc::vec;
 use alloc::vec::Vec;
 
 use nanoflash_layout::transport::{
-    ControlRequest, Recipient, RequestKind, TransportError, UsbInterface,
+    ControlRequest, Recipient, RequestKind, TransportError, UsbIdentity, UsbInterface,
 };
 
 use super::{PicobootConfiguration, PicobootOperation as Operation};
@@ -19,6 +20,8 @@ const FLASH_BASE: u32 = 0x1000_0000;
 const SECTOR: u32 = 4096;
 /// The page that `WRITE` programs and that a flash `READ` starts on.
 const PAGE: u32 = 256;
+/// The part of the read-only memory that a `READ` may reach.
+const ROM_SIZE: u32 = 0x7e00;
 /// The size of a packet of the bulk endpoints.
 const PACKET: u16 = 64;
 
@@ -32,6 +35,8 @@ const READ: u8 = 0x84;
 const WRITE: u8 = 0x05;
 const EXIT_XIP: u8 = 0x06;
 const ENTER_XIP: u8 = 0x07;
+const REBOOT2: u8 = 0x0a;
+const GET_INFO: u8 = 0x8b;
 
 // The statuses.
 const OK: u32 = 0;
@@ -40,11 +45,26 @@ const INVALID_COMMAND_LENGTH: u32 = 2;
 const INVALID_TRANSFER_LENGTH: u32 = 3;
 const INVALID_ADDRESS: u32 = 4;
 const BAD_ALIGNMENT: u32 = 5;
+const NOT_PERMITTED: u32 = 10;
+const INVALID_ARGUMENT: u32 = 11;
+const BUFFER_TOO_SMALL: u32 = 12;
 
 // The control requests of the interface.
 const INTERFACE_RESET: u8 = 0x41;
 const COMMAND_STATUS: u8 = 0x42;
 const GET_DESCRIPTOR: u8 = 0x06;
+
+/// The kinds of `GET_INFO` and the items of the kind `INFO_SYS`.
+const INFO_SYS: u8 = 1;
+const CHIP_INFO: u32 = 0x01;
+const CRITICAL: u32 = 0x02;
+const CPU_INFO: u32 = 0x04;
+const FLASH_DEVICE_INFO: u32 = 0x08;
+const BOOT_RANDOM: u32 = 0x10;
+const BOOT_INFO: u32 = 0x40;
+/// The flash device information that the boot ROM gives when the OTP does not set one: a device
+/// of 16 MiB on chip select 0.
+const DEFAULT_FLASH_DEVICE_INFO: u32 = 0x0c00;
 
 /// Where the host is in a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,12 +87,20 @@ enum Phase {
 
 pub(super) struct Model {
     pub(super) configuration: PicobootConfiguration,
+    /// Whether the device is on the bus in BOOTSEL mode.
+    pub(super) on_bus: bool,
+    /// Changes each time that the device leaves the bus. A handle of an older generation fails.
+    pub(super) generation: u32,
     pub(super) flash: Vec<u8>,
     pub(super) operations: Vec<Operation>,
     pub(super) exclusive: u8,
+    pub(super) application_started: bool,
+    pub(super) now: u64,
     halted_in: bool,
     halted_out: bool,
     phase: Phase,
+    /// A `REBOOT2` waits for the host to read its end.
+    reboot: bool,
     /// The status of the last command: token, status, command, in progress.
     status: (u32, u32, u8, bool),
 }
@@ -96,12 +124,17 @@ impl Model {
         let flash = vec![0xff; configuration.flash_size];
         Model {
             configuration,
+            on_bus: true,
+            generation: 0,
             flash,
             operations: Vec::new(),
             exclusive: 0,
+            application_started: false,
+            now: 0,
             halted_in: false,
             halted_out: false,
             phase: Phase::Command,
+            reboot: false,
             status: (0, OK, 0, false),
         }
     }
@@ -121,6 +154,10 @@ impl Model {
             interfaces.push(UsbInterface::new(0xff, 0, 0));
         }
         interfaces
+    }
+
+    pub(super) fn identity(&self) -> Option<UsbIdentity> {
+        self.on_bus.then(|| self.configuration.identity.clone())
     }
 
     #[rustfmt::skip]
@@ -313,6 +350,10 @@ impl Model {
             }
             Phase::AcknowledgeIn => {
                 self.status.3 = false;
+                if self.reboot {
+                    self.leave();
+                    self.application_started = true;
+                }
                 Ok(Vec::new())
             }
             other => {
@@ -321,6 +362,17 @@ impl Model {
                 Err(timeout())
             }
         }
+    }
+
+    pub(super) fn leave(&mut self) {
+        self.on_bus = false;
+        self.generation = self.generation.wrapping_add(1);
+        self.phase = Phase::Command;
+        self.reboot = false;
+        self.halted_in = false;
+        self.halted_out = false;
+        self.status = (0, OK, 0, false);
+        self.exclusive = 0;
     }
 
     /// Takes a command of 32 bytes, as the boot ROM checks it: the magic number, the command,
@@ -338,10 +390,12 @@ impl Model {
         let transfer = word(packet, 12);
         let arguments: [u32; 4] = core::array::from_fn(|index| word(packet, 16 + 4 * index));
         self.status = (token, UNKNOWN_COMMAND, id, false);
+        let rp2350 = self.configuration.rom_version.0 >= 2;
         let expected_size = match id {
             EXCLUSIVE_ACCESS => 1,
             FLASH_ERASE | READ | WRITE => 8,
             EXIT_XIP | ENTER_XIP => 0,
+            REBOOT2 | GET_INFO if rp2350 => 16,
             _ => return Err(self.fail(UNKNOWN_COMMAND)),
         };
         if size != expected_size {
@@ -349,6 +403,7 @@ impl Model {
         }
         let expected_transfer = match id {
             READ | WRITE => Some(arguments[1]),
+            GET_INFO => (transfer <= 256 && transfer.is_multiple_of(4)).then_some(transfer),
             _ => Some(0),
         };
         if expected_transfer != Some(transfer) {
@@ -365,6 +420,7 @@ impl Model {
                 self.exclusive = packet.get(16).copied().unwrap_or(0);
                 self.succeed(id, Phase::AcknowledgeIn);
             }
+            EXIT_XIP | ENTER_XIP => self.succeed(id, Phase::AcknowledgeIn),
             FLASH_ERASE => self.erase(arguments[0], arguments[1])?,
             READ => self.read(arguments[0], arguments[1])?,
             WRITE => {
@@ -377,7 +433,16 @@ impl Model {
                     return self.write(arguments[0], &[]);
                 }
             }
-            _ => self.succeed(id, Phase::AcknowledgeIn),
+            REBOOT2 => {
+                // Only the types `NORMAL` and `FLASH_UPDATE`, which start the application, are
+                // simulated.
+                if !matches!(arguments[0] & 0x0f, 0 | 4) {
+                    return Err(self.fail(NOT_PERMITTED));
+                }
+                self.reboot = true;
+                self.succeed(id, Phase::AcknowledgeIn);
+            }
+            _ => self.get_info(packet.get(16).copied().unwrap_or(0), arguments[1], transfer)?,
         }
         Ok(())
     }
@@ -432,6 +497,11 @@ impl Model {
                 .get(range)
                 .map(<[u8]>::to_vec)
                 .unwrap_or_default()
+        } else if address.checked_add(size).is_some_and(|end| end <= ROM_SIZE) {
+            let rom = self.rom();
+            (address..address + size)
+                .map(|at| rom.get(at as usize).copied().unwrap_or(0))
+                .collect()
         } else {
             return Err(self.fail(INVALID_ADDRESS));
         };
@@ -440,6 +510,64 @@ impl Model {
         } else {
             self.succeed(READ, Phase::DataIn { data });
         }
+        Ok(())
+    }
+
+    /// The start of the read-only memory: the vectors, then `Mu`, the major and the minor version.
+    fn rom(&self) -> [u8; 0x14] {
+        let mut rom = [0u8; 0x14];
+        let (major, minor) = self.configuration.rom_version;
+        rom[0x10..0x14].copy_from_slice(&[b'M', b'u', major, minor]);
+        rom
+    }
+
+    fn get_info(&mut self, kind: u8, flags: u32, transfer: u32) -> Result<(), TransportError> {
+        if kind != INFO_SYS {
+            return Err(self.fail(INVALID_ARGUMENT));
+        }
+        let supported =
+            flags & (CHIP_INFO | CRITICAL | CPU_INFO | FLASH_DEVICE_INFO | BOOT_RANDOM | BOOT_INFO);
+        let mut words = vec![supported];
+        if supported & CHIP_INFO != 0 {
+            // RP2350-E23: the A2 boot ROM reads PACKAGE_SEL as zero.
+            let package = if self.configuration.rom_version.1 <= 2 {
+                0
+            } else {
+                self.configuration.package
+            };
+            let [low, high] = [
+                self.configuration.chip_identifier as u32,
+                (self.configuration.chip_identifier >> 32) as u32,
+            ];
+            words.extend_from_slice(&[package, low, high]);
+        }
+        if supported & CRITICAL != 0 {
+            words.push(self.configuration.critical);
+        }
+        if supported & CPU_INFO != 0 {
+            words.push(0);
+        }
+        if supported & FLASH_DEVICE_INFO != 0 {
+            words.push(DEFAULT_FLASH_DEVICE_INFO);
+        }
+        if supported & BOOT_RANDOM != 0 {
+            words.extend_from_slice(&[0; 4]);
+        }
+        if supported & BOOT_INFO != 0 {
+            words.extend_from_slice(&[0; 4]);
+        }
+        let capacity = (transfer / 4) as usize;
+        if words.len() + 1 > capacity {
+            return Err(self.fail(BUFFER_TOO_SMALL));
+        }
+        let mut data = Vec::with_capacity(transfer as usize);
+        data.extend_from_slice(&u32::try_from(words.len()).unwrap_or(0).to_le_bytes());
+        for value in words {
+            data.extend_from_slice(&value.to_le_bytes());
+        }
+        // A full transfer, padded with zeros.
+        data.resize(transfer as usize, 0);
+        self.succeed(GET_INFO, Phase::DataIn { data });
         Ok(())
     }
 }
