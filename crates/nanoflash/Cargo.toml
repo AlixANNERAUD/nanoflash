@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash"
-version = "0.3.0"
+version = "0.3.1"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -65,21 +65,21 @@ web-usb = ["dep:nanoflash-web-usb"]
 all-features = true
 
 [dependencies]
-nanoflash-avr = { path = "../nanoflash-avr", version = "0.3.0", optional = true }
-nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.0", optional = true }
-nanoflash-build = { path = "../nanoflash-build", version = "0.3.0", optional = true }
-nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.0", optional = true }
-nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.3.0", optional = true }
-nanoflash-flash = { path = "../nanoflash-flash", version = "0.3.0", optional = true }
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.0" }
-nanoflash-native = { path = "../nanoflash-native", version = "0.3.0", optional = true }
-nanoflash-native-usb = { path = "../nanoflash-native-usb", version = "0.3.0", optional = true }
-nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.0", optional = true }
-nanoflash-session = { path = "../nanoflash-session", version = "0.3.0", optional = true }
-nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.0", optional = true }
-nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.0", optional = true }
-nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.3.0", optional = true }
-nanoflash-web-usb = { path = "../nanoflash-web-usb", version = "0.3.0", optional = true }
+nanoflash-avr = { path = "../nanoflash-avr", version = "0.3.1", optional = true }
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.1", optional = true }
+nanoflash-build = { path = "../nanoflash-build", version = "0.3.1", optional = true }
+nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.1", optional = true }
+nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.3.1", optional = true }
+nanoflash-flash = { path = "../nanoflash-flash", version = "0.3.1", optional = true }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.1" }
+nanoflash-native = { path = "../nanoflash-native", version = "0.3.1", optional = true }
+nanoflash-native-usb = { path = "../nanoflash-native-usb", version = "0.3.1", optional = true }
+nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.1", optional = true }
+nanoflash-session = { path = "../nanoflash-session", version = "0.3.1", optional = true }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.1", optional = true }
+nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.1", optional = true }
+nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.3.1", optional = true }
+nanoflash-web-usb = { path = "../nanoflash-web-usb", version = "0.3.1", optional = true }
 
 [lints]
 workspace = true

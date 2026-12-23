@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1](https://github.com/AlixANNERAUD/nanoflash/compare/nanoflash-cli-v0.3.0...nanoflash-cli-v0.3.1) - 2026-12-23
+
+### Added
+
+- *(cli)* run a script against the serial output with --expect ([#34](https://github.com/AlixANNERAUD/nanoflash/pull/34))
+
+### Changed
+
+- *(cli)* use the clock of the library in the monitor ([#33](https://github.com/AlixANNERAUD/nanoflash/pull/33))
+
+### Documentation
+
+- link the project page ([#21](https://github.com/AlixANNERAUD/nanoflash/pull/21))
+- *(web)* describe flashing a DFU board from the browser ([#23](https://github.com/AlixANNERAUD/nanoflash/pull/23))
+- *(cli)* document scripted sessions with --expect ([#37](https://github.com/AlixANNERAUD/nanoflash/pull/37))
+
+### Miscellaneous
+
+- *(cli)* test the scripts of --expect ([#35](https://github.com/AlixANNERAUD/nanoflash/pull/35))
+
 ## [0.3.0](https://github.com/AlixANNERAUD/nanoflash/compare/nanoflash-cli-v0.2.0...nanoflash-cli-v0.3.0) - 2026-12-14
 
 ### Added

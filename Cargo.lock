@@ -1570,7 +1570,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "nanoflash"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "esp-idf-part",
  "ihex",
@@ -1599,7 +1599,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-avr"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nanoflash-backend",
  "nanoflash-layout",
@@ -1607,7 +1607,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-backend"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nanoflash-layout",
  "nanoflash-testing",
@@ -1618,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-build"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nanoflash-layout",
  "thiserror",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "crossterm",
  "ctrlc",
@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-dfu"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "dfu-core",
  "nanoflash-backend",
@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-espressif"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "md-5 0.11.0",
  "miniz_oxide",
@@ -1678,7 +1678,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-flash"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ihex",
  "nanoflash-avr",
@@ -1698,7 +1698,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-layout"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "esp-idf-part",
  "mbrman",
@@ -1712,7 +1712,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-native"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nanoflash-layout",
  "nanoflash-uf2",
@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-native-usb"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nanoflash-layout",
  "nusb",
@@ -1734,7 +1734,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-samba"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "crc",
  "nanoflash-backend",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-session"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nanoflash-layout",
  "nanoflash-testing",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-testing"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nanoflash-layout",
  "nanoflash-uf2",
@@ -1796,7 +1796,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-uf2"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "nanoflash-layout",
  "proptest",
@@ -1829,7 +1829,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-web-serial"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "js-sys",
  "nanoflash-layout",
@@ -1852,7 +1852,7 @@ dependencies = [
 
 [[package]]
 name = "nanoflash-web-usb"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "js-sys",
  "nanoflash-layout",
