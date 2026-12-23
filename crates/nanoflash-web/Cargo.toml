@@ -7,7 +7,7 @@ rust-version = "1.95"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "The WebAssembly modules of the nanoflash web package: layout checks and writers, and flashing over Web Serial."
+description = "The WebAssembly modules of the nanoflash web package: layout checks and writers, and flashing over Web Serial and WebUSB."
 publish = false
 
 [lib]
@@ -21,6 +21,8 @@ espressif = ["nanoflash/espressif"]
 samba = ["nanoflash/samba"]
 # Flashing and detecting Arduino AVR boards over STK500v1, STK500v2 and AVR109, through Web Serial.
 avr = ["nanoflash/avr"]
+# Flashing and detecting USB DFU devices (the system bootloader of STM32 chips) over WebUSB.
+dfu = ["nanoflash/dfu", "nanoflash/web-usb"]
 # Building UF2 files, for the user to copy to the drive of a UF2 bootloader. No serial port.
 uf2 = ["nanoflash/uf2"]
 

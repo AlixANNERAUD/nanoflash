@@ -38,32 +38,17 @@ partition = "application"
 path = "application.bin"
 "#;
 
-const LAYOUT: &str = r#"
-[flash]
-size = "512 KiB"
-base-address = 0x0800_0000
-
-[[partition]]
-name = "application"
-role = "firmware"
-offset = 0
-size = "384 KiB"
-
-[[partition]]
-name = "storage"
-role = "storage"
-size = "128 KiB"
-"#;
+/// The layout and the image are files that the tests of the browser package read too
+/// (`web/test/dfu.test.mjs`), so that both replay the same sessions.
+const LAYOUT: &str = include_str!("layouts/stm32f411-dfu.toml");
 
 /// An image of 300 bytes: one block of 2048 bytes.
-fn image() -> Vec<u8> {
-    (0..300u32).map(|index| (index % 251) as u8).collect()
-}
+const IMAGE: &[u8] = include_bytes!("images/stm32f411-application.bin");
 
 fn source() -> MemorySource {
     let mut files = BTreeMap::new();
     files.insert("layout.toml".to_string(), LAYOUT.as_bytes().to_vec());
-    files.insert("application.bin".to_string(), image());
+    files.insert("application.bin".to_string(), IMAGE.to_vec());
     MemorySource { files }
 }
 
@@ -82,6 +67,9 @@ impl ReadSink for Bytes {
 enum Session {
     Detect,
     Flash,
+    /// A flash of a device that runs its application: the backend detaches it, and the provider
+    /// opens the device again in the DFU mode.
+    FlashDetached,
     Read,
 }
 
@@ -96,7 +84,17 @@ async fn run<P: nanoflash::transport::UsbProvider>(
     device: P::Device,
     provider: &mut P,
 ) -> Outcome {
-    let manifest = Manifest::from_toml(MANIFEST).unwrap();
+    // The board without the reset `none` detaches an application. It lists the identity of the
+    // application, so that the device is the board, and waits for the identity of the DFU mode
+    // that `bootloader-devices` lists.
+    let text = match session {
+        Session::FlashDetached => MANIFEST.replace(
+            "reset = \"none\"\n",
+            "application-devices = [{ vendor = 0x0483, product = 0x5740 }]\n",
+        ),
+        _ => MANIFEST.to_string(),
+    };
+    let manifest = Manifest::from_toml(&text).unwrap();
     let mut source = source();
     match session {
         Session::Detect => Outcome::Detected(Box::new(
@@ -104,7 +102,7 @@ async fn run<P: nanoflash::transport::UsbProvider>(
                 .await
                 .unwrap(),
         )),
-        Session::Flash => Outcome::Flashed(Box::new(
+        Session::Flash | Session::FlashDetached => Outcome::Flashed(Box::new(
             flash_usb(
                 &manifest,
                 device,
@@ -180,6 +178,11 @@ fn sessions() -> Vec<(&'static str, Session, DfuConfiguration)> {
     vec![
         ("stm32f411-detect.txt", Session::Detect, device()),
         ("stm32f411-flash.txt", Session::Flash, device()),
+        (
+            "stm32f411-detach-flash.txt",
+            Session::FlashDetached,
+            device().in_runtime_mode(),
+        ),
         ("stm32f411-read.txt", Session::Read, device()),
         (
             "stm32f411-read-protected.txt",
@@ -288,4 +291,19 @@ fn a_busy_device_is_waited_for_as_the_transcript_says() {
     };
     assert!(result.unwrap().verified);
     assert!(text("stm32f411-busy.txt").contains("! sleep 250"));
+}
+
+#[test]
+fn an_application_is_detached_and_flashed_from_the_transcript() {
+    let Outcome::Flashed(result) = replay(Session::FlashDetached, "stm32f411-detach-flash.txt")
+    else {
+        unreachable!()
+    };
+    let report = result.unwrap();
+    assert!(report.verified);
+    // The device that the session opens first is the application. The provider then opens the
+    // device of the DFU mode.
+    let transcript = text("stm32f411-detach-flash.txt");
+    assert!(transcript.contains("! identity 0483:5740 377A35643238"));
+    assert!(transcript.contains("! reopen 0483:df11 377A35643238 class=fe/01/02"));
 }
