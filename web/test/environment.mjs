@@ -51,6 +51,39 @@ export function installNavigator(ports, { onRequestPort } = {}) {
 }
 
 /**
+ * Installs a `navigator.usb`, the object of `mockUsb(...).usb` or any object with `getDevices()`
+ * and `requestDevice(options)`. Returns a function that restores the previous `navigator`.
+ */
+export function installUsbNavigator(usb) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    value: { usb },
+    configurable: true,
+    writable: true,
+  });
+  return () => {
+    if (previous === undefined) {
+      delete globalThis.navigator;
+    } else {
+      Object.defineProperty(globalThis, "navigator", previous);
+    }
+  };
+}
+
+/**
+ * Makes the 250 ms poll of the WebUSB provider wait 0 ms, so that a test of a device that never
+ * appears does not wait for the 10 s that the backend gives it. Other timers are untouched.
+ * Returns a function that restores `setTimeout`.
+ */
+export function fastPolls() {
+  const original = globalThis.setTimeout;
+  globalThis.setTimeout = (handler, delay, ...rest) => original(handler, delay === 250 ? 0 : delay, ...rest);
+  return () => {
+    globalThis.setTimeout = original;
+  };
+}
+
+/**
  * Replaces `fetch`: `https://boards.test/<path>` is served from `root/<path>` (by default
  * `crates/nanoflash/tests`), `file:` URLs from disk (`.wasm` as `application/wasm`), anything else
  * is a 404. Returns `{ calls, urls, restore }`; `calls` counts every request.

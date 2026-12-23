@@ -92,7 +92,7 @@ function pieces(text, line) {
 }
 
 /** The tokens of a `>` line: bytes, `..` and `{ count }`. */
-function parseHost(text, line) {
+export function parseHost(text, line) {
   const tokens = [];
   for (const piece of pieces(text, line)) {
     if (typeof piece !== "string") tokens.push(...piece.bytes);
@@ -122,7 +122,7 @@ function parseDevice(text, line) {
   return bytes;
 }
 
-function parseIdentity(words, line) {
+export function parseIdentity(words, line) {
   const match = /^([0-9a-fA-F]{1,4}):([0-9a-fA-F]{1,4})$/.exec(words[0] ?? "");
   if (match === null) {
     throw new Error(`transcript line ${line}: \`${words[0]}\` is not an identity like 303a:1001`);

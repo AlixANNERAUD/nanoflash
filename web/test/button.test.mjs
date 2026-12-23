@@ -5,8 +5,9 @@ import { afterEach, before, beforeEach, test } from "node:test";
 
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
-import { installFetch, installNavigator, repositoryFile } from "./environment.mjs";
+import { fastPolls, installFetch, installNavigator, installUsbNavigator, repositoryFile } from "./environment.mjs";
 import { mockPort } from "./mock-serial.mjs";
+import { mockUsb } from "./mock-usb.mjs";
 
 const BASE = "https://boards.test/boards";
 const NODE_GLOBALS = [
@@ -50,6 +51,10 @@ afterEach(() => {
 
 function transcript(name, protocol = "espressif") {
   return repositoryFile(`crates/nanoflash/tests/transcripts/${protocol}/${name}.transcript`);
+}
+
+function dfuTranscript(name) {
+  return repositoryFile(`crates/nanoflash/tests/transcripts/dfu/${name}.txt`);
 }
 
 function mount(manifest, attributes = {}) {
@@ -444,4 +449,104 @@ test("an uncaught trap during a flash breaks the module and asks to reload", asy
   assert.equal(failures.length, 1);
   assert.equal(failures[0].detail.kind, "module-broken");
   assert.equal(closed, 1);
+});
+
+// A DFU board is a USB device: the page asks for a device with WebUSB.
+
+test("a DFU board is unsupported in a browser with Web Serial only", async () => {
+  restoreNavigator = installNavigator([]);
+  mount("stm32f411-dfu.json");
+  await waitFor("unsupported");
+  assert.match(part("message").textContent, /USB/);
+  assert.equal(part("button").disabled, true);
+});
+
+test("a manifest with serial boards and USB boards is refused when it loads", async () => {
+  const serial = JSON.parse(repositoryFile("crates/nanoflash/tests/boards/esp32-s3-usb.json")).board;
+  const usb = JSON.parse(repositoryFile("crates/nanoflash/tests/boards/stm32f411-dfu.json")).board;
+  const served = globalThis.fetch;
+  globalThis.fetch = async (input) =>
+    String(input) === `${BASE}/mixed.json`
+      ? new Response(JSON.stringify({ board: [...serial, ...usb] }))
+      : served(input);
+  restoreNavigator = installNavigator([]);
+  mount("mixed.json");
+  const failures = events(element, "nanoflash-error");
+  await waitFor("error");
+  assert.match(part("message").textContent, /serial boards only or USB boards only/);
+  assert.equal(part("button").disabled, true);
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].detail.kind, "transport-required");
+});
+
+test("flashes a DFU board with the device the user chose", async () => {
+  const mock = mockUsb(dfuTranscript("stm32f411-flash"));
+  restoreNavigator = installUsbNavigator(mock.usb);
+  mount("stm32f411-dfu.json");
+  const seen = events(element, "nanoflash-progress", "nanoflash-done", "nanoflash-error");
+  await waitFor("ready");
+  assert.equal(part("button").disabled, false);
+  part("button").click();
+  await waitFor("done");
+  mock.finish();
+  assert.deepEqual(mock.requests, [{ filters: [{ vendorId: 0x0483, productId: 0xdf11 }] }]);
+  assert.match(part("message").textContent, /^Done: black-pill was written and restarted\.$/);
+  const done = seen.filter((event) => event.type === "nanoflash-done");
+  assert.equal(done.length, 1);
+  assert.equal(done[0].detail.verified, true);
+  assert.equal(seen.filter((event) => event.type === "nanoflash-error").length, 0);
+});
+
+test("a closed device chooser returns to ready", async () => {
+  const mock = mockUsb(dfuTranscript("stm32f411-flash"), {
+    onRequestDevice: () => {
+      throw new DOMException("No device selected.", "NotFoundError");
+    },
+  });
+  restoreNavigator = installUsbNavigator(mock.usb);
+  mount("stm32f411-dfu.json");
+  const failures = events(element, "nanoflash-error");
+  await waitFor("ready");
+  part("button").click();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitFor("ready");
+  assert.equal(part("message").textContent, "");
+  assert.equal(failures.length, 0);
+});
+
+test("asks for the DFU device when the detached application did not show it", async () => {
+  // The backend gives the device of the DFU mode 10 s to appear before it says the page has no
+  // permission for it; `fastPolls` makes its 40 polls of 250 ms instant. The application has
+  // another identity than the DFU mode: the browser lists only what the user chose.
+  const full = dfuTranscript("stm32f411-detach-flash");
+  const application = mockUsb(full.slice(0, full.indexOf("! reopen")), {
+    interfaces: [{ interfaceClass: 0xfe, interfaceSubclass: 1, interfaceProtocol: 1 }],
+  });
+  const bootloader = mockUsb(dfuTranscript("stm32f411-flash"));
+  const requested = [];
+  let session = application;
+  restoreNavigator = installUsbNavigator({
+    getDevices: () => session.usb.getDevices(),
+    requestDevice: async (options) => {
+      requested.push(options);
+      session = requested.length === 1 ? application : bootloader;
+      return session.device;
+    },
+  });
+  mount("stm32f411-dfu-detach.json");
+  await waitFor("ready");
+  const restorePolls = fastPolls();
+  try {
+    part("button").click();
+    await waitFor("bootloader-permission");
+  } finally {
+    restorePolls();
+  }
+  assert.equal(part("bootloader-button").hidden, false);
+  assert.match(part("message").textContent, /0483:df11/);
+  part("bootloader-button").click();
+  await waitFor("done");
+  application.finish();
+  bootloader.finish();
+  assert.deepEqual(requested[1], { filters: [{ vendorId: 0x0483, productId: 0xdf11 }] });
 });
