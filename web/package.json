@@ -1,6 +1,6 @@
 {
   "name": "nanoflash",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Flash ESP32, Arduino, STM32 and RP2350 boards from a web page over Web Serial and WebUSB: a TypeScript API and a <nanoflash-button> web component, with the Rust flasher compiled to WebAssembly.",
   "keywords": [
     "esp32",
