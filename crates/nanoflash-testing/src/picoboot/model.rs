@@ -1,0 +1,445 @@
+// The behaviour follows the "USB PICOBOOT interface" section of the RP2350 datasheet (section
+// 5.6) and the boot ROM sources of `pico-bootrom-rp2350` (`src/nsboot`), which are a behaviour
+// reference only: this file states facts, values and command sequences, and copies no code.
+
+//! The model of a PICOBOOT device: its descriptors, the phases of a command and its flash.
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+use nanoflash_layout::transport::{
+    ControlRequest, Recipient, RequestKind, TransportError, UsbInterface,
+};
+
+use super::{PicobootConfiguration, PicobootOperation as Operation};
+
+/// The address of the first byte of flash in the memory map.
+const FLASH_BASE: u32 = 0x1000_0000;
+/// The sector that `FLASH_ERASE` erases.
+const SECTOR: u32 = 4096;
+/// The page that `WRITE` programs and that a flash `READ` starts on.
+const PAGE: u32 = 256;
+/// The size of a packet of the bulk endpoints.
+const PACKET: u16 = 64;
+
+/// The first word of every command.
+const MAGIC: u32 = 0x431f_d10b;
+
+// The commands.
+const EXCLUSIVE_ACCESS: u8 = 0x01;
+const FLASH_ERASE: u8 = 0x03;
+const READ: u8 = 0x84;
+const WRITE: u8 = 0x05;
+const EXIT_XIP: u8 = 0x06;
+const ENTER_XIP: u8 = 0x07;
+
+// The statuses.
+const OK: u32 = 0;
+const UNKNOWN_COMMAND: u32 = 1;
+const INVALID_COMMAND_LENGTH: u32 = 2;
+const INVALID_TRANSFER_LENGTH: u32 = 3;
+const INVALID_ADDRESS: u32 = 4;
+const BAD_ALIGNMENT: u32 = 5;
+
+// The control requests of the interface.
+const INTERFACE_RESET: u8 = 0x41;
+const COMMAND_STATUS: u8 = 0x42;
+const GET_DESCRIPTOR: u8 = 0x06;
+
+/// Where the host is in a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Phase {
+    /// The OUT endpoint waits for a command of 32 bytes.
+    Command,
+    /// The OUT endpoint takes the data of a `WRITE`.
+    DataOut {
+        address: u32,
+        data: Vec<u8>,
+        length: usize,
+    },
+    /// The IN endpoint sends the data of a command that reads.
+    DataIn { data: Vec<u8> },
+    /// The IN endpoint sends the empty packet that ends a command.
+    AcknowledgeIn,
+    /// The OUT endpoint waits for the empty packet that ends a command that read.
+    AcknowledgeOut,
+}
+
+pub(super) struct Model {
+    pub(super) configuration: PicobootConfiguration,
+    pub(super) flash: Vec<u8>,
+    pub(super) operations: Vec<Operation>,
+    pub(super) exclusive: u8,
+    halted_in: bool,
+    halted_out: bool,
+    phase: Phase,
+    /// The status of the last command: token, status, command, in progress.
+    status: (u32, u32, u8, bool),
+}
+
+fn word(bytes: &[u8], offset: usize) -> u32 {
+    let mut value = [0u8; 4];
+    if let Some(source) = bytes.get(offset..offset + 4) {
+        value.copy_from_slice(source);
+    }
+    u32::from_le_bytes(value)
+}
+
+fn timeout() -> TransportError {
+    TransportError::Io {
+        message: "timed out".into(),
+    }
+}
+
+impl Model {
+    pub(super) fn new(configuration: PicobootConfiguration) -> Model {
+        let flash = vec![0xff; configuration.flash_size];
+        Model {
+            configuration,
+            flash,
+            operations: Vec::new(),
+            exclusive: 0,
+            halted_in: false,
+            halted_out: false,
+            phase: Phase::Command,
+            status: (0, OK, 0, false),
+        }
+    }
+
+    /// The number of the PICOBOOT interface: 1 after the mass storage interface, else 0.
+    pub(super) fn interface_number(&self) -> u8 {
+        u8::from(self.configuration.mass_storage)
+    }
+
+    /// The interfaces that the device shows, as a provider sees them.
+    pub(super) fn interfaces(&self) -> Vec<UsbInterface> {
+        let mut interfaces = Vec::new();
+        if self.configuration.mass_storage {
+            interfaces.push(UsbInterface::new(0x08, 0x06, 0x50));
+        }
+        if self.configuration.picoboot {
+            interfaces.push(UsbInterface::new(0xff, 0, 0));
+        }
+        interfaces
+    }
+
+    #[rustfmt::skip]
+    fn device_descriptor(&self) -> Vec<u8> {
+        let [vendor_low, vendor_high] = self.configuration.identity.vendor.to_le_bytes();
+        let [product_low, product_high] = self.configuration.identity.product.to_le_bytes();
+        vec![
+            18, 1, 0x10, 0x02, 0, 0, 0, 64, vendor_low, vendor_high, product_low, product_high,
+            0, 1, 1, 2, 3, 1,
+        ]
+    }
+
+    /// The configuration descriptor: each interface has one bulk endpoint of each direction.
+    #[rustfmt::skip]
+    fn configuration_descriptor(&self) -> Vec<u8> {
+        let [packet_low, packet_high] = PACKET.to_le_bytes();
+        let interface = |number: u8, class: u8, subclass: u8, protocol: u8, out: u8, into: u8| [
+            9, 4, number, 0, 2, class, subclass, protocol, 0,
+            7, 5, out, 2, packet_low, packet_high, 0,
+            7, 5, into, 2, packet_low, packet_high, 0,
+        ];
+        let mut interfaces: Vec<[u8; 23]> = Vec::new();
+        if self.configuration.mass_storage {
+            interfaces.push(interface(0, 0x08, 0x06, 0x50, 0x02, 0x81));
+        }
+        if self.configuration.picoboot {
+            interfaces.push(interface(self.interface_number(), 0xff, 0, 0, 0x03, 0x84));
+        }
+        let [total_low, total_high] = u16::try_from(9 + 23 * interfaces.len()).unwrap_or(0).to_le_bytes();
+        let count = u8::try_from(interfaces.len()).unwrap_or(0);
+        let mut descriptor = vec![9, 2, total_low, total_high, count, 1, 0, 0x80, 0x19];
+        descriptor.extend(interfaces.iter().flatten());
+        descriptor
+    }
+
+    fn is_picoboot_request(&self, request: &ControlRequest) -> bool {
+        self.configuration.picoboot
+            && request.kind == RequestKind::Vendor
+            && request.recipient == Recipient::Interface
+            && request.index == u16::from(self.interface_number())
+    }
+
+    pub(super) fn control_in(
+        &mut self,
+        request: ControlRequest,
+        length: usize,
+    ) -> Result<Vec<u8>, TransportError> {
+        if request.kind == RequestKind::Standard
+            && request.recipient == Recipient::Device
+            && request.request == GET_DESCRIPTOR
+        {
+            let mut descriptor = match request.value {
+                0x0100 => self.device_descriptor(),
+                0x0200 => self.configuration_descriptor(),
+                _ => return Err(TransportError::Stall),
+            };
+            descriptor.truncate(length);
+            return Ok(descriptor);
+        }
+        if self.is_picoboot_request(&request) && request.request == COMMAND_STATUS && length == 16 {
+            self.operations.push(Operation::CommandStatus);
+            let (token, status, command, in_progress) = self.status;
+            let mut answer = Vec::with_capacity(16);
+            answer.extend_from_slice(&token.to_le_bytes());
+            answer.extend_from_slice(&status.to_le_bytes());
+            answer.extend_from_slice(&[command, u8::from(in_progress), 0, 0, 0, 0, 0, 0]);
+            return Ok(answer);
+        }
+        Err(TransportError::Stall)
+    }
+
+    pub(super) fn control_out(
+        &mut self,
+        request: ControlRequest,
+        data: &[u8],
+    ) -> Result<(), TransportError> {
+        if self.is_picoboot_request(&request)
+            && request.request == INTERFACE_RESET
+            && data.is_empty()
+        {
+            self.operations.push(Operation::InterfaceReset);
+            self.halted_in = false;
+            self.halted_out = false;
+            self.phase = Phase::Command;
+            self.status = (0, OK, 0, false);
+            self.exclusive = 0;
+            return Ok(());
+        }
+        Err(TransportError::Stall)
+    }
+
+    pub(super) fn select(&mut self, interface: u8, alternate: u8) -> Result<(), TransportError> {
+        let count = self.interfaces().len();
+        if usize::from(interface) >= count || alternate != 0 {
+            return Err(TransportError::Io {
+                message: "the interface or its alternate setting does not exist".into(),
+            });
+        }
+        self.operations.push(Operation::Select {
+            interface,
+            alternate,
+        });
+        Ok(())
+    }
+
+    pub(super) fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+        match endpoint {
+            0x84 => self.halted_in = false,
+            0x03 => self.halted_out = false,
+            _ => return Err(TransportError::Stall),
+        }
+        self.operations.push(Operation::ClearHalt(endpoint));
+        Ok(())
+    }
+
+    /// Ends the command with an error: the status says why, and both endpoints halt.
+    fn fail(&mut self, status: u32) -> TransportError {
+        self.status.1 = status;
+        self.status.3 = false;
+        self.halted_in = true;
+        self.halted_out = true;
+        self.phase = Phase::Command;
+        TransportError::Stall
+    }
+
+    /// Ends the execution of a command that went well.
+    fn succeed(&mut self, _command: u8, next: Phase) {
+        self.phase = next;
+    }
+
+    pub(super) fn bulk_out(&mut self, endpoint: u8, data: &[u8]) -> Result<(), TransportError> {
+        if endpoint != 0x03 || !self.configuration.picoboot {
+            return Err(TransportError::Stall);
+        }
+        if self.halted_out {
+            return Err(TransportError::Stall);
+        }
+        match core::mem::replace(&mut self.phase, Phase::Command) {
+            Phase::Command => self.command(data),
+            Phase::DataOut {
+                address,
+                data: mut received,
+                length,
+            } => {
+                received.extend_from_slice(data);
+                if received.len() > length {
+                    return Err(self.fail(INVALID_TRANSFER_LENGTH));
+                }
+                if received.len() < length {
+                    self.phase = Phase::DataOut {
+                        address,
+                        data: received,
+                        length,
+                    };
+                    return Ok(());
+                }
+                self.write(address, &received)
+            }
+            Phase::AcknowledgeOut if data.is_empty() => Ok(()),
+            Phase::AcknowledgeOut => Err(self.fail(INVALID_TRANSFER_LENGTH)),
+            other => {
+                // The OUT endpoint is not ready: the host waits until its timeout.
+                self.phase = other;
+                Err(timeout())
+            }
+        }
+    }
+
+    pub(super) fn bulk_in(
+        &mut self,
+        endpoint: u8,
+        length: usize,
+    ) -> Result<Vec<u8>, TransportError> {
+        if endpoint != 0x84 || !self.configuration.picoboot {
+            return Err(TransportError::Stall);
+        }
+        if self.halted_in {
+            return Err(TransportError::Stall);
+        }
+        match core::mem::replace(&mut self.phase, Phase::Command) {
+            Phase::DataIn { mut data } => {
+                let count = length.min(data.len());
+                let rest = data.split_off(count);
+                self.phase = if rest.is_empty() {
+                    Phase::AcknowledgeOut
+                } else {
+                    Phase::DataIn { data: rest }
+                };
+                Ok(data)
+            }
+            Phase::AcknowledgeIn => {
+                self.status.3 = false;
+                Ok(Vec::new())
+            }
+            other => {
+                // The IN endpoint has nothing to send: the host waits until its timeout.
+                self.phase = other;
+                Err(timeout())
+            }
+        }
+    }
+
+    /// Takes a command of 32 bytes, as the boot ROM checks it: the magic number, the command,
+    /// the size of its arguments, then the length of its transfer.
+    fn command(&mut self, packet: &[u8]) -> Result<(), TransportError> {
+        if packet.len() != 32 || word(packet, 0) != MAGIC {
+            // Not a command: the status keeps the last one.
+            self.halted_in = true;
+            self.halted_out = true;
+            return Err(TransportError::Stall);
+        }
+        let token = word(packet, 4);
+        let id = packet.get(8).copied().unwrap_or(0);
+        let size = packet.get(9).copied().unwrap_or(0);
+        let transfer = word(packet, 12);
+        let arguments: [u32; 4] = core::array::from_fn(|index| word(packet, 16 + 4 * index));
+        self.status = (token, UNKNOWN_COMMAND, id, false);
+        let expected_size = match id {
+            EXCLUSIVE_ACCESS => 1,
+            FLASH_ERASE | READ | WRITE => 8,
+            EXIT_XIP | ENTER_XIP => 0,
+            _ => return Err(self.fail(UNKNOWN_COMMAND)),
+        };
+        if size != expected_size {
+            return Err(self.fail(INVALID_COMMAND_LENGTH));
+        }
+        let expected_transfer = match id {
+            READ | WRITE => Some(arguments[1]),
+            _ => Some(0),
+        };
+        if expected_transfer != Some(transfer) {
+            return Err(self.fail(INVALID_TRANSFER_LENGTH));
+        }
+        self.status = (token, OK, id, true);
+        self.operations.push(Operation::Command {
+            id,
+            arguments,
+            transfer,
+        });
+        match id {
+            EXCLUSIVE_ACCESS => {
+                self.exclusive = packet.get(16).copied().unwrap_or(0);
+                self.succeed(id, Phase::AcknowledgeIn);
+            }
+            FLASH_ERASE => self.erase(arguments[0], arguments[1])?,
+            READ => self.read(arguments[0], arguments[1])?,
+            WRITE => {
+                self.phase = Phase::DataOut {
+                    address: arguments[0],
+                    data: Vec::new(),
+                    length: usize::try_from(transfer).unwrap_or(usize::MAX),
+                };
+                if transfer == 0 {
+                    return self.write(arguments[0], &[]);
+                }
+            }
+            _ => self.succeed(id, Phase::AcknowledgeIn),
+        }
+        Ok(())
+    }
+
+    /// The range of flash of `size` bytes at `address`, as indices of `flash`.
+    fn flash_range(&self, address: u32, size: u32) -> Option<core::ops::Range<usize>> {
+        let start = usize::try_from(address.checked_sub(FLASH_BASE)?).ok()?;
+        let end = start.checked_add(usize::try_from(size).ok()?)?;
+        (end <= self.flash.len()).then_some(start..end)
+    }
+
+    fn erase(&mut self, address: u32, size: u32) -> Result<(), TransportError> {
+        if !address.is_multiple_of(SECTOR) || !size.is_multiple_of(SECTOR) {
+            return Err(self.fail(BAD_ALIGNMENT));
+        }
+        let Some(range) = self.flash_range(address, size) else {
+            return Err(self.fail(INVALID_ADDRESS));
+        };
+        if let Some(bytes) = self.flash.get_mut(range) {
+            bytes.fill(0xff);
+        }
+        self.succeed(FLASH_ERASE, Phase::AcknowledgeIn);
+        Ok(())
+    }
+
+    fn write(&mut self, address: u32, data: &[u8]) -> Result<(), TransportError> {
+        if !address.is_multiple_of(PAGE) {
+            return Err(self.fail(BAD_ALIGNMENT));
+        }
+        // The last page is filled with zeros to its end.
+        let padded = data.len().div_ceil(PAGE as usize) * PAGE as usize;
+        let size = u32::try_from(padded).unwrap_or(u32::MAX);
+        let Some(range) = self.flash_range(address, size) else {
+            return Err(self.fail(INVALID_ADDRESS));
+        };
+        if let Some(bytes) = self.flash.get_mut(range) {
+            // Programming only clears bits.
+            for (index, byte) in bytes.iter_mut().enumerate() {
+                *byte &= data.get(index).copied().unwrap_or(0);
+            }
+        }
+        self.succeed(WRITE, Phase::AcknowledgeIn);
+        Ok(())
+    }
+
+    fn read(&mut self, address: u32, size: u32) -> Result<(), TransportError> {
+        let data = if let Some(range) = self.flash_range(address, size) {
+            if !address.is_multiple_of(PAGE) {
+                return Err(self.fail(BAD_ALIGNMENT));
+            }
+            self.flash
+                .get(range)
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default()
+        } else {
+            return Err(self.fail(INVALID_ADDRESS));
+        };
+        if data.is_empty() {
+            self.succeed(READ, Phase::AcknowledgeOut);
+        } else {
+            self.succeed(READ, Phase::DataIn { data });
+        }
+        Ok(())
+    }
+}
