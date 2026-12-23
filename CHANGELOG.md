@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.0...v0.3.1) - 2026-12-23
+
+### Added
+
+- *(web-usb)* add the WebUSB transport ([#25](https://github.com/AlixANNERAUD/nanoflash/pull/25))
+- *(web)* add the dfu module for USB DFU devices over WebUSB ([#26](https://github.com/AlixANNERAUD/nanoflash/pull/26))
+- *(transport)* add a clock and a fake serial device with a clock ([#29](https://github.com/AlixANNERAUD/nanoflash/pull/29))
+- *(session)* add scripted serial sessions to the library ([#30](https://github.com/AlixANNERAUD/nanoflash/pull/30))
+
+### Documentation
+
+- link the project page ([#21](https://github.com/AlixANNERAUD/nanoflash/pull/21))
+- *(web)* describe flashing a DFU board from the browser ([#23](https://github.com/AlixANNERAUD/nanoflash/pull/23))
+- *(cli)* document scripted sessions with --expect ([#37](https://github.com/AlixANNERAUD/nanoflash/pull/37))
+
+### Fixed
+
+- *(layout)* refuse a partition above a partition that grows ([#55](https://github.com/AlixANNERAUD/nanoflash/pull/55))
+- *(native-usb)* claim the interface of a class request on Windows ([#24](https://github.com/AlixANNERAUD/nanoflash/pull/24))
+
+### Miscellaneous
+
+- *(session)* test the sessions against a fake serial device ([#31](https://github.com/AlixANNERAUD/nanoflash/pull/31))
+- *(web)* replay the DFU transcripts through a mocked WebUSB device ([#28](https://github.com/AlixANNERAUD/nanoflash/pull/28))
+
 ## [0.3.0](https://github.com/AlixANNERAUD/nanoflash/compare/v0.2.0...v0.3.0) - 2026-12-14
 
 ### Added

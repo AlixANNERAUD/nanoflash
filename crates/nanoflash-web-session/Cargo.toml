@@ -14,8 +14,8 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-nanoflash-session = { path = "../nanoflash-session", version = "0.3.0" }
-nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.3.0" }
+nanoflash-session = { path = "../nanoflash-session", version = "0.3.1" }
+nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.3.1" }
 # Pinned: the wasm-bindgen command of mise.toml must be of this exact version.
 wasm-bindgen = { version = "=0.2.130", default-features = false }
 js-sys = { version = "0.3.107", default-features = false }
