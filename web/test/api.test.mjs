@@ -386,7 +386,7 @@ test("an unknown protocol names the six", async () => {
     String(input) === `${BASE}/unknown-protocol.json` ? new Response(JSON.stringify(manifest)) : served(input);
   const error = await rejection(prepare(`${BASE}/unknown-protocol.json`));
   assert.equal(error.kind, "manifest");
-  assert.match(error.message, /"espressif", "samba", "stk500v1", "stk500v2", "avr109" or "dfu", found "swd"/);
+  assert.match(error.message, /"espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu" or "picoboot", found "swd"/);
 });
 
 test("flashes an Uno and reports where its bootloader starts", async () => {

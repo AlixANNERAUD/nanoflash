@@ -4,9 +4,10 @@
 //! (`espressif`, `samba`, or `avr` for STK500v1, STK500v2 and AVR109), it also exports `flash`
 //! and `detect`, which run that backend over Web Serial. The module with the feature `uf2` has no
 //! backend: it exports `buildUf2`, which builds a UF2 file for the user to copy to the drive of a
-//! UF2 bootloader. The module with the feature `dfu` exports `flash` and `detect` for a USB DFU
-//! device (the system bootloader of an STM32 chip), over WebUSB: they take a `USBDevice` where the
-//! other modules take a `SerialPort`. Values cross as plain JavaScript objects in the serde form of the library (snake_case fields, kebab-case `kind`). A failure is
+//! UF2 bootloader. The modules with the feature `dfu` (USB DFU, the system bootloader of an STM32
+//! chip) and `picoboot` (the boot ROM of an RP2350) export `flash` and `detect` over WebUSB: they
+//! take a `USBDevice` where the other modules take a `SerialPort`. Values cross as plain JavaScript
+//! objects in the serde form of the library (snake_case fields, kebab-case `kind`). A failure is
 //! thrown as the serde form of a [`nanoflash::Error`] with its `message` (the text to show) and
 //! its `class` (`input`, `device` or `verification`); a malformed argument of these functions is
 //! `{ kind: "invalid-argument", message, class: "input" }`.
@@ -147,7 +148,8 @@ pub fn write_layout(
     feature = "samba",
     feature = "avr",
     feature = "uf2",
-    feature = "dfu"
+    feature = "dfu",
+    feature = "picoboot"
 ))]
 mod source {
     //! Reading the files of a manifest through a JavaScript function.
@@ -218,7 +220,8 @@ mod source {
     feature = "espressif",
     feature = "samba",
     feature = "avr",
-    feature = "dfu"
+    feature = "dfu",
+    feature = "picoboot"
 ))]
 mod session {
     //! What the functions `flash` and `detect` of every backend share: the options, the progress
@@ -411,14 +414,16 @@ mod device {
     }
 }
 
-#[cfg(feature = "dfu")]
+#[cfg(any(feature = "dfu", feature = "picoboot"))]
 mod usb {
-    //! Flashing and detecting a USB DFU device over WebUSB.
+    //! Flashing and detecting a USB DFU device, or an RP2350 over PICOBOOT, over WebUSB.
 
     use js_sys::Function;
     use nanoflash::Error;
+    #[cfg(feature = "picoboot")]
+    use nanoflash::flash::detect_picoboot;
     use nanoflash::flash::{BackendOptions, FlashOptions, Hooks, detect_usb, flash_usb};
-    use nanoflash::manifest::Manifest;
+    use nanoflash::manifest::{Manifest, Protocol};
     use nanoflash::transport::DeviceFilter;
     use nanoflash::web_usb::{WebUsbDevice, WebUsbProvider, close_device};
     use serde::Deserialize;
@@ -454,6 +459,9 @@ mod usb {
         /// The USB identities that the device shows in the DFU mode, for an application that
         /// `detect` detaches: `[{"vendor": "0x0483", "product": "0xdf11"}]`.
         bootloader_devices: Vec<DeviceFilter>,
+        /// `"picoboot"` finds the interface of the boot ROM of an RP2350 whatever its USB
+        /// identity is. Without a protocol, the USB identity tells it.
+        protocol: Option<Protocol>,
     }
 
     /// Opens `device`, the `USBDevice` given by the page.
@@ -472,7 +480,7 @@ mod usb {
         }
     }
 
-    /// Flashes the board of `manifest` (JSON text) that the DFU device `device` is.
+    /// Flashes the board of `manifest` (JSON text) that the USB device `device` is.
     ///
     /// `options` is `{"board_identifier": null, "erase_all": false, "verify": true}`;
     /// `read_file(path)` gives the bytes of a file the manifest names, as written there;
@@ -515,13 +523,14 @@ mod usb {
             .map_err(|error| failure(&error))
     }
 
-    /// Tells what the DFU device `device` is. Nothing is transferred.
+    /// Tells what the USB device `device` is. Nothing is transferred.
     ///
-    /// `options` is `{"bootloader_devices": []}`. A device that runs its application is detached
-    /// into the DFU mode to be identified, then reset into its application: its DFU identity is
-    /// a device that the user has to choose again, so the detach needs `bootloader_devices` that
-    /// the page was granted. Returns the chip information: the chip is `stm32` for a DfuSe device
-    /// and `dfu` for a DFU 1.1 device. The device and every device opened on the way are closed
+    /// `options` is `{"bootloader_devices": [], "protocol": null}`. An RP2350 stays in BOOTSEL
+    /// mode. A DFU device that runs its application is detached into the DFU mode to be
+    /// identified, then reset into its application: its DFU identity is a device that the user has
+    /// to choose again, so the detach needs `bootloader_devices` that the page was granted.
+    /// Returns the chip information: the chip is `rp2350` for an RP2350, `stm32` for a DfuSe
+    /// device and `dfu` for a DFU 1.1 device. The device and every device opened on the way are closed
     /// before returning.
     #[wasm_bindgen]
     pub async fn detect(
@@ -538,7 +547,14 @@ mod usb {
         let mut progress = JsProgress { callback: progress };
         let outcome = async {
             let opened = open(&device).await?;
-            detect_usb(opened, &mut provider, &backend, &mut progress).await
+            match options.protocol {
+                #[cfg(feature = "picoboot")]
+                Some(Protocol::Picoboot) => detect_picoboot(opened, &mut progress).await,
+                None | Some(Protocol::Dfu) => {
+                    detect_usb(opened, &mut provider, &backend, &mut progress).await
+                }
+                Some(protocol) => Err(Error::ProtocolNotEnabled { protocol }),
+            }
         }
         .await;
         close(&device, &provider).await;

@@ -25,6 +25,15 @@ function hexNumber(word, line) {
 /** The interface of a device in the DFU mode: class 0xfe, subclass 1, protocol 2. */
 export const DFU_MODE_INTERFACE = { interfaceClass: 0xfe, interfaceSubclass: 1, interfaceProtocol: 2 };
 
+/**
+ * The interfaces of the boot ROM of an RP2350 in BOOTSEL mode: the mass storage of its drive, then
+ * PICOBOOT with its two bulk endpoints.
+ */
+export const BOOTSEL_INTERFACES = [
+  { interfaceClass: 0x08, interfaceSubclass: 0x06, interfaceProtocol: 0x50, endpoints: [0x02, 0x81] },
+  { interfaceClass: 0xff, interfaceSubclass: 0, interfaceProtocol: 0, endpoints: [0x03, 0x84] },
+];
+
 /** `kind recipient request value index` as the setup of WebUSB. */
 function parseSetup(words, line) {
   const [kind, recipient, request, value, index] = words;
@@ -40,8 +49,9 @@ function parseSetup(words, line) {
   };
 }
 
+/** Whether `left`, the setup of an event, is `right`. The event of a bulk transfer has none. */
 function sameSetup(left, right) {
-  return Object.keys(left).every((key) => left[key] === right[key]);
+  return left !== undefined && Object.keys(left).every((key) => left[key] === right[key]);
 }
 
 function describeSetup(setup) {
@@ -90,8 +100,25 @@ export function parseUsbTranscript(text) {
         event.alternate = Number(more[1]);
       } else if (action === "reset") {
         event.kind = "reset";
+      } else if (action === "bulk-in") {
+        event.kind = "in";
+        event.endpoint = hexNumber(more[0], line);
+        if (more[1] !== "len" || !/^[0-9]+$/.test(more[2] ?? "")) {
+          throw new Error(`transcript line ${line}: expected \`len\` and a length`);
+        }
+        event.length = Number(more[2]);
+      } else if (action === "bulk-out") {
+        event.kind = "out";
+        event.endpoint = hexNumber(more[0], line);
+        const data = more.slice(1).join(" ");
+        event.tokens = data === "" ? [] : parseHost(data, line);
+      } else if (action === "clear-halt") {
+        event.kind = "clear-halt";
+        event.endpoint = hexNumber(more[0], line);
       } else {
-        throw new Error(`transcript line ${line}: a \`>\` line needs in, out, select or reset`);
+        throw new Error(
+          `transcript line ${line}: a \`>\` line needs in, out, select, reset, bulk-in, bulk-out or clear-halt`,
+        );
       }
     } else if (trimmed.startsWith("<")) {
       event.kind = "answer";
@@ -139,7 +166,7 @@ export function parseUsbTranscript(text) {
 
 /**
  * A `USBDevice` whose configuration has these interfaces (`interfaceNumber` from 0), each with
- * `settings` alternate settings (1 by default).
+ * `settings` alternate settings (1 by default) and the bulk endpoints `endpoints`.
  */
 class MockUsbDevice {
   constructor(session, identity, interfaces) {
@@ -150,8 +177,9 @@ class MockUsbDevice {
     this.opened = false;
     const configuration = {
       configurationValue: 1,
-      interfaces: interfaces.map(({ settings = 1, ...alternate }, number) => ({
+      interfaces: interfaces.map(({ settings = 1, endpoints = [], ...alternate }, number) => ({
         interfaceNumber: number,
+        endpoints,
         claimed: false,
         alternates: Array.from({ length: settings }, (_, setting) => ({ alternateSetting: setting, ...alternate })),
       })),
@@ -180,6 +208,10 @@ class MockUsbDevice {
     this.session.log.push(`claim ${number}`);
     const entry = this.configuration?.interfaces.find((candidate) => candidate.interfaceNumber === number);
     if (entry === undefined) throw new DOMException("The interface number is not valid.", "NotFoundError");
+    // Chromium keeps the mass storage interfaces for the system.
+    if (entry.alternates[0].interfaceClass === 0x08) {
+      throw new DOMException("The requested interface implements a protected class.", "SecurityError");
+    }
     entry.claimed = true;
     // The transport selects no setting of an interface that has one, so the claim is the whole
     // `select` of the transcript.
@@ -210,6 +242,39 @@ class MockUsbDevice {
     }
   }
 
+  /** The rule of WebUSB for an endpoint: it must be in a claimed interface. */
+  assertEndpoint(address) {
+    const claimed = this.configuration?.interfaces.filter((entry) => entry.claimed) ?? [];
+    if (!claimed.some((entry) => entry.endpoints.includes(address))) {
+      throw new DOMException("The endpoint is not part of a claimed interface.", "NotFoundError");
+    }
+  }
+
+  async transferIn(number, length) {
+    const address = number | 0x80;
+    this.assertEndpoint(address);
+    return this.session.call(this, "in", `bulk-in ${hex(address)} len ${length}`, (event) => {
+      return event.endpoint === address && event.length === length;
+    });
+  }
+
+  async transferOut(number, data) {
+    this.assertEndpoint(number);
+    // WebUSB takes a buffer or a view, also for a packet without data.
+    const sent = [...new Uint8Array(data.buffer ?? data, data.byteOffset ?? 0, data.byteLength)];
+    return this.session.call(this, "out", `bulk-out ${hex(number)} ${sent.map(hex).join(" ")}`, (event) => {
+      return event.endpoint === number && this.session.matches(event.tokens, sent);
+    }, sent.length);
+  }
+
+  async clearHalt(direction, number) {
+    const address = direction === "in" ? number | 0x80 : number;
+    this.assertEndpoint(address);
+    return this.session.call(this, "clear-halt", `clear-halt ${hex(address)}`, (event) => {
+      return event.endpoint === address;
+    });
+  }
+
   async controlTransferIn(setup, length) {
     this.assertClaimed(setup);
     return this.session.call(this, "in", `in ${describeSetup(setup)} len ${length}`, (event) => {
@@ -234,10 +299,11 @@ class MockUsbDevice {
  * `usb` is the object to install as `navigator.usb`: `getDevices()`
  * gives the granted devices (the first one, then the one that a `! reopen` makes appear), and
  * `requestDevice(options)` calls `onRequestDevice(options)` and gives its result, else the first
- * device. `log` holds the calls that are not transfers (`open`, `claim 0`, `select 0 1`,
+ * device. With `pendingTimeouts`, a transfer that ends with `! timeout` never settles, as in a
+ * browser, which has no timeout and no way to cancel a transfer. `log` holds the calls that are not transfers (`open`, `claim 0`, `select 0 1`,
  * `close`).
  */
-export function mockUsb(transcriptText, { interfaces = [DFU_MODE_INTERFACE], onRequestDevice } = {}) {
+export function mockUsb(transcriptText, { interfaces = [DFU_MODE_INTERFACE], onRequestDevice, pendingTimeouts = false } = {}) {
   const { identity, events } = parseUsbTranscript(transcriptText);
   if (identity === null) throw new Error("the transcript has no `! identity` line");
   let next = 0;
@@ -299,7 +365,7 @@ export function mockUsb(transcriptText, { interfaces = [DFU_MODE_INTERFACE], onR
           resolve({ status: "stall" });
         } else if (outcome?.kind === "timeout") {
           next += 1;
-          reject(new DOMException("A transfer error has occurred.", "NetworkError"));
+          if (!pendingTimeouts) reject(new DOMException("A transfer error has occurred.", "NetworkError"));
         } else if (outcome?.kind === "disconnect") {
           next += 1;
           device.opened = false;

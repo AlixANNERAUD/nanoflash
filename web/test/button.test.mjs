@@ -7,7 +7,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 import { fastPolls, installFetch, installNavigator, installUsbNavigator, repositoryFile } from "./environment.mjs";
 import { mockPort } from "./mock-serial.mjs";
-import { mockUsb } from "./mock-usb.mjs";
+import { BOOTSEL_INTERFACES, mockUsb } from "./mock-usb.mjs";
 
 const BASE = "https://boards.test/boards";
 const NODE_GLOBALS = [
@@ -495,6 +495,21 @@ test("flashes a DFU board with the device the user chose", async () => {
   assert.equal(done.length, 1);
   assert.equal(done[0].detail.verified, true);
   assert.equal(seen.filter((event) => event.type === "nanoflash-error").length, 0);
+});
+
+test("flashes an RP2350 in BOOTSEL mode with the device the user chose", async () => {
+  const mock = mockUsb(
+    repositoryFile("crates/nanoflash/tests/transcripts/picoboot/rp2350-flash.txt"),
+    { interfaces: BOOTSEL_INTERFACES },
+  );
+  restoreNavigator = installUsbNavigator(mock.usb);
+  mount("rp2350-picoboot.json");
+  await waitFor("ready");
+  part("button").click();
+  await waitFor("done");
+  mock.finish();
+  assert.deepEqual(mock.requests, [{ filters: [{ vendorId: 0x2e8a, productId: 0x000f }] }]);
+  assert.match(part("message").textContent, /^Done: pico-2 was written and restarted\.$/);
 });
 
 test("a closed device chooser returns to ready", async () => {
