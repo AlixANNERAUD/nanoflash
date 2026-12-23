@@ -1,17 +1,20 @@
 import { NanoflashError, fromWasm, isTrap } from "./errors.js";
-import type { ModuleName, Protocol, SerialPortLike } from "./types.js";
+import type { ModuleName, Protocol, SerialPortLike, UsbDeviceLike } from "./types.js";
+
+/** What a call of a module holds open: a Web Serial port or a WebUSB device. */
+export type Transport = SerialPortLike | UsbDeviceLike;
 
 /** The WebAssembly module of a protocol. */
 export interface BackendModule {
   flash(
     manifest: string,
-    port: SerialPortLike,
+    port: Transport,
     options: string,
     readFile: (path: string) => Promise<Uint8Array>,
     progress: (event: unknown) => void,
   ): Promise<unknown>;
   detect(
-    port: SerialPortLike,
+    port: Transport,
     options: string,
     progress: (event: unknown) => void,
   ): Promise<unknown>;
@@ -27,6 +30,7 @@ const MODULES: Readonly<Record<Protocol, ModuleName>> = {
   stk500v1: "avr",
   stk500v2: "avr",
   avr109: "avr",
+  dfu: "dfu",
 };
 
 /** The WebAssembly module that speaks `protocol`: `avr` for the three AVR protocols. */
@@ -39,6 +43,7 @@ const modules: Partial<Record<ModuleName, () => Promise<WasmModule>>> = {
   espressif: () => import("./wasm/nanoflash_espressif.js"),
   samba: () => import("./wasm/nanoflash_samba.js"),
   avr: () => import("./wasm/nanoflash_avr.js"),
+  dfu: () => import("./wasm/nanoflash_dfu.js"),
 };
 
 // By module name, so that the protocols of one module share its instance.
@@ -88,8 +93,8 @@ export function loadBackend(protocol: Protocol): Promise<BackendModule> {
 
 const CLOSE_TIMEOUT_MS = 3000;
 
-/** Closes `port`, ignoring errors and not waiting more than a few seconds. */
-export async function closePort(port: SerialPortLike): Promise<void> {
+/** Closes `port` (or a USB device), ignoring errors and not waiting more than a few seconds. */
+export async function closePort(port: Transport): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -114,7 +119,7 @@ export async function closePort(port: SerialPortLike): Promise<void> {
 export async function settle(
   error: unknown,
   key: string,
-  ports: readonly SerialPortLike[] = [],
+  ports: readonly Transport[] = [],
 ): Promise<NanoflashError> {
   if (!isTrap(error)) return fromWasm(error);
   await Promise.all(ports.map(closePort));
@@ -171,7 +176,7 @@ function watchTraps(listener: (error: unknown) => void): () => void {
  */
 export async function guard<T>(
   key: string,
-  ports: readonly SerialPortLike[],
+  ports: readonly Transport[],
   call: () => Promise<T>,
 ): Promise<T> {
   let stop = () => {};

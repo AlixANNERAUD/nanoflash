@@ -1,11 +1,17 @@
 import { NanoflashError } from "./errors.js";
-import { prepare, requestPort } from "./flash.js";
+import { prepare, requestDevice, requestPort } from "./flash.js";
 import type { Prepared } from "./flash.js";
 import { isSupported } from "./convert.js";
-import type { FlashReport, ProgressEvent, SerialPortLike } from "./types.js";
+import type { FlashReport, ProgressEvent, SerialPortLike, TransportKind, UsbDeviceLike } from "./types.js";
 
 const UNSUPPORTED =
   "This browser cannot reach serial ports. Use Chrome or Edge on a computer, or the nanoflash command line.";
+
+const MIXED_TRANSPORTS =
+  "This button needs a manifest with serial boards only or USB boards only. Use the package to flash a manifest with both.";
+
+const UNSUPPORTED_USB =
+  "This browser cannot reach USB devices. Use Chrome or Edge on a computer, or the nanoflash command line.";
 
 const STYLE = `
 :host { display: inline-block; font-family: var(--nanoflash-font, inherit); }
@@ -34,7 +40,8 @@ const CATERINA =
 /** What the done state says: the board, whether it was verified, and every warning. */
 function summary(report: FlashReport): string {
   const unverified = report.warnings.find(
-    (warning) => warning.kind === "not-verified-in-secure-download-mode",
+    (warning) =>
+      warning.kind === "not-verified-in-secure-download-mode" || warning.kind === "not-verified-dfu",
   );
   const lines = [
     report.verified
@@ -48,7 +55,9 @@ function summary(report: FlashReport): string {
 }
 
 function chooserClosed(error: unknown): boolean {
-  return error instanceof NanoflashError && error.kind === "no-port-chosen";
+  return (
+    error instanceof NanoflashError && (error.kind === "no-port-chosen" || error.kind === "no-device-chosen")
+  );
 }
 
 /** An install button for a manifest: `<nanoflash-button manifest="firmware/manifest.json">`. */
@@ -132,7 +141,7 @@ export class NanoflashButton extends HTMLElement {
   async #load(): Promise<void> {
     const generation = ++this.#generation;
     this.#prepared = undefined;
-    if (!isSupported()) {
+    if (!isSupported("serial") && !isSupported("usb")) {
       this.#render("unsupported", UNSUPPORTED);
       return;
     }
@@ -145,6 +154,17 @@ export class NanoflashButton extends HTMLElement {
     try {
       const prepared = await prepare(manifest);
       if (generation !== this.#generation) return;
+      // The button asks for one kind of device. With both, `prepared.flash` would need a board
+      // identifier, a port or a device, which the button does not have.
+      if (prepared.transports.length > 1) {
+        this.#fail(new NanoflashError("transport-required", "input", MIXED_TRANSPORTS));
+        return;
+      }
+      const [transport] = prepared.transports;
+      if (transport !== undefined && !isSupported(transport)) {
+        this.#render("unsupported", transport === "usb" ? UNSUPPORTED_USB : UNSUPPORTED);
+        return;
+      }
       this.#prepared = prepared;
       this.#render("ready", "");
     } catch (error) {
@@ -153,9 +173,18 @@ export class NanoflashButton extends HTMLElement {
     }
   }
 
-  #options(port?: SerialPortLike): Parameters<Prepared["flash"]>[0] {
+  /** How the boards of the manifest reach the page: the button works with one transport. */
+  #transport(): TransportKind {
+    return this.#prepared?.transports[0] ?? "serial";
+  }
+
+  #options(chosen?: SerialPortLike | UsbDeviceLike): Parameters<Prepared["flash"]>[0] {
     return {
-      ...(port === undefined ? {} : { port }),
+      ...(chosen === undefined
+        ? {}
+        : this.#transport() === "usb"
+          ? { device: chosen as UsbDeviceLike }
+          : { port: chosen as SerialPortLike }),
       eraseAll: this.hasAttribute("erase-all") || this.#checkbox.checked,
       onProgress: (event: ProgressEvent) => {
         this.#progress.value = event.total === 0 ? 0 : (event.done * 100) / event.total;
@@ -181,10 +210,11 @@ export class NanoflashButton extends HTMLElement {
     const prepared = this.#prepared;
     if (prepared === undefined) return;
     this.#bootloader.disabled = true;
-    void requestPort(prepared.bootloaderFilters).then(
-      (port) => {
+    const usb = this.#transport() === "usb";
+    void (usb ? requestDevice(prepared.usbBootloaderFilters) : requestPort(prepared.bootloaderFilters)).then(
+      (chosen) => {
         this.#bootloader.disabled = false;
-        this.#run(prepared.flash(this.#options(port)));
+        this.#run(prepared.flash(this.#options(chosen)));
       },
       (error: unknown) => {
         this.#bootloader.disabled = false;
