@@ -275,6 +275,18 @@ the search of a buffer of 64 KiB fast when a device sends a lot of text. Without
 tables the classes are ASCII classes, which suit prompts and logs, and the pattern matches bytes,
 so text that is not UTF-8 cannot make a search fail.
 
+**The module of the browser.** The session is the module `session` of the browser package. It has a
+crate of its own, `nanoflash-web-session`, and not a feature of `nanoflash-web`. The modules of
+`nanoflash-web` all export the layout functions. The first try, `session` as a feature of that
+crate, gave a module of 286171 bytes once compressed, over the budget of 256000 bytes. The module
+of the new crate has no layout code and is 186066 bytes. A page that does not use a session does
+not load it.
+
+The page calls one method at a time on the object of the module, because a method that waits holds
+the object. The class `Session` of the package queues the calls, so that a page can call
+`send`, `expect` and `send` again without waiting, and the calls run in the order made. A call that
+fails does not stop the calls after it.
+
 **Where the session code is.** `Session` is generic over `SerialPort` and `Clock` and works in the
 browser and on the host. The monitor of the command already owns the port and its loop, so the
 command cannot hand the port to a `Session`. The rules of a match are in `Receiver`, a type that

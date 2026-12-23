@@ -1,0 +1,27 @@
+[package]
+name = "nanoflash-web-session"
+version = "0.1.0"
+edition.workspace = true
+# The same minimum supported Rust version as nanoflash-web.
+rust-version = "1.95"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The WebAssembly module of the nanoflash web package for scripted serial sessions over Web Serial."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nanoflash-session = { path = "../nanoflash-session", version = "0.3.0" }
+nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.3.0" }
+# Pinned: the wasm-bindgen command of mise.toml must be of this exact version.
+wasm-bindgen = { version = "=0.2.130", default-features = false }
+js-sys = { version = "0.3.107", default-features = false }
+wasm-bindgen-futures = { version = "0.4.80", default-features = false }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+
+[lints]
+workspace = true

@@ -53,6 +53,23 @@ button.addEventListener("click", async () => {
 });
 ```
 
+## Script a serial session
+
+`openSession` opens a serial port for a script: send text, wait for a regular expression, and
+answer a prompt only when the device is quiet. A separate WebAssembly module, loaded when you call
+it.
+
+```ts
+import { openSession } from "nanoflash";
+
+// Inside a click handler: asks the user to choose a port.
+const session = await openSession({ baudRate: 115200 });
+// Answers the last login prompt once, after the device is quiet for 500 ms.
+await session.answerWhenQuiet("login: ", "root\r", { quietMs: 500, timeoutMs: 60_000 });
+const { matched } = await session.expect("Linux \\S+", { timeoutMs: 5000 });
+await session.close();
+```
+
 ## Documentation
 
 - [Use the browser package](https://alixanneraud.github.io/nanoflash/how-to/use-the-browser-package.html):

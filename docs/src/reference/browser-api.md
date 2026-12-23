@@ -17,6 +17,7 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 | `writeLayout(text, format, name?, options?): Promise<Uint8Array>` | Writes a table: `"espressif"`, `"mbr"`, `"linker"` or `"constants"`. |
 | `buildUf2(manifestUrl, options?): Promise<Uf2File>` | Builds the UF2 file of a board with the protocol `uf2`: `options.boardIdentifier` names the board and `options.flashSize` the flash size of a `detect` layout. Gives `{ bytes, fileName }`. Uses the module `uf2`, which has no serial transport. |
 | `downloadUf2(file): void` | Offers a `Uf2File` as a download. Call it from a click handler. The user copies the file to the drive of the board, because a browser cannot write to it. |
+| `openSession(options?): Promise<Session>` | Opens a serial port for a scripted session. Without `options.port`, asks the user to choose one, before its first `await`. Uses the module `session`. See [Sessions](#sessions). |
 | `loadBackend(protocol): Promise<BackendModule>` | Imports the WebAssembly module of a protocol. |
 | `NanoflashError` | The class of every failure. |
 | `camelize`, `fromWasm` | Helpers that turn the values of the library into the types of the package. |
@@ -112,6 +113,46 @@ instead of its minimum. On a layout with a fixed size it is a `layout` error, an
 not parse is an `invalid-argument` error. `checkLayout` still checks the images against the
 partitions on the minimum flash. For a size above the minimum, `writeLayout` fails with a `table`
 error for `linker` and `constants`.
+
+## Sessions
+
+A session sends text to a device and waits for what it answers. It has the rules of
+[Sessions](library.md#sessions) of the library: the same engine, compiled to the WebAssembly
+module `session`, which is a module of its own (about 186000 bytes once compressed with `gzip
+-9`). The module loads when `openSession` runs.
+
+| Option of `openSession` | Value |
+| --- | --- |
+| `port` | The port to use. Without it, the user is asked to choose one. |
+| `baudRate` | The baud rate of the port. Default 115200. |
+| `bufferLimit` | The most bytes of received text that the session keeps, from 1 KiB to 16 MiB (a value outside is moved to the nearest). Default 64 KiB. When the device sends more without a match, the oldest bytes are dropped. |
+
+| Method of `Session` | Role |
+| --- | --- |
+| `send(text): Promise<void>` | Sends the text as UTF-8. |
+| `sendBytes(bytes): Promise<void>` | Sends the bytes unchanged. |
+| `expect(pattern, { timeoutMs? }): Promise<SessionMatch>` | Waits until the pattern matches the text that the device sent since the last match. The text up to the end of the match leaves the buffer. `timeoutMs` is from 1 to 604800000, default 10000. |
+| `answerWhenQuiet(prompt, answer, { quietMs?, timeoutMs? }): Promise<SessionMatch>` | Waits until the device sent no byte for `quietMs` (default 500), counted from the latest of the start of the call and the last byte, then sends `answer`, but only when the last match of `prompt` ends the text that the device sent (white space can follow it). A stale prompt, followed by more text, is not answered: the call waits for a new prompt. All the received text leaves the buffer, so a prompt is never answered twice and an earlier prompt is never answered. |
+| `close(): Promise<void>` | Closes the port, after the calls that run. A closed session refuses every call with `session-closed`. |
+
+`SessionMatch` has `before` (the text before the match, since the last match), `matched` and
+`groups` (the text of each group, `null` for a group that did not take part).
+
+- The calls run one after the other, in the order made, also when the page does not wait for each
+  one. A call that fails does not stop the calls after it.
+- A pattern is a string with the syntax of the Rust crate `regex`, and it matches bytes, with
+  ASCII classes only. A JavaScript `RegExp` object is not accepted, and the syntax differs from
+  the syntax of JavaScript.
+- A pattern can match a part of a text that the device has not finished to send. Match a delimiter
+  after a value, such as `\r\n`.
+  A pattern that is not valid is the error `pattern` (class `input`).
+- Between two calls, nobody reads the port: the browser keeps what the device sends, and the next
+  call reads it.
+- The errors are `NanoflashError` with the `kind` `timeout` (the details name the `pattern`, the
+  `timeoutMs` and the `received` text, at most 512 bytes), `disconnected`, `pattern`,
+  `transport`, `clock-stopped`, `out-of-memory`, `invalid-argument` (a time that is not a number of milliseconds
+  from 1 to 604800000) and `session-closed`. Their class is `device`, except `pattern`,
+  `invalid-argument` and `session-closed`, which are `input`.
 
 ## `NanoflashError`
 
