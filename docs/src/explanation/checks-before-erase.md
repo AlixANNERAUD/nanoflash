@@ -73,6 +73,18 @@ Arduino never sends it. On AVR, "erased" means "programmed with `0xFF`".
   `--erase-all` erased every page first. A flash that breaks the order is refused before anything
   is written.
 
+### PICOBOOT
+
+The RP2350 erases sectors of 4 KiB. nanoflash erases the sectors of each image, the last one whole,
+and refuses a layout in which another partition starts in that last sector. The boot ROM does not
+tell the size of the flash, so `--erase-all` and the checks use the size of the layout. `connect`
+reports the limit of the boot ROM as `writable_to` (16 MiB by default), and `--erase-all` stops there.
+
+After these checks and before the first erase, the backend reads the flash and compares it with
+itself. A chip that repeats itself before the end of the plan is smaller than the layout says, and
+the flash is refused. The guide [Flash an RP2350 board](../how-to/flash-an-rp2350-board.md#the-size-of-the-flash)
+has the limits of this check.
+
 ## Layouts that detect the flash size
 
 A layout with `size = "detect"` describes partitions that grow or move with the flash of the chip.

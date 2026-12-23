@@ -13,9 +13,9 @@ choices.
 - One asynchronous code path for every backend, running natively and in WebAssembly over a
   transport trait.
 - Backends, in order: Espressif ROM loader, SAM-BA (with the Arduino dialect of bossac), the
-  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU (done, in the
-  command and in the browser, checked against a simulator only), then CMSIS-DAP
-  (in the command only) and Nordic serial DFU. UF2 bootloaders are a copy step, not a backend.
+  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU and
+  PICOBOOT for the RP2350 (both done, in the command and in the browser, checked against a simulator
+  only), then CMSIS-DAP (in the command only) and Nordic serial DFU. UF2 bootloaders are a copy step, not a backend.
 - Binary, Intel HEX and ELF images for every backend.
 - A `build` feature, so that the `build.rs` of a firmware reads the same layout file: one source of
   truth.
@@ -96,6 +96,7 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 | Espressif partition table | `md-5` | About 100 lines: 32-byte entries and the MD5 row. `esp-idf-part` (needs `std`, `regex`, `deku`) is a test-only dependency that reads the output back. |
 | MBR | `mbrman` (optional, feature `table-mbr`): the header and entry structures and the byte layout of the 512-byte record | About 130 lines: the choice of the entries, the checks and the CHS and LBA values. A test reads the output back with `mbrman`. |
 | USB DFU | `dfu-core` as a test-only reference, not at run time (see "USB devices" below) | The DFU 1.1 and DfuSe engine in its own `no_std` crate, over the USB transport traits. |
+| PICOBOOT | none: the crates on crates.io need `std` or libusb (see "PICOBOOT" below) | The commands, the recovery after an error and the backend in `nanoflash-picoboot`, over the USB transport traits. The boot ROM of the RP2350 and picotool (BSD-3-Clause) are behaviour references only. |
 | UF2 | none: `uftwo` is MPL-2.0, its writer needs `std` and its functions can panic; `uf2_block` has one release, from 2020. `uf2-decode` is a test-only dependency that reads our files back. | Encoder, decoder, family table, `INFO_UF2.TXT` reader and drive traits in `nanoflash-uf2`. TinyUF2, the Adafruit nRF52 bootloader and the Pico SDK are behaviour references only. |
 | CMSIS-DAP (later) | `probe-rs` natively; none in the browser | Glue in the command. |
 
@@ -182,7 +183,7 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
 - The browser package has one WebAssembly module `dfu` for both DFU 1.1 and DfuSe, and no browser
   `read`: the first need is to flash, and the module stays below the size limit. The module
   takes a `USBDevice`, where the serial modules take a `SerialPort`. The module `dfu` has about
-  2800 bytes left under the limit of 256000 bytes (compressed with `gzip -9`), so a browser `read`
+  2200 bytes left under the limit of 256000 bytes (compressed with `gzip -9`), so a browser `read`
   needs size work or a module of its own first.
 - `Prepared` carries the USB filters (`usbFilters`, `usbBootloaderFilters`) next to the serial
   filters, because a page must call `requestDevice` before its first `await`. A manifest with
@@ -223,6 +224,56 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
   that attempt is a message.
 - UF2 stays outside the `Backend` trait, as the section "UF2 is an image format and a copy step"
   below says.
+
+### PICOBOOT
+
+- The engine is our own code, in the `no_std` crate `nanoflash-picoboot`. `picoboot-rs` 0.3 needs
+  `rusb`, and so libusb, a C library. `picoboot` 0.4 with `picoboot-nusb` 0.1 has no C code, but it
+  needs `std`, its transport waits with blocking calls, and it detaches kernel drivers. A browser
+  cannot run it, and a second engine for the browser is an anti-goal.
+- PICOBOOT is a backend of the `Backend` trait, and the drive of BOOTSEL mode is not used. PICOBOOT
+  has an erase, a write, a read and a start of the application, so nanoflash can verify what it
+  wrote. The drive has none of these.
+- The RP2350 only. The boot ROM of the RP2040 has other commands to start the application and needs
+  more steps before a write. nanoflash writes an RP2040 through its drive, and the error says so.
+- The engine sends `EXIT_XIP` before the first command and after each reset of the interface. The
+  datasheet says that this command does nothing on the RP2350. In the source of the boot ROM it
+  connects the flash again and ends an abort of the flash. The configuration of the device sets this
+  abort, and so does `INTERFACE_RESET` while a command is in progress. Until it ends, an erase and a
+  write change nothing and end with `PICOBOOT_OK`, and a read gives zeros.
+- The engine reads the version of the boot ROM before it takes the exclusive access. This access
+  makes the drive of the board refuse each write until a release or a reset of the interface, and
+  closing the device does neither. A refused RP2040 must keep its drive, because the error tells the
+  user to use it. `detect_picoboot` releases the access at the end.
+- The boot ROM does not tell the size of the flash, and the backend reports none. It does not guess
+  one: a wrong size would pass the checks. The layout gives it. `GET_INFO` tells `FLASH_DEVINFO`, the
+  limit of the addresses, which is 16 MiB when nobody wrote it in the OTP memory. The backend reports
+  it as `writable_to`, because as a size it would make a `detect` layout grow to 16 MiB.
+- Before the first erase the backend compares the flash with itself, to find a chip that is smaller
+  than the plan. It compares 16 sectors at a distance of each power of two. A repeat counts only when
+  the same 16 sectors also repeat at each larger power of two up to 16 MiB, so that two slots with
+  the same image are not one. Sectors of one repeated byte are no evidence.
+- After a good write the engine sends `REBOOT2` with the type `FLASH_UPDATE` and the lowest address
+  that it wrote, as the drive of the boot ROM does. With the type `NORMAL`, a chip with two slots
+  could start the old one. The address of no slot gives a normal start. After an error, or when
+  nothing was written, the type is `NORMAL`.
+- A command that fails halts both endpoints. The engine reads the status of the command, clears the
+  halts, resets the interface, sends `EXIT_XIP` and takes the exclusive access again. It tries a
+  command again, at most 3 times in all, only when the status does not tell a failure. Each command
+  that it repeats gives the same result when it runs twice. A browser cannot cancel a transfer that
+  passed its timeout, and that transfer would take the end of the next try: the engine then stops at
+  the first timeout. `REBOOT2` is sent once.
+- The transports send no `SET_INTERFACE` for an interface that has one alternate setting. USB 2.0
+  (9.4.10) allows a device to stall this request, and the boot ROM of the RP2350 does. Linux ignores
+  the stall, and other hosts can report it.
+- `detect_usb` knows the boot ROM by its USB identity. The OTP memory can change this identity, so
+  `detect_picoboot` takes any device and finds the interface by its class (`0xFF`, subclass 0,
+  protocol 0).
+- The error `not-usb-protocol` exists only with the feature `dfu` or `picoboot`, so that the other
+  WebAssembly modules do not grow.
+- A UF2 file for the RP2350 names an architecture. nanoflash cannot tell which one the chip runs, so
+  it takes a file with one image family and refuses a file with several. It also refuses a file with
+  an image and blocks of the family data: the reader takes one family, and the data would be lost.
 
 In the browser, a device that comes back under another USB identity is reachable without a user
 gesture only if permission was granted earlier. The web component asks for the application and
@@ -360,8 +411,8 @@ The work came in stacked deliverables, one pull request each:
    release has not happened yet.
 
 Next, in this order unless the order changes: the GPT writer and file system images, CMSIS-DAP,
-Nordic serial DFU. USB DFU is done in the library, the command and the browser (WebUSB), and
-checked against a simulator only. UF2 is done in the library and the command. In the browser it
+Nordic serial DFU. USB DFU and PICOBOOT are done in the library, the command and the browser
+(WebUSB), and checked against a simulator only. UF2 is done in the library and the command. In the browser it
 builds a file for a download. Writing it through the File System Access API (the user picks the
 drive once) needs tests on hardware first.
 

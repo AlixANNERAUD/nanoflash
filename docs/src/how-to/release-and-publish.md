@@ -42,11 +42,11 @@ run for a release is called by `release.yml` itself.
 
 ## The crates of the library
 
-The library is the facade `nanoflash` and fifteen crates behind it (`nanoflash-layout`,
+The library is the facade `nanoflash` and sixteen crates behind it (`nanoflash-layout`,
 `nanoflash-backend`, `nanoflash-espressif`, `nanoflash-samba`, `nanoflash-avr`,
-`nanoflash-uf2`, `nanoflash-dfu`, `nanoflash-flash`, `nanoflash-session`, `nanoflash-native`,
-`nanoflash-native-usb`, `nanoflash-web-serial`, `nanoflash-web-usb`, `nanoflash-testing`,
-`nanoflash-build`). In `release-plz.toml`:
+`nanoflash-uf2`, `nanoflash-dfu`, `nanoflash-picoboot`, `nanoflash-flash`, `nanoflash-session`,
+`nanoflash-native`, `nanoflash-native-usb`, `nanoflash-web-serial`, `nanoflash-web-usb`,
+`nanoflash-testing`, `nanoflash-build`). In `release-plz.toml`:
 
 - They are in the version group `nanoflash` (`version_group`): a change in one of them gives a
   new version to all of them, with the same number.
@@ -73,8 +73,8 @@ release-plz then finds their last release from the tag of `nanoflash`. Without t
 release of the command also releases the library. The line was added after `v0.1.3`, the first
 tag that contains these crates: with an older tag, release-plz stops with `cannot find package`.
 `nanoflash-uf2`, `nanoflash-dfu` and `nanoflash-native-usb` got the line after `v0.3.0`, the
-first tag that contains them. `nanoflash-session` has no such line yet: add it after the first tag
-that contains the crate.
+first tag that contains them. `nanoflash-session` and `nanoflash-picoboot` have no such line yet:
+add it after the first tag that contains the crate.
 A new crate behind the facade gets the line only after the first tag that contains it: while no
 tag contains the crate, release-plz stops with `cannot find package`.
 

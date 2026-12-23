@@ -122,7 +122,7 @@ Writes the images of a board to the device on a serial port.
 | `--board <manifest>` | The board manifest (TOML or JSON). By default the board of the Cargo package. |
 | `--port <port>` | The serial port. By default the only one that suits the board. For a UF2 board with the reset `uf2-touch-1200`, the port to touch at 1200 baud. |
 | `--volume <directory>` | The directory where the system mounted the drive of a UF2 bootloader. It makes `flash` write the images as one UF2 file to that drive. By default, for a manifest whose boards all have the protocol `uf2`, the FAT drive that has `INFO_UF2.TXT`. |
-| `--usb-device <device>` | The USB device of a board with the protocol `dfu`, as `VENDOR:PRODUCT` or `VENDOR:PRODUCT:SERIAL` with the numbers in hexadecimal, such as `0483:df11`. By default the only USB device that the board lists. When none matches, the error lists the USB devices that the host found. Excludes `--port` and `--volume`. |
+| `--usb-device <device>` | The USB device of a board with the protocol `dfu` or `picoboot`, as `VENDOR:PRODUCT` or `VENDOR:PRODUCT:SERIAL` with the numbers in hexadecimal, such as `0483:df11`. By default the only USB device that the board lists. When none matches, the error lists the USB devices that the host found. Excludes `--port` and `--volume`. |
 | `--board-identifier <identifier>` | The board of the manifest to flash, when the device cannot tell. By default the one that the Cargo package names. |
 | `--erase-all` | Erase the whole flash first, from the lowest offset that the bootloader writes to the end. A protected bootloader stays. On AVR, pages are programmed with `0xFF` up to where the bootloader starts. |
 | `--no-verify` | Do not check what was written (MD5, CRC-16 or read-back). |
@@ -174,6 +174,12 @@ is a serial port. `--replay` checks the kind of the transcript: a USB transcript
 board, and a serial transcript for a DFU board, are refused with a message that says so. See
 [Flash a DFU board](../how-to/flash-a-dfu-board.md).
 
+On an RP2350 board (the protocol `picoboot`), `flash` also writes through the USB device, and the
+rules above for the options, the manifest, `run`, `--record` and `--replay` are the same. It erases
+the sectors of each image, writes and reads back its pages, and starts the application.
+`--erase-all` erases the flash that the layout describes. See [Flash an RP2350
+board](../how-to/flash-an-rp2350-board.md).
+
 ## `nanoflash read`
 
 Reads the flash of the device on a serial port into a file. [Back up the
@@ -183,7 +189,7 @@ flash](../how-to/back-up-the-flash.md) tells which protocols can read.
 | --- | --- |
 | `--board <manifest>` | The board manifest (TOML or JSON). By default the board of the Cargo package. |
 | `--port <port>` | The serial port. By default the only one that suits the board. |
-| `--usb-device <device>` | The USB device of a board with the protocol `dfu`, as for `flash`. Excludes `--port`. |
+| `--usb-device <device>` | The USB device of a board with the protocol `dfu` or `picoboot`, as for `flash`. Excludes `--port`. |
 | `--board-identifier <identifier>` | The board of the manifest to read, when the device cannot tell. By default the one that the Cargo package names. |
 | `--partition <name>` | Read this partition of the layout of the board, placed for the flash of the chip. Excludes `--address`. |
 | `--address <offset>` | The flash offset to start at, such as `0x7e00`. Needs `--size`. |
@@ -223,9 +229,9 @@ Connects to a device and tells what chip it is.
 
 | Option | Meaning |
 | --- | --- |
-| `--port <port>` | The serial port. Required, unless `--usb-device`, `--protocol dfu` or `--replay` is given. |
-| `--usb-device <device>` | The USB device of the protocol `dfu`, as for `flash`. By default `--protocol dfu` looks for the only device `0483:df11`. |
-| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109` or `dfu`, when the USB identity of the device does not tell. `dfu` makes `detect` look for a USB device, not a serial port. `--replay` of a USB transcript also takes the USB path, without `--protocol dfu`. |
+| `--port <port>` | The serial port. Required, unless `--usb-device`, `--protocol dfu`, `--protocol picoboot` or `--replay` is given. |
+| `--usb-device <device>` | The USB device of the protocol `dfu` or `picoboot`, as for `flash`. By default `--protocol dfu` looks for the only device `0483:df11`, and `--protocol picoboot` for the only device `2e8a:000f` or `2e8a:0003` (an RP2040, which it refuses with the way to write it). |
+| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `dfu` or `picoboot`, when the USB identity of the device does not tell. `dfu` and `picoboot` make `detect` look for a USB device, not a serial port. `--replay` of a USB transcript also takes the USB path, without `--protocol`. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
 
@@ -243,7 +249,9 @@ On SAM-BA and AVR boards, the output also has the lines `writable from <offset>`
 device of the protocol `dfu` the chip is `stm32`: DFU does not tell the chip, and the flash size is
 the size of the memory named `Flash`. There is no line `secure download mode`. `detect` resets a
 DFU device into its application only when it detached the application to identify it: a board in
-the DFU mode stays in the DFU mode.
+the DFU mode stays in the DFU mode. On an RP2350 the flash size is `unknown`, `writable to` is the
+limit of the boot ROM, there is no line `secure download mode`, and the board stays in BOOTSEL mode
+with a drive that takes files.
 
 ## `nanoflash image build`
 

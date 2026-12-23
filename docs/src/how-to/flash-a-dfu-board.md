@@ -127,8 +127,8 @@ verified
   and keeps the error.
 - **A trace.** `--record <file>` writes the USB transfers of the session to a transcript, and
   `--replay <file>` plays one back without a device. A replay of a DFU session needs the board
-  manifest as for a real flash. `detect --replay` needs `--protocol dfu`, which tells that the
-  transcript is a USB session.
+  manifest as for a real flash. `detect --replay` finds in the file that the transcript is a USB
+  session.
 
 ## Flash from the browser
 

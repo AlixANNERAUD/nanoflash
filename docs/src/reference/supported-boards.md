@@ -14,12 +14,14 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
 | `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Command line and browser (WebUSB). Checked against a simulator only | Read-back, when the device can upload | Binary, Intel HEX, ELF |
+| `picoboot` | `rp2350` | Boards with an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico 2. Command line and browser (WebUSB). Checked against a simulator only, not on a board | Read-back | Binary, Intel HEX, ELF, UF2 |
 | `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
-The browser package reads binary and Intel HEX images only: its WebAssembly modules do not have
-the `elf` feature. The ESP8266 is not supported. CMSIS-DAP (in the command only) and Nordic serial
-DFU are planned. The browser package flashes a `dfu` board over WebUSB (module `dfu`), and
-reads no flash in the browser: the TypeScript API has no `read`.
+The browser package reads binary and Intel HEX images: its WebAssembly modules do not have the
+`elf` feature. Its modules `picoboot` and `uf2` also read UF2 images. The ESP8266 is not supported.
+CMSIS-DAP (in the command only) and Nordic serial DFU are planned. The browser package flashes a
+`dfu` board and a `picoboot` board over WebUSB (modules `dfu` and `picoboot`), and reads no flash in
+the browser: the TypeScript API has no `read`.
 
 ## Espressif
 
@@ -87,6 +89,39 @@ It has not run on a real board.
   (control transfers only). The page asks for the device with `navigator.usb.requestDevice`, inside
   a click. See [Flash a DFU board](../how-to/flash-a-dfu-board.md#flash-from-the-browser).
 
+## PICOBOOT (RP2350 boot ROM)
+
+The boot ROM of the RP2350 shows a USB device (`2e8a:000f`) in BOOTSEL mode, with an interface that
+speaks PICOBOOT over two bulk endpoints. The guide [Flash an RP2350
+board](../how-to/flash-an-rp2350-board.md) has the steps. The backend is checked against a simulator
+and transcripts that the simulator made. It has not run on a real board.
+
+- The device is a USB device, found by its USB identity. The functions are `flash_usb`, `read_usb`,
+  `detect_usb` and `detect_picoboot` in the library, and `nanoflash flash`, `read` and `detect` call
+  them for a board with the protocol `picoboot` (`--usb-device`). `run` refuses such a board.
+- **Entering BOOTSEL mode.** Hold the button BOOTSEL while you plug the board in. nanoflash cannot
+  start this mode, so the only reset is `none`.
+- **Chip.** The backend reads the version of the boot ROM and accepts the RP2350 only. An RP2040 also
+  has PICOBOOT: the error says to write it through its drive, with the protocol `uf2`. A message
+  gives the package, the revision and the identifier of the chip. The boot ROM of the revision A2
+  does not tell the package (erratum RP2350-E23).
+- **Flash size.** The boot ROM does not tell it. The size of the layout is used. Before the first
+  erase, nanoflash compares the flash with itself and refuses a chip that repeats itself before the
+  end of the plan. An erased chip does not show its size.
+- **Base address.** The flash is at `0x10000000`. A layout with another `base-address` is refused.
+- **Erase.** The erase unit is a sector of 4 KiB, and the last sector of an image is erased whole. A
+  layout in which another partition starts in that sector is refused before the first erase.
+  `--erase-all` erases the flash that the layout describes.
+- **Limit.** The boot ROM lets PICOBOOT use the size that `FLASH_DEVINFO` in the OTP memory gives:
+  16 MiB from `0x10000000` by default, 32 MiB at most. The backend reports it as `writable_to`. The
+  partition table of the RP2350 can forbid more: the backend does not read it, and the boot ROM then
+  answers `PICOBOOT_NOT_PERMITTED`. The backend does not write the OTP memory.
+- **Verify.** The backend reads the flash back and compares it.
+- **Reset.** `REBOOT2` starts the application, as a flash update after a good flash: with an A/B pair
+  of partitions, the boot ROM prefers the slot that was written. When the board does not take it after a good flash, the
+  warning `reset-failed` tells it.
+- **Browser.** The module `picoboot` flashes and detects a board over WebUSB.
+
 ## UF2 (Raspberry Pi Pico, Feather nRF52840, TinyUF2)
 
 A UF2 bootloader shows a FAT drive. nanoflash writes one UF2 file to it and the board restarts. The
@@ -117,8 +152,8 @@ guide [Flash a UF2 board](../how-to/flash-a-uf2-board.md) has the steps.
   | `esp32-p4` | `0x3d308e94` | Application: one image from address 0 |
   | `esp32-s31` | `0x3101f7c1` | Application: one image from address 0 |
 
-  The RP2350 is not in the table: nobody checked its families and its erratum for UF2 downloads
-  here. `chip = "uf2:0x<family>"` names a family that the table lacks, with addresses of the
+  The RP2350 is not in the table: use the protocol `picoboot`, which reads its UF2 files and verifies
+  what it writes. `chip = "uf2:0x<family>"` names a family that the table lacks, with addresses of the
   memory map from 0.
 - **Application families.** TinyUF2 on an Espressif chip writes every file to the partition
   `ota_0` and ignores the addresses of the blocks: the file holds one image from address 0.
@@ -202,6 +237,10 @@ Without `--protocol`, `detect` picks the protocol from the USB identity of the p
 | Leonardo, Micro and other ATmega32U4 boards: `2341:8036`, `2341:0036` and kin, with Adafruit's and SparkFun's | `avr109` |
 | Any other product of vendor `0x2341` | `samba` |
 | Vendor `0x303a` | `espressif` |
+
+These are serial ports. `detect` looks for a USB device with `--usb-device`, `--protocol dfu`
+(`0483:df11`) or `--protocol picoboot` (`2e8a:000f`). With `--usb-device` and no `--protocol`,
+`2e8a:000f` and `2e8a:0003` select `picoboot`, and any other identity selects `dfu`.
 
 A Nano or a Pro Mini behind a serial bridge (FTDI, CH340) has no known identity: pass
 `--protocol`, or a board manifest whose board lists no devices.

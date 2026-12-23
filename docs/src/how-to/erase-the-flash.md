@@ -40,6 +40,7 @@ $ nanoflash flash --board boards/esp32-s3.toml --erase-all
 | Espressif ROM loader | The whole flash. |
 | SAM-BA, Nano 33 BLE | From `0x10000` to the end, with `0xFF` pages. The bootloader stays. |
 | SAM-BA, SAMD21 | From `0x2000` to the end. The bootloader stays. |
+| PICOBOOT, RP2350 | The flash that the layout describes, up to the limit of the boot ROM (16 MiB by default). The boot ROM does not tell the size of the flash. |
 | AVR | Pages programmed with `0xFF` up to where the bootloader starts, or up to the bootloader partition of the layout when it starts lower. |
 
 In the browser, pass `eraseAll: true` to `prepared.flash`, or set the `erase-all` attribute of
