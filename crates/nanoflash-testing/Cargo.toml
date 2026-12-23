@@ -18,6 +18,8 @@ default = []
 uf2 = ["dep:nanoflash-uf2"]
 # A USB DFU device in memory (`DfuSimulator`).
 dfu = []
+# A serial device that sends text at chosen times on a virtual clock (`TimedPort`, `VirtualClock`).
+session = []
 
 [package.metadata.docs.rs]
 all-features = true

@@ -21,7 +21,7 @@ use serde::Serialize;
 use serialport::{SerialPortType, UsbPortInfo};
 
 use nanoflash_layout::transport::{
-    DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
+    Clock, DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
 };
 
 /// How often the provider looks for a device that has not appeared yet.
@@ -32,6 +32,33 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// How many writes in a row may make no progress before the port is given up on.
 const WRITE_STALLS: u32 = 5;
+
+/// The monotonic clock of the host. Its origin is the moment that [`SystemClock::new`] ran.
+#[derive(Debug, Clone, Copy)]
+pub struct SystemClock {
+    origin: Instant,
+}
+
+impl SystemClock {
+    /// A clock whose origin is now.
+    pub fn new() -> Self {
+        SystemClock {
+            origin: Instant::now(),
+        }
+    }
+}
+
+impl Default for SystemClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Clock for SystemClock {
+    fn now(&self) -> Duration {
+        self.origin.elapsed()
+    }
+}
 
 /// A serial port of the host.
 pub struct NativeSerialPort {
@@ -354,6 +381,14 @@ impl PortProvider for NativePortProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_clock_starts_near_zero_and_never_goes_back() {
+        let clock = SystemClock::new();
+        let first = clock.now();
+        assert!(first < Duration::from_secs(5));
+        assert!(clock.now() >= first);
+    }
 
     #[test]
     fn identity_of_a_usb_port() {

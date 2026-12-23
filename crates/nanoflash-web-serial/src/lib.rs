@@ -2,7 +2,8 @@
 //!
 //! A [`WebSerialPort`] wraps a `SerialPort` the page obtained from `navigator.serial`; a
 //! [`WebPortProvider`] finds a device that came back as a new port among the ports the page was
-//! granted. Both stay `no_std`: time is measured by `setTimeout`, not by a clock.
+//! granted. Both stay `no_std`: a wait is a `setTimeout`. A caller that needs the time that passed
+//! over several reads uses a [`BrowserClock`].
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -19,7 +20,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 use nanoflash_layout::transport::{
-    DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
+    Clock, DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
 };
 
 /// The receive buffer of the browser, large enough for a whole flash block.
@@ -53,6 +54,20 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long opening, closing, cancelling a read, setting the signals or listing the ports may
 /// take.
 const PORT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The clock of the browser: `performance.now()`, which never goes back. Its origin is the start
+/// of the page.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BrowserClock;
+
+impl Clock for BrowserClock {
+    fn now(&self) -> Duration {
+        let milliseconds = bindings::performance_now();
+        // The value is finite, not negative and small in a browser. Anything else counts as the
+        // origin.
+        Duration::try_from_secs_f64(milliseconds / 1000.0).unwrap_or(Duration::ZERO)
+    }
+}
 
 /// An object with the given properties.
 fn object(properties: &[(&str, JsValue)]) -> Object {

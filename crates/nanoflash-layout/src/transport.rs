@@ -219,6 +219,17 @@ pub trait PortProvider {
     }
 }
 
+/// A source of time, for code that must bound a wait by the time that passed.
+///
+/// [`SerialPort::read`] bounds one read, but a read that returns text at once does not tell how
+/// long a loop of reads has lasted. A caller that needs an overall time limit gives a clock. The
+/// host, the browser and the tests each have one: `nanoflash::native::SystemClock`,
+/// `nanoflash::web::BrowserClock` and `nanoflash::testing::VirtualClock`.
+pub trait Clock {
+    /// The time since an origin that does not change. It never goes back.
+    fn now(&self) -> Duration;
+}
+
 /// The kind of a USB control request: bits 5 and 6 of `bmRequestType`.
 ///
 /// The three kinds are the ones that the USB specification defines. A host cannot send the fourth
