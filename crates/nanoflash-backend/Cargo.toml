@@ -20,6 +20,8 @@ elf = []
 uf2 = []
 # The error of a USB DFU device.
 dfu = []
+# The error of a PICOBOOT device.
+picoboot = []
 # The 1200-baud touch that the SAM-BA and AVR109 backends share.
 touch = []
 

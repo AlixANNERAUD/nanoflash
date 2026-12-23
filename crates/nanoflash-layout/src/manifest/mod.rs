@@ -38,6 +38,9 @@ pub enum Protocol {
     /// USB DFU 1.1 and its STMicroelectronics extension, DfuSe: the board shows a USB device
     /// with a DFU interface, and the host writes flash with control transfers.
     Dfu,
+    /// PICOBOOT, the USB interface of the boot ROM of the RP2350 in BOOTSEL mode: the host
+    /// erases, writes and reads flash with commands on two bulk endpoints.
+    Picoboot,
 }
 
 impl fmt::Display for Protocol {
@@ -50,6 +53,7 @@ impl fmt::Display for Protocol {
             Protocol::Avr109 => "avr109",
             Protocol::Uf2 => "uf2",
             Protocol::Dfu => "dfu",
+            Protocol::Picoboot => "picoboot",
         })
     }
 }
@@ -63,7 +67,8 @@ impl fmt::Display for Protocol {
 /// size of the DfuSe memories that this library knows: 128 bytes on the STM32L0 (RM0377), 256
 /// bytes on the STM32L1, 1 KiB or more on the other STM32 chips. It is a lower bound for the checks
 /// before the connection: the check against the real pages runs after it. A DfuSe memory with a
-/// page under 128 bytes is not covered.
+/// page under 128 bytes is not covered. The boot ROM of the RP2350 erases sectors of 4 KiB
+/// through PICOBOOT.
 ///
 /// The match is exhaustive: a new protocol must say its erase unit, because a wrong unit lets an
 /// erase wipe the neighbour of a partition. The flash checks use this function. It is not a
@@ -71,7 +76,7 @@ impl fmt::Display for Protocol {
 #[doc(hidden)]
 pub fn erase_unit(protocol: Protocol) -> u64 {
     match protocol {
-        Protocol::Espressif | Protocol::Samba | Protocol::Uf2 => 0x1000,
+        Protocol::Espressif | Protocol::Samba | Protocol::Uf2 | Protocol::Picoboot => 0x1000,
         Protocol::Stk500v1 | Protocol::Avr109 => 0x80,
         Protocol::Stk500v2 => 0x100,
         Protocol::Dfu => 0x80,
@@ -80,7 +85,8 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
 
 /// The end of what a protocol can address: its offsets and sizes are 32-bit words, except for
 /// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB. The target address of a UF2
-/// block is a 32-bit word.
+/// block is a 32-bit word. The boot ROM of the RP2350 takes PICOBOOT flash addresses in the
+/// first 32 MiB of the flash window at 0x10000000.
 ///
 /// The match is exhaustive, as the match of [`erase_unit`]. The flash checks and the AVR backend
 /// share this function. It is not a part of the interface of the library.
@@ -93,6 +99,7 @@ pub fn address_limit(protocol: Protocol) -> u64 {
         | Protocol::Uf2
         | Protocol::Dfu => 1 << 32,
         Protocol::Stk500v1 | Protocol::Avr109 => 1 << 17,
+        Protocol::Picoboot => 1 << 25,
     }
 }
 
@@ -979,6 +986,15 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         .unwrap();
         assert_eq!(manifest.boards[0].protocol, Protocol::Dfu);
         assert_eq!(manifest.boards[0].reset, Some(ResetSequence::DfuDetach));
+    }
+
+    #[test]
+    fn picoboot_protocol() {
+        assert_eq!(Protocol::Picoboot.to_string(), "picoboot");
+        let parsed: Protocol = serde_json::from_value("picoboot".into()).unwrap();
+        assert_eq!(parsed, Protocol::Picoboot);
+        assert_eq!(erase_unit(Protocol::Picoboot), 0x1000);
+        assert_eq!(address_limit(Protocol::Picoboot), 32 * 1024 * 1024);
     }
 
     #[test]
