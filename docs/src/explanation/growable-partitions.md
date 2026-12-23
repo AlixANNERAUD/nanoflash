@@ -16,7 +16,9 @@ first at their minimum size. The free space is then shared by these rules:
   ends where the next one starts, and the last one ends at the end of the flash. Growth only fills
   the free space at the end of its own segment, so only the last segment depends on the flash size.
   In a `detect` layout, fixed offsets ascend in file order, so that no partition lies above the last
-  segment as it grows. A layout with a fixed flash size keeps any order.
+  segment as it grows. A large alignment can also put a partition without a fixed offset above a
+  partition after it: the layout is refused when the partition after it grows with the flash. A
+  layout with a fixed flash size keeps any order.
 - **R2 Steps.** The share of a `{ grow }` partition is a multiple of the largest of its alignment and
   the alignments of the partitions after it in its segment. These partitions then move by whole
   multiples of their alignment and need no new padding.

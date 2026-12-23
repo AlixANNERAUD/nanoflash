@@ -127,6 +127,21 @@ pub enum LayoutError {
         /// The fixed offset of `previous`.
         previous_offset: u64,
     },
+    /// A partition without a fixed offset lies above a partition after it that grows with the flash
+    /// of the device.
+    #[error(
+        "partition \"{partition}\" is placed at {offset:#x}, above \"{growing}\" at {growing_offset:#x}, which grows with the flash of the device: give \"{partition}\" a fixed offset below \"{growing}\", or a smaller alignment"
+    )]
+    AboveGrowingPartition {
+        /// The partition.
+        partition: String,
+        /// Where the resolution placed it.
+        offset: u64,
+        /// The partition that grows.
+        growing: String,
+        /// The offset of `growing`.
+        growing_offset: u64,
+    },
     /// A partition whose role needs a fixed size grows.
     #[error("partition \"{partition}\" has role {} and cannot grow: give it a fixed size", .role.name())]
     RoleCannotGrow {

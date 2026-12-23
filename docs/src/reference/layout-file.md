@@ -120,9 +120,10 @@ size = { minimum = "1 MiB", grow = 3, maximum = "8 MiB" }
 ```
 
 Partitions that grow share the free space by weight, in steps that keep the partitions after them
-aligned. In a `detect` layout, fixed offsets must ascend in file order, and `firmware` and `update`
-partitions cannot grow. [Growable partitions](../explanation/growable-partitions.md) gives the
-rules and every error.
+aligned. In a `detect` layout, fixed offsets must ascend in file order, a partition must not lie
+above a partition after it that grows with the flash, and `firmware` and `update` partitions cannot
+grow.
+[Growable partitions](../explanation/growable-partitions.md) gives the rules and every error.
 
 ## Table writers
 
