@@ -371,6 +371,122 @@ fn reboot2_starts_the_application_and_the_device_leaves_the_bus() {
 }
 
 #[test]
+fn a_device_can_leave_before_the_end_of_reboot2() {
+    let simulator = PicobootSimulator::new(
+        PicobootConfiguration::rp2350().with_fault(PicobootFault::LeaveBeforeAcknowledgement),
+    );
+    let mut device = simulator.device();
+    let error = block_on(simple(
+        &mut device,
+        REBOOT2,
+        16,
+        &words(&[0, 500, 0xffff_ffff, 0]),
+    ));
+    assert_eq!(error, Err(TransportError::Disconnected));
+    assert!(simulator.application_started());
+}
+
+#[test]
+fn a_command_without_its_end_stays_in_progress_until_an_interface_reset() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350().with_fault(
+        PicobootFault::NoAcknowledgement {
+            command: FLASH_ERASE,
+        },
+    ));
+    let mut device = simulator.device();
+    block_on(async {
+        let error = simple(&mut device, FLASH_ERASE, 8, &words(&[BASE, 4096])).await;
+        assert!(matches!(error, Err(TransportError::Io { .. })));
+        let answer = status(&mut device).await;
+        assert_eq!(&answer[4..8], &0u32.to_le_bytes());
+        assert_eq!(answer[9], 1);
+        interface_reset(&mut device).await;
+        simple(&mut device, FLASH_ERASE, 8, &words(&[BASE, 4096]))
+            .await
+            .unwrap();
+    });
+}
+
+#[test]
+fn a_short_read_gives_half_of_the_data_and_stays_in_progress() {
+    let simulator = PicobootSimulator::new(
+        PicobootConfiguration::rp2350().with_fault(PicobootFault::ShortData { command: READ }),
+    );
+    let mut device = simulator.device();
+    block_on(async {
+        let command = packet(READ, 8, 4096, &words(&[BASE, 4096]));
+        device.bulk_out(OUT, &command, TIMEOUT).await.unwrap();
+        let mut data = [0u8; 4096];
+        assert_eq!(device.bulk_in(IN, &mut data, TIMEOUT).await, Ok(2048));
+        assert_eq!(status(&mut device).await[9], 1);
+    });
+}
+
+#[test]
+fn an_interrupted_command_changes_half_of_its_pages() {
+    let configuration = PicobootConfiguration::rp2350()
+        .with_fault(PicobootFault::Interrupted {
+            command: FLASH_ERASE,
+        })
+        .with_fault(PicobootFault::Interrupted { command: WRITE });
+    let simulator = PicobootSimulator::new(configuration);
+    simulator.load_flash(0, &[0x55; 4096]);
+    let mut device = simulator.device();
+    block_on(async {
+        simple(&mut device, EXIT_XIP, 0, &[]).await.unwrap();
+        let sector = words(&[BASE, 4096]);
+        assert!(simple(&mut device, FLASH_ERASE, 8, &sector).await.is_err());
+        assert_eq!(status(&mut device).await[9], 1);
+        interface_reset(&mut device).await;
+        assert_eq!(simulator.flash()[2047..2049], [0xff, 0x55]);
+        // The reset aborted the flash: without `EXIT_XIP`, the same command does nothing.
+        simple(&mut device, FLASH_ERASE, 8, &sector).await.unwrap();
+        assert_eq!(simulator.flash()[2047..2049], [0xff, 0x55]);
+        simple(&mut device, EXIT_XIP, 0, &[]).await.unwrap();
+        assert!(write(&mut device, BASE, &[0x11; 512]).await.is_err());
+        assert_eq!(simulator.flash()[255..257], [0x11, 0xff]);
+    });
+}
+
+#[test]
+fn a_device_can_leave_after_some_commands() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350().with_fault(
+        PicobootFault::LeaveAfter {
+            command: WRITE,
+            successes: 1,
+        },
+    ));
+    let mut device = simulator.device();
+    block_on(async {
+        write(&mut device, BASE, &[0; 256]).await.unwrap();
+        let error = write(&mut device, BASE + 256, &[0; 256]).await;
+        assert_eq!(error, Err(TransportError::Disconnected));
+    });
+    assert!(!simulator.is_on_bus());
+    assert!(!simulator.application_started());
+}
+
+#[test]
+fn a_fault_after_some_commands_fails_the_next_one() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350().with_fault(
+        PicobootFault::FailAfter {
+            command: WRITE,
+            successes: 1,
+            status: 8,
+        },
+    ));
+    let mut device = simulator.device();
+    block_on(async {
+        write(&mut device, BASE, &[0; 256]).await.unwrap();
+        assert_eq!(
+            write(&mut device, BASE + 256, &[0; 256]).await,
+            Err(TransportError::Stall)
+        );
+        assert_eq!(&status(&mut device).await[4..8], &8u32.to_le_bytes());
+    });
+}
+
+#[test]
 fn an_rp2040_has_no_get_info() {
     let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
     let mut device = simulator.device();

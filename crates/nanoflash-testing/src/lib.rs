@@ -30,7 +30,8 @@ pub use dfu::{
 };
 #[cfg(feature = "picoboot")]
 pub use picoboot::{
-    PicobootConfiguration, PicobootDevice, PicobootOperation, PicobootProvider, PicobootSimulator,
+    PicobootConfiguration, PicobootDevice, PicobootFault, PicobootOperation, PicobootProvider,
+    PicobootSimulator,
 };
 pub use record::{RecordingPort, RecordingProvider, record};
 pub use replay::{ReplayPort, ReplayProvider, replay};
