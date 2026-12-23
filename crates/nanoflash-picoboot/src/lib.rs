@@ -26,7 +26,7 @@ mod command;
 mod interface;
 mod link;
 
-pub use backend::PicobootBackend;
+pub use backend::{FLASH_BASE, MAXIMUM_FLASH, PicobootBackend, SECTOR};
 
 /// An error of the device, with the text of the engine.
 pub(crate) fn device_error(message: alloc::string::String) -> nanoflash_backend::error::Error {
