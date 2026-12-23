@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.3](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.2...v0.3.3) - 2026-12-23
+
+### Added
+
+- *(picoboot)* connect to the PICOBOOT interface of an RP2350 ([#46](https://github.com/AlixANNERAUD/nanoflash/pull/46))
+- *(picoboot)* try a command again when its transfer fails ([#47](https://github.com/AlixANNERAUD/nanoflash/pull/47))
+- *(picoboot)* erase, write, verify and read the flash of an RP2350 ([#48](https://github.com/AlixANNERAUD/nanoflash/pull/48))
+- *(picoboot)* refuse a layout that is larger than the flash chip ([#50](https://github.com/AlixANNERAUD/nanoflash/pull/50))
+
 ## [0.3.2](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.1...v0.3.2) - 2026-12-23
 
 ### Added
