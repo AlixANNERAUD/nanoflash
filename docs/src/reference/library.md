@@ -34,6 +34,7 @@ No feature is enabled by default. Every feature only adds code.
 | `native` | The host serial port over the `serialport` crate, and port listing. | yes |
 | `native-usb` | The USB transport of the host over the `nusb` crate (control transfers), and device listing. | yes |
 | `web` | The serial port of the browser over Web Serial, through hand-written `wasm-bindgen` bindings, without `web-sys`. No `web_sys_unstable_apis` flag is needed downstream. | no |
+| `web-usb` | The USB device of the browser over WebUSB (control transfers), through hand-written `wasm-bindgen` bindings, without `web-sys`. | no |
 | `build` | Constants and linker regions for the `build.rs` of a firmware. Implies `toml`, `json`, `table-linker` and `cargo`. | yes |
 | `cargo` | The board that `[package.metadata.nanoflash]` of a `Cargo.toml` names. Implies `toml`. | yes |
 
@@ -61,6 +62,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `native` | `native` | `nanoflash-native` | The host serial port over `serialport`. |
 | `native_usb` | `native-usb` | `nanoflash-native-usb` | The USB transport of the host over `nusb`: `NativeUsbDevice`, `NativeUsbProvider` and `list_devices`. |
 | `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, and the provider that finds a device again among the granted ports. |
+| `web_usb` | `web-usb` | `nanoflash-web-usb` | The USB device of the browser over WebUSB (control transfers), and the provider that finds a device again among the granted devices. |
 | `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording for serial and USB sessions, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`), `DfuSimulator` (with `dfu`). |
 | `build` | `build` | `nanoflash-build` | Constants and linker regions for a `build.rs`, from a layout file or from the board of the package, and a whole `memory.x`. See [Build and cargo features](build-and-cargo.md). |
 | `cargo` | `cargo` | `nanoflash-build` | Finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest. |

@@ -61,3 +61,6 @@ pub use nanoflash_uf2 as uf2;
 #[cfg(feature = "web")]
 #[doc(inline)]
 pub use nanoflash_web_serial as web;
+#[cfg(feature = "web-usb")]
+#[doc(inline)]
+pub use nanoflash_web_usb as web_usb;

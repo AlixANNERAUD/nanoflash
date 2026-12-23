@@ -208,6 +208,12 @@ mod feature_web {
     use nanoflash::web::{WebPortProvider as _, WebSerialPort as _, close_port as _};
 }
 
+#[cfg(feature = "web-usb")]
+mod feature_web_usb {
+    use nanoflash::web_usb as _;
+    use nanoflash::web_usb::{WebUsbDevice as _, WebUsbProvider as _, close_device as _};
+}
+
 #[cfg(any(
     feature = "table-espressif",
     feature = "table-mbr",
