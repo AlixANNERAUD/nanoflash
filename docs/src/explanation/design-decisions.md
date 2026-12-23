@@ -26,7 +26,8 @@ choices.
 - Building firmware, or vendor image formats beyond what flashing needs.
 - Signing, encryption and secure boot provisioning. Verification is a hook of the caller.
 - A debugger.
-- Browsers without Web Serial or WebUSB (Firefox, Safari). The command line is the alternative.
+- Browsers without the transport that a board needs (Safari has neither, Firefox has no WebUSB). The
+  command line is the alternative.
 
 ## Anti-goals
 
@@ -58,7 +59,8 @@ These would make nanoflash a failure even if it worked:
 - Conventional commits. The tooling is the same as in the author's other crates: mise, mbx
   (mr-boxington), release-plz, cargo-deny, codecov, a pull request title check and the nanobom SBOM
   upload.
-- Web Serial and WebUSB exist in Chromium-based browsers only.
+- Web Serial exists in Chromium-based browsers and in Firefox 151 or later. WebUSB exists in
+  Chromium-based browsers only.
 - Futures are not `Send`: browser APIs are single-threaded, so every trait is designed for a
   single-threaded executor.
 - The library never panics on an input or a device answer, bounds every wait on a device, and

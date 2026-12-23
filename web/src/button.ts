@@ -5,7 +5,7 @@ import { isSupported } from "./convert.js";
 import type { FlashReport, ProgressEvent, SerialPortLike, TransportKind, UsbDeviceLike } from "./types.js";
 
 const UNSUPPORTED =
-  "This browser cannot reach serial ports. Use Chrome or Edge on a computer, or the nanoflash command line.";
+  "This browser cannot reach serial ports. Use Chrome, Edge or Firefox 151 or later on a computer, or the nanoflash command line.";
 
 const MIXED_TRANSPORTS =
   "This button needs a manifest with serial boards only or USB boards only. Use the package to flash a manifest with both.";

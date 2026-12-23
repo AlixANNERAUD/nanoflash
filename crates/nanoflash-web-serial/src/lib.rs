@@ -1,4 +1,4 @@
-//! The serial transport of the browser, over Web Serial (Chromium-based browsers).
+//! The serial transport of the browser, over Web Serial (Chromium-based browsers, and Firefox 151 or later).
 //!
 //! A [`WebSerialPort`] wraps a `SerialPort` the page obtained from `navigator.serial`; a
 //! [`WebPortProvider`] finds a device that came back as a new port among the ports the page was

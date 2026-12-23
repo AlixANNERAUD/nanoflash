@@ -8,7 +8,8 @@ ESP32-S3](flash-esp32-s3.md) and the JSON manifest of the repository.
 
 - The ESP32-S3 board and the two images of the first tutorial (`bootloader.bin` and
   `hello_world.bin`).
-- Chrome, Edge or Opera. Firefox and Safari do not implement Web Serial.
+- Chrome, Edge or Opera. Firefox 151 or later has Web Serial too, but this tutorial describes
+  Chrome. Safari does not implement Web Serial.
 - [mise](https://mise.jdx.dev) and Python 3. The tutorial builds the package from the repository,
   next to the example manifest. In your own project, `npm install nanoflash` gives the same
   package.
@@ -100,7 +101,8 @@ generated the partition table from the layout, wrote and verified the flash.
 ## What you learned
 
 - `<nanoflash-button>` needs one attribute, the URL of a JSON manifest.
-- The browser asks the user for the port. Only Chromium-based browsers on a secure origin can flash.
+- The browser asks the user for the port. The page needs a secure origin and a browser with Web
+  Serial.
 - The events `nanoflash-done` and `nanoflash-error` tell the page what happened.
 
 ## Next steps

@@ -222,8 +222,8 @@ only (C toolchain); the browser accepts an image built elsewhere.
 | USB | [nusb](https://crates.io/crates/nusb) 0.2.9 (Apache-2.0 OR MIT, no C code) | WebUSB with bindings that nanoflash writes by hand. The WebUSB backend of nusb ([#199](https://github.com/kevinmehall/nusb/pull/199), since 0.2.6) needs `web-sys`, `std` and `--cfg=web_sys_unstable_apis`, so it is not used. |
 | Mass storage (UF2) | `std::fs` | File System Access API |
 
-Web Serial and WebUSB are implemented by Chromium-based browsers only; the command line is the
-fallback everywhere else.
+Chromium-based browsers implement Web Serial and WebUSB, and Firefox implements Web Serial since
+version 151; the command line is the fallback everywhere else.
 
 ## esp-web-tools manifest
 

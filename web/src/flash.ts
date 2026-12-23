@@ -316,7 +316,7 @@ export function requestPort(filters: readonly SerialPortFilter[]): Promise<Seria
       new NanoflashError(
         "unsupported-browser",
         "input",
-        "this browser has no Web Serial: use a Chromium based browser, or the nanoflash command line",
+        "this browser has no Web Serial: use a Chromium based browser, Firefox 151 or later, or the nanoflash command line",
       ),
     );
   }

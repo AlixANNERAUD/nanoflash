@@ -7,8 +7,10 @@ compiled to WebAssembly, behind a TypeScript API with no runtime dependency. Eve
 
 ## Before you start
 
-- Web Serial and WebUSB exist in Chromium-based browsers only (Chrome, Edge, Opera), on a secure
-  origin (`https:` or `localhost`). `isSupported()` (or `isSupported("serial")`) tells whether the browser has Web Serial, and
+- Chromium-based browsers (Chrome, Edge, Opera) have Web Serial and WebUSB. Firefox on a
+  computer has Web Serial since version 151, and no WebUSB. Both need a secure origin (`https:` or
+  `localhost`). See [Browser support](../explanation/browser-security.md#which-browsers-flash).
+- `isSupported()` (or `isSupported("serial")`) tells whether the browser has Web Serial, and
   `isSupported("usb")` tells whether it has WebUSB. A board with the protocol
   `dfu` or `picoboot` uses WebUSB, the other boards use Web Serial. See [Flash a DFU
   board](flash-a-dfu-board.md#flash-from-the-browser) and [Flash an RP2350
@@ -34,7 +36,7 @@ a web page](../tutorials/flash-button.md) walks through it.
 ```ts
 import { isSupported, prepare, NanoflashError } from "nanoflash";
 
-if (!isSupported()) showMessage("Use a Chromium based browser, or the command line.");
+if (!isSupported()) showMessage("Use Chrome, Edge or Firefox 151 or later, or the command line.");
 // Before the click: reads the manifest and starts loading the WebAssembly module.
 const prepared = await prepare("/boards/esp32-s3.json");
 if (prepared.promptErase) showEraseCheckbox();

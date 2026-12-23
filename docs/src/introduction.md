@@ -45,8 +45,8 @@ only, not on a board.
 - It does not build firmware, sign it or provision secure boot. Verification of signatures is a
   hook of the caller.
 - It is not a debugger. Debug probes (CMSIS-DAP) come later.
-- It does not flash from Firefox or Safari, which do not implement Web Serial. Use the command
-  there.
+- It does not flash from Safari, which implements neither Web Serial nor WebUSB, and it does not
+  flash USB boards (STM32, RP2350) from Firefox, which has no WebUSB. Use the command there.
 - It does not patch the Espressif bootloader header or initialise `otadata`.
 
 ## How this guide is organized
