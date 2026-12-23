@@ -1777,6 +1777,8 @@ name = "nanoflash-session"
 version = "0.3.0"
 dependencies = [
  "nanoflash-layout",
+ "nanoflash-testing",
+ "pollster",
  "regex-automata",
  "serde",
  "thiserror",
