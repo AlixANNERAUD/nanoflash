@@ -15,6 +15,7 @@ use crate::link::Link;
 use flash::CHIP_SELECT;
 
 mod flash;
+mod wrap;
 
 pub use flash::{FLASH_BASE, MAXIMUM_FLASH, SECTOR};
 
@@ -57,6 +58,11 @@ impl<D: UsbDevice> PicobootBackend<D> {
                 reset: sequence.name().into(),
             }),
         }
+    }
+
+    /// The status that ended the last command, 0 without one.
+    fn last_status(&self) -> u32 {
+        self.link.as_ref().map_or(0, |link| link.last_status)
     }
 
     /// Runs one command on the connected device.

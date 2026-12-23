@@ -42,7 +42,7 @@ const NO_PARTITION: u32 = 0xffff_ffff;
 /// The time after which a device that took `REBOOT2` must be gone.
 const REBOOT_WAIT: Duration = Duration::from_secs(1);
 
-fn input_error(message: String) -> Error {
+pub(super) fn input_error(message: String) -> Error {
     Error::Picoboot {
         message,
         class: ErrorClass::Input,
@@ -122,6 +122,8 @@ pub(super) fn check_segments(segments: &[Segment<'_>], limit: u64) -> Result<(),
 
 impl<D: UsbDevice> PicobootBackend<D> {
     /// Erases `region`, whose offset and size are multiples of the sector, in commands of 64 KiB.
+    /// It does not check that the flash is as large as the layout says: call
+    /// [`PicobootBackend::check_repeat`] first, as `flash_usb` does.
     pub async fn erase(
         &mut self,
         region: Region,
@@ -146,7 +148,8 @@ impl<D: UsbDevice> PicobootBackend<D> {
     }
 
     /// Erases the sectors of each segment, then writes it in pages. The last page is filled with
-    /// `0xFF`, which leaves the flash erased after the segment.
+    /// `0xFF`, which leaves the flash erased after the segment. Like [`PicobootBackend::erase`], it
+    /// does not check the size of the flash.
     pub async fn write(
         &mut self,
         segments: &[Segment<'_>],
@@ -188,7 +191,7 @@ impl<D: UsbDevice> PicobootBackend<D> {
     }
 
     /// Reads `size` bytes at `offset`, a multiple of the page, into `buffer`.
-    async fn read_into(&mut self, offset: u64, buffer: &mut [u8]) -> Result<(), Error> {
+    pub(super) async fn read_into(&mut self, offset: u64, buffer: &mut [u8]) -> Result<(), Error> {
         let start = address(offset)?;
         let size = buffer.len() as u32;
         self.command(Command::read(start, size), &[], buffer).await

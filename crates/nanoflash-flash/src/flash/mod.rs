@@ -217,6 +217,21 @@ trait Session: Backend {
         Ok(())
     }
 
+    /// Checks the device before the first erase, with reads only. `layout_size` is the size of the
+    /// flash in the layout. It exists with the feature `picoboot` only: the other WebAssembly
+    /// modules would grow.
+    #[cfg(feature = "picoboot")]
+    async fn check_device(
+        &mut self,
+        _erase_all: Option<Region>,
+        _erases: &[Region],
+        _segments: &[Segment<'_>],
+        _layout_size: Option<u64>,
+        _progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// Whether a board that stays in its bootloader after a good flash is a warning, not a
     /// failure: the bytes are written, and the user can reset the board.
     fn failed_reset_is_warning(&self) -> bool {
@@ -697,6 +712,10 @@ async fn flash_connected<B: Session, S: ImageSource>(
     if erase_all.is_none() {
         backend.check_layout(&prepared)?;
     }
+    #[cfg(feature = "picoboot")]
+    backend
+        .check_device(erase_all, &erases, &segments, layout_size, progress)
+        .await?;
     if let Some(region) = erase_all {
         erase(backend, region, progress).await?;
     }

@@ -53,6 +53,8 @@ pub(crate) struct Link {
     /// Whether the interface had a reset since the last command: the flash may be aborted, and
     /// the device has no exclusive access.
     after_reset: bool,
+    /// The status that ended the last command, 0 without one.
+    pub last_status: u32,
 }
 
 impl Link {
@@ -62,6 +64,7 @@ impl Link {
             token: 0,
             exclusive: false,
             after_reset: true,
+            last_status: 0,
         }
     }
 
@@ -173,6 +176,7 @@ impl Link {
         let reset = self.reset(device).await;
         match status {
             Ok(status) if status.token == self.token && status.code != 0 => {
+                self.last_status = status.code;
                 Ok(Some(command_failed(command, status.code)))
             }
             _ => reset.map(|()| None),
@@ -242,6 +246,7 @@ impl Link {
         input: &mut [u8],
     ) -> Result<(), Error> {
         let mut last = String::new();
+        self.last_status = 0;
         for _ in 0..ATTEMPTS {
             let (failed, error) = match self.attempt(device, command, output, input).await {
                 Ok(()) => return Ok(()),

@@ -33,6 +33,8 @@ use super::{
 };
 #[cfg(feature = "dfu")]
 use super::{bootloader_devices, reset};
+#[cfg(feature = "picoboot")]
+use crate::backend::Segment;
 use crate::backend::{BackendOptions, ChipInformation, Progress, Region, Stage};
 
 #[cfg(feature = "dfu")]
@@ -75,6 +77,26 @@ impl<D: UsbDevice> Session for PicobootBackend<D> {
             })
         };
         check_pages(prepared, sector, picoboot_error)
+    }
+
+    /// The boot ROM does not tell the size of the chip: a plan that ends after it would erase the
+    /// start of the flash.
+    async fn check_device(
+        &mut self,
+        erase_all: Option<Region>,
+        erases: &[Region],
+        segments: &[Segment<'_>],
+        layout_size: Option<u64>,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        let erases = erase_all.iter().chain(erases);
+        let erases = erases.map(|region| region.offset.saturating_add(region.size));
+        let segments = segments.iter().map(|segment| {
+            let size = u64::try_from(segment.data.len()).unwrap_or(u64::MAX);
+            segment.offset.saturating_add(size)
+        });
+        let end = erases.chain(segments).max().unwrap_or(0);
+        self.check_repeat(end, layout_size, progress).await
     }
 
     fn failed_reset_is_warning(&self) -> bool {
