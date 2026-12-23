@@ -6,13 +6,16 @@ pub mod defmt;
 pub mod end;
 pub mod lines;
 pub mod ports;
+pub mod script;
 
-use defmt::{DefmtDecoder, Piece};
+use defmt::{DefmtDecoder, DefmtFrame, Piece};
 use end::{EndConditions, Ending, Matcher, Timer};
 use lines::{Line, LineSplitter, MALFORMED_TEXT, Record, defmt_summary, defmt_text, json_line};
 use nanoflash::Error;
 use nanoflash::transport::{Duration, SerialPort, Signals, TransportError};
 use ports::{MonitorPorts, MonitorTarget};
+use script::{Cause, Driver, Poll};
+use std::rc::Rc;
 use std::time::{Instant, SystemTime};
 
 /// How long one read waits for the device. The monitor looks at the input at least this often.
@@ -132,6 +135,9 @@ struct Stream {
     /// When the first byte of the part that waits in the splitter came. Set only when the idle
     /// flush is on.
     part_since: Option<Duration>,
+    /// The text that the script of `--expect` has not read yet: the text of the device, and the
+    /// summary of each defmt frame on a line of its own. Kept only when there is a script.
+    observed: Option<Vec<u8>>,
 }
 
 impl Stream {
@@ -145,7 +151,16 @@ impl Stream {
             shown: String::new(),
             last_bytes: None,
             part_since: None,
+            observed: end.script.as_ref().map(|_| Vec::new()),
         }
+    }
+
+    /// The text that the script has not read yet.
+    fn take_observed(&mut self) -> Vec<u8> {
+        self.observed
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// Whether a line decided the run.
@@ -194,6 +209,7 @@ impl Stream {
                 Piece::Frame(frame) if options.json => {
                     self.flush_line(console, options)?;
                     self.matcher.check(&defmt_summary(&frame));
+                    self.observe_frame(&frame);
                     let text = json_line(SystemTime::now(), &Record::Defmt(&frame));
                     console.output(text.as_bytes()).map_err(output_error)?;
                 }
@@ -206,12 +222,21 @@ impl Stream {
                     // A line of text that a frame interrupts is complete: check it first.
                     self.flush_line(console, options)?;
                     self.matcher.check(&defmt_summary(&frame));
+                    self.observe_frame(&frame);
                     self.own_line(&defmt_text(&frame), console)?
                 }
                 Piece::Malformed => self.own_line(MALFORMED_TEXT, console)?,
             }
         }
         Ok(())
+    }
+
+    /// Gives the script the summary of a defmt frame, as a line of text.
+    fn observe_frame(&mut self, frame: &DefmtFrame) {
+        if let Some(observed) = self.observed.as_mut() {
+            observed.extend_from_slice(defmt_summary(frame).as_bytes());
+            observed.push(b'\n');
+        }
     }
 
     /// Shows text of the device.
@@ -221,6 +246,9 @@ impl Stream {
         console: &mut dyn Console,
         options: &MonitorOptions,
     ) -> Result<(), Error> {
+        if let Some(observed) = self.observed.as_mut() {
+            observed.extend_from_slice(bytes);
+        }
         if options.json || self.watching {
             let waited = self.splitter.has_pending();
             let lines = self.splitter.push(bytes);
@@ -436,6 +464,86 @@ async fn send<Port: SerialPort>(port: &mut Port, bytes: &[u8]) -> Result<bool, E
     }
 }
 
+/// What the script wants after a poll.
+enum Scripted {
+    /// The script goes on.
+    Going,
+    /// The device left while the script sent bytes.
+    Lost,
+    /// The script ended the run.
+    Ended(Ending),
+}
+
+/// Tells the script about a read of `count` bytes and runs the steps that can run. The bytes
+/// that a step sends go to the port, and then a `sent` record tells their step and their number,
+/// not their content: a script may hold a password.
+async fn drive<Port: SerialPort>(
+    driver: &mut Driver<'_>,
+    stream: &mut Stream,
+    count: usize,
+    port: &mut Port,
+    now: &dyn Fn() -> Duration,
+    console: &mut dyn Console,
+    options: &MonitorOptions,
+) -> Result<Scripted, Error> {
+    let observed = stream.take_observed();
+    if count == 0 && observed.is_empty() {
+        driver.idle();
+    } else {
+        driver
+            .received(&observed, now())
+            .map_err(|error| TransportError::Io {
+                message: error.to_string(),
+            })?;
+    }
+    loop {
+        match driver.poll(now()) {
+            Poll::Wait => return Ok(Scripted::Going),
+            Poll::Passed => return Ok(Scripted::Ended(Ending::ScriptPassed)),
+            Poll::TimedOut(stopped) => {
+                return Ok(Scripted::Ended(Ending::ScriptStopped(stopped)));
+            }
+            Poll::Send { step, bytes } => {
+                if send(port, &bytes).await? {
+                    return Ok(Scripted::Lost);
+                }
+                driver.sent(now());
+                emit(
+                    console,
+                    options,
+                    &Record::Sent {
+                        step,
+                        bytes: bytes.len(),
+                    },
+                    &format!("sent {} bytes for step {step}", bytes.len()),
+                )?;
+            }
+        }
+    }
+}
+
+/// The ending of a script when a replayed session is used up. The last read counts as time, so
+/// a step that ends at that time ends as in a run on a device. A step that would send bytes
+/// cannot, because the session is over: the replay ended during it.
+fn replay_end_of_script(
+    driver: &mut Driver<'_>,
+    now: Duration,
+    options: &MonitorOptions,
+) -> Ending {
+    driver.idle();
+    match driver.poll(now) {
+        Poll::Passed => Ending::ScriptPassed,
+        Poll::TimedOut(stopped) => Ending::ScriptStopped(stopped),
+        Poll::Wait | Poll::Send { .. } => {
+            let cause = match options.end.timeout {
+                Some(limit) if now >= limit => Cause::Run(limit),
+                _ => Cause::ReplayEnd,
+            };
+            Ending::ScriptStopped(Box::new(driver.stopped(cause)))
+        }
+    }
+}
+
 /// Ends the monitor: shows what is left of the stream, then, when the user gave end conditions,
 /// the result.
 ///
@@ -476,6 +584,10 @@ fn conclude<P: MonitorPorts>(
 /// stream each time the device leaves, so that half a frame of the old connection does not hide
 /// the text of the new one.
 ///
+/// With a script, a device that leaves and comes back discards the text and the quiet time of the
+/// old connection. The step that runs stays, and its time limit counts from its start, so the
+/// time without a port counts too.
+///
 /// The end conditions of `options.end` end the run: a line with a `fail_on` text, a line with
 /// the `until` text, the time limit counted from the start of this function, or the end of a
 /// replayed session. A run with end conditions shows its result last. The monitor reads the
@@ -509,11 +621,30 @@ pub async fn monitor<P: MonitorPorts>(
     let mut buffer = [0u8; BUFFER_SIZE];
     let mut empty_reads: u32 = 0;
     let mut last_input = Instant::now();
+    let replaying = ports.replay().is_some();
+    // The time of the script. A replayed session has no clock: each empty read is one read
+    // time, so that a script behaves in a replay as it does on a device.
+    let mut replayed = Duration::ZERO;
+    // The script starts now: the flash and the wait for the port are not part of its first step.
+    // The clock can have run for a long time before.
+    let start_of_script = if replaying {
+        Duration::ZERO
+    } else {
+        options.end.clock.now()
+    };
+    let mut driver = options
+        .end
+        .script
+        .as_ref()
+        .map(|script| Driver::new(script, start_of_script));
     loop {
         let mut lost = false;
+        // The number of bytes of the last read.
+        let mut read = 0;
         match port.read(&mut buffer, READ_TIMEOUT).await {
             Ok(count) if count > 0 => {
                 empty_reads = 0;
+                read = count;
                 let received = buffer.get(..count).unwrap_or_default();
                 stream.push(received, console, options)?;
                 // A line that decided the run ends it before any input is sent. The decision
@@ -555,14 +686,13 @@ pub async fn monitor<P: MonitorPorts>(
                 }
             }
             Ok(_) => {
+                replayed = replayed.saturating_add(READ_TIMEOUT);
                 if let Some(Ok(())) = ports.replay() {
-                    return conclude(
-                        &*ports,
-                        &mut stream,
-                        console,
-                        options,
-                        options.end.replay_end(),
-                    );
+                    let ending = match driver.as_mut() {
+                        Some(driver) => replay_end_of_script(driver, replayed, options),
+                        None => options.end.replay_end(),
+                    };
+                    return conclude(&*ports, &mut stream, console, options, ending);
                 }
                 empty_reads = empty_reads.saturating_add(1);
                 stream.idle(console, options, ports.replay().is_some())?;
@@ -604,15 +734,37 @@ pub async fn monitor<P: MonitorPorts>(
             Err(TransportError::Disconnected) => lost = true,
             Err(error) => return Err(error.into()),
         }
-        // A device that left has not lasted the whole time: the wait for it decides.
-        if !lost && timer.expired() {
-            return conclude(
-                &*ports,
-                &mut stream,
-                console,
-                options,
-                options.end.time_limit(),
-            );
+        if !lost && let Some(driver) = driver.as_mut() {
+            let clock = Rc::clone(&options.end.clock);
+            let now = move || if replaying { replayed } else { clock.now() };
+            match drive(driver, &mut stream, read, &mut port, &now, console, options).await? {
+                Scripted::Going => {}
+                Scripted::Lost => lost = true,
+                // A line that the stream decided is read first: `fail_on` wins.
+                Scripted::Ended(ending) => {
+                    return conclude(&*ports, &mut stream, console, options, ending);
+                }
+            }
+            // A replay has no clock: with a script, the time limit counts replayed time too.
+            if !lost
+                && replaying
+                && let Some(limit) = options.end.timeout
+                && replayed >= limit
+            {
+                let ending = Ending::ScriptStopped(Box::new(driver.stopped(Cause::Run(limit))));
+                return conclude(&*ports, &mut stream, console, options, ending);
+            }
+        }
+        // A device that left has not lasted the whole time: the wait for it decides. A replayed
+        // script has its own time (above).
+        if !lost && !(replaying && driver.is_some()) && timer.expired() {
+            let ending = match (&driver, options.end.timeout) {
+                (Some(driver), Some(limit)) => {
+                    Ending::ScriptStopped(Box::new(driver.stopped(Cause::Run(limit))))
+                }
+                _ => options.end.time_limit(),
+            };
+            return conclude(&*ports, &mut stream, console, options, ending);
         }
         if lost {
             stream.finish(console, options)?;
@@ -639,6 +791,15 @@ pub async fn monitor<P: MonitorPorts>(
             };
             start(ports, &mut port, target, options, console).await?;
             empty_reads = 0;
+            if let Some(driver) = driver.as_mut() {
+                // Text of the old connection that the script did not read is not for the new one.
+                stream.take_observed();
+                driver.reconnected(if replaying {
+                    replayed
+                } else {
+                    options.end.clock.now()
+                });
+            }
         }
     }
 }
@@ -1451,6 +1612,7 @@ mod tests {
             until: until.map(String::from),
             fail_on: fail_on.iter().map(ToString::to_string).collect(),
             timeout: limit.map(Duration::from_millis),
+            script: None,
             clock,
         }
     }

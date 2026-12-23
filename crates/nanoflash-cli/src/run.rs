@@ -289,7 +289,7 @@ impl MonitorOperation for RunOperation {
             output::print_warnings(&report.warnings);
         }
         // The terminal changes only now: the progress of flashing is written on a normal one.
-        let mut console = TerminalConsole::new(self.raw)?;
+        let mut console = TerminalConsole::for_run(self.raw, &self.end)?;
         let shown = if self.json {
             json_line(SystemTime::now(), &Record::Flashed(&report))
         } else {
@@ -334,7 +334,8 @@ pub fn run_command(arguments: &RunArguments, choice: &BoardChoice) -> Result<Str
         .ok_or_else(|| Failure::Input("nanoflash run needs the image to flash".to_string()))?;
     let board_identifier = choice.board_identifier.as_deref();
     // Everything that can be refused is refused before the device is touched.
-    let end = EndConditions::from_arguments(arguments.end())?;
+    let end =
+        EndConditions::from_arguments(arguments.end())?.with_script(arguments.expect.as_deref())?;
     let (mut manifest, source) = source::load_manifest(&choice.manifest)?;
     with_application(&mut manifest, board_identifier, &source.directory, image)?;
     crate::volume::refuse_for_uf2(&manifest, board_identifier, "run")?;

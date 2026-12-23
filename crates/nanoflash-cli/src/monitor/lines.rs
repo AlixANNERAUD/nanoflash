@@ -141,6 +141,9 @@ pub enum Record<'a> {
     Flashed(&'a FlashReport),
     /// A failure, as the objects of the error document.
     Error(&'a [Value]),
+    /// A step of the script of `--expect` sent this number of bytes. The record never holds the
+    /// bytes, but the number tells the length of a secret.
+    Sent { step: usize, bytes: usize },
     /// How a run with end conditions ended. It is the last record.
     Ended(&'a Ending),
 }
@@ -251,9 +254,29 @@ pub fn json_line(timestamp: SystemTime, record: &Record<'_>) -> String {
             members.push(("event", json!("error").to_string()));
             members.push(("errors", json!(errors).to_string()));
         }
+        Record::Sent { step, bytes } => {
+            members.push(("event", json!("sent").to_string()));
+            members.push(("step", json!(step).to_string()));
+            members.push(("bytes", json!(bytes).to_string()));
+        }
         Record::Ended(ending) => {
             members.push(("event", json!("result").to_string()));
             members.push(("result", json!(ending.result()).to_string()));
+            if let Some(stopped) = ending.stopped() {
+                members.push(("step", json!(stopped.step).to_string()));
+                members.push(("steps", json!(stopped.steps).to_string()));
+                members.push(("line_number", json!(stopped.line).to_string()));
+                members.push(("action", json!(stopped.action).to_string()));
+                if let Some(pattern) = &stopped.pattern {
+                    members.push(("pattern", json!(pattern).to_string()));
+                }
+                members.push((
+                    "limit_ms",
+                    json!(stopped.limit.as_millis() as u64).to_string(),
+                ));
+                members.push(("cause", json!(stopped.cause.word()).to_string()));
+                members.push(("received", json!(stopped.received).to_string()));
+            }
             if let Some(found) = ending.found() {
                 members.push(("matched", json!(found.text).to_string()));
                 members.push(("line", json!(found.line).to_string()));
