@@ -2,12 +2,16 @@ use super::*;
 use alloc::string::String;
 use alloc::vec::Vec;
 use nanoflash_backend::backend::ProgressEvent;
+use nanoflash_layout::transport::{ControlRequest, Duration, TransportError, UsbIdentity};
 use nanoflash_testing::{
     PicobootConfiguration, PicobootDevice, PicobootFault, PicobootOperation, PicobootSimulator,
 };
 use pollster::block_on;
 
+const EXCLUSIVE_ACCESS: u8 = 0x01;
+const EXIT_XIP: u8 = 0x06;
 const READ: u8 = 0x84;
+const GET_INFO: u8 = 0x8b;
 
 fn connect(simulator: &PicobootSimulator) -> Result<PicobootBackend<PicobootDevice>, Error> {
     let mut backend = PicobootBackend::new(simulator.device(), None)?;
@@ -99,4 +103,150 @@ fn a_status_error_names_the_command_and_its_status() {
             .operations()
             .contains(&PicobootOperation::InterfaceReset)
     );
+}
+
+/// The identifiers of the commands that the device took.
+fn commands(simulator: &PicobootSimulator) -> Vec<u8> {
+    let operations = simulator.operations().into_iter();
+    operations
+        .filter_map(|operation| match operation {
+            PicobootOperation::Command { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_command_that_does_not_end_or_sends_too_little_is_tried_again() {
+    let simulator = PicobootSimulator::new(
+        PicobootConfiguration::rp2350()
+            .with_fault(PicobootFault::NoAcknowledgement {
+                command: EXCLUSIVE_ACCESS,
+            })
+            .with_fault(PicobootFault::ShortData { command: GET_INFO }),
+    );
+    connect(&simulator).unwrap();
+    assert_eq!(simulator.exclusive_access(), 1);
+    // The first command after each reset sends `EXIT_XIP`, and claims the exclusive access again
+    // when the engine had it.
+    assert_eq!(
+        commands(&simulator),
+        [
+            EXIT_XIP,
+            READ,
+            EXCLUSIVE_ACCESS,
+            EXIT_XIP,
+            EXCLUSIVE_ACCESS,
+            GET_INFO,
+            EXIT_XIP,
+            EXCLUSIVE_ACCESS,
+            GET_INFO,
+        ]
+    );
+}
+
+#[test]
+fn a_command_that_never_ends_fails_after_three_tries_and_leaves_the_drive_writable() {
+    let mut configuration = PicobootConfiguration::rp2350();
+    for _ in 0..3 {
+        configuration =
+            configuration.with_fault(PicobootFault::NoAcknowledgement { command: GET_INFO });
+    }
+    let simulator = PicobootSimulator::new(configuration);
+    let error = connect(&simulator).err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .starts_with("the PICOBOOT command GET_INFO did not end after 3 tries"),
+        "{error}"
+    );
+    assert!(simulator.drive_is_writable());
+}
+
+/// A device of a browser: a transfer that failed stays on its endpoint.
+struct BrowserDevice {
+    inner: PicobootDevice,
+    pending: bool,
+}
+
+impl UsbDevice for BrowserDevice {
+    async fn control_in(
+        &mut self,
+        request: ControlRequest,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        self.inner.control_in(request, buffer, timeout).await
+    }
+
+    async fn control_out(
+        &mut self,
+        request: ControlRequest,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        self.inner.control_out(request, data, timeout).await
+    }
+
+    async fn select_interface(&mut self, interface: u8, other: u8) -> Result<(), TransportError> {
+        self.inner.select_interface(interface, other).await
+    }
+
+    async fn reset(&mut self) -> Result<(), TransportError> {
+        self.inner.reset().await
+    }
+
+    async fn sleep(&mut self, duration: Duration) {
+        self.inner.sleep(duration).await;
+    }
+
+    fn identity(&self) -> UsbIdentity {
+        self.inner.identity()
+    }
+
+    async fn bulk_out(
+        &mut self,
+        endpoint: u8,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(), TransportError> {
+        self.inner.bulk_out(endpoint, data, timeout).await
+    }
+
+    async fn bulk_in(
+        &mut self,
+        endpoint: u8,
+        buffer: &mut [u8],
+        timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        let result = self.inner.bulk_in(endpoint, buffer, timeout).await;
+        self.pending |= result.is_err();
+        result
+    }
+
+    async fn clear_halt(&mut self, endpoint: u8) -> Result<(), TransportError> {
+        self.inner.clear_halt(endpoint).await
+    }
+
+    fn has_pending_transfer(&self) -> bool {
+        self.pending
+    }
+}
+
+#[test]
+fn a_transfer_that_the_host_cannot_cancel_is_not_tried_again() {
+    let configuration =
+        PicobootConfiguration::rp2350().with_fault(PicobootFault::NoAcknowledgement {
+            command: EXCLUSIVE_ACCESS,
+        });
+    let simulator = PicobootSimulator::new(configuration);
+    let device = BrowserDevice {
+        inner: simulator.device(),
+        pending: false,
+    };
+    let mut backend = PicobootBackend::new(device, None).unwrap();
+    let error = block_on(backend.connect(&mut ())).unwrap_err();
+    assert!(matches!(error, Error::Transport { .. }), "{error:?}");
+    assert_eq!(commands(&simulator), [EXIT_XIP, READ, EXCLUSIVE_ACCESS]);
+    assert!(simulator.drive_is_writable());
 }

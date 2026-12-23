@@ -3,7 +3,13 @@
 //! A command that fails halts both endpoints of the interface. The engine then asks the device
 //! for the status of the command with `GET_COMMAND_STATUS`, clears the halts and resets the
 //! interface with `INTERFACE_RESET`. A status other than `PICOBOOT_OK` is the error of the
-//! command, also when the reset fails.
+//! command, also when the reset fails. A transfer that failed with a good status (a timeout, a
+//! short transfer) is tried again, at most three times: each command of the engine gives the same
+//! result when it runs twice.
+//!
+//! A host that cannot cancel a transfer (a browser) keeps it on the endpoint after its timeout,
+//! and that transfer would take the end of the next try. The engine then reports the timeout and
+//! does not try again.
 //!
 //! A reset of the interface has two effects on the flash. It drops the exclusive access, and it
 //! aborts the flash when a command was in progress (the configuration of the device aborts it
@@ -12,7 +18,7 @@
 //! sends `EXIT_XIP`, and `EXCLUSIVE_ACCESS` when the engine had it.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 
 use nanoflash_backend::error::{Error, ErrorClass};
 use nanoflash_layout::transport::{
@@ -29,6 +35,8 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(3);
 const DATA_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the device has to answer a control request.
 pub(crate) const STATUS_TIMEOUT: Duration = Duration::from_secs(1);
+/// The tries of a command whose transfer failed with a good status.
+const ATTEMPTS: u32 = 3;
 /// The size of a packet of the bulk endpoints, at full speed.
 const PACKET: usize = 64;
 
@@ -226,13 +234,31 @@ impl Link {
         output: &[u8],
         input: &mut [u8],
     ) -> Result<(), Error> {
-        match self.attempt(device, command, output, input).await {
-            Ok(()) => Ok(()),
-            Err((_, TransportError::Disconnected)) => {
-                Err(Error::from(TransportError::Disconnected))
+        let mut last = String::new();
+        for _ in 0..ATTEMPTS {
+            let (failed, error) = match self.attempt(device, command, output, input).await {
+                Ok(()) => return Ok(()),
+                Err((_, TransportError::Disconnected)) => {
+                    return Err(Error::from(TransportError::Disconnected));
+                }
+                Err(stopped) => stopped,
+            };
+            if device.has_pending_transfer() {
+                return Err(self.failure(device, &failed, error).await);
             }
-            Err((failed, error)) => Err(self.failure(device, &failed, error).await),
+            if let Some(failure) = self.recover(device, &failed).await? {
+                return Err(failure);
+            }
+            last = error.to_string();
         }
+        Err(Error::Picoboot {
+            message: format!(
+                "the PICOBOOT command {}{} did not end after {ATTEMPTS} tries: {last}",
+                command.id.name(),
+                at(command)
+            ),
+            class: ErrorClass::Device,
+        })
     }
 
     /// Takes the exclusive access to the flash: the BOOTSEL drive refuses each write until the
