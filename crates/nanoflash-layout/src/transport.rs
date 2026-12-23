@@ -151,6 +151,14 @@ pub enum TransportError {
     /// The device answered a USB request with a stall.
     #[error("the device stalled")]
     Stall,
+    /// The host or the browser cannot do what the call asks, and the same call fails again. This
+    /// is not an error of the device: a caller must not take it for a request that the device
+    /// dropped.
+    #[error("not supported: {message}")]
+    Unsupported {
+        /// What cannot be done.
+        message: String,
+    },
     /// A replayed transcript diverged from what the host did.
     #[error("transcript line {line}: {message}")]
     Replay {
@@ -449,7 +457,9 @@ pub trait UsbDevice {
     /// Sends a request that reads from the device. Fills the start of `buffer`, and returns the
     /// number of bytes that the device sent. The length of `buffer` is the length of the request.
     /// A device that stalls gives [`TransportError::Stall`]. A transfer that does not end within
-    /// `timeout` gives [`TransportError::Io`].
+    /// `timeout` gives [`TransportError::Io`]. A transport that cannot send the request at all
+    /// gives [`TransportError::Unsupported`], not `Io`: a caller may take `Io` for a request that
+    /// the device dropped.
     async fn control_in(
         &mut self,
         request: ControlRequest,

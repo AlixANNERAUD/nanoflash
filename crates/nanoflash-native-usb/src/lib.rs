@@ -9,10 +9,14 @@
 //! - Linux: write access to the device node in `/dev/bus/usb`. A udev rule that gives the user
 //!   access to the vendor and the product of the board does this.
 //! - Windows: the device or its interface must use the WinUSB driver. Install it once with a tool
-//!   such as Zadig. A control transfer needs a claimed interface, so `select_interface` comes
-//!   first, except for `GET_DESCRIPTOR`. The operating system gives that read its own timeout and
-//!   ignores the timeout of the call. `reset` is not possible: a caller that needs a bus reset
-//!   asks the user to unplug the device and plug it in again.
+//!   such as Zadig. A device that has several interfaces (a composite device) needs the driver on
+//!   the interface that a request goes to: to detach a DFU application, that is its DFU run-time
+//!   interface. A control transfer needs a claimed interface. A request to an interface claims
+//!   the interface `index & 0xff` when none is claimed yet, without selecting an alternate
+//!   setting, and `select_interface` replaces that claim. Only `GET_DESCRIPTOR` needs no claim:
+//!   the operating system gives that read its own timeout and ignores the timeout of the call.
+//!   `reset` is not possible: a caller that needs a bus reset asks the user to unplug the device
+//!   and plug it in again.
 //! - macOS: nothing.
 //!
 //! Another driver or program that holds an interface makes `select_interface` fail. This crate
@@ -199,14 +203,17 @@ enum Route {
     Descriptor,
     /// The control endpoint of the claimed interface.
     Interface,
+    /// Claim the interface that the request names, then the control endpoint of that interface.
+    ClaimInterface,
     /// The control endpoint of the device.
     Device,
-    /// Not possible: the platform needs a claimed interface first.
+    /// Not possible: the platform needs a claimed interface, and the request names none.
     NeedsInterface,
 }
 
 /// Chooses the route of a request. Windows (`windows`) sends control transfers through a claimed
-/// interface only, and reads descriptors through the device.
+/// interface only, and reads descriptors through the device. A request to an interface claims that
+/// interface when none is claimed.
 fn route(request: &ControlRequest, device_to_host: bool, claimed: bool, windows: bool) -> Route {
     let descriptor = device_to_host
         && request.kind == RequestKind::Standard
@@ -216,6 +223,8 @@ fn route(request: &ControlRequest, device_to_host: bool, claimed: bool, windows:
         Route::Descriptor
     } else if claimed {
         Route::Interface
+    } else if windows && request.recipient == Recipient::Interface {
+        Route::ClaimInterface
     } else if windows {
         Route::NeedsInterface
     } else {
@@ -229,11 +238,28 @@ fn descriptor_parts(value: u16) -> (u8, u8) {
     (descriptor_type, index)
 }
 
+/// The interface number of a request to an interface: the low byte of `wIndex`.
+fn interface_number(index: u16) -> u8 {
+    let [low, _high] = index.to_le_bytes();
+    low
+}
+
+/// The error for a request that needs a claimed interface and names none. It is not `Io`: a
+/// caller takes `Io` for a request that the device dropped, such as `DFU_DETACH`.
 fn needs_interface() -> TransportError {
-    TransportError::Io {
+    TransportError::Unsupported {
         message: "this platform sends control transfers through a claimed interface: select the \
-                  interface first"
+                  interface first, or send a request to an interface"
             .to_string(),
+    }
+}
+
+/// Describes the error of a claim for a request. The request did not leave the host, so the error
+/// is not `Io`: a caller takes `Io` for a request that the device dropped, such as `DFU_DETACH`.
+fn claim_error(kind: ErrorKind, context: &str, message: &str) -> TransportError {
+    match classify(kind, context, message) {
+        TransportError::Io { message } => TransportError::Unsupported { message },
+        other => other,
     }
 }
 
@@ -275,6 +301,40 @@ fn device_out(
     Err(TransferError::InvalidArgument)
 }
 
+impl NativeUsbDevice {
+    /// The route of `request`. A route that claims an interface claims the interface that the
+    /// request names, without an alternate setting, and keeps it as the claimed interface.
+    fn route_of(
+        &mut self,
+        request: &ControlRequest,
+        device_to_host: bool,
+    ) -> Result<Route, TransportError> {
+        let chosen = route(
+            request,
+            device_to_host,
+            self.interface.is_some(),
+            cfg!(windows),
+        );
+        if chosen != Route::ClaimInterface {
+            return Ok(chosen);
+        }
+        let number = interface_number(request.index);
+        let claimed = self
+            .device
+            .claim_interface(number)
+            .wait()
+            .map_err(|error| {
+                claim_error(
+                    error.kind(),
+                    &format!("cannot claim interface {number}"),
+                    &error.to_string(),
+                )
+            })?;
+        self.interface = Some(claimed);
+        Ok(Route::Interface)
+    }
+}
+
 impl UsbDevice for NativeUsbDevice {
     async fn control_in(
         &mut self,
@@ -283,7 +343,7 @@ impl UsbDevice for NativeUsbDevice {
         timeout: Duration,
     ) -> Result<usize, TransportError> {
         let length = check_control_length(buffer.len())?;
-        let data = match route(&request, true, self.interface.is_some(), cfg!(windows)) {
+        let data = match self.route_of(&request, true)? {
             Route::Descriptor => {
                 let (descriptor_type, index) = descriptor_parts(request.value);
                 self.device
@@ -305,7 +365,7 @@ impl UsbDevice for NativeUsbDevice {
             },
             Route::Device => device_in(&self.device, request_in(request, length), timeout)
                 .map_err(transfer_error)?,
-            Route::NeedsInterface => return Err(needs_interface()),
+            Route::ClaimInterface | Route::NeedsInterface => return Err(needs_interface()),
         };
         // A device sends at most the length of the request. A descriptor read is the exception:
         // the host asks for more than the buffer holds.
@@ -323,7 +383,7 @@ impl UsbDevice for NativeUsbDevice {
         timeout: Duration,
     ) -> Result<(), TransportError> {
         check_control_length(data.len())?;
-        match route(&request, false, self.interface.is_some(), cfg!(windows)) {
+        match self.route_of(&request, false)? {
             Route::Interface => match &self.interface {
                 Some(interface) => interface
                     .control_out(request_out(request, data), timeout)
@@ -333,7 +393,9 @@ impl UsbDevice for NativeUsbDevice {
             },
             Route::Device => device_out(&self.device, request_out(request, data), timeout)
                 .map_err(transfer_error),
-            Route::Descriptor | Route::NeedsInterface => Err(needs_interface()),
+            Route::Descriptor | Route::ClaimInterface | Route::NeedsInterface => {
+                Err(needs_interface())
+            }
         }
     }
 
@@ -582,7 +644,10 @@ mod tests {
         // Windows: descriptors through the device, the rest through a claimed interface.
         assert_eq!(route(&descriptor, true, false, true), Route::Descriptor);
         assert_eq!(route(&descriptor, true, true, true), Route::Descriptor);
-        assert_eq!(route(&dfu, true, false, true), Route::NeedsInterface);
+        // A request to an interface claims it when none is claimed, also `DFU_DETACH` before
+        // `select_interface`.
+        assert_eq!(route(&dfu, true, false, true), Route::ClaimInterface);
+        assert_eq!(route(&dfu, false, false, true), Route::ClaimInterface);
         assert_eq!(route(&dfu, true, true, true), Route::Interface);
         // Only a read of a descriptor is a descriptor request.
         assert_eq!(
@@ -593,6 +658,49 @@ mod tests {
         assert_eq!(route(&other, true, false, true), Route::NeedsInterface);
         let class = request(RequestKind::Class, Recipient::Device, GET_DESCRIPTOR);
         assert_eq!(route(&class, true, false, true), Route::NeedsInterface);
+        let endpoint = request(RequestKind::Standard, Recipient::Endpoint, 0x01);
+        assert_eq!(route(&endpoint, false, false, true), Route::NeedsInterface);
+        // The other platforms never claim for a request.
+        assert_eq!(route(&dfu, false, false, false), Route::Device);
+    }
+
+    #[test]
+    fn a_request_to_an_interface_names_it_by_the_low_byte_of_the_index() {
+        assert_eq!(interface_number(0x0000), 0);
+        assert_eq!(interface_number(0x0002), 2);
+        assert_eq!(interface_number(0x0102), 2);
+        assert_eq!(interface_number(0xffff), 0xff);
+    }
+
+    #[test]
+    fn a_failed_claim_for_a_request_is_not_an_io_error() {
+        // A missing driver, a permission or a program that holds the interface: none of them
+        // is a request that the device dropped.
+        for kind in [
+            ErrorKind::Unsupported,
+            ErrorKind::PermissionDenied,
+            ErrorKind::Busy,
+            ErrorKind::Other,
+        ] {
+            assert!(matches!(
+                claim_error(kind, "cannot claim interface 2", "raw text"),
+                TransportError::Unsupported { message }
+                    if message.starts_with("cannot claim interface 2: ")
+            ));
+        }
+        assert_eq!(
+            claim_error(ErrorKind::Disconnected, "x", "gone"),
+            TransportError::Disconnected
+        );
+    }
+
+    #[test]
+    fn a_request_that_names_no_interface_is_not_an_io_error() {
+        // The engine takes `Io` for a `DFU_DETACH` that the device dropped.
+        assert!(matches!(
+            needs_interface(),
+            TransportError::Unsupported { .. }
+        ));
     }
 
     #[test]
