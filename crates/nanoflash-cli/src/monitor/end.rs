@@ -12,9 +12,11 @@
 
 use super::lines::Line;
 use crate::output::Failure;
+use nanoflash::native::SystemClock;
+use nanoflash::transport::Clock;
 use std::fmt;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The exit code of a run that failed because a line contained a `fail_on` text.
 pub const EXIT_FAILED: u8 = 4;
@@ -22,39 +24,6 @@ pub const EXIT_FAILED: u8 = 4;
 pub const EXIT_TIMED_OUT: u8 = 5;
 /// The exit code of a run that the user, a signal or a closed pipe stopped before it was complete.
 pub const EXIT_INTERRUPTED: u8 = 6;
-
-/// A source of time. A test replaces it to move the time by hand.
-pub trait Clock: fmt::Debug {
-    /// The time since an origin that stays the same. It never goes back.
-    fn now(&self) -> Duration;
-}
-
-/// The clock of the machine.
-#[derive(Debug)]
-pub struct SystemClock {
-    origin: Instant,
-}
-
-impl SystemClock {
-    /// A clock whose origin is now.
-    pub fn new() -> Self {
-        SystemClock {
-            origin: Instant::now(),
-        }
-    }
-}
-
-impl Default for SystemClock {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Clock for SystemClock {
-    fn now(&self) -> Duration {
-        self.origin.elapsed()
-    }
-}
 
 /// The text of a line that ended a run and the line itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +97,7 @@ impl Ending {
 }
 
 /// The end conditions of a monitor.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EndConditions {
     /// The run passes when a line contains this text.
     pub until: Option<String>,
@@ -138,6 +107,18 @@ pub struct EndConditions {
     pub timeout: Option<Duration>,
     /// Where the monitor reads the time.
     pub clock: Rc<dyn Clock>,
+}
+
+impl fmt::Debug for EndConditions {
+    /// The clock has no useful text.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EndConditions")
+            .field("until", &self.until)
+            .field("fail_on", &self.fail_on)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for EndConditions {

@@ -1431,7 +1431,7 @@ mod tests {
         }
     }
 
-    impl end::Clock for ScriptedClock {
+    impl nanoflash::transport::Clock for ScriptedClock {
         fn now(&self) -> Duration {
             if let Some(time) = self.times.borrow_mut().pop_front() {
                 self.last.set(time);
@@ -1445,7 +1445,7 @@ mod tests {
         until: Option<&str>,
         fail_on: &[&str],
         limit: Option<u64>,
-        clock: Rc<dyn end::Clock>,
+        clock: Rc<dyn nanoflash::transport::Clock>,
     ) -> EndConditions {
         EndConditions {
             until: until.map(String::from),
@@ -1753,7 +1753,7 @@ mod tests {
             notes.last().unwrap(),
             "result: interrupted, the run was not complete"
         );
-        let clock: Rc<dyn end::Clock> = ScriptedClock::new(&[]);
+        let clock: Rc<dyn nanoflash::transport::Clock> = ScriptedClock::new(&[]);
         let (ending, _, _) = idle(
             "a\n",
             conditions(None, &["x"], Some(60_000), clock),
@@ -2219,7 +2219,7 @@ mod tests {
         }
     }
 
-    impl end::Clock for ManualClock {
+    impl nanoflash::transport::Clock for ManualClock {
         fn now(&self) -> Duration {
             self.now.get()
         }
