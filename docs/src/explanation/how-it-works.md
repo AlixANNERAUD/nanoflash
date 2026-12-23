@@ -28,7 +28,7 @@ browser, over a transport trait:
 - The native transport wraps the blocking calls of the `serialport` crate in `async fn`s. The
   command runs one flash at a time on a single-threaded executor, where this is harmless. A
   program that embeds nanoflash in a multi-threaded runtime runs it on a dedicated thread.
-- The browser transport speaks Web Serial through hand-written `wasm-bindgen` bindings.
+- The browser transports speak Web Serial and WebUSB through hand-written `wasm-bindgen` bindings.
 - The test transports replay and record transcripts.
 
 Futures are not `Send`: browser APIs are single-threaded, so every trait is designed for a

@@ -130,6 +130,70 @@ verified
   manifest as for a real flash. `detect --replay` needs `--protocol dfu`, which tells that the
   transcript is a USB session.
 
+## Flash from the browser
+
+The browser package flashes a DFU board over WebUSB. The code is the same engine, compiled to
+WebAssembly, and the page gives it a `USBDevice`. The package has the same manifest and the same
+layout as the command. It has no `read`: a browser cannot back up the flash.
+
+```html
+<script type="module">import "nanoflash/button";</script>
+<nanoflash-button manifest="firmware/manifest.json" label="Install"></nanoflash-button>
+```
+
+Or from a script:
+
+```ts
+import { prepare } from "nanoflash";
+
+const prepared = await prepare("firmware/manifest.json");
+button.onclick = async () => {
+  const report = await prepared.flash(); // asks for the device inside the click
+};
+```
+
+- **A click is needed.** `navigator.usb.requestDevice` shows the device chooser only during a user
+  gesture. `flash` calls it before its first `await`, and the button does the same. A call from
+  a timer or after an `await` fails with `device-request-refused`.
+- **One device for each click.** The browser keeps the permission for the device that the user
+  chose. A device that appears again with another USB identity is a new device, with no
+  permission. This happens when the application detaches into the DFU mode: it changes from
+  its own identity (for example `0483:5740`) to `0483:df11`. The page then needs a second click.
+  The button shows "Select the board in bootloader mode" (the state `bootloader-permission`),
+  and a script gets the error `not-granted` and calls `requestDevice(prepared.usbBootloaderFilters)`.
+  A board that is in the DFU mode when the user clicks needs one click only. Chromium keeps a
+  permission only for a device that has a serial number. A device without one loses its
+  permission when it enumerates again, even with the same identity, so it needs a new click after
+  a detach or a bus reset.
+- **The manifest.** To detach an application, list its USB identity in `application-devices` and
+  the DFU identity in `bootloader-devices`, as for the command. A board with `reset = "none"`
+  never detaches.
+- **`detect`.** `detect({ protocol: "dfu" })` asks the user for a device, by default
+  `0483:df11`, and reports the flash size, the USB identity and the serial number. It reports the
+  chip `stm32`: see [Chip identifier](#chip-identifier).
+- **The report.** `verified` is `false` and the warning `not-verified-dfu` is present when the
+  device cannot upload. `--no-verify` is the option `verify: false`. The option `baudRate` is
+  refused: a USB device has none.
+- **The browsers.** WebUSB exists in Chrome, Edge and Opera, on a secure origin (`https:` or
+  `localhost`). Firefox and Safari do not have it: use the command. A page in an iframe needs
+  `allow="usb"`.
+- **The platforms.** On Linux the udev rule of the section above applies to the browser too. On
+  Windows the browser needs the WinUSB driver for `0483:df11`. To detach an application, it also
+  needs WinUSB on the DFU run-time interface of the application (see the Windows section). The
+  browser cannot reset the bus of every host: when a reset fails the error asks for the DFU mode
+  by hand. On macOS nothing is needed. Chrome on Android has WebUSB, but nanoflash is not tested
+  on Android.
+- **Tested.** The Node tests of the package replay the transcripts of the simulator through a
+  mocked `USBDevice` (`web/test/mock-usb.mjs`). Nobody has flashed a board from a browser yet.
+
+## Chip identifier
+
+DfuSe (AN3156) has no command that returns the chip identifier. nanoflash reads only what the
+device lists: the memories of its layout string, the USB identity and the serial number. `detect`
+reports the chip `stm32` and the size of the flash, and a flash uses the chip of the manifest.
+nanoflash cannot tell an STM32F411 from an STM32F401 through DFU. Check the board and the
+`chip` of the manifest yourself, and check the layout against the memory map of the chip.
+
 ## Back up the flash
 
 ```console

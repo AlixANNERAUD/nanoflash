@@ -1,13 +1,17 @@
 # Use the browser package
 
-The npm package `nanoflash` flashes boards from a web page over Web Serial. It is the Rust library
+The npm package `nanoflash` flashes boards from a web page over Web Serial, and over WebUSB for
+STM32 boards in their DFU bootloader. It is the Rust library
 compiled to WebAssembly, behind a TypeScript API with no runtime dependency. Every export is in
 [Browser API](../reference/browser-api.md).
 
 ## Before you start
 
-- Web Serial exists in Chromium-based browsers only (Chrome, Edge, Opera), on a secure origin
-  (`https:` or `localhost`). `isSupported()` tells whether the browser has it.
+- Web Serial and WebUSB exist in Chromium-based browsers only (Chrome, Edge, Opera), on a secure
+  origin (`https:` or `localhost`). `isSupported()` (or `isSupported("serial")`) tells whether the browser has Web Serial, and
+  `isSupported("usb")` tells whether it has WebUSB. A board with the protocol
+  `dfu` uses WebUSB, the other boards use Web Serial. See [Flash a DFU
+  board](flash-a-dfu-board.md#flash-from-the-browser).
 - The browser reads JSON manifests: nanoflash's (the keys of the TOML manifest, with `board` as an
   array) or an esp-web-tools manifest.
 - Install the package with `npm install nanoflash`, or build it from the repository with
@@ -121,6 +125,8 @@ Every failure is a `NanoflashError` with a `kind` and an `errorClass`.
 - `no-port-chosen`: the user closed the port chooser.
 - `port-request-refused`: the browser did not show the chooser. A page in an iframe needs
   `allow="serial"`, and a permissions policy may block Web Serial.
+- `no-device-chosen`, `device-request-refused`: the same for the USB device chooser (`allow="usb"`
+  for an iframe).
 - `not-granted`: the board came back as a device that the page has no permission for.
 - `module-broken`: a WebAssembly module trapped. Ask the user to reload the page.
 

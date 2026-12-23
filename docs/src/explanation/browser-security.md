@@ -2,15 +2,21 @@
 
 ## Which browsers flash
 
-The browser package flashes over Web Serial. Only Chromium-based browsers implement it (Chrome,
-Edge, Opera), and only on a secure origin (`https:` or `localhost`). WebUSB, which later protocols
-will need, has the same limits. Firefox and Safari do not implement either. In those browsers, use
-the `nanoflash` command, which flashes the same manifests.
+The browser package flashes over Web Serial, and over WebUSB for the boards with the protocol
+`dfu`. Only Chromium-based browsers implement them (Chrome, Edge, Opera), and only on a secure
+origin (`https:` or `localhost`). Firefox and Safari do not implement either. In those browsers,
+use the `nanoflash` command, which flashes the same manifests.
 
-`isSupported()` tells whether the browser has Web Serial. The `<nanoflash-button>` element shows an
-unsupported state and points to the command line.
+`isSupported()` and `isSupported("serial")` tell whether the browser has Web Serial, and
+`isSupported("usb")` tells whether it has WebUSB. The `<nanoflash-button>` element loads when the
+browser has one of them, then checks the transport that its manifest needs, shows an unsupported
+state and points to the command line.
 
-## Why the port is asked for inside the click
+WebUSB asks for a permission for each device, and a device that appears again with another USB
+identity needs a new permission. The permission needs a click, so a flash that changes the identity
+of the board (a DFU detach) asks the user for a second click.
+
+## Why the port or the device is asked for inside the click
 
 A browser shows the port chooser only during a user gesture, and an `await` may end the gesture.
 `prepare` reads the manifest and starts to load the WebAssembly module before the click.
@@ -61,7 +67,7 @@ from.
 - **The page refuses to run inside a frame.** Other sites can frame the page: GitHub Pages sends no
   `frame-ancestors` header, and a policy in a `meta` element cannot set it. `start.ts` therefore
   checks `window.top` and refuses to start inside a frame. This check is a second defence: the
-  browser still asks the visitor to choose the serial port.
+  browser still asks the visitor to choose the serial port or the USB device.
 - **A Content Security Policy** in a `meta` element of `index.html` contains the SHA-256 hash of
   the import map. `flasher.test.mjs` fails when the hash is wrong.
 - **The footer shows the version and the commit** that the site was built from (`site.json`), so a

@@ -130,8 +130,12 @@ The browser package gives a `transport` error the kind of the transport error in
 | --- | --- | --- |
 | `no-port-chosen` | input | The user closed the port chooser. |
 | `port-request-refused` | input | The browser did not show the port chooser. A page in an iframe needs `allow="serial"`, and a permissions policy may block Web Serial. |
+| `no-device-chosen` | input | The user closed the USB device chooser. |
+| `device-request-refused` | input | The browser did not show the USB device chooser. A page in an iframe needs `allow="usb"`, and a permissions policy may block WebUSB. |
+| `unsupported-browser` | input | The browser has no Web Serial or no WebUSB, whichever the board needs. |
+| `transport-required` | input | The manifest has boards that use a serial port and boards that use a USB device, and the call gave no `boardIdentifier`, `port` or `device`. `<nanoflash-button>` gives it when it loads such a manifest. |
 | `module-broken` | device | A WebAssembly module trapped. Every later call that needs the module fails with the same error. Reload the page. |
-| `invalid-argument` | input | An argument of a layout function does not parse, such as a `flashSize` text. |
+| `invalid-argument` | input | An argument of a function does not parse or is not valid. Examples: a `flashSize` text of a layout function, `port` and `device` together, or a `baudRate` for a USB device. |
 | `internal` | device | The module threw something that is not an error of the library. |
 
 ## Warnings
