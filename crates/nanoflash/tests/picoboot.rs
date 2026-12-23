@@ -3,9 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect_picoboot, flash_usb};
+use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect_picoboot, detect_usb, flash_usb};
 use nanoflash::manifest::Manifest;
-use nanoflash::testing::{MemorySource, PicobootConfiguration, PicobootSimulator};
+use nanoflash::testing::{
+    MemorySource, PicobootConfiguration, PicobootFault, PicobootOperation, PicobootSimulator,
+};
 use nanoflash::transport::UsbIdentity;
 use nanoflash::{Error, ErrorClass};
 use pollster::block_on;
@@ -62,14 +64,23 @@ fn flash(
     path: &str,
     image: Vec<u8>,
 ) -> (Result<FlashReport, Error>, PicobootSimulator) {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    (flash_on(&simulator, layout, path, image), simulator)
+}
+
+fn flash_on(
+    simulator: &PicobootSimulator,
+    layout: &str,
+    path: &str,
+    image: Vec<u8>,
+) -> Result<FlashReport, Error> {
     let manifest = Manifest::from_toml(&MANIFEST.replace("IMAGE", path)).unwrap();
     let mut files = BTreeMap::new();
     files.insert("layout.toml".to_string(), layout.as_bytes().to_vec());
     files.insert(path.to_string(), image);
     let mut source = MemorySource { files };
-    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
     let mut provider = simulator.provider();
-    let result = block_on(flash_usb(
+    block_on(flash_usb(
         &manifest,
         simulator.device(),
         &mut provider,
@@ -79,8 +90,7 @@ fn flash(
             progress: &mut (),
         },
         &FlashOptions::default(),
-    ));
-    (result, simulator)
+    ))
 }
 
 #[test]
@@ -153,4 +163,110 @@ fn an_rp2350_with_another_usb_identity_is_detected() {
     assert_eq!(chip.chip, "rp2350");
     assert_eq!(chip.usb.map(|usb| usb.vendor), Some(0x1209));
     assert!(!simulator.application_started());
+}
+
+#[test]
+fn a_uf2_image_with_data_beside_it_is_refused() {
+    let mut file = block(0x2000, 0x1000_0000, 0xe48b_ff59, 0x11);
+    file.extend(block(0x2000, 0x1010_0000, 0xe48b_ff58, 0x22));
+    let (result, simulator) = flash(&layout("0x1000_0000", "1 MiB"), "a.uf2", file);
+    let error = result.unwrap_err();
+    assert!(
+        error.to_string().contains("family data (0xe48bff58)"),
+        "{error}"
+    );
+    assert!(simulator.operations().is_empty());
+    // The data alone is an image of its own.
+    let file = block(0x2000, 0x1000_0000, 0xe48b_ff58, 0x22);
+    let (result, simulator) = flash(&layout("0x1000_0000", "1 MiB"), "a.uf2", file);
+    result.unwrap();
+    assert!(simulator.flash()[..0x100].iter().all(|byte| *byte == 0x22));
+}
+
+/// A layout of 32 MiB, with the partition `storage` at 16 MiB.
+fn large_layout() -> String {
+    layout("0x1000_0000", "16 MiB").replace("4 MiB", "32 MiB")
+}
+
+#[test]
+fn an_image_after_the_limit_of_the_boot_rom_is_refused_before_the_first_erase() {
+    let manifest = MANIFEST.replace("application", "storage");
+    let manifest = Manifest::from_toml(&manifest.replace("IMAGE", "a.bin")).unwrap();
+    let files = [
+        ("layout.toml", large_layout().into_bytes()),
+        ("a.bin", vec![1; 300]),
+    ];
+    let files = files.map(|(path, bytes)| (path.to_string(), bytes));
+    let mut source = MemorySource {
+        files: BTreeMap::from(files),
+    };
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let error = block_on(flash_usb(
+        &manifest,
+        simulator.device(),
+        &mut simulator.provider(),
+        Hooks {
+            source: &mut source,
+            verifier: &mut (),
+            progress: &mut (),
+        },
+        &FlashOptions::default(),
+    ))
+    .unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Input);
+    let message = error.to_string();
+    assert!(
+        message.contains("past 0x1000000") && message.contains("FLASH_DEVINFO"),
+        "{message}"
+    );
+    let erases = |operation: &PicobootOperation| {
+        matches!(operation, PicobootOperation::Command { id: 0x03, .. })
+    };
+    assert!(!simulator.operations().iter().any(erases));
+}
+
+#[test]
+fn detect_and_a_refused_chip_leave_a_drive_that_takes_files() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
+    let chip = block_on(detect_picoboot(simulator.device(), &mut ())).unwrap();
+    assert_eq!(chip.chip, "rp2350");
+    assert!(simulator.drive_is_writable());
+    assert!(!simulator.application_started());
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    let options = FlashOptions::default().backend;
+    let mut provider = simulator.provider();
+    block_on(detect_usb(
+        simulator.device(),
+        &mut provider,
+        &options,
+        &mut (),
+    ))
+    .unwrap_err();
+    assert!(simulator.drive_is_writable());
+}
+
+#[test]
+fn a_second_part_that_the_chip_does_not_permit_ends_with_a_normal_start() {
+    // The partition table of the chip permits the first erase of 64 KiB, and not the second one.
+    let fault = PicobootFault::FailAfter {
+        command: 0x03,
+        successes: 1,
+        status: 10,
+    };
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350().with_fault(fault));
+    let layout = layout("0x1000_0000", "1 MiB");
+    let error = flash_on(&simulator, &layout, "a.bin", vec![1; 0x1_1000]).unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("0x10010000") && message.contains("partition table"),
+        "{message}"
+    );
+    assert_eq!(
+        simulator.operations().last(),
+        Some(&PicobootOperation::Command {
+            id: 0x0a,
+            arguments: [0, 500, 0xffff_ffff, 0],
+            transfer: 0
+        })
+    );
 }
