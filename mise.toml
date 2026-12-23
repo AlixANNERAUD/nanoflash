@@ -105,12 +105,14 @@ run = [
   "cargo test -p nanoflash-backend --no-default-features --features touch",
   "cargo test -p nanoflash-backend --no-default-features --features uf2",
   "cargo test -p nanoflash-backend --no-default-features --features dfu",
+  "cargo test -p nanoflash-backend --no-default-features --features picoboot",
   "cargo test -p nanoflash-espressif",
   "cargo test -p nanoflash-espressif --features stub",
   "cargo test -p nanoflash-samba",
   "cargo test -p nanoflash-avr",
   "cargo test -p nanoflash-uf2",
   "cargo test -p nanoflash-dfu",
+  "cargo test -p nanoflash-picoboot",
   "cargo test -p nanoflash-session",
   "cargo test -p nanoflash-flash --no-default-features",
   "cargo test -p nanoflash-flash --no-default-features --features espressif",
@@ -164,7 +166,7 @@ restore() {
 trap restore EXIT
 trap 'exit 1' HUP INT TERM
 
-library="-p nanoflash -p nanoflash-layout -p nanoflash-backend -p nanoflash-espressif -p nanoflash-samba -p nanoflash-avr -p nanoflash-uf2 -p nanoflash-dfu -p nanoflash-flash -p nanoflash-native -p nanoflash-native-usb -p nanoflash-testing -p nanoflash-build -p nanoflash-web-serial -p nanoflash-web-usb -p nanoflash-session"
+library="-p nanoflash -p nanoflash-layout -p nanoflash-backend -p nanoflash-espressif -p nanoflash-samba -p nanoflash-avr -p nanoflash-uf2 -p nanoflash-dfu -p nanoflash-picoboot -p nanoflash-flash -p nanoflash-native -p nanoflash-native-usb -p nanoflash-testing -p nanoflash-build -p nanoflash-web-serial -p nanoflash-web-usb -p nanoflash-session"
 command_and_packages="-p nanoflash-cli -p nanoflash-server -p nanoflash-web -p nanoflash-web-session -p nanoflash-usb-gadget"
 
 cargo update

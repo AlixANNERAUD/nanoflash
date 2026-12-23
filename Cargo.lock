@@ -1734,6 +1734,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanoflash-picoboot"
+version = "0.3.1"
+dependencies = [
+ "nanoflash-backend",
+ "nanoflash-layout",
+ "nanoflash-testing",
+ "pollster",
+]
+
+[[package]]
 name = "nanoflash-samba"
 version = "0.3.1"
 dependencies = [
