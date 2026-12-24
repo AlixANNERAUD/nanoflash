@@ -255,7 +255,7 @@ pub fn parse(text: &str) -> Result<Script, String> {
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
         let at = |message: String| format!("line {number}: {message}");
-        let tokens = tokenize(line).map_err(&at)?;
+        let tokens = tokenize(line).map_err(at)?;
         let Some((Token::Word(keyword), rest)) = tokens.split_first() else {
             if tokens.is_empty() {
                 continue;
@@ -269,7 +269,7 @@ pub fn parse(text: &str) -> Result<Script, String> {
                 let [value] = rest else {
                     return Err(at(format!("{keyword} needs one duration")));
                 };
-                let duration = duration_of(Some(value), keyword).map_err(&at)?;
+                let duration = duration_of(Some(value), keyword).map_err(at)?;
                 if keyword == "timeout" {
                     timeout = duration;
                 } else {
@@ -281,7 +281,7 @@ pub fn parse(text: &str) -> Result<Script, String> {
                 let [text] = rest else {
                     return Err(at("send needs one text in quotes".to_string()));
                 };
-                let bytes = text_of(Some(text), "send").map_err(&at)?;
+                let bytes = text_of(Some(text), "send").map_err(at)?;
                 if bytes.len() > MAXIMUM_SEND {
                     return Err(at(format!(
                         "send has {} bytes: the limit is {MAXIMUM_SEND}",
@@ -292,20 +292,20 @@ pub fn parse(text: &str) -> Result<Script, String> {
             }
             "expect" => {
                 let pattern =
-                    pattern_of(text_of(rest.first(), "expect").map_err(&at)?, "the pattern")
-                        .map_err(&at)?;
+                    pattern_of(text_of(rest.first(), "expect").map_err(at)?, "the pattern")
+                        .map_err(at)?;
                 let (own_timeout, _) =
-                    options(rest.get(1..).unwrap_or_default(), false).map_err(&at)?;
+                    options(rest.get(1..).unwrap_or_default(), false).map_err(at)?;
                 (Action::Expect(pattern), own_timeout)
             }
             "answer" => {
                 let prompt =
-                    pattern_of(text_of(rest.first(), "answer").map_err(&at)?, "the prompt")
-                        .map_err(&at)?;
+                    pattern_of(text_of(rest.first(), "answer").map_err(at)?, "the prompt")
+                        .map_err(at)?;
                 if !matches!(rest.get(1), Some(Token::Word(word)) if word == "send") {
                     return Err(at("answer needs a prompt, then send and the answer, such as: answer 'login: ' send \"root\\r\"".to_string()));
                 }
-                let answer = text_of(rest.get(2), "the answer after send").map_err(&at)?;
+                let answer = text_of(rest.get(2), "the answer after send").map_err(at)?;
                 if answer.len() > MAXIMUM_SEND {
                     return Err(at(format!(
                         "the answer has {} bytes: the limit is {MAXIMUM_SEND}",
@@ -313,7 +313,7 @@ pub fn parse(text: &str) -> Result<Script, String> {
                     )));
                 }
                 let (own_timeout, own_quiet) =
-                    options(rest.get(3..).unwrap_or_default(), true).map_err(&at)?;
+                    options(rest.get(3..).unwrap_or_default(), true).map_err(at)?;
                 let quiet = own_quiet.unwrap_or(quiet);
                 let limit = own_timeout.unwrap_or(timeout);
                 if quiet >= limit {
