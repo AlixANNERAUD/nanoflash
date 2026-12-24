@@ -475,9 +475,9 @@ pub enum Error {
         protocol: Protocol,
     },
     /// A USB device was given for a board that is written through a serial port.
-    #[cfg(any(feature = "dfu", feature = "picoboot"))]
+    #[cfg(any(feature = "dfu", feature = "picoboot", feature = "flip"))]
     #[error(
-        "the board \"{board}\" has the protocol {protocol}: a USB device is flashed with the protocol dfu or picoboot, and a serial port with the other protocols"
+        "the board \"{board}\" has the protocol {protocol}: a USB device is flashed with the protocol dfu, picoboot or flip, and a serial port with the other protocols"
     )]
     NotUsbProtocol {
         /// The identifier of the board.
@@ -750,6 +750,16 @@ pub enum Error {
         /// Who can fix it.
         class: ErrorClass,
     },
+    /// A FLIP v1 device refused a request or answered in a way that the engine does not accept.
+    /// The text is made by the crate `nanoflash-flip`, so that this enum stays small.
+    #[cfg(feature = "flip")]
+    #[error("{message}")]
+    Flip {
+        /// What went wrong, with the addresses involved.
+        message: String,
+        /// Who can fix it.
+        class: ErrorClass,
+    },
 }
 
 /// Who can fix an error: the input (exit code 1), the device or its connection (2), or the
@@ -840,7 +850,7 @@ impl Error {
             Error::VerificationFailed { .. }
             | Error::ReadBackDiffers { .. }
             | Error::ReadChecksumMismatch { .. } => ErrorClass::Verification,
-            #[cfg(any(feature = "dfu", feature = "picoboot"))]
+            #[cfg(any(feature = "dfu", feature = "picoboot", feature = "flip"))]
             Error::NotUsbProtocol { .. } => ErrorClass::Input,
             #[cfg(feature = "uf2")]
             Error::Uf2 { class, .. } => *class,
@@ -848,6 +858,8 @@ impl Error {
             Error::Dfu { class, .. } => *class,
             #[cfg(feature = "picoboot")]
             Error::Picoboot { class, .. } => *class,
+            #[cfg(feature = "flip")]
+            Error::Flip { class, .. } => *class,
         }
     }
 }
@@ -1261,7 +1273,7 @@ mod tests {
         assert_eq!(error.class(), ErrorClass::Device);
     }
 
-    #[cfg(any(feature = "dfu", feature = "picoboot"))]
+    #[cfg(any(feature = "dfu", feature = "picoboot", feature = "flip"))]
     #[test]
     fn a_usb_device_for_a_serial_board_is_an_error_of_the_input() {
         let error = Error::NotUsbProtocol {
@@ -1271,7 +1283,9 @@ mod tests {
         assert_eq!(error.class(), ErrorClass::Input);
         let text = error.to_string();
         assert!(
-            text.contains("\"nano\"") && text.contains("samba"),
+            text.contains("\"nano\"")
+                && text.contains("samba")
+                && text.contains("dfu, picoboot or flip"),
             "{text}"
         );
     }
@@ -1285,6 +1299,17 @@ mod tests {
         };
         assert_eq!(error.to_string(), "FLASH_ERASE at 0x10000000 failed");
         assert_eq!(error.class(), ErrorClass::Device);
+    }
+
+    #[cfg(feature = "flip")]
+    #[test]
+    fn a_flip_error_has_the_text_and_the_class_that_the_engine_gives() {
+        let error = Error::Flip {
+            message: "the device reported errWRITE at 0x80".to_string(),
+            class: ErrorClass::Verification,
+        };
+        assert_eq!(error.to_string(), "the device reported errWRITE at 0x80");
+        assert_eq!(error.class(), ErrorClass::Verification);
     }
 
     #[test]

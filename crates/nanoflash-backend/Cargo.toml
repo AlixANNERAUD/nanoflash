@@ -22,6 +22,8 @@ uf2 = []
 dfu = []
 # The error of a PICOBOOT device.
 picoboot = []
+# The error of a FLIP v1 device.
+flip = []
 # The 1200-baud touch that the SAM-BA and AVR109 backends share.
 touch = []
 
