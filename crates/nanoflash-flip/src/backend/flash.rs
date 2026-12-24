@@ -11,9 +11,8 @@ use nanoflash_backend::backend::{
 };
 use nanoflash_backend::error::Error;
 use nanoflash_dfu::request::{
-    Budget, MAXIMUM_POLL, MINIMUM_POLL, State, Status, download, get_status, upload,
+    Budget, State, Status, download, get_status, to_idle, upload, wait_for_with_status,
 };
-use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::{Duration, TransportError, UsbDevice};
 const APPLICATION: Region = Region {
     offset: 0,
@@ -28,7 +27,7 @@ const WRITE_BUDGET: Budget = Budget {
 fn check_application_region(what: &str, region: Region) -> Result<(), Error> {
     if region.offset != APPLICATION.offset || region.size != APPLICATION.size {
         return Err(input_error(format!(
-            "an FLIP v1 bootloader has only a full application chip erase (0x{:x}..0x{:x}); the {what} covers 0x{:x}..0x{:x}",
+            "a FLIP v1 bootloader has only a full application chip erase (0x{:x}..0x{:x}); the {what} covers 0x{:x}..0x{:x}",
             APPLICATION.offset,
             APPLICATION.offset.saturating_add(APPLICATION.size),
             region.offset,
@@ -37,27 +36,6 @@ fn check_application_region(what: &str, region: Region) -> Result<(), Error> {
     }
     Ok(())
 }
-fn poll_sleep(poll_timeout: u32, left: Duration) -> Duration {
-    Duration::from_millis(u64::from(poll_timeout))
-        .max(MINIMUM_POLL)
-        .min(MAXIMUM_POLL)
-        .min(left)
-}
-fn read_refusal(error: Error, start: u64, end: u64) -> Error {
-    match error {
-        Error::Transport {
-            error: TransportError::Stall,
-            ..
-        } => Error::ReadNotSupported {
-            protocol: Protocol::Flip,
-            chip: None,
-            secure_download_mode: false,
-            partition: None,
-            range: Some((start, end)),
-        },
-        other => map_error(other),
-    }
-}
 impl<D: UsbDevice> FlipBackend<D> {
     async fn send(&mut self, interface: u8, data: &[u8]) -> Result<(), Error> {
         let block = self.next_block();
@@ -65,48 +43,57 @@ impl<D: UsbDevice> FlipBackend<D> {
             .await
             .map_err(map_error)
     }
-    async fn wait_until(
+    async fn erase_after_idle(
         &mut self,
         interface: u8,
-        expected: &[State],
-        budget: Budget,
-        what: &str,
+        region: Region,
+        progress: &mut dyn Progress,
     ) -> Result<(), Error> {
-        let mut left = budget.time;
-        loop {
-            let report = get_status(&mut self.device, interface)
-                .await
-                .map_err(map_error)?;
-            if report.status == Status::Ok && expected.contains(&report.state) {
-                return Ok(());
+        self.send(interface, &command::chip_erase()).await?;
+        wait_for_with_status(
+            &mut self.device,
+            interface,
+            &[State::Idle],
+            Status::NotDone,
+            ERASE_BUDGET,
+            &|| String::from("erasing the application flash"),
+        )
+        .await
+        .map_err(map_error)?;
+        self.erased = true;
+        self.has_erased = true;
+        progress.report(ProgressEvent {
+            stage: Stage::Erasing,
+            offset: region.offset,
+            done: region.size,
+            total: region.size,
+        });
+        Ok(())
+    }
+    async fn read_refused(&mut self, interface: u8, page_start: u64, error: Error) -> Error {
+        if !matches!(
+            error,
+            Error::Transport {
+                error: TransportError::Stall,
+                ..
             }
-            if report.status != Status::Ok && report.status != Status::NotDone {
-                return Err(device_error(format!(
-                    "the device reported {} in state {} while {what}",
+        ) {
+            return map_error(error);
+        }
+        match get_status(&mut self.device, interface).await {
+            Ok(report) => {
+                let protection = if self.has_erased {
+                    ""
+                } else {
+                    "; a bootloader with read protection refuses each read until a full chip erase"
+                };
+                device_error(format!(
+                    "the bootloader stalled the read of the page at 0x{page_start:x}: status {}, state {}{protection}",
                     report.status.description(),
                     report.state.name()
-                )));
+                ))
             }
-            let busy = matches!(
-                report.state,
-                State::DownloadSync | State::DownloadBusy | State::ManifestSync | State::Manifest
-            );
-            if !busy {
-                return Err(device_error(format!(
-                    "the device is in state {} with status {} while {what}",
-                    report.state.name(),
-                    report.status.description()
-                )));
-            }
-            let sleep = poll_sleep(report.poll_timeout, left);
-            if sleep.is_zero() {
-                return Err(device_error(format!(
-                    "the device stayed busy for {} ms while {what}",
-                    budget.time.as_millis()
-                )));
-            }
-            self.device.sleep(sleep).await;
-            left = left.saturating_sub(sleep);
+            Err(error) => map_error(error),
         }
     }
     async fn read_page(
@@ -128,7 +115,7 @@ impl<D: UsbDevice> FlipBackend<D> {
         let display = command::display_flash(start, end);
         let display_block = self.next_block();
         if let Err(error) = download(&mut self.device, interface, display_block, &display).await {
-            return Err(read_refusal(error, page_start, page_end));
+            return Err(self.read_refused(interface, page_start, error).await);
         }
         let upload_block = self.next_block();
         let mut page = [0u8; PAGE_BYTES];
@@ -137,11 +124,10 @@ impl<D: UsbDevice> FlipBackend<D> {
             Ok(length) => Err(device_error(format!(
                 "the device sent {length} bytes of the page at 0x{page_start:x} instead of {PAGE_BYTES}"
             ))),
-            Err(error) => Err(read_refusal(error, page_start, page_end)),
+            Err(error) => Err(self.read_refused(interface, page_start, error).await),
         }
     }
-    /// A partition of the layout that lies in the 12 KiB application region and is not written by
-    /// an image is checked by nanoflash-flash before the first erase: this backend sees no layout.
+    /// Checks that erases cover the 12 KiB application, images start at 0 and stay below `0x3000`.
     pub fn check_plan(
         &self,
         erase_all: Option<Region>,
@@ -163,7 +149,7 @@ impl<D: UsbDevice> FlipBackend<D> {
             })?;
             if segment.offset != 0 {
                 return Err(input_error(format!(
-                    "an FLIP v1 ATmega16U2 has one application at offset 0: the image \"{}\" starts at 0x{:x} and must start at 0",
+                    "a FLIP v1 ATmega16U2 has one application at offset 0: the image \"{}\" starts at 0x{:x} and must start at 0",
                     segment.label, segment.offset
                 )));
             }
@@ -183,6 +169,7 @@ impl<D: UsbDevice> FlipBackend<D> {
         }
         Ok(())
     }
+    /// Erases the full 12 KiB application region; any other region is refused.
     pub async fn erase(
         &mut self,
         region: Region,
@@ -190,22 +177,12 @@ impl<D: UsbDevice> FlipBackend<D> {
     ) -> Result<(), Error> {
         let interface = self.require_connected()?;
         check_application_region("erase entry", region)?;
-        self.send(interface, &command::chip_erase()).await?;
-        self.wait_until(
-            interface,
-            &[State::Idle],
-            ERASE_BUDGET,
-            "erasing the application flash",
-        )
-        .await?;
-        progress.report(ProgressEvent {
-            stage: Stage::Erasing,
-            offset: region.offset,
-            done: region.size,
-            total: region.size,
-        });
-        Ok(())
+        to_idle(&mut self.device, interface)
+            .await
+            .map_err(map_error)?;
+        self.erase_after_idle(interface, region, progress).await
     }
+    /// Erases first unless the connection already erased, writes 128-byte pages and ends idle.
     pub async fn write(
         &mut self,
         segments: &[Segment<'_>],
@@ -213,48 +190,74 @@ impl<D: UsbDevice> FlipBackend<D> {
     ) -> Result<(), Error> {
         let interface = self.require_connected()?;
         self.check_plan(None, &[], segments)?;
-        for segment in segments.iter().filter(|segment| !segment.data.is_empty()) {
-            let total = u64::try_from(segment.data.len()).unwrap_or(u64::MAX);
-            let mut done = 0u64;
-            for (page_index, chunk) in segment.data.chunks(PAGE_BYTES).enumerate() {
-                let page_start = u64::try_from(page_index)
-                    .unwrap_or(u64::MAX)
-                    .saturating_mul(PAGE_SIZE);
-                let mut page = [0xFFu8; PAGE_BYTES];
-                let target = page.get_mut(..chunk.len()).ok_or_else(|| {
-                    input_error(format!(
-                        "the page at 0x{page_start:x} is larger than 0x{PAGE_BYTES:x} bytes"
-                    ))
-                })?;
-                target.copy_from_slice(chunk);
-                let page_address = u16::try_from(page_start).map_err(|_| {
-                    input_error(format!(
-                        "the flash offset 0x{page_start:x} has no 16-bit FLIP address"
-                    ))
-                })?;
-                let frame = command::write_frame(page_address, &page)?;
-                let block = self.next_block();
-                download(&mut self.device, interface, block, &frame)
+        to_idle(&mut self.device, interface)
+            .await
+            .map_err(map_error)?;
+        let has_data = segments.iter().any(|segment| !segment.data.is_empty());
+        if has_data && !self.erased {
+            self.erase_after_idle(interface, APPLICATION, progress)
+                .await?;
+        }
+        if has_data {
+            self.erased = false;
+            for segment in segments.iter().filter(|segment| !segment.data.is_empty()) {
+                let total = u64::try_from(segment.data.len()).unwrap_or(u64::MAX);
+                let mut done = 0u64;
+                for (page_index, chunk) in segment.data.chunks(PAGE_BYTES).enumerate() {
+                    let page_start = u64::try_from(page_index)
+                        .unwrap_or(u64::MAX)
+                        .saturating_mul(PAGE_SIZE);
+                    let mut page = [0xFFu8; PAGE_BYTES];
+                    let target = page.get_mut(..chunk.len()).ok_or_else(|| {
+                        input_error(format!(
+                            "the page at 0x{page_start:x} is larger than 0x{PAGE_BYTES:x} bytes"
+                        ))
+                    })?;
+                    target.copy_from_slice(chunk);
+                    let page_address = u16::try_from(page_start).map_err(|_| {
+                        input_error(format!(
+                            "the flash offset 0x{page_start:x} has no 16-bit FLIP address"
+                        ))
+                    })?;
+                    let frame = command::write_frame(page_address, &page)?;
+                    let block = self.next_block();
+                    download(&mut self.device, interface, block, &frame)
+                        .await
+                        .map_err(map_error)?;
+                    wait_for_with_status(
+                        &mut self.device,
+                        interface,
+                        &[State::Idle, State::DownloadIdle],
+                        Status::NotDone,
+                        WRITE_BUDGET,
+                        &|| format!("writing the page at 0x{page_start:x}"),
+                    )
                     .await
                     .map_err(map_error)?;
-                self.wait_until(
-                    interface,
-                    &[State::Idle, State::DownloadIdle],
-                    WRITE_BUDGET,
-                    &format!("writing the page at 0x{page_start:x}"),
-                )
-                .await?;
-                done = done.saturating_add(u64::try_from(chunk.len()).unwrap_or(0));
-                progress.report(ProgressEvent {
-                    stage: Stage::Writing,
-                    offset: segment.offset,
-                    done,
-                    total,
-                });
+                    done = done.saturating_add(u64::try_from(chunk.len()).unwrap_or(0));
+                    progress.report(ProgressEvent {
+                        stage: Stage::Writing,
+                        offset: segment.offset,
+                        done,
+                        total,
+                    });
+                }
             }
+            self.send(interface, &[]).await?;
+            wait_for_with_status(
+                &mut self.device,
+                interface,
+                &[State::Idle],
+                Status::NotDone,
+                WRITE_BUDGET,
+                &|| String::from("ending the write download"),
+            )
+            .await
+            .map_err(map_error)?;
         }
         Ok(())
     }
+    /// Reads each page back; a difference is a verification error and a stall a device error.
     pub async fn verify(
         &mut self,
         segments: &[Segment<'_>],
@@ -262,6 +265,9 @@ impl<D: UsbDevice> FlipBackend<D> {
     ) -> Result<(), Error> {
         let interface = self.require_connected()?;
         self.check_plan(None, &[], segments)?;
+        to_idle(&mut self.device, interface)
+            .await
+            .map_err(map_error)?;
         for segment in segments.iter().filter(|segment| !segment.data.is_empty()) {
             let total = u64::try_from(segment.data.len()).unwrap_or(u64::MAX);
             let mut done = 0u64;
@@ -298,6 +304,7 @@ impl<D: UsbDevice> FlipBackend<D> {
         }
         Ok(())
     }
+    /// Reads `region` of the flash, including the bootloader, to `sink`.
     pub async fn read(
         &mut self,
         region: Region,
@@ -320,6 +327,9 @@ impl<D: UsbDevice> FlipBackend<D> {
                 flash_size: FLASH_SIZE,
             });
         }
+        to_idle(&mut self.device, interface)
+            .await
+            .map_err(map_error)?;
         if region.size == 0 {
             return Ok(());
         }
@@ -352,18 +362,19 @@ impl<D: UsbDevice> FlipBackend<D> {
         }
         Ok(())
     }
+    /// Sends `04 03 00` and an empty download, accepting a device that leaves the bus.
     pub async fn reset_to_application(&mut self) -> Result<(), Error> {
         let interface = self.require_connected()?;
-        let start = command::start_application();
-        self.send(interface, &start).await?;
+        to_idle(&mut self.device, interface)
+            .await
+            .map_err(map_error)?;
+        self.send(interface, &command::start_application()).await?;
         let block = self.next_block();
-        match download(&mut self.device, interface, block, &[]).await {
-            Ok(()) => {}
-            Err(Error::Transport {
-                error: TransportError::Disconnected,
-                ..
-            }) => {}
-            Err(error) => return Err(map_error(error)),
+        if let Err(error) = download(&mut self.device, interface, block, &[]).await {
+            self.device.sleep(Duration::from_millis(500)).await;
+            if get_status(&mut self.device, interface).await.is_ok() {
+                return Err(map_error(error));
+            }
         }
         self.interface = None;
         Ok(())
