@@ -44,6 +44,9 @@ uf2 = ["flash", "dep:nanoflash-uf2", "nanoflash-flash/uf2", "nanoflash-native?/u
 dfu = ["flash", "dep:nanoflash-dfu", "nanoflash-flash/dfu", "nanoflash-testing?/dfu"]
 # The PICOBOOT backend: the USB interface of the boot ROM of the RP2350, over the USB traits.
 picoboot = ["flash", "dep:nanoflash-picoboot", "nanoflash-flash/picoboot", "nanoflash-testing?/picoboot"]
+# The FLIP v1 backend: the DFU bootloader protocol of Atmel AVR USB bridges such as the ATmega16U2,
+# over the USB traits.
+flip = ["flash", "dep:nanoflash-flip", "nanoflash-testing?/flip"]
 # Scripted serial sessions: send text, wait for a regular expression with a time limit, answer a
 # prompt when the device is quiet.
 session = ["dep:nanoflash-session", "nanoflash-testing?/session"]
@@ -73,6 +76,7 @@ nanoflash-build = { path = "../nanoflash-build", version = "0.3.2", optional = t
 nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.2", optional = true }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.3.2", optional = true }
 nanoflash-flash = { path = "../nanoflash-flash", version = "0.3.2", optional = true }
+nanoflash-flip = { path = "../nanoflash-flip", version = "0.3.2", optional = true }
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.2" }
 nanoflash-native = { path = "../nanoflash-native", version = "0.3.2", optional = true }
 nanoflash-native-usb = { path = "../nanoflash-native-usb", version = "0.3.2", optional = true }

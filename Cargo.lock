@@ -1583,6 +1583,7 @@ dependencies = [
  "nanoflash-dfu",
  "nanoflash-espressif",
  "nanoflash-flash",
+ "nanoflash-flip",
  "nanoflash-layout",
  "nanoflash-native",
  "nanoflash-native-usb",
@@ -1696,6 +1697,17 @@ dependencies = [
  "serde",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "nanoflash-flip"
+version = "0.3.2"
+dependencies = [
+ "nanoflash-backend",
+ "nanoflash-dfu",
+ "nanoflash-layout",
+ "nanoflash-testing",
+ "pollster",
 ]
 
 [[package]]

@@ -37,6 +37,9 @@ pub use nanoflash_espressif as espressif;
 #[cfg(feature = "flash")]
 #[doc(inline)]
 pub use nanoflash_flash::{backend, flash};
+#[cfg(feature = "flip")]
+#[doc(inline)]
+pub use nanoflash_flip as flip;
 #[cfg(any(
     feature = "table-espressif",
     feature = "table-mbr",

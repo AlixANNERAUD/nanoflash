@@ -1,0 +1,28 @@
+[package]
+name = "nanoflash-flip"
+version = "0.3.2"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The FLIP v1 backend for nanoflash: the DFU bootloader protocol of Atmel AVR USB bridges such as the ATmega16U2, over the USB control-transfer traits."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["flip", "avr", "atmega16u2", "usb", "bootloader"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.2", features = ["flip"] }
+nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.2" }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.2" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.2", features = ["flip"] }
+pollster = "1"
