@@ -226,12 +226,12 @@ impl Model {
             let mut descriptor = match request.value {
                 0x0100 => self.device_descriptor(),
                 0x0200 => self.configuration_descriptor(),
-                value if value >> 8 == 3 => {
-                    if value & 0xff == 0 && self.configuration.product_string != 0 {
-                        vec![4, 3, 0x09, 0x04]
-                    } else {
-                        return Err(stall());
-                    }
+                value
+                    if value >> 8 == 3
+                        && value & 0xff == 0
+                        && self.configuration.product_string != 0 =>
+                {
+                    vec![4, 3, 0x09, 0x04]
                 }
                 _ => return Err(stall()),
             };
