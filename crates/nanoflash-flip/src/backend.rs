@@ -24,6 +24,10 @@ pub struct FlipBackend<D: UsbDevice> {
     device: D,
     interface: Option<u8>,
     transaction: u16,
+    /// Whether a chip erase ran and nothing wrote the application since.
+    erased: bool,
+    /// Whether a chip erase ran in this connection: read protection is off then.
+    has_erased: bool,
 }
 
 impl<D: UsbDevice> FlipBackend<D> {
@@ -35,6 +39,8 @@ impl<D: UsbDevice> FlipBackend<D> {
                 device,
                 interface: None,
                 transaction: 0,
+                erased: false,
+                has_erased: false,
             }),
             Some(sequence) => Err(Error::UnsupportedReset {
                 protocol: Protocol::Flip,
@@ -64,6 +70,8 @@ impl<D: UsbDevice> FlipBackend<D> {
     pub async fn connect(&mut self) -> Result<ChipInformation, Error> {
         self.interface = None;
         self.transaction = 0;
+        self.erased = false;
+        self.has_erased = false;
         let identity = self.device.identity();
         if (identity.vendor, identity.product) != (VENDOR_ID, ATMEGA16U2_PRODUCT_ID) {
             return Err(device_error(format!(
