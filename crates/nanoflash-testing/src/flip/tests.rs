@@ -185,7 +185,7 @@ fn protection_returns_when_the_device_enters_dfu_mode_again() {
         download(&mut dev, 0, &[4, 0, 0xff]).await.unwrap();
         dev.sleep(Duration::from_millis(10)).await;
         assert_eq!(read_page(&mut dev, 0, 1).await.unwrap(), vec![0xff; 128]);
-        download(&mut dev, 2, &[4, 3, 0]).await.unwrap();
+        download(&mut dev, 2, &[4, 3, 1, 0, 0]).await.unwrap();
         assert!(!sim.application_started());
         assert!(sim.is_on_bus());
         download(&mut dev, 3, &[]).await.unwrap();
@@ -396,7 +396,7 @@ fn start_application_takes_an_empty_download_and_dfu_mode_returns() {
     let sim = FlipSimulator::new(config());
     assert!(sim.load_flash(0, &[0x5a]));
     let mut dev = sim.device();
-    block_on(download(&mut dev, 0, &[4, 3, 0])).unwrap();
+    block_on(download(&mut dev, 0, &[4, 3, 1, 0, 0])).unwrap();
     assert!(!sim.application_started());
     assert!(sim.is_on_bus());
     block_on(download(&mut dev, 1, &[])).unwrap();
@@ -426,7 +426,7 @@ fn start_application_takes_an_empty_download_and_dfu_mode_returns() {
 fn the_device_can_leave_on_the_first_start_request() {
     let sim = FlipSimulator::new(config().with_fault(FlipFault::LeaveOnStart));
     let mut dev = sim.device();
-    block_on(download(&mut dev, 0, &[4, 3, 0])).unwrap();
+    block_on(download(&mut dev, 0, &[4, 3, 1, 0, 0])).unwrap();
     assert!(sim.application_started());
     assert!(!sim.is_on_bus());
     assert!(matches!(

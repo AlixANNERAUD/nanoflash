@@ -10,8 +10,9 @@
 //!
 //! The device has one interface and no bulk endpoints. `DFU_DNLOAD` carries FLIP commands and
 //! write frames, `DFU_UPLOAD` reads a displayed range, and `DFU_GETSTATUS` reports the state and
-//! busy poll timeout. `04 03 00` only prepares the start of the application; the following empty
-//! `DFU_DNLOAD` starts it and takes the device off the bus, as doc7618 section 4.10 says.
+//! busy poll timeout. `04 03 01 00 00` (start application by LJMP to 0) only prepares the
+//! start; the following empty `DFU_DNLOAD` starts it and takes the device off the bus, as doc7618
+//! section 4.10 says. The 3-byte watchdog reset `04 03 00` returned the tested board to DFU mode.
 //!
 //! Stricter than a real Arduino board: a refused class request sets `dfuERROR` with
 //! `errSTALLEDPKT`, a page write only clears bits instead of erasing the page, an odd length

@@ -45,7 +45,7 @@ const COMMAND_WRITE: u8 = 0x04;
 const MEMORY_FLASH: u8 = 0x00;
 const ERASE_ALL: u8 = 0xFF;
 const START_APP: u8 = 0x03;
-const RESET_HARDWARE: u8 = 0x00;
+const START_JUMP: u8 = 0x01;
 pub(super) struct Model {
     pub(super) configuration: FlipConfiguration,
     pub(super) on_bus: bool,
@@ -370,12 +370,9 @@ impl Model {
         Ok(())
     }
     fn write_command(&mut self, data: &[u8]) -> Result<(), TransportError> {
-        if data.len() != 3 {
-            return Err(self.refuse());
-        }
-        match (data.get(1).copied(), data.get(2).copied()) {
-            (Some(MEMORY_FLASH), Some(ERASE_ALL)) => self.erase(),
-            (Some(START_APP), Some(RESET_HARDWARE)) => {
+        match (data.len(), data.get(1).copied(), data.get(2).copied()) {
+            (3, Some(MEMORY_FLASH), Some(ERASE_ALL)) => self.erase(),
+            (5, Some(START_APP), Some(START_JUMP)) => {
                 if self
                     .take_fault(|fault| matches!(fault, Fault::LeaveOnStart))
                     .is_some()
