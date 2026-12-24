@@ -1,6 +1,9 @@
-// Behaviour follows Atmel doc7618 (FLIP v1), USB DFU 1.1 and a capture of a Mega 2560 Rev3
-// ATmega16U2. No bootloader code is copied.
+// Behaviour follows Atmel doc7618 (FLIP v1), USB DFU 1.1 and a capture of the Arduino DFU
+// bootloader of an ATmega16U2 on a Mega 2560 Rev3. No bootloader code is copied.
 //! The model of a FLIP v1 device: descriptors, state machine, flash and faults.
+//!
+//! The default [`FlipConfiguration::atmega16u2`] is the Arduino bootloader of the capture, not
+//! the one of Atmel doc7618; [`FlipConfiguration::atmega16u2_atmel`] is the Atmel one.
 use super::{
     FlipConfiguration, FlipFault as Fault, FlipOperation as Operation, FlipTarget as Target,
 };
@@ -34,11 +37,6 @@ const MEMORY_FLASH: u8 = 0x00;
 const ERASE_ALL: u8 = 0xFF;
 const START_APP: u8 = 0x03;
 const RESET_HARDWARE: u8 = 0x00;
-/// The configuration descriptor: one interface (`fe/01/02`) and a DFU functional descriptor.
-const CONFIGURATION_DESCRIPTOR: [u8; 27] = [
-    9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xfe, 1, 2, 0, 9, 0x21, 0x03, 0, 0, 0, 0x0c, 0,
-    0x01,
-];
 pub(super) struct Model {
     pub(super) configuration: FlipConfiguration,
     pub(super) on_bus: bool,
@@ -51,7 +49,7 @@ pub(super) struct Model {
     status: u8,
     busy_until: Option<u64>,
     upload: Option<(usize, Vec<u8>)>,
-    read_blocked: bool,
+    protected: bool,
 }
 fn stall() -> TransportError {
     TransportError::Stall
@@ -61,10 +59,11 @@ fn be16(bytes: &[u8]) -> Option<u16> {
 }
 impl Model {
     pub(super) fn new(configuration: FlipConfiguration) -> Model {
-        let read_blocked = configuration
-            .faults
-            .iter()
-            .any(|fault| matches!(fault, Fault::ReadBlocked));
+        let protected = configuration.protected
+            || configuration
+                .faults
+                .iter()
+                .any(|fault| matches!(fault, Fault::ReadBlocked));
         let flash = vec![0xff; configuration.flash_size];
         Model {
             configuration,
@@ -78,14 +77,47 @@ impl Model {
             status: OK,
             busy_until: None,
             upload: None,
-            read_blocked,
+            protected,
         }
     }
     pub(super) fn identity(&self) -> Option<UsbIdentity> {
         self.on_bus.then(|| self.configuration.identity.clone())
     }
     pub(super) fn interfaces(&self) -> [UsbInterface; 1] {
-        [UsbInterface::new(0xfe, 0x01, 0x02)]
+        [UsbInterface::new(0xfe, 0x01, self.configuration.protocol)]
+    }
+    /// The configuration descriptor: one interface (`fe/01/<protocol>`) and a DFU functional
+    /// descriptor.
+    fn configuration_descriptor(&self) -> Vec<u8> {
+        vec![
+            9,
+            2,
+            27,
+            0,
+            1,
+            1,
+            0,
+            0x80,
+            50,
+            9,
+            4,
+            0,
+            0,
+            0,
+            0xfe,
+            1,
+            self.configuration.protocol,
+            0,
+            9,
+            0x21,
+            0x03,
+            0,
+            0,
+            0,
+            0x0c,
+            0,
+            0x01,
+        ]
     }
     fn device_descriptor(&self) -> Vec<u8> {
         let identity = &self.configuration.identity;
@@ -160,7 +192,7 @@ impl Model {
         {
             let mut descriptor = match request.value {
                 0x0100 => self.device_descriptor(),
-                0x0200 => Vec::from(CONFIGURATION_DESCRIPTOR),
+                0x0200 => self.configuration_descriptor(),
                 _ => return Err(stall()),
             };
             descriptor.truncate(length);
@@ -253,7 +285,7 @@ impl Model {
         }
     }
     fn display(&mut self, data: &[u8]) -> Result<(), TransportError> {
-        if self.read_blocked || data.len() != 6 || data.get(1) != Some(&MEMORY_FLASH) {
+        if self.protected || data.len() != 6 || data.get(1) != Some(&MEMORY_FLASH) {
             return Err(stall());
         }
         let Some(start) = data.get(2..4).and_then(be16) else {
@@ -302,14 +334,15 @@ impl Model {
         };
         target.fill(0xff);
         self.upload = None;
-        self.read_blocked = false;
+        self.protected = false;
         self.state = DOWNLOAD_BUSY;
         self.status = NOT_DONE;
         self.busy_until = Some(self.now.saturating_add(u64::from(ERASE_MILLISECONDS)));
         Ok(())
     }
     fn write_frame(&mut self, data: &[u8]) -> Result<(), TransportError> {
-        if data.len() < WRITE_HEADER + DFU_SUFFIX
+        if self.protected
+            || data.len() < WRITE_HEADER + DFU_SUFFIX
             || data.first() != Some(&COMMAND_PROG_START)
             || data.get(1) != Some(&MEMORY_FLASH)
         {

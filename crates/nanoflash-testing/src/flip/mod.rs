@@ -1,10 +1,16 @@
 //! A FLIP v1 device in memory, to test an AVR USB bridge engine without a board.
 //!
-//! The device has one interface (class `fe`, subclass `01`, protocol `02`) and no bulk
-//! endpoints. `DFU_DNLOAD` carries FLIP commands and write frames, `DFU_UPLOAD` reads a
-//! displayed range, and `DFU_GETSTATUS` reports the state and busy poll timeout. The descriptors
-//! and erase timing come from a capture of a Mega 2560 Rev3 ATmega16U2, Atmel doc7618 and the
-//! USB DFU 1.1 specification. A read is allowed before an erase unless
+//! The default configuration, [`FlipConfiguration::atmega16u2`], models the Arduino DFU
+//! bootloader of an ATmega16U2, as captured on a Mega 2560 Rev3: interface class `fe`, subclass
+//! `01`, protocol `02`, and reads and writes before the first chip erase are allowed.
+//! [`FlipConfiguration::atmega16u2_atmel`] models the Atmel bootloader of doc7618: interface
+//! protocol `00`, and the device starts protected, so display commands and write frames stall
+//! until a chip erase.
+//!
+//! The device has one interface and no bulk endpoints. `DFU_DNLOAD` carries FLIP commands and
+//! write frames, `DFU_UPLOAD` reads a displayed range, and `DFU_GETSTATUS` reports the state and
+//! busy poll timeout. The descriptors and erase timing follow the capture, Atmel doc7618 and the
+//! USB DFU 1.1 specification. An Arduino configuration allows reads before an erase unless
 //! [`FlipFault::ReadBlocked`] is set.
 mod model;
 use alloc::rc::Rc;
@@ -34,7 +40,8 @@ pub enum FlipFault {
     Stall { request: u8 },
     /// The next operation of `target` enters `dfuERROR` with this `bStatus` and changes nothing.
     Fail { target: FlipTarget, status: u8 },
-    /// A display command stalls until a chip erase clears the read protection.
+    /// The device starts protected: display commands, uploads and write frames stall until a chip
+    /// erase clears the protection.
     ReadBlocked,
     /// The next upload of the page that holds `offset` returns that byte inverted.
     Mismatch { offset: u32 },
@@ -62,11 +69,14 @@ pub struct FlipConfiguration {
     pub(crate) identity: UsbIdentity,
     pub(crate) flash_size: usize,
     pub(crate) application_size: usize,
+    pub(crate) protocol: u8,
+    pub(crate) protected: bool,
     pub(crate) faults: Vec<FlipFault>,
 }
 impl FlipConfiguration {
-    /// An ATmega16U2 in DFU mode: identity `03EB:2FEF`, 16 KiB of flash, 12 KiB of application
-    /// from 0 and a 4 KiB bootloader from `0x3000`. A read is allowed before an erase.
+    /// The Arduino DFU bootloader of an ATmega16U2, the default: identity `03EB:2FEF`, 16 KiB of
+    /// flash, 12 KiB of application from 0 and a 4 KiB bootloader from `0x3000`. The interface
+    /// protocol is `02`, and reads and writes are allowed before an erase.
     pub fn atmega16u2() -> FlipConfiguration {
         FlipConfiguration {
             identity: UsbIdentity {
@@ -76,8 +86,19 @@ impl FlipConfiguration {
             },
             flash_size: 16 * 1024,
             application_size: 12 * 1024,
+            protocol: 0x02,
+            protected: false,
             faults: Vec::new(),
         }
+    }
+    /// The Atmel bootloader of an ATmega16U2, from doc7618: identity `03EB:2FEF`, the same flash
+    /// and regions, interface protocol `00`, and protection on from the start. Display commands
+    /// and write frames stall until the first chip erase.
+    pub fn atmega16u2_atmel() -> FlipConfiguration {
+        let mut configuration = FlipConfiguration::atmega16u2();
+        configuration.protocol = 0x00;
+        configuration.protected = true;
+        configuration
     }
     /// Adds a failure.
     pub fn with_fault(mut self, fault: FlipFault) -> FlipConfiguration {
