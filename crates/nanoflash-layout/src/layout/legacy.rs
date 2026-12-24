@@ -3,6 +3,7 @@
 //!
 //! It ignores `detect`, refuses `Grow`, and tracks its errors as a single flag.
 
+use super::resolve::sort_by_offset;
 use super::{Layout, Partition, ResolvedLayout, ResolvedPartition, Role, Size};
 use alloc::vec::Vec;
 
@@ -105,7 +106,7 @@ pub(super) fn resolve(layout: &Layout) -> Option<ResolvedLayout> {
     }
 
     let mut by_offset: Vec<&ResolvedPartition> = resolved.iter().collect();
-    by_offset.sort_by_key(|partition| partition.offset);
+    sort_by_offset(&mut by_offset);
     for (index, second) in by_offset.iter().enumerate() {
         for first in by_offset.iter().take(index) {
             if first.end() > second.offset {

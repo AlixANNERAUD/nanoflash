@@ -11,6 +11,8 @@ mod resolve;
 pub use changes::{GrownPartition, LayoutChanges, MovedPartition};
 pub use error::{LayoutError, LayoutErrors};
 pub use report::{ImageSize, PartitionReport, Report};
+#[cfg(any(feature = "table-espressif", feature = "table-mbr"))]
+pub(crate) use resolve::sort_by_offset;
 pub use resolve::{ResolvedLayout, ResolvedPartition};
 
 use crate::quantity;

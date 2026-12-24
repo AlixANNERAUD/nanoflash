@@ -299,9 +299,8 @@ pub fn parse(text: &str) -> Result<Script, String> {
                 (Action::Expect(pattern), own_timeout)
             }
             "answer" => {
-                let prompt =
-                    pattern_of(text_of(rest.first(), "answer").map_err(at)?, "the prompt")
-                        .map_err(at)?;
+                let prompt = pattern_of(text_of(rest.first(), "answer").map_err(at)?, "the prompt")
+                    .map_err(at)?;
                 if !matches!(rest.get(1), Some(Token::Word(word)) if word == "send") {
                     return Err(at("answer needs a prompt, then send and the answer, such as: answer 'login: ' send \"root\\r\"".to_string()));
                 }

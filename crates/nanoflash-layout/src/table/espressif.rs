@@ -1,7 +1,9 @@
 //! The Espressif partition table, as ESP-IDF reads it from flash.
 
 use super::TableError;
-use crate::layout::{EspressifValue, Partition, ResolvedLayout, ResolvedPartition, Role};
+use crate::layout::{
+    EspressifValue, Partition, ResolvedLayout, ResolvedPartition, Role, sort_by_offset,
+};
 use alloc::format;
 use alloc::vec::Vec;
 use md5::{Digest, Md5};
@@ -54,7 +56,7 @@ pub fn write(layout: &ResolvedLayout) -> Result<Vec<u8>, TableError> {
             )
         })
         .collect();
-    partitions.sort_by_key(|partition| partition.offset);
+    sort_by_offset(&mut partitions);
     if partitions.len() > MAXIMUM_ENTRIES {
         return Err(TableError::TooManyPartitions {
             writer: WRITER,

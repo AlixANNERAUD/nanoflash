@@ -695,7 +695,7 @@ async fn flash_connected<B: Session, S: ImageSource>(
     };
     let erases: Vec<Region> = prepared.erase.iter().map(|entry| entry.region).collect();
     let mut images: Vec<&PreparedImage> = prepared.images.iter().collect();
-    images.sort_by_key(|image| image.offset);
+    prepare::sort_by_offset(&mut images);
     let segments: Vec<Segment<'_>> = images
         .iter()
         .map(|image| Segment {

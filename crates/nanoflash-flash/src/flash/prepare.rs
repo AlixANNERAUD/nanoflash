@@ -25,6 +25,12 @@ use nanoflash_layout::manifest::{
 };
 use nanoflash_layout::table::espressif::{TABLE_SIZE, write};
 
+/// Sorts `images` by their offset. The check and the write call this one function, so that a
+/// program links one copy of the sort.
+pub(super) fn sort_by_offset(images: &mut [&PreparedImage]) {
+    images.sort_by_key(|image| image.offset);
+}
+
 /// An image ready to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -740,7 +746,7 @@ fn check_plan(
         }
     }
     let mut order: Vec<&PreparedImage> = images.iter().collect();
-    order.sort_by_key(|image| image.offset);
+    sort_by_offset(&mut order);
     for pair in order.windows(2) {
         let [first, second] = pair else { continue };
         let size = u64::try_from(first.bytes.len()).unwrap_or(u64::MAX);
