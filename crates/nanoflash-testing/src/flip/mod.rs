@@ -55,6 +55,8 @@ pub enum FlipFault {
     /// The device leaves the bus on the start-application command, before the empty download
     /// that starts the application.
     LeaveOnStart,
+    /// The device stays busy after a chip erase: status requests always report dfuDNBUSY.
+    StayBusy,
     /// The next upload of the page that holds `offset` returns that byte inverted.
     Mismatch { offset: u32 },
 }

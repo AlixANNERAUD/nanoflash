@@ -482,6 +482,20 @@ fn stall_and_read_blocked_faults_match_their_configuration() {
     });
 }
 #[test]
+fn stay_busy_keeps_an_erase_busy() {
+    let sim = FlipSimulator::new(config().with_fault(FlipFault::StayBusy));
+    let mut dev = sim.device();
+    block_on(async {
+        download(&mut dev, 0, &[4, 0, 0xff]).await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(status(&mut dev).await.unwrap(), [9, 10, 0, 0, 4, 0]);
+            dev.sleep(Duration::from_millis(10)).await;
+        }
+    });
+    assert!(sim.operations().contains(&FlipOperation::Status));
+}
+
+#[test]
 fn fail_and_mismatch_faults_match_their_configuration() {
     let configuration = config()
         .with_fault(FlipFault::Fail {

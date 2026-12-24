@@ -57,6 +57,7 @@ pub(super) struct Model {
     state: u8,
     status: u8,
     busy_until: Option<u64>,
+    busy_forever: bool,
     upload: Option<(usize, Vec<u8>)>,
     protected: bool,
     start_pending: bool,
@@ -86,6 +87,7 @@ impl Model {
             state: IDLE,
             status: OK,
             busy_until: None,
+            busy_forever: false,
             upload: None,
             protected,
             start_pending: false,
@@ -162,7 +164,7 @@ impl Model {
         }
     }
     fn busy(&self) -> bool {
-        self.busy_until.is_some()
+        self.busy_forever || self.busy_until.is_some()
     }
     fn tick(&mut self) {
         if let Some(deadline) = self.busy_until
@@ -177,6 +179,7 @@ impl Model {
         self.state = ERROR;
         self.status = status;
         self.busy_until = None;
+        self.busy_forever = false;
         self.upload = None;
     }
     /// A refused class request stalls and puts the device in `dfuERROR` with `errSTALLEDPKT`.
@@ -198,6 +201,9 @@ impl Model {
             .is_some()
     }
     fn get_status(&self) -> Vec<u8> {
+        if self.busy_forever {
+            return self.status_bytes(ERASE_MILLISECONDS);
+        }
         if let Some(deadline) = self.busy_until
             && self.now < deadline
         {
@@ -399,7 +405,16 @@ impl Model {
         self.start_pending = false;
         self.state = DOWNLOAD_BUSY;
         self.status = NOT_DONE;
-        self.busy_until = Some(self.now.saturating_add(u64::from(ERASE_MILLISECONDS)));
+        if self
+            .take_fault(|fault| matches!(fault, Fault::StayBusy))
+            .is_some()
+        {
+            self.busy_forever = true;
+            self.busy_until = None;
+        } else {
+            self.busy_forever = false;
+            self.busy_until = Some(self.now.saturating_add(u64::from(ERASE_MILLISECONDS)));
+        }
         Ok(())
     }
     fn write_frame(&mut self, data: &[u8]) -> Result<(), TransportError> {
@@ -465,6 +480,7 @@ impl Model {
         self.state = IDLE;
         self.status = OK;
         self.busy_until = None;
+        self.busy_forever = false;
         self.upload = None;
         self.start_pending = false;
         Ok(())
@@ -475,6 +491,7 @@ impl Model {
                 self.state = IDLE;
                 self.status = OK;
                 self.busy_until = None;
+                self.busy_forever = false;
                 self.upload = None;
                 self.start_pending = false;
                 Ok(())
@@ -500,6 +517,7 @@ impl Model {
         self.state = IDLE;
         self.status = OK;
         self.busy_until = None;
+        self.busy_forever = false;
         self.upload = None;
         self.start_pending = false;
     }
