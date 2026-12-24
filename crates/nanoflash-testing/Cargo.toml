@@ -22,6 +22,8 @@ dfu = []
 session = []
 # A PICOBOOT device in memory (`PicobootSimulator`).
 picoboot = []
+# A FLIP v1 device in memory (`FlipSimulator`).
+flip = []
 
 [package.metadata.docs.rs]
 all-features = true

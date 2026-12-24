@@ -1,7 +1,7 @@
 //! Transcripts of a serial session and of a USB session, to replay against a backend and to record
 //! from a real one, a UF2 drive in memory (feature `uf2`), a USB DFU device in memory (feature
-//! `dfu`), a PICOBOOT device in memory (feature `picoboot`) and a device that sends text at chosen
-//! times on a virtual clock (feature `session`).
+//! `dfu`), a PICOBOOT device in memory (feature `picoboot`), a FLIP v1 device in memory (feature
+//! `flip`) and a device that sends text at chosen times on a virtual clock (feature `session`).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -10,6 +10,8 @@ extern crate alloc;
 
 #[cfg(feature = "dfu")]
 mod dfu;
+#[cfg(feature = "flip")]
+mod flip;
 #[cfg(feature = "picoboot")]
 mod picoboot;
 mod record;
@@ -27,6 +29,11 @@ mod volume;
 pub use dfu::{
     AlternateSetting, DfuConfiguration, DfuSimulator, Fault, MemoryMap, Operation, PageRun,
     SimulatedDevice, SimulatedProvider, Target,
+};
+#[cfg(feature = "flip")]
+pub use flip::{
+    FlipConfiguration, FlipDevice, FlipFault, FlipOperation, FlipProvider, FlipSimulator,
+    FlipTarget,
 };
 #[cfg(feature = "picoboot")]
 pub use picoboot::{

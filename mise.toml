@@ -131,6 +131,7 @@ run = [
   "cargo test -p nanoflash-testing --features uf2",
   "cargo test -p nanoflash-testing --features dfu",
   "cargo test -p nanoflash-testing --features picoboot",
+  "cargo test -p nanoflash-testing --features flip",
   "cargo test -p nanoflash-testing --features session",
   "cargo test -p nanoflash-native",
   "cargo test -p nanoflash-native --features uf2",

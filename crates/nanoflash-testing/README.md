@@ -1,7 +1,8 @@
 # nanoflash-testing
 
 Transcripts of a serial session and of a USB session, to replay against a backend and to record
-from a real one, and a UF2 drive in memory (feature `uf2`).
+from a real one, a UF2 drive in memory (feature `uf2`) and a FLIP v1 device in memory (feature
+`flip`).
 
 This crate is a part of [nanoflash](https://github.com/AlixANNERAUD/nanoflash). Do not depend on
 it directly: use the crate [`nanoflash`](https://crates.io/crates/nanoflash) with the feature

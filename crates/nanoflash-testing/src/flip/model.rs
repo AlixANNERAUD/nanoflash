@@ -1,0 +1,410 @@
+// Behaviour follows Atmel doc7618 (FLIP v1), USB DFU 1.1 and a capture of a Mega 2560 Rev3
+// ATmega16U2. No bootloader code is copied.
+//! The model of a FLIP v1 device: descriptors, state machine, flash and faults.
+use super::{
+    FlipConfiguration, FlipFault as Fault, FlipOperation as Operation, FlipTarget as Target,
+};
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use nanoflash_layout::transport::{
+    ControlRequest, Recipient, RequestKind, TransportError, UsbIdentity, UsbInterface,
+};
+const PAGE_SIZE: usize = 128;
+const WRITE_HEADER: usize = 32;
+const DFU_SUFFIX: usize = 16;
+const ERASE_MILLISECONDS: u32 = 10;
+const IDLE: u8 = 2;
+const DOWNLOAD_BUSY: u8 = 4;
+const DOWNLOAD_IDLE: u8 = 5;
+const UPLOAD_IDLE: u8 = 9;
+const ERROR: u8 = 10;
+const OK: u8 = 0x00;
+const NOT_DONE: u8 = 0x09;
+const GET_DESCRIPTOR: u8 = 6;
+const DOWNLOAD: u8 = 1;
+const UPLOAD: u8 = 2;
+const GET_STATUS: u8 = 3;
+const CLEAR_STATUS: u8 = 4;
+const ABORT: u8 = 6;
+const COMMAND_PROG_START: u8 = 0x01;
+const COMMAND_DISPLAY_DATA: u8 = 0x03;
+const COMMAND_WRITE: u8 = 0x04;
+const MEMORY_FLASH: u8 = 0x00;
+const ERASE_ALL: u8 = 0xFF;
+const START_APP: u8 = 0x03;
+const RESET_HARDWARE: u8 = 0x00;
+/// The configuration descriptor: one interface (`fe/01/02`) and a DFU functional descriptor.
+const CONFIGURATION_DESCRIPTOR: [u8; 27] = [
+    9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xfe, 1, 2, 0, 9, 0x21, 0x03, 0, 0, 0, 0x0c, 0,
+    0x01,
+];
+pub(super) struct Model {
+    pub(super) configuration: FlipConfiguration,
+    pub(super) on_bus: bool,
+    pub(super) generation: u32,
+    pub(super) flash: Vec<u8>,
+    pub(super) operations: Vec<Operation>,
+    pub(super) application_started: bool,
+    pub(super) now: u64,
+    state: u8,
+    status: u8,
+    busy_until: Option<u64>,
+    upload: Option<(usize, Vec<u8>)>,
+    read_blocked: bool,
+}
+fn stall() -> TransportError {
+    TransportError::Stall
+}
+fn be16(bytes: &[u8]) -> Option<u16> {
+    Some(u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?]))
+}
+impl Model {
+    pub(super) fn new(configuration: FlipConfiguration) -> Model {
+        let read_blocked = configuration
+            .faults
+            .iter()
+            .any(|fault| matches!(fault, Fault::ReadBlocked));
+        let flash = vec![0xff; configuration.flash_size];
+        Model {
+            configuration,
+            on_bus: true,
+            generation: 0,
+            flash,
+            operations: Vec::new(),
+            application_started: false,
+            now: 0,
+            state: IDLE,
+            status: OK,
+            busy_until: None,
+            upload: None,
+            read_blocked,
+        }
+    }
+    pub(super) fn identity(&self) -> Option<UsbIdentity> {
+        self.on_bus.then(|| self.configuration.identity.clone())
+    }
+    pub(super) fn interfaces(&self) -> [UsbInterface; 1] {
+        [UsbInterface::new(0xfe, 0x01, 0x02)]
+    }
+    fn device_descriptor(&self) -> Vec<u8> {
+        let identity = &self.configuration.identity;
+        let mut descriptor = vec![18, 1, 0x10, 0x01, 0, 0, 0, 0x20];
+        descriptor.extend_from_slice(&identity.vendor.to_le_bytes());
+        descriptor.extend_from_slice(&identity.product.to_le_bytes());
+        descriptor.extend_from_slice(&[0, 0, 0, 1, 0, 1]);
+        descriptor
+    }
+    fn take_fault(&mut self, wanted: impl Fn(&Fault) -> bool) -> Option<Fault> {
+        let index = self.configuration.faults.iter().position(wanted)?;
+        Some(self.configuration.faults.remove(index))
+    }
+    fn injected_failure(&mut self, target: Target) -> Option<u8> {
+        match self.take_fault(
+            |fault| matches!(fault, Fault::Fail { target: label, .. } if *label == target),
+        )? {
+            Fault::Fail { status, .. } => Some(status),
+            _ => None,
+        }
+    }
+    fn busy(&self) -> bool {
+        self.busy_until.is_some()
+    }
+    fn tick(&mut self) {
+        if let Some(deadline) = self.busy_until
+            && self.now >= deadline
+        {
+            self.busy_until = None;
+            self.state = IDLE;
+            self.status = OK;
+        }
+    }
+    fn fail_status(&mut self, status: u8) {
+        self.state = ERROR;
+        self.status = status;
+        self.busy_until = None;
+        self.upload = None;
+    }
+    fn status_bytes(&self, poll_milliseconds: u32) -> Vec<u8> {
+        let [low, middle, high, _] = poll_milliseconds.to_le_bytes();
+        vec![self.status, low, middle, high, self.state, 0]
+    }
+    fn is_interface(request: &ControlRequest) -> bool {
+        request.kind == RequestKind::Class
+            && request.recipient == Recipient::Interface
+            && request.index == 0
+    }
+    fn take_stall(&mut self, request: u8) -> bool {
+        self.take_fault(|fault| matches!(fault, Fault::Stall { request: code } if *code == request))
+            .is_some()
+    }
+    fn get_status(&self) -> Vec<u8> {
+        if let Some(deadline) = self.busy_until
+            && self.now < deadline
+        {
+            let poll = u32::try_from(deadline - self.now)
+                .unwrap_or(0x00ff_ffff)
+                .min(0x00ff_ffff);
+            return self.status_bytes(poll);
+        }
+        self.status_bytes(0)
+    }
+    pub(super) fn control_in(
+        &mut self,
+        request: ControlRequest,
+        length: usize,
+    ) -> Result<Vec<u8>, TransportError> {
+        self.tick();
+        if (request.kind, request.recipient, request.request)
+            == (RequestKind::Standard, Recipient::Device, GET_DESCRIPTOR)
+        {
+            let mut descriptor = match request.value {
+                0x0100 => self.device_descriptor(),
+                0x0200 => Vec::from(CONFIGURATION_DESCRIPTOR),
+                _ => return Err(stall()),
+            };
+            descriptor.truncate(length);
+            return Ok(descriptor);
+        }
+        if !Self::is_interface(&request) || self.take_stall(request.request) {
+            return Err(stall());
+        }
+        match request.request {
+            GET_STATUS => {
+                self.operations.push(Operation::Status);
+                Ok(self.get_status())
+            }
+            UPLOAD => {
+                self.operations.push(Operation::Upload {
+                    block: request.value,
+                    length,
+                });
+                self.upload(length)
+            }
+            _ => Err(stall()),
+        }
+    }
+    pub(super) fn control_out(
+        &mut self,
+        request: ControlRequest,
+        data: &[u8],
+    ) -> Result<(), TransportError> {
+        self.tick();
+        if !Self::is_interface(&request) || self.take_stall(request.request) {
+            return Err(stall());
+        }
+        match request.request {
+            DOWNLOAD => {
+                self.operations.push(Operation::Download {
+                    block: request.value,
+                    data: data.to_vec(),
+                });
+                self.download(data)
+            }
+            CLEAR_STATUS => {
+                self.operations.push(Operation::ClearStatus);
+                self.clear_status()
+            }
+            ABORT => {
+                self.operations.push(Operation::Abort);
+                self.abort()
+            }
+            _ => Err(stall()),
+        }
+    }
+    fn upload(&mut self, length: usize) -> Result<Vec<u8>, TransportError> {
+        if self.busy() || self.state == ERROR {
+            return Err(stall());
+        }
+        let Some((start, mut data)) = self.upload.take() else {
+            return Err(stall());
+        };
+        let count = length.min(data.len());
+        data.truncate(count);
+        let end = start.saturating_add(count);
+        let mismatch = self.configuration.faults.iter().position(|fault| {
+            matches!(fault, Fault::Mismatch { offset } if usize::try_from(*offset).is_ok_and(|offset| offset >= start && offset < end))
+        });
+        if let Some(position) = mismatch
+            && let Fault::Mismatch { offset } = self.configuration.faults.remove(position)
+            && let Ok(offset) = usize::try_from(offset)
+            && let Some(relative) = offset.checked_sub(start)
+            && let Some(byte) = data.get_mut(relative)
+        {
+            *byte ^= 0xff;
+        }
+        Ok(data)
+    }
+    fn download(&mut self, data: &[u8]) -> Result<(), TransportError> {
+        if self.busy() || self.state == ERROR {
+            return Err(stall());
+        }
+        if data.is_empty() {
+            self.state = IDLE;
+            self.status = OK;
+            self.upload = None;
+            return Ok(());
+        }
+        match data.first().copied() {
+            Some(COMMAND_PROG_START) => self.write_frame(data),
+            Some(COMMAND_DISPLAY_DATA) => self.display(data),
+            Some(COMMAND_WRITE) => self.write_command(data),
+            _ => Err(stall()),
+        }
+    }
+    fn display(&mut self, data: &[u8]) -> Result<(), TransportError> {
+        if self.read_blocked || data.len() != 6 || data.get(1) != Some(&MEMORY_FLASH) {
+            return Err(stall());
+        }
+        let Some(start) = data.get(2..4).and_then(be16) else {
+            return Err(stall());
+        };
+        let Some(end) = data.get(4..6).and_then(be16) else {
+            return Err(stall());
+        };
+        if start > end {
+            return Err(stall());
+        }
+        let Some(bytes) = self
+            .flash
+            .get(usize::from(start)..=usize::from(end))
+            .map(<[u8]>::to_vec)
+        else {
+            return Err(stall());
+        };
+        self.upload = Some((usize::from(start), bytes));
+        self.state = UPLOAD_IDLE;
+        self.status = OK;
+        Ok(())
+    }
+    fn write_command(&mut self, data: &[u8]) -> Result<(), TransportError> {
+        if data.len() != 3 {
+            return Err(stall());
+        }
+        match (data.get(1).copied(), data.get(2).copied()) {
+            (Some(MEMORY_FLASH), Some(ERASE_ALL)) => self.erase(),
+            (Some(START_APP), Some(RESET_HARDWARE)) => {
+                self.application_started = true;
+                self.leave();
+                Ok(())
+            }
+            _ => Err(stall()),
+        }
+    }
+    fn erase(&mut self) -> Result<(), TransportError> {
+        if let Some(status) = self.injected_failure(Target::Erase) {
+            self.fail_status(status);
+            return Ok(());
+        }
+        let application = self.configuration.application_size.min(self.flash.len());
+        let Some(target) = self.flash.get_mut(..application) else {
+            return Err(stall());
+        };
+        target.fill(0xff);
+        self.upload = None;
+        self.read_blocked = false;
+        self.state = DOWNLOAD_BUSY;
+        self.status = NOT_DONE;
+        self.busy_until = Some(self.now.saturating_add(u64::from(ERASE_MILLISECONDS)));
+        Ok(())
+    }
+    fn write_frame(&mut self, data: &[u8]) -> Result<(), TransportError> {
+        if data.len() < WRITE_HEADER + DFU_SUFFIX
+            || data.first() != Some(&COMMAND_PROG_START)
+            || data.get(1) != Some(&MEMORY_FLASH)
+        {
+            return Err(stall());
+        }
+        let Some(start) = data.get(2..4).and_then(be16) else {
+            return Err(stall());
+        };
+        let Some(end) = data.get(4..6).and_then(be16) else {
+            return Err(stall());
+        };
+        if end < start {
+            return Err(stall());
+        }
+        let started = usize::from(start);
+        let length = usize::from(end - start) + 1;
+        let alignment = started % 32;
+        let expected = WRITE_HEADER
+            .checked_add(alignment)
+            .and_then(|size| size.checked_add(length))
+            .and_then(|size| size.checked_add(DFU_SUFFIX));
+        if expected != Some(data.len())
+            || started % PAGE_SIZE != 0
+            || length > PAGE_SIZE
+            || started.saturating_add(length) > self.configuration.application_size
+        {
+            return Err(stall());
+        }
+        let data_start = WRITE_HEADER + alignment;
+        let Some(source) = data
+            .get(data_start..data_start.saturating_add(length))
+            .map(<[u8]>::to_vec)
+        else {
+            return Err(stall());
+        };
+        if let Some(status) = self.injected_failure(Target::Write) {
+            self.fail_status(status);
+            return Ok(());
+        }
+        let Some(target) = self.flash.get_mut(started..started + length) else {
+            return Err(stall());
+        };
+        for (byte, value) in target.iter_mut().zip(&source) {
+            *byte &= *value;
+        }
+        self.upload = None;
+        self.state = DOWNLOAD_IDLE;
+        self.status = OK;
+        Ok(())
+    }
+    fn clear_status(&mut self) -> Result<(), TransportError> {
+        if self.state != ERROR {
+            return Err(stall());
+        }
+        self.state = IDLE;
+        self.status = OK;
+        self.busy_until = None;
+        self.upload = None;
+        Ok(())
+    }
+    fn abort(&mut self) -> Result<(), TransportError> {
+        match self.state {
+            IDLE | DOWNLOAD_IDLE | UPLOAD_IDLE => {
+                self.state = IDLE;
+                self.status = OK;
+                self.busy_until = None;
+                self.upload = None;
+                Ok(())
+            }
+            _ => Err(stall()),
+        }
+    }
+    pub(super) fn select(&mut self, interface: u8, alternate: u8) -> Result<(), TransportError> {
+        if interface != 0 || alternate != 0 {
+            return Err(TransportError::Io {
+                message: String::from("the interface or its alternate setting does not exist"),
+            });
+        }
+        self.operations.push(Operation::Select {
+            interface,
+            alternate,
+        });
+        Ok(())
+    }
+    pub(super) fn leave(&mut self) {
+        self.on_bus = false;
+        self.generation = self.generation.wrapping_add(1);
+        self.state = IDLE;
+        self.status = OK;
+        self.busy_until = None;
+        self.upload = None;
+    }
+    pub(super) fn enter_dfu_mode(&mut self) {
+        self.leave();
+        self.on_bus = true;
+        self.application_started = false;
+    }
+}
