@@ -72,7 +72,9 @@ impl fmt::Display for Protocol {
 /// bytes on the STM32L1, 1 KiB or more on the other STM32 chips. It is a lower bound for the checks
 /// before the connection: the check against the real pages runs after it. A DfuSe memory with a
 /// page under 128 bytes is not covered. The boot ROM of the RP2350 erases sectors of 4 KiB
-/// through PICOBOOT. FLIP writes pages of 128 bytes on the ATmega16U2.
+/// through PICOBOOT. FLIP has no page erase, only a full chip erase: its unit is the page of 128
+/// bytes that the ATmega16U2 writes, and the backend refuses an erase entry that does not cover
+/// the whole application region.
 ///
 /// The match is exhaustive: a new protocol must say its erase unit, because a wrong unit lets an
 /// erase wipe the neighbour of a partition. The flash checks use this function. It is not a
@@ -89,7 +91,8 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
 
 /// The end of what a protocol can address: its offsets and sizes are 32-bit words, except for
 /// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB, and FLIP, whose 16-bit byte
-/// addresses reach 64 KiB. The target address of a UF2 block is a 32-bit word. The boot ROM of
+/// addresses reach 64 KiB. FLIP can select another 64 KiB page of a larger chip: this library
+/// does not send that command. The target address of a UF2 block is a 32-bit word. The boot ROM of
 /// the RP2350 takes PICOBOOT flash addresses in the first 32 MiB of the flash window at
 /// 0x10000000.
 ///

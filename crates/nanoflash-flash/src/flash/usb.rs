@@ -194,7 +194,10 @@ fn check_pages(
 fn single_board<'m>(
     selection: &Selection<'m>,
 ) -> Result<&'m nanoflash_layout::manifest::Board, Error> {
-    if !matches!(selection.protocol, Protocol::Dfu | Protocol::Picoboot) {
+    if !matches!(
+        selection.protocol,
+        Protocol::Dfu | Protocol::Picoboot | Protocol::Flip
+    ) {
         let board = selection
             .boards
             .first()
@@ -574,6 +577,23 @@ size = "64 KiB"
     #[test]
     fn no_layout_gives_no_check() {
         assert!(check_pages(&image(0x1_0000), page, dfu_error).is_ok());
+    }
+
+    #[test]
+    fn a_flip_board_passes_the_usb_check() {
+        let manifest = Manifest::parse(
+            "[[board]]\nidentifier = \"mega2560-usb-bridge\"\nprotocol = \"flip\"\nchip = \"atmega16u2\"\nreset = \"none\"\n",
+        )
+        .unwrap();
+        let selection = Selection {
+            protocol: Protocol::Flip,
+            boards: alloc::vec![&manifest.boards[0]],
+            reset: None,
+        };
+        assert_eq!(
+            single_board(&selection).unwrap().identifier,
+            "mega2560-usb-bridge"
+        );
     }
 
     #[test]
