@@ -116,9 +116,7 @@ mod feature_picoboot {
 
 #[cfg(feature = "flip")]
 mod feature_flip {
-    use nanoflash::flip::{
-        FLIP_CLASS as _, FLIP_PROTOCOL_MODE as _, FLIP_SUBCLASS as _, FlipBackend as _,
-    };
+    use nanoflash::flip::FlipBackend as _;
 }
 
 #[cfg(all(feature = "picoboot", feature = "testing"))]

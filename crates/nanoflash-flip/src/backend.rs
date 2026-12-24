@@ -229,6 +229,25 @@ mod tests {
     }
 
     #[test]
+    fn connect_accepts_the_atmel_interface_protocol() {
+        let simulator = FlipSimulator::new(FlipConfiguration::atmega16u2_atmel());
+        let mut provider = simulator.provider();
+        let filter = UsbFilter::new(DeviceFilter {
+            vendor: VENDOR_ID,
+            product: Some(ATMEGA16U2_PRODUCT_ID),
+            serial_number: None,
+        })
+        .with_interface(InterfaceFilter::new(0xfe).with_subclass(1).with_protocol(0));
+        let device = block_on(provider.open(&filter, TIMEOUT)).expect("the device opens");
+        let mut backend = FlipBackend::new(device, Some(ResetSequence::None)).expect("the reset");
+        let information = block_on(backend.connect()).expect("connect");
+        assert_eq!(information.protocol, Protocol::Flip);
+        assert_eq!(information.chip, "atmega16u2");
+        assert_eq!(information.flash_size, Some(16 * 1024));
+        assert_eq!(information.writable_to, Some(12 * 1024));
+    }
+
+    #[test]
     fn only_no_reset_or_none_is_accepted() {
         let simulator = FlipSimulator::new(FlipConfiguration::atmega16u2());
         assert!(FlipBackend::new(simulator.device(), None).is_ok());

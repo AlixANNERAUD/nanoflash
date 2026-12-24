@@ -12,11 +12,13 @@ use nanoflash_layout::transport::{ControlRequest, Recipient, RequestKind, UsbDev
 use crate::device_error;
 
 /// `bInterfaceClass` of the DFU interface.
-pub const FLIP_CLASS: u8 = 0xfe;
+pub(crate) const FLIP_CLASS: u8 = 0xfe;
 /// `bInterfaceSubClass` of the DFU interface.
-pub const FLIP_SUBCLASS: u8 = 0x01;
-/// `bInterfaceProtocol` of the DFU-mode interface of the FLIP bootloader.
-pub const FLIP_PROTOCOL_MODE: u8 = 0x02;
+pub(crate) const FLIP_SUBCLASS: u8 = 0x01;
+/// `bInterfaceProtocol` of the Arduino DFU-mode interface of the FLIP bootloader.
+pub(crate) const FLIP_PROTOCOL_MODE: u8 = 0x02;
+/// `bInterfaceProtocol` of the Atmel DFU-mode interface of the FLIP bootloader (doc7618).
+pub(crate) const FLIP_PROTOCOL_ATMEL: u8 = 0x00;
 
 /// The largest configuration descriptor that the backend reads.
 const MAXIMUM_CONFIGURATION: usize = 1024;
@@ -91,8 +93,9 @@ fn total_length(header: [u8; CONFIGURATION_HEADER], length: usize) -> Result<usi
     Ok(total)
 }
 
-/// Finds the first FLIP interface (class `fe`, subclass `01`, protocol `02`, alternate setting
-/// 0) in the configuration descriptor.
+/// Finds the first FLIP interface (class `fe`, subclass `01`, protocol `02` of the Arduino
+/// bootloader or `00` of the Atmel bootloader, alternate setting 0) in the configuration
+/// descriptor.
 pub(crate) fn find(descriptor: &[u8]) -> Result<FlipInterface, Error> {
     let mut offset = 0usize;
     while let Some(&[length_byte, kind]) = descriptor.get(offset..offset.saturating_add(2)) {
@@ -119,7 +122,9 @@ pub(crate) fn find(descriptor: &[u8]) -> Result<FlipInterface, Error> {
         }
         if let (4, [_, _, number, alternate, _, class, subclass, protocol, ..]) = (kind, body)
             && *alternate == 0
-            && (*class, *subclass, *protocol) == (FLIP_CLASS, FLIP_SUBCLASS, FLIP_PROTOCOL_MODE)
+            && *class == FLIP_CLASS
+            && *subclass == FLIP_SUBCLASS
+            && matches!(*protocol, FLIP_PROTOCOL_MODE | FLIP_PROTOCOL_ATMEL)
         {
             return Ok(FlipInterface { number: *number });
         }
@@ -132,7 +137,7 @@ pub(crate) fn find(descriptor: &[u8]) -> Result<FlipInterface, Error> {
         )));
     }
     Err(device_error(String::from(
-        "the device has no FLIP interface (class fe, subclass 01, protocol 02, alternate setting 0): it is not in FLIP DFU mode, or it is not an ATmega16U2",
+        "the device has no FLIP interface (class fe, subclass 01, protocol 02 or 00, alternate setting 0): it is not in FLIP DFU mode, or it is not an ATmega16U2",
     )))
 }
 
@@ -156,11 +161,19 @@ mod tests {
     }
 
     #[test]
+    fn the_atmel_protocol_is_found_too() {
+        let mut atmel = CAPTURE;
+        atmel[16] = 0;
+        assert_eq!(find(&atmel).unwrap(), FlipInterface { number: 0 });
+    }
+
+    #[test]
     fn a_device_without_flip_interface_is_refused() {
         let mut runtime = CAPTURE;
         runtime[16] = 1;
         let error = find(&runtime).unwrap_err();
         assert!(error.to_string().contains("no FLIP interface"), "{error}");
+        assert!(error.to_string().contains("protocol 02 or 00"), "{error}");
     }
 
     #[test]
