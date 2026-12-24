@@ -3,26 +3,27 @@
 use alloc::format;
 use alloc::string::String;
 
-use nanoflash_backend::backend::ChipInformation;
+use nanoflash_backend::backend::{Backend, ChipInformation, Progress, ReadSink, Region, Segment};
 use nanoflash_backend::error::Error;
 use nanoflash_layout::manifest::{Protocol, ResetSequence};
 use nanoflash_layout::transport::UsbDevice;
 
-use crate::device_error;
-use crate::interface;
+use crate::{APPLICATION_SIZE, FLASH_SIZE, device_error, interface, map_error};
+
+mod flash;
+#[cfg(test)]
+mod tests_flash;
 
 /// The USB vendor identifier of Atmel.
 const VENDOR_ID: u16 = 0x03eb;
 /// The product identifier of the ATmega16U2 in DFU mode.
 const ATMEGA16U2_PRODUCT_ID: u16 = 0x2fef;
-/// The flash of the ATmega16U2.
-const ATMEGA16U2_FLASH_SIZE: u64 = 16 * 1024;
-/// The end of the application region, before the 4 KiB bootloader.
-const ATMEGA16U2_APPLICATION_SIZE: u64 = 12 * 1024;
 
 /// A connection to the FLIP interface of an ATmega16U2.
 pub struct FlipBackend<D: UsbDevice> {
     device: D,
+    interface: Option<u8>,
+    transaction: u16,
 }
 
 impl<D: UsbDevice> FlipBackend<D> {
@@ -30,12 +31,28 @@ impl<D: UsbDevice> FlipBackend<D> {
     /// into its bootloader: only no reset or the reset `none` apply.
     pub fn new(device: D, reset: Option<ResetSequence>) -> Result<Self, Error> {
         match reset {
-            None | Some(ResetSequence::None) => Ok(FlipBackend { device }),
+            None | Some(ResetSequence::None) => Ok(FlipBackend {
+                device,
+                interface: None,
+                transaction: 0,
+            }),
             Some(sequence) => Err(Error::UnsupportedReset {
                 protocol: Protocol::Flip,
                 reset: sequence.name().into(),
             }),
         }
+    }
+
+    pub(super) fn require_connected(&self) -> Result<u8, Error> {
+        self.interface.ok_or(Error::NotConnected {
+            protocol: Protocol::Flip,
+        })
+    }
+
+    pub(super) fn next_block(&mut self) -> u16 {
+        let block = self.transaction;
+        self.transaction = self.transaction.wrapping_add(1);
+        block
     }
 
     /// Finds the FLIP interface, selects it and brings the device to `dfuIDLE`.
@@ -45,6 +62,8 @@ impl<D: UsbDevice> FlipBackend<D> {
     /// Returns an error for a device that is not an ATmega16U2, has no FLIP interface, answers
     /// an invalid configuration descriptor or refuses the DFU requests.
     pub async fn connect(&mut self) -> Result<ChipInformation, Error> {
+        self.interface = None;
+        self.transaction = 0;
         let identity = self.device.identity();
         if (identity.vendor, identity.product) != (VENDOR_ID, ATMEGA16U2_PRODUCT_ID) {
             return Err(device_error(format!(
@@ -63,23 +82,65 @@ impl<D: UsbDevice> FlipBackend<D> {
         nanoflash_dfu::request::to_idle(&mut self.device, found.number)
             .await
             .map_err(map_error)?;
+        self.interface = Some(found.number);
         Ok(ChipInformation {
             protocol: Protocol::Flip,
             chip: String::from("atmega16u2"),
-            flash_size: Some(ATMEGA16U2_FLASH_SIZE),
+            flash_size: Some(FLASH_SIZE),
             secure_download_mode: false,
             usb: Some(identity),
             writable_from: None,
-            writable_to: Some(ATMEGA16U2_APPLICATION_SIZE),
+            writable_to: Some(APPLICATION_SIZE),
             erases_to_end: false,
         })
     }
 }
 
-fn map_error(error: Error) -> Error {
-    match error {
-        Error::Dfu { message, class } => Error::Flip { message, class },
-        other => other,
+impl<D: UsbDevice> Backend for FlipBackend<D> {
+    async fn connect(&mut self) -> Result<ChipInformation, Error> {
+        FlipBackend::connect(self).await
+    }
+
+    async fn erase(&mut self, region: Region, progress: &mut dyn Progress) -> Result<(), Error> {
+        FlipBackend::erase(self, region, progress).await
+    }
+
+    async fn write(
+        &mut self,
+        segments: &[Segment<'_>],
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        FlipBackend::write(self, segments, progress).await
+    }
+
+    async fn verify(
+        &mut self,
+        segments: &[Segment<'_>],
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        FlipBackend::verify(self, segments, progress).await
+    }
+
+    async fn read(
+        &mut self,
+        region: Region,
+        sink: &mut dyn ReadSink,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        FlipBackend::read(self, region, sink, progress).await
+    }
+
+    async fn reset_to_application(&mut self) -> Result<(), Error> {
+        FlipBackend::reset_to_application(self).await
+    }
+
+    fn check_plan(
+        &self,
+        erase_all: Option<Region>,
+        erases: &[Region],
+        segments: &[Segment<'_>],
+    ) -> Result<(), Error> {
+        FlipBackend::check_plan(self, erase_all, erases, segments)
     }
 }
 
