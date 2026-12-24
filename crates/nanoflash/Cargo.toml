@@ -46,7 +46,7 @@ dfu = ["flash", "dep:nanoflash-dfu", "nanoflash-flash/dfu", "nanoflash-testing?/
 picoboot = ["flash", "dep:nanoflash-picoboot", "nanoflash-flash/picoboot", "nanoflash-testing?/picoboot"]
 # The FLIP v1 backend: the DFU bootloader protocol of Atmel AVR USB bridges such as the ATmega16U2,
 # over the USB traits.
-flip = ["flash", "dep:nanoflash-flip", "nanoflash-testing?/flip"]
+flip = ["flash", "dep:nanoflash-flip", "nanoflash-flash/flip", "nanoflash-testing?/flip"]
 # Scripted serial sessions: send text, wait for a regular expression with a time limit, answer a
 # prompt when the device is quiet.
 session = ["dep:nanoflash-session", "nanoflash-testing?/session"]
@@ -148,3 +148,7 @@ required-features = ["picoboot", "uf2", "testing"]
 [[test]]
 name = "picoboot_transcripts"
 required-features = ["picoboot", "testing"]
+
+[[test]]
+name = "flip"
+required-features = ["flip", "testing"]

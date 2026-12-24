@@ -1,0 +1,17 @@
+# The flash of the ATmega16U2 for the FLIP tests: 16 KiB in 128-byte pages. The application
+# region is the 12 KiB that an FLIP chip erase erases; the bootloader occupies the last 4 KiB.
+[flash]
+size = "16 KiB"
+alignment = "128 B"
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "12 KiB"
+
+[[partition]]
+name = "bootloader"
+role = "bootloader"
+offset = 0x3000
+size = "4 KiB"

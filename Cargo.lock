@@ -1687,6 +1687,7 @@ dependencies = [
  "nanoflash-backend",
  "nanoflash-dfu",
  "nanoflash-espressif",
+ "nanoflash-flip",
  "nanoflash-layout",
  "nanoflash-picoboot",
  "nanoflash-samba",

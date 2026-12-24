@@ -29,6 +29,9 @@ uf2 = ["dep:nanoflash-uf2", "nanoflash-backend/touch", "nanoflash-backend/uf2"]
 dfu = ["dep:nanoflash-dfu"]
 # Flashing, reading and detecting an RP2350 over PICOBOOT, the USB interface of its boot ROM.
 picoboot = ["dep:nanoflash-picoboot"]
+# Flashing, reading and detecting an ATmega16U2 over FLIP v1, the DFU bootloader protocol of Atmel
+# AVR USB bridges.
+flip = ["dep:nanoflash-flip"]
 
 # docs.rs builds the default features only, which are none: document every feature.
 [package.metadata.docs.rs]
@@ -39,6 +42,7 @@ nanoflash-avr = { path = "../nanoflash-avr", version = "0.3.2", optional = true 
 nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.2" }
 nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.2", optional = true }
 nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.3.2", optional = true }
+nanoflash-flip = { path = "../nanoflash-flip", version = "0.3.2", optional = true }
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.2", features = ["toml", "table-espressif"] }
 nanoflash-picoboot = { path = "../nanoflash-picoboot", version = "0.3.2", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.2", optional = true }

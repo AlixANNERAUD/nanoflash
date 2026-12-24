@@ -116,6 +116,7 @@ mod feature_picoboot {
 
 #[cfg(feature = "flip")]
 mod feature_flip {
+    use nanoflash::flash::{detect_usb as _, flash_usb as _, read_usb as _};
     use nanoflash::flip::FlipBackend as _;
 }
 

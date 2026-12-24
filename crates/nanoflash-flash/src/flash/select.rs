@@ -90,6 +90,10 @@ pub fn protocol_for_identity(identity: &UsbIdentity) -> Option<Protocol> {
     if (identity.vendor, identity.product) == (0x2e8a, 0x000f) {
         return Some(Protocol::Picoboot);
     }
+    // The FLIP DFU mode of the ATmega16U2. The other Atmel USB bridges are not supported yet.
+    if (identity.vendor, identity.product) == (0x03eb, 0x2fef) {
+        return Some(Protocol::Flip);
+    }
     if let Some((_, _, protocol)) = ARDUINO_AVR
         .iter()
         .find(|(vendor, product, _)| *vendor == identity.vendor && *product == identity.product)
@@ -442,6 +446,13 @@ path = "a.bin"
             Some(Protocol::Picoboot)
         );
         assert_eq!(protocol_for_identity(&identity(0x2e8a, 0x0003)), None);
+        // The FLIP DFU mode of the ATmega16U2. The other Atmel USB bridges are not supported yet.
+        assert_eq!(
+            protocol_for_identity(&identity(0x03eb, 0x2fef)),
+            Some(Protocol::Flip)
+        );
+        assert_eq!(protocol_for_identity(&identity(0x03eb, 0x2fee)), None);
+        assert_eq!(protocol_for_identity(&identity(0x03eb, 0x2ff0)), None);
     }
 
     #[test]
