@@ -56,9 +56,17 @@ fn list(candidates: &[Candidate]) -> String {
 impl<P: UsbProvider> DfuBackend<'_, P> {
     /// Brings the device to the DFU mode, picks the alternate setting and reads the memory. An
     /// application with a DFU run-time interface gets `DFU_DETACH`, then a bus reset when it does
-    /// not detach by itself, and the backend waits for the device in the DFU mode.
+    /// not detach by itself, and the backend waits for the device in the DFU mode. An ATmega16U2
+    /// in FLIP mode (`03eb:2fef`) is refused with an error that names the protocol `flip`.
     pub async fn connect(&mut self, progress: &mut dyn Progress) -> Result<ChipInformation, Error> {
         self.session = None;
+        let identity = self.device()?.identity();
+        if (identity.vendor, identity.product) == (0x03eb, 0x2fef) {
+            return Err(input_error(format!(
+                "the USB device {:04x}:{:04x} is an ATmega16U2 in FLIP DFU mode: it speaks the protocol flip, not dfu; set protocol = \"flip\" in the board manifest",
+                identity.vendor, identity.product
+            )));
+        }
         let mut interfaces = read_interfaces(self.device()?).await?;
         let mut detached = false;
         if !interfaces.iter().any(DfuInterface::is_dfu_mode) {
