@@ -362,7 +362,7 @@ impl<D: UsbDevice> FlipBackend<D> {
         }
         Ok(())
     }
-    /// Sends `04 03 00` and an empty download, accepting a device that leaves the bus.
+    /// Sends `04 03 01 00 00` and an empty download, accepting a device that leaves the bus.
     pub async fn reset_to_application(&mut self) -> Result<(), Error> {
         let interface = self.require_connected()?;
         to_idle(&mut self.device, interface)

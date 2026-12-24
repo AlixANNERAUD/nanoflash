@@ -259,7 +259,7 @@ fn verify_mismatch_is_a_verification_failure_without_reset() {
     assert!(done(&recorder, Stage::Verifying).is_empty());
     assert!(!simulator.application_started());
     assert!(!simulator.operations().iter().any(|operation| {
-        matches!(operation, FlipOperation::Download { data, .. } if data == &[0x04, 0x03, 0x00])
+        matches!(operation, FlipOperation::Download { data, .. } if data == &[0x04, 0x03, 0x01, 0x00, 0x00])
     }));
 }
 #[test]
@@ -344,7 +344,7 @@ fn reset_to_application_leaves_the_bus_and_returns_not_connected() {
     for expected in [
         FlipOperation::Download {
             block: 0,
-            data: vec![0x04, 0x03, 0x00],
+            data: vec![0x04, 0x03, 0x01, 0x00, 0x00],
         },
         FlipOperation::Download {
             block: 1,
