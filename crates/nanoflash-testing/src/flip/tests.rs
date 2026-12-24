@@ -95,6 +95,10 @@ async fn read_page(
     download(dev, block, &display(start, end)).await?;
     upload(dev, block + 1, 128).await
 }
+async fn clear_status(dev: &mut FlipDevice) {
+    dev.control_out(class(4, 0), &[], TIMEOUT).await.unwrap();
+    assert_eq!(status(dev).await.unwrap(), [0, 0, 0, 0, 2, 0]);
+}
 #[test]
 fn the_device_shows_the_descriptors_and_identity_of_the_16u2() {
     let sim = FlipSimulator::new(config());
@@ -116,6 +120,14 @@ fn the_device_shows_the_descriptors_and_identity_of_the_16u2() {
             0x0c, 0, 0x01,
         ]
     );
+    assert_eq!(
+        block_on(descriptor(&mut dev, 0x0300)).unwrap(),
+        [4, 3, 0x09, 0x04]
+    );
+    assert!(matches!(
+        block_on(descriptor(&mut dev, 0x0301)),
+        Err(TransportError::Stall)
+    ));
 }
 #[test]
 fn the_atmel_configuration_reports_protocol_00_and_blocks_reads_and_writes() {
@@ -124,22 +136,36 @@ fn the_atmel_configuration_reports_protocol_00_and_blocks_reads_and_writes() {
     let mut provider = sim.provider();
     let mut dev = block_on(provider.open(&filter_with_protocol(0), TIMEOUT)).unwrap();
     assert_eq!(
+        block_on(descriptor(&mut dev, 0x0100)).unwrap(),
+        vec![
+            18, 1, 0x00, 0x01, 0xfe, 0x01, 0x00, 0x20, 0xeb, 0x03, 0xef, 0x2f, 0, 0, 0, 0, 0, 1
+        ]
+    );
+    assert_eq!(
         block_on(descriptor(&mut dev, 0x0200)).unwrap(),
         vec![
             9, 2, 27, 0, 1, 1, 0, 0x80, 50, 9, 4, 0, 0, 0, 0xfe, 1, 0, 0, 9, 0x21, 0x03, 0, 0, 0,
             0x0c, 0, 0x01,
         ]
     );
+    assert!(matches!(
+        block_on(descriptor(&mut dev, 0x0300)),
+        Err(TransportError::Stall)
+    ));
     let page: Vec<u8> = (0..128).map(|index| (index * 3) as u8).collect();
     block_on(async {
         assert!(matches!(
             download(&mut dev, 0, &display(0, 127)).await,
             Err(TransportError::Stall)
         ));
+        assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+        clear_status(&mut dev).await;
         assert!(matches!(
             download(&mut dev, 1, &write_frame(0, &page)).await,
             Err(TransportError::Stall)
         ));
+        assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+        clear_status(&mut dev).await;
         assert_eq!(&sim.flash()[..128], &[0xaa; 128]);
         download(&mut dev, 2, &[4, 0, 0xff]).await.unwrap();
         assert_eq!(status(&mut dev).await.unwrap(), [9, 10, 0, 0, 4, 0]);
@@ -147,10 +173,41 @@ fn the_atmel_configuration_reports_protocol_00_and_blocks_reads_and_writes() {
         assert_eq!(status(&mut dev).await.unwrap(), [0, 0, 0, 0, 2, 0]);
         download(&mut dev, 3, &write_frame(0, &page)).await.unwrap();
         assert_eq!(read_page(&mut dev, 0, 4).await.unwrap(), page);
+        assert_eq!(status(&mut dev).await.unwrap(), [0, 0, 0, 0, 2, 0]);
     });
     assert_eq!(&sim.flash()[..128], page.as_slice());
 }
-
+#[test]
+fn protection_returns_when_the_device_enters_dfu_mode_again() {
+    let sim = FlipSimulator::new(FlipConfiguration::atmega16u2_atmel());
+    let mut dev = sim.device();
+    block_on(async {
+        download(&mut dev, 0, &[4, 0, 0xff]).await.unwrap();
+        dev.sleep(Duration::from_millis(10)).await;
+        assert_eq!(read_page(&mut dev, 0, 1).await.unwrap(), vec![0xff; 128]);
+        download(&mut dev, 2, &[4, 3, 0]).await.unwrap();
+        assert!(!sim.application_started());
+        assert!(sim.is_on_bus());
+        download(&mut dev, 3, &[]).await.unwrap();
+    });
+    assert!(sim.application_started());
+    assert!(!sim.is_on_bus());
+    sim.enter_dfu_mode();
+    let mut dev = sim.device();
+    block_on(async {
+        assert!(matches!(
+            download(&mut dev, 0, &display(0, 127)).await,
+            Err(TransportError::Stall)
+        ));
+        assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+        clear_status(&mut dev).await;
+        assert!(matches!(
+            read_page(&mut dev, 0, 1).await,
+            Err(TransportError::Stall)
+        ));
+        assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+    });
+}
 #[test]
 fn malformed_requests_and_commands_are_refused() {
     let sim = FlipSimulator::new(config());
@@ -164,11 +221,13 @@ fn malformed_requests_and_commands_are_refused() {
     };
     let mut buffer = [0u8; 64];
     block_on(async {
-        assert!(matches!(
-            dev.control_in(standard(6, Recipient::Device, 0x0300), &mut buffer, TIMEOUT)
-                .await,
-            Err(TransportError::Stall)
-        ));
+        for value in [0x0301, 0x0400] {
+            assert!(matches!(
+                dev.control_in(standard(6, Recipient::Device, value), &mut buffer, TIMEOUT)
+                    .await,
+                Err(TransportError::Stall)
+            ));
+        }
         assert!(matches!(
             dev.control_in(standard(0, Recipient::Device, 0), &mut buffer, TIMEOUT)
                 .await,
@@ -178,16 +237,19 @@ fn malformed_requests_and_commands_are_refused() {
             dev.control_in(class(5, 0), &mut buffer, TIMEOUT).await,
             Err(TransportError::Stall)
         ));
+        clear_status(&mut dev).await;
         assert!(matches!(
             dev.control_out(class(5, 0), &[], TIMEOUT).await,
             Err(TransportError::Stall)
         ));
+        clear_status(&mut dev).await;
         assert!(matches!(
             dev.control_out(standard(1, Recipient::Device, 0), &[], TIMEOUT)
                 .await,
             Err(TransportError::Stall)
         ));
         download(&mut dev, 0, &[]).await.unwrap();
+        let mutated = write_frame(0, &[0xaa]);
         for data in [
             &[0x09][..],
             &[0x04, 0x00][..],
@@ -195,12 +257,16 @@ fn malformed_requests_and_commands_are_refused() {
             &[0x03, 0x00, 0x00][..],
             &[0x03, 0x01, 0x00, 0x00, 0x00, 0x7f][..],
             &display(10, 0)[..],
+            &display(0, 0)[..],
             &[0x03, 0x00, 0x3f, 0x80, 0x40, 0x00][..],
+            &mutated[..],
         ] {
             assert!(
                 download(&mut dev, 1, data).await.is_err(),
                 "data {data:02x?} must stall"
             );
+            assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+            clear_status(&mut dev).await;
         }
         assert!(matches!(
             dev.select_interface(1, 0).await,
@@ -211,22 +277,31 @@ fn malformed_requests_and_commands_are_refused() {
             Err(TransportError::Io { .. })
         ));
         dev.select_interface(0, 0).await.unwrap();
+        assert!(matches!(
+            dev.control_out(class(4, 0), &[], TIMEOUT).await,
+            Err(TransportError::Stall)
+        ));
+        clear_status(&mut dev).await;
         download(&mut dev, 2, &[4, 0, 0xff]).await.unwrap();
         assert!(matches!(
             download(&mut dev, 3, &display(0, 127)).await,
             Err(TransportError::Stall)
         ));
+        clear_status(&mut dev).await;
+        download(&mut dev, 4, &[4, 0, 0xff]).await.unwrap();
         assert!(matches!(
-            upload(&mut dev, 4, 128).await,
+            upload(&mut dev, 5, 128).await,
             Err(TransportError::Stall)
         ));
+        clear_status(&mut dev).await;
+        download(&mut dev, 6, &[4, 0, 0xff]).await.unwrap();
         assert!(matches!(
             dev.control_out(class(6, 0), &[], TIMEOUT).await,
             Err(TransportError::Stall)
         ));
+        clear_status(&mut dev).await;
     });
 }
-
 #[test]
 fn read_before_erase_gives_the_flash_pages() {
     let sim = FlipSimulator::new(config());
@@ -236,9 +311,10 @@ fn read_before_erase_gives_the_flash_pages() {
     block_on(async {
         assert_eq!(status(&mut dev).await.unwrap(), [0, 0, 0, 0, 2, 0]);
         assert_eq!(read_page(&mut dev, 0, 0).await.unwrap(), data[..128]);
+        assert_eq!(status(&mut dev).await.unwrap(), [0, 0, 0, 0, 2, 0]);
         let second = read_page(&mut dev, 0x80, 2).await.unwrap();
+        assert_eq!(&second[32..], &[0xff; 96]);
         assert_eq!(&second[..32], &data[128..160]);
-        assert!(second[32..].iter().all(|byte| *byte == 0xff));
         download(&mut dev, 4, &display(0, 0x7f)).await.unwrap();
         dev.control_out(class(6, 0), &[], TIMEOUT).await.unwrap();
         assert!(matches!(
@@ -306,6 +382,8 @@ fn a_write_rejects_alignment_bounds_and_a_bad_frame() {
                 download(&mut dev, block, &frame).await,
                 Err(TransportError::Stall)
             ));
+            assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+            clear_status(&mut dev).await;
         }
     });
     let flash = sim.flash();
@@ -314,15 +392,18 @@ fn a_write_rejects_alignment_bounds_and_a_bad_frame() {
     assert!(flash[APP_SIZE..].iter().all(|byte| *byte == 0x55));
 }
 #[test]
-fn start_application_leaves_the_bus_until_dfu_mode_returns() {
+fn start_application_takes_an_empty_download_and_dfu_mode_returns() {
     let sim = FlipSimulator::new(config());
     assert!(sim.load_flash(0, &[0x5a]));
     let mut dev = sim.device();
     block_on(download(&mut dev, 0, &[4, 3, 0])).unwrap();
+    assert!(!sim.application_started());
+    assert!(sim.is_on_bus());
+    block_on(download(&mut dev, 1, &[])).unwrap();
     assert!(sim.application_started());
     assert!(!sim.is_on_bus());
     assert!(matches!(
-        block_on(download(&mut dev, 1, &[])),
+        block_on(download(&mut dev, 2, &[])),
         Err(TransportError::Disconnected)
     ));
     assert!(matches!(
@@ -342,6 +423,18 @@ fn start_application_leaves_the_bus_until_dfu_mode_returns() {
     assert_eq!(sim.flash()[0], 0x5a);
 }
 #[test]
+fn the_device_can_leave_on_the_first_start_request() {
+    let sim = FlipSimulator::new(config().with_fault(FlipFault::LeaveOnStart));
+    let mut dev = sim.device();
+    block_on(download(&mut dev, 0, &[4, 3, 0])).unwrap();
+    assert!(sim.application_started());
+    assert!(!sim.is_on_bus());
+    assert!(matches!(
+        block_on(download(&mut dev, 1, &[])),
+        Err(TransportError::Disconnected)
+    ));
+}
+#[test]
 fn stall_and_read_blocked_faults_match_their_configuration() {
     let configuration = config()
         .with_fault(FlipFault::Stall { request: 3 })
@@ -352,17 +445,21 @@ fn stall_and_read_blocked_faults_match_their_configuration() {
     let command = display(0, 127);
     block_on(async {
         assert!(matches!(status(&mut dev).await, Err(TransportError::Stall)));
-        assert_eq!(status(&mut dev).await.unwrap(), [0, 0, 0, 0, 2, 0]);
+        assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+        clear_status(&mut dev).await;
         assert!(matches!(
             download(&mut dev, 0, &command).await,
             Err(TransportError::Stall)
         ));
+        clear_status(&mut dev).await;
         download(&mut dev, 1, &command).await.unwrap();
         assert!(matches!(
             upload(&mut dev, 2, 128).await,
             Err(TransportError::Stall)
         ));
-        assert_eq!(upload(&mut dev, 3, 128).await.unwrap(), vec![0xff; 128]);
+        clear_status(&mut dev).await;
+        download(&mut dev, 3, &command).await.unwrap();
+        assert_eq!(upload(&mut dev, 4, 128).await.unwrap(), vec![0xff; 128]);
     });
     let sim = FlipSimulator::new(config().with_fault(FlipFault::ReadBlocked));
     let mut dev = sim.device();
@@ -371,9 +468,17 @@ fn stall_and_read_blocked_faults_match_their_configuration() {
             download(&mut dev, 0, &display(0, 127)).await,
             Err(TransportError::Stall)
         ));
-        download(&mut dev, 1, &[4, 0, 0xff]).await.unwrap();
+        assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+        clear_status(&mut dev).await;
+        assert!(matches!(
+            download(&mut dev, 1, &write_frame(0, &[0x00; 128])).await,
+            Err(TransportError::Stall)
+        ));
+        assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+        clear_status(&mut dev).await;
+        download(&mut dev, 2, &[4, 0, 0xff]).await.unwrap();
         dev.sleep(Duration::from_millis(10)).await;
-        assert_eq!(read_page(&mut dev, 0, 2).await.unwrap(), vec![0xff; 128]);
+        assert_eq!(read_page(&mut dev, 0, 3).await.unwrap(), vec![0xff; 128]);
     });
 }
 #[test]

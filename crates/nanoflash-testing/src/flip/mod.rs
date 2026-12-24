@@ -1,17 +1,26 @@
 //! A FLIP v1 device in memory, to test an AVR USB bridge engine without a board.
 //!
 //! The default configuration, [`FlipConfiguration::atmega16u2`], models the Arduino DFU
-//! bootloader of an ATmega16U2, as captured on a Mega 2560 Rev3: interface class `fe`, subclass
-//! `01`, protocol `02`, and reads and writes before the first chip erase are allowed.
-//! [`FlipConfiguration::atmega16u2_atmel`] models the Atmel bootloader of doc7618: interface
-//! protocol `00`, and the device starts protected, so display commands and write frames stall
-//! until a chip erase.
+//! bootloader of an ATmega16U2, as captured on a Mega 2560 Rev3: device class `00/00/00`, USB
+//! version `0x0110`, product string index `1`, interface `fe/01/02`, and reads and writes before
+//! the first chip erase are allowed. String descriptor `0` answers the language list and higher
+//! indexes stall. [`FlipConfiguration::atmega16u2_atmel`] models the Atmel bootloader of doc7618:
+//! device class `fe/01/00`, USB version `0x0100`, no product string, interface `fe/01/00`, and
+//! protection from the start, so display commands and write frames stall until a chip erase.
 //!
 //! The device has one interface and no bulk endpoints. `DFU_DNLOAD` carries FLIP commands and
 //! write frames, `DFU_UPLOAD` reads a displayed range, and `DFU_GETSTATUS` reports the state and
-//! busy poll timeout. The descriptors and erase timing follow the capture, Atmel doc7618 and the
-//! USB DFU 1.1 specification. An Arduino configuration allows reads before an erase unless
-//! [`FlipFault::ReadBlocked`] is set.
+//! busy poll timeout. `04 03 00` only prepares the start of the application; the following empty
+//! `DFU_DNLOAD` starts it and takes the device off the bus, as doc7618 section 4.10 says.
+//!
+//! Stricter than a real Arduino board: a refused class request sets `dfuERROR` with
+//! `errSTALLEDPKT`, a page write only clears bits instead of erasing the page, an odd length
+//! stalls, and an erase reports `errNOTDONE` and `dfuDNBUSY` for 10 ms. The Atmel bootloader
+//! requires an error state for a refused request; the 10 ms busy period is an assumption that no
+//! board was checked for, kept to exercise the bounded waits.
+//!
+//! An Arduino configuration allows reads before an erase unless [`FlipFault::ReadBlocked`] is
+//! set. A device that leaves the bus on the start command is [`FlipFault::LeaveOnStart`].
 mod model;
 use alloc::rc::Rc;
 use alloc::string::ToString;
@@ -43,6 +52,9 @@ pub enum FlipFault {
     /// The device starts protected: display commands, uploads and write frames stall until a chip
     /// erase clears the protection.
     ReadBlocked,
+    /// The device leaves the bus on the start-application command, before the empty download
+    /// that starts the application.
+    LeaveOnStart,
     /// The next upload of the page that holds `offset` returns that byte inverted.
     Mismatch { offset: u32 },
 }
@@ -69,6 +81,9 @@ pub struct FlipConfiguration {
     pub(crate) identity: UsbIdentity,
     pub(crate) flash_size: usize,
     pub(crate) application_size: usize,
+    pub(crate) usb_version: u16,
+    pub(crate) device_class: [u8; 3],
+    pub(crate) product_string: u8,
     pub(crate) protocol: u8,
     pub(crate) protected: bool,
     pub(crate) faults: Vec<FlipFault>,
@@ -86,16 +101,23 @@ impl FlipConfiguration {
             },
             flash_size: 16 * 1024,
             application_size: 12 * 1024,
+            usb_version: 0x0110,
+            device_class: [0x00, 0x00, 0x00],
+            product_string: 1,
             protocol: 0x02,
             protected: false,
             faults: Vec::new(),
         }
     }
     /// The Atmel bootloader of an ATmega16U2, from doc7618: identity `03EB:2FEF`, the same flash
-    /// and regions, interface protocol `00`, and protection on from the start. Display commands
-    /// and write frames stall until the first chip erase.
+    /// and regions, device class `fe/01/00`, USB version `0x0100`, no product string, interface
+    /// protocol `00`, and protection on from the start. Display commands and write frames stall
+    /// until the first chip erase.
     pub fn atmega16u2_atmel() -> FlipConfiguration {
         let mut configuration = FlipConfiguration::atmega16u2();
+        configuration.usb_version = 0x0100;
+        configuration.device_class = [0xfe, 0x01, 0x00];
+        configuration.product_string = 0;
         configuration.protocol = 0x00;
         configuration.protected = true;
         configuration
