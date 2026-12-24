@@ -9,7 +9,7 @@ const WRITE_COMMAND: u8 = 0x04;
 const FLASH: u8 = 0x00;
 const ERASE_ALL: u8 = 0xFF;
 const START_APP: u8 = 0x03;
-const RESET_HARDWARE: u8 = 0x00;
+const START_JUMP: u8 = 0x01;
 const WRITE_HEADER: usize = 32;
 const DFU_SUFFIX: [u8; 16] = [
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x01, b'U', b'F', b'D', 0x10, 0x00, 0x00, 0x00, 0x00,
@@ -17,8 +17,8 @@ const DFU_SUFFIX: [u8; 16] = [
 pub(crate) fn chip_erase() -> [u8; 3] {
     [WRITE_COMMAND, FLASH, ERASE_ALL]
 }
-pub(crate) fn start_application() -> [u8; 3] {
-    [WRITE_COMMAND, START_APP, RESET_HARDWARE]
+pub(crate) fn start_application() -> [u8; 5] {
+    [WRITE_COMMAND, START_APP, START_JUMP, 0x00, 0x00]
 }
 pub(crate) fn display_flash(start: u16, end: u16) -> [u8; 6] {
     let [start_high, start_low] = start.to_be_bytes();
@@ -99,7 +99,7 @@ mod tests {
     #[test]
     fn commands_match_doc7618() {
         assert_eq!(chip_erase(), [0x04, 0x00, 0xFF]);
-        assert_eq!(start_application(), [0x04, 0x03, 0x00]);
+        assert_eq!(start_application(), [0x04, 0x03, 0x01, 0x00, 0x00]);
         assert_eq!(
             display_flash(0x0102, 0x0304),
             [0x03, 0x00, 0x01, 0x02, 0x03, 0x04]
