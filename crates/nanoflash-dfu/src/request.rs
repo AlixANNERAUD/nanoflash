@@ -383,6 +383,23 @@ pub async fn wait_for<D: UsbDevice>(
     budget: Budget,
     what: &dyn Fn() -> String,
 ) -> Result<StatusReport, Error> {
+    wait_for_with_status(device, interface, expected, Status::Ok, budget, what).await
+}
+
+/// Like [`wait_for`], but the device may also report `busy_status` while it works. The FLIP
+/// bootloader of Atmel doc7618 reports `errNOTDONE` during an erase; that status is treated as
+/// busy only for a busy state, and a device in an expected state still needs `OK`.
+///
+/// The busy status is an assumption of the simulator to exercise bounded waits: doc7618 section
+/// 4.9.2 gives only `OK` and `errWRITE` after an erase.
+pub async fn wait_for_with_status<D: UsbDevice>(
+    device: &mut D,
+    interface: u8,
+    expected: &[State],
+    busy_status: Status,
+    budget: Budget,
+    what: &dyn Fn() -> String,
+) -> Result<StatusReport, Error> {
     let mut left = budget.time;
     let (mut polls, mut stalls, mut last_timeout) = (0u32, 0u8, 0u32);
     loop {
@@ -405,14 +422,14 @@ pub async fn wait_for<D: UsbDevice>(
             Err(error) => return Err(error),
         };
         stalls = 0;
-        if report.status != Status::Ok {
+        if report.status != Status::Ok && report.status != busy_status {
             return Err(device_error(format!(
                 "the device reported {} while {}",
                 report.status.description(),
                 what()
             )));
         }
-        if expected.contains(&report.state) {
+        if report.status == Status::Ok && expected.contains(&report.state) {
             return Ok(report);
         }
         if !report.state.is_busy() {

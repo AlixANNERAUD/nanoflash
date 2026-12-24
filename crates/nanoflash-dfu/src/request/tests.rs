@@ -257,6 +257,26 @@ fn stops_when_the_time_of_the_budget_is_over() {
 }
 
 #[test]
+fn a_busy_status_can_be_accepted_while_the_device_works() {
+    let (mut device, provider) = session(&format!(
+        "{}! sleep 10\n{}",
+        status("09 0a 00 00 04 00"),
+        status("00 00 00 00 02 00"),
+    ));
+    let report = block_on(wait_for_with_status(
+        &mut device,
+        0,
+        &[State::Idle],
+        Status::NotDone,
+        Budget::BLOCK,
+        WHAT,
+    ))
+    .unwrap();
+    assert_eq!(report.state, State::Idle);
+    provider.finish().unwrap();
+}
+
+#[test]
 fn a_stall_while_the_device_is_busy_is_a_busy_answer() {
     // The STM32L4 stalls the status request while it erases. The host waits the poll timeout of
     // the last answer and asks again.
