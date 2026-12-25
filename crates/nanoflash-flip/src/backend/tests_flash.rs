@@ -8,7 +8,7 @@ use nanoflash_backend::backend::{
 use nanoflash_backend::error::ErrorClass;
 use nanoflash_layout::manifest::{Protocol, ResetSequence};
 use nanoflash_layout::transport::{
-    DeviceFilter, Duration, InterfaceFilter, UsbFilter, UsbProvider,
+    DeviceFilter, Duration, InterfaceFilter, TransportError, UsbFilter, UsbProvider,
 };
 use nanoflash_testing::{FlipConfiguration, FlipFault, FlipOperation, FlipSimulator, FlipTarget};
 use pollster::block_on;
@@ -190,6 +190,73 @@ fn write_erases_an_old_application_without_an_explicit_erase() {
     let mut verify = Recorder::default();
     block_on(backend.verify(&[image], &mut verify)).unwrap();
     assert_eq!(done(&verify, Stage::Verifying), [128, 256, 300]);
+}
+
+#[test]
+fn a_second_write_erases_the_first_application_again() {
+    let simulator = simulator();
+    let mut backend = connect(&simulator);
+    let first = [0x0f; 128];
+    let second = [0xf0; 128];
+    block_on(Backend::write(&mut backend, &[segment(&first)], &mut ())).unwrap();
+    assert_eq!(&simulator.flash()[..128], first.as_slice());
+    block_on(Backend::write(&mut backend, &[segment(&second)], &mut ())).unwrap();
+    assert_eq!(&simulator.flash()[..128], second.as_slice());
+    assert_eq!(chip_erases(&simulator), 2);
+}
+
+#[test]
+fn every_operation_clears_an_error_left_by_a_failed_erase() {
+    let simulator = simulator_with(FlipFault::Fail {
+        target: FlipTarget::Erase,
+        status: 0x04,
+    });
+    let mut backend = connect(&simulator);
+    let error = block_on(Backend::erase(&mut backend, application(), &mut ())).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    block_on(Backend::write(
+        &mut backend,
+        &[segment(&data(128))],
+        &mut (),
+    ))
+    .unwrap();
+
+    let simulator = simulator_with(FlipFault::Fail {
+        target: FlipTarget::Erase,
+        status: 0x04,
+    });
+    let mut backend = connect(&simulator);
+    let error = block_on(Backend::erase(&mut backend, application(), &mut ())).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    let erased = [0xff; 128];
+    block_on(Backend::verify(&mut backend, &[segment(&erased)], &mut ())).unwrap();
+
+    let simulator = simulator_with(FlipFault::Fail {
+        target: FlipTarget::Erase,
+        status: 0x04,
+    });
+    let mut backend = connect(&simulator);
+    let error = block_on(Backend::erase(&mut backend, application(), &mut ())).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    let mut sink = Sink::default();
+    block_on(Backend::read(
+        &mut backend,
+        region(0, 128),
+        &mut sink,
+        &mut (),
+    ))
+    .unwrap();
+    assert_eq!(sink_bytes(&sink), erased);
+
+    let simulator = simulator_with(FlipFault::Fail {
+        target: FlipTarget::Erase,
+        status: 0x04,
+    });
+    let mut backend = connect(&simulator);
+    let error = block_on(Backend::erase(&mut backend, application(), &mut ())).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    block_on(Backend::reset_to_application(&mut backend)).unwrap();
+    assert!(simulator.application_started());
 }
 
 #[test]
@@ -383,4 +450,19 @@ fn reset_to_application_leaves_the_bus_and_returns_not_connected() {
     block_on(backend.reset_to_application()).unwrap();
     assert!(simulator.application_started());
     assert!(!simulator.is_on_bus());
+    let simulator = simulator_with(FlipFault::StartStalls);
+    let mut backend = connect(&simulator);
+    let error = block_on(backend.reset_to_application()).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::Transport {
+                error: TransportError::Stall,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(!simulator.application_started());
+    assert!(simulator.is_on_bus());
 }
