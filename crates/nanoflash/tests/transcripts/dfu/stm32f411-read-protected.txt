@@ -35,7 +35,6 @@
 > in class interface 03 0000 0000 len 6
 < 0b 00 00 00 0a 00
 > out class interface 04 0000 0000
-> out class interface 06 0000 0000
 > in class interface 03 0000 0000 len 6
 < 00 00 00 00 02 00
 > out class interface 01 0000 0000 21 00 00 00 08
