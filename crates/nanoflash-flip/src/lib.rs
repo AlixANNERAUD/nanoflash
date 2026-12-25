@@ -20,8 +20,10 @@ mod interface;
 
 pub use backend::FlipBackend;
 
+/// The size of the application region of the ATmega16U2, which a FLIP chip erase erases.
+#[doc(hidden)]
+pub const APPLICATION_SIZE: u64 = 12 * 1024;
 pub(crate) const FLASH_SIZE: u64 = 16 * 1024;
-pub(crate) const APPLICATION_SIZE: u64 = 12 * 1024;
 pub(crate) const PAGE_SIZE: u64 = 128;
 pub(crate) const PAGE_BYTES: usize = 128;
 
