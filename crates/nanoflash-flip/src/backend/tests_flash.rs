@@ -334,6 +334,20 @@ fn faults_stall_fail_timeout_and_read_protection_are_bounded() {
     assert!(text.contains("read protection"), "{text}");
 }
 #[test]
+fn an_erase_request_marks_the_connection_for_a_failure_without_reset() {
+    let simulator = simulator_with(FlipFault::Fail {
+        target: FlipTarget::Erase,
+        status: 0x04,
+    });
+    let mut backend = connect(&simulator);
+    assert!(backend.starts_after_failure());
+    let error = block_on(Backend::erase(&mut backend, application(), &mut ())).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    assert!(!backend.starts_after_failure());
+    block_on(backend.connect()).unwrap();
+    assert!(backend.starts_after_failure());
+}
+#[test]
 fn reset_to_application_leaves_the_bus_and_returns_not_connected() {
     let simulator = simulator();
     let mut backend = connect(&simulator);

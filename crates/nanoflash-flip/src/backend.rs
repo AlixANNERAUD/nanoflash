@@ -28,6 +28,9 @@ pub struct FlipBackend<D: UsbDevice> {
     erased: bool,
     /// Whether a chip erase ran in this connection: read protection is off then.
     has_erased: bool,
+    /// Whether a chip erase request was sent in this connection: after that the application can
+    /// be partly erased or written.
+    erase_sent: bool,
 }
 
 impl<D: UsbDevice> FlipBackend<D> {
@@ -41,6 +44,7 @@ impl<D: UsbDevice> FlipBackend<D> {
                 transaction: 0,
                 erased: false,
                 has_erased: false,
+                erase_sent: false,
             }),
             Some(sequence) => Err(Error::UnsupportedReset {
                 protocol: Protocol::Flip,
@@ -61,6 +65,14 @@ impl<D: UsbDevice> FlipBackend<D> {
         block
     }
 
+    /// Whether the application may be started after a failed operation. It is false once this
+    /// connection sent a chip erase: the application may be partly erased or written, so a
+    /// failure must leave the board in its bootloader instead of starting it.
+    #[doc(hidden)]
+    pub fn starts_after_failure(&self) -> bool {
+        !self.erase_sent
+    }
+
     /// Finds the FLIP interface, selects it and brings the device to `dfuIDLE`.
     ///
     /// # Errors
@@ -72,6 +84,7 @@ impl<D: UsbDevice> FlipBackend<D> {
         self.transaction = 0;
         self.erased = false;
         self.has_erased = false;
+        self.erase_sent = false;
         let identity = self.device.identity();
         if (identity.vendor, identity.product) != (VENDOR_ID, ATMEGA16U2_PRODUCT_ID) {
             return Err(device_error(format!(
