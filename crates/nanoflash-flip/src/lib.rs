@@ -15,13 +15,37 @@
 extern crate alloc;
 
 mod backend;
+mod command;
 mod interface;
 
 pub use backend::FlipBackend;
+
+/// The size of the application region of the ATmega16U2, which a FLIP chip erase erases.
+#[doc(hidden)]
+pub const APPLICATION_SIZE: u64 = 12 * 1024;
+pub(crate) const FLASH_SIZE: u64 = 16 * 1024;
+pub(crate) const PAGE_SIZE: u64 = 128;
+pub(crate) const PAGE_BYTES: usize = 128;
 
 pub(crate) fn device_error(message: alloc::string::String) -> nanoflash_backend::error::Error {
     nanoflash_backend::error::Error::Flip {
         message,
         class: nanoflash_backend::error::ErrorClass::Device,
+    }
+}
+
+pub(crate) fn input_error(message: alloc::string::String) -> nanoflash_backend::error::Error {
+    nanoflash_backend::error::Error::Flip {
+        message,
+        class: nanoflash_backend::error::ErrorClass::Input,
+    }
+}
+
+pub(crate) fn map_error(error: nanoflash_backend::error::Error) -> nanoflash_backend::error::Error {
+    match error {
+        nanoflash_backend::error::Error::Dfu { message, class } => {
+            nanoflash_backend::error::Error::Flip { message, class }
+        }
+        other => other,
     }
 }
