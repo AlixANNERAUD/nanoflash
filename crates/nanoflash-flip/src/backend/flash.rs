@@ -49,6 +49,7 @@ impl<D: UsbDevice> FlipBackend<D> {
         region: Region,
         progress: &mut dyn Progress,
     ) -> Result<(), Error> {
+        self.erase_sent = true;
         self.send(interface, &command::chip_erase()).await?;
         wait_for_with_status(
             &mut self.device,
