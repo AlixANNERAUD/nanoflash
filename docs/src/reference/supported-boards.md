@@ -15,13 +15,14 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
 | `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Command line and browser (WebUSB). Checked against a simulator only | Read-back, when the device can upload | Binary, Intel HEX, ELF |
 | `picoboot` | `rp2350` | Boards with an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico 2. Command line and browser (WebUSB). Checked against a simulator only, not on a board | Read-back | Binary, Intel HEX, ELF, UF2 |
+| `flip` | `atmega16u2` | Arduino Mega 2560 Rev3 and other ATmega16U2 USB bridges in FLIP DFU mode. Command line only; tested on a board with the Arduino DFU bootloader, the Atmel factory bootloader with the simulator only | Read-back | Binary, Intel HEX, ELF |
 | `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images: its WebAssembly modules do not have the
 `elf` feature. Its modules `picoboot` and `uf2` also read UF2 images. The ESP8266 is not supported.
 CMSIS-DAP (in the command only) and Nordic serial DFU are planned. The browser package flashes a
 `dfu` board and a `picoboot` board over WebUSB (modules `dfu` and `picoboot`), and reads no flash in
-the browser: the TypeScript API has no `read`.
+the browser: the TypeScript API has no `read`. The `flip` protocol is command line only for now.
 
 ## Espressif
 
@@ -88,6 +89,40 @@ It has not run on a real board.
 - **Browser.** The module `dfu` of the browser package flashes and detects a board over WebUSB
   (control transfers only). The page asks for the device with `navigator.usb.requestDevice`, inside
   a click. See [Flash a DFU board](../how-to/flash-a-dfu-board.md#flash-from-the-browser).
+
+## FLIP v1 (ATmega16U2 USB bridge)
+
+The ATmega16U2 USB-to-serial bridge of Arduino boards uses the FLIP v1 protocol of Atmel doc7618 in
+its DFU bootloader. It shows the USB device `03eb:2fef` in the DFU mode and the guide
+[Flash an ATmega16U2](../how-to/flash-an-atmega16u2.md) has the steps. The Arduino DFU bootloader
+was tested on a Mega 2560 Rev3 with detect, read, flash and restore. The Atmel factory bootloader of
+doc7618 was tested with the simulator only. ATmega8U2 and ATmega32U2 are not supported yet.
+
+- The device is a USB device, found by its USB identity `03eb:2fef`. The functions are `flash_usb`,
+  `read_usb` and `detect_usb` in the library, and `nanoflash flash`, `read` and `detect` call them
+  for a board with the protocol `flip` (`--usb-device` or `detect --protocol flip`). `run` refuses
+  such a board.
+- **Entering DFU mode.** Short the RESET pad of the ATmega16U2 to GND, connect USB, and release the
+  short. nanoflash cannot reset the application into FLIP DFU mode, so `reset = "none"` is the only
+  value that the protocol accepts.
+- **Chip and flash.** `detect` reports `chip atmega16u2`, 16 KiB of flash, `writable to 0x3000` and
+  the USB identity. The 12 KiB application region starts at 0 and the 4 KiB bootloader starts at
+  `0x3000`.
+- **Erase.** FLIP has only a full chip erase of the 12 KiB application region, no page erase. The
+  backend erases that region before writing, and refuses an erase entry that is not the full
+  region. A layout with another partition in the application region that no image writes is
+  refused before the first erase. `--erase-all` is limited to the application region. The
+  bootloader is never erased or written.
+- **Verify.** The backend reads every 128-byte page back and compares it. A refused read is a
+  device error with the page address and the reported status. The Arduino bootloader allows reads
+  before an erase and reports `dfuIDLE` after an upload; the Atmel factory bootloader is read
+  protected until its first full chip erase.
+- **Reset.** The application starts with the 5-byte jump command `04 03 01 00 00` followed by an
+  empty `DFU_DNLOAD`. After a failed erase, write or verification, the board stays in its
+  bootloader instead of starting a partly written application, so another `flash` can run without
+  finding the RESET pads. When a good flash does not leave the bootloader, the warning
+  `reset-failed` tells to unplug the board and plug it in again.
+- **Browser.** The browser package has no FLIP module yet.
 
 ## PICOBOOT (RP2350 boot ROM)
 
@@ -239,8 +274,9 @@ Without `--protocol`, `detect` picks the protocol from the USB identity of the p
 | Vendor `0x303a` | `espressif` |
 
 These are serial ports. `detect` looks for a USB device with `--usb-device`, `--protocol dfu`
-(`0483:df11`) or `--protocol picoboot` (`2e8a:000f`). With `--usb-device` and no `--protocol`,
-`2e8a:000f` and `2e8a:0003` select `picoboot`, and any other identity selects `dfu`.
+(`0483:df11`), `--protocol picoboot` (`2e8a:000f`) or `--protocol flip` (`03eb:2fef`). With
+`--usb-device` and no `--protocol`, `03eb:2fef` selects `flip`, `2e8a:000f` and `2e8a:0003` select
+`picoboot`, and any other identity selects `dfu`.
 
 A Nano or a Pro Mini behind a serial bridge (FTDI, CH340) has no known identity: pass
 `--protocol`, or a board manifest whose board lists no devices.

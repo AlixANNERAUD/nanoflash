@@ -42,11 +42,11 @@ run for a release is called by `release.yml` itself.
 
 ## The crates of the library
 
-The library is the facade `nanoflash` and sixteen crates behind it (`nanoflash-layout`,
+The library is the facade `nanoflash` and seventeen crates behind it (`nanoflash-layout`,
 `nanoflash-backend`, `nanoflash-espressif`, `nanoflash-samba`, `nanoflash-avr`,
-`nanoflash-uf2`, `nanoflash-dfu`, `nanoflash-picoboot`, `nanoflash-flash`, `nanoflash-session`,
-`nanoflash-native`, `nanoflash-native-usb`, `nanoflash-web-serial`, `nanoflash-web-usb`,
-`nanoflash-testing`, `nanoflash-build`). In `release-plz.toml`:
+`nanoflash-uf2`, `nanoflash-dfu`, `nanoflash-picoboot`, `nanoflash-flip`, `nanoflash-flash`,
+`nanoflash-session`, `nanoflash-native`, `nanoflash-native-usb`, `nanoflash-web-serial`,
+`nanoflash-web-usb`, `nanoflash-testing`, `nanoflash-build`). In `release-plz.toml`:
 
 - They are in the version group `nanoflash` (`version_group`): a change in one of them gives a
   new version to all of them, with the same number.
