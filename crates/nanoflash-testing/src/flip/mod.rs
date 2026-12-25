@@ -21,7 +21,9 @@
 //! board was checked for, kept to exercise the bounded waits.
 //!
 //! An Arduino configuration allows reads before an erase unless [`FlipFault::ReadBlocked`] is
-//! set. A device that leaves the bus on the start command is [`FlipFault::LeaveOnStart`].
+//! set. A device that leaves the bus on the start command is [`FlipFault::LeaveOnStart`], and
+//! [`FlipFault::StartStalls`] makes the empty download after the start command stall while the
+//! device stays in DFU mode.
 mod model;
 use alloc::rc::Rc;
 use alloc::string::ToString;
@@ -56,6 +58,9 @@ pub enum FlipFault {
     /// The device leaves the bus on the start-application command, before the empty download
     /// that starts the application.
     LeaveOnStart,
+    /// The empty download after the start-application command stalls and the device stays in
+    /// DFU mode.
+    StartStalls,
     /// The device stays busy after a chip erase: status requests always report dfuDNBUSY.
     StayBusy,
     /// The next upload of the page that holds `offset` returns that byte inverted.

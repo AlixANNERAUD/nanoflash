@@ -435,6 +435,29 @@ fn the_device_can_leave_on_the_first_start_request() {
     ));
 }
 #[test]
+fn a_stalled_start_keeps_the_device_in_dfu_mode() {
+    let sim = FlipSimulator::new(config().with_fault(FlipFault::StartStalls));
+    let mut dev = sim.device();
+    block_on(async {
+        download(&mut dev, 0, &[4, 3, 1, 0, 0]).await.unwrap();
+        assert!(!sim.application_started());
+        assert!(matches!(
+            download(&mut dev, 1, &[]).await,
+            Err(TransportError::Stall)
+        ));
+        assert_eq!(status(&mut dev).await.unwrap(), [0x0f, 0, 0, 0, 10, 0]);
+    });
+    assert!(!sim.application_started());
+    assert!(sim.is_on_bus());
+    block_on(clear_status(&mut dev));
+    block_on(async {
+        download(&mut dev, 2, &[4, 3, 1, 0, 0]).await.unwrap();
+        download(&mut dev, 3, &[]).await.unwrap();
+    });
+    assert!(sim.application_started());
+    assert!(!sim.is_on_bus());
+}
+#[test]
 fn stall_and_read_blocked_faults_match_their_configuration() {
     let configuration = config()
         .with_fault(FlipFault::Stall { request: 3 })

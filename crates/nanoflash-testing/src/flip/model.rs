@@ -328,6 +328,12 @@ impl Model {
         if data.is_empty() {
             if self.start_pending {
                 self.start_pending = false;
+                if self
+                    .take_fault(|fault| matches!(fault, Fault::StartStalls))
+                    .is_some()
+                {
+                    return Err(self.refuse());
+                }
                 self.application_started = true;
                 self.leave();
             } else {
