@@ -41,6 +41,12 @@ pub struct ResolvedPartition {
     pub definition: Partition,
 }
 
+/// Sorts `partitions` by their offset. The writers and checks call this one function, so that a
+/// program links one copy of the sort.
+pub(crate) fn sort_by_offset(partitions: &mut [&ResolvedPartition]) {
+    partitions.sort_by_key(|partition| partition.offset);
+}
+
 impl ResolvedPartition {
     /// The exclusive end offset.
     pub fn end(&self) -> u64 {
@@ -249,7 +255,7 @@ impl Layout {
         errors.append(&mut flag_errors);
 
         let mut by_offset: Vec<&ResolvedPartition> = resolved.iter().collect();
-        by_offset.sort_by_key(|partition| partition.offset);
+        sort_by_offset(&mut by_offset);
         // Every partition is compared with all the earlier ones, not only its neighbour: a long
         // partition can overlap several later ones.
         for (index, second) in by_offset.iter().enumerate() {

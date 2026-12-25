@@ -1,7 +1,7 @@
 //! The master boot record, as firmware and operating systems read it from the first sector.
 
 use super::TableError;
-use crate::layout::{ResolvedLayout, ResolvedPartition, Role};
+use crate::layout::{ResolvedLayout, ResolvedPartition, Role, sort_by_offset};
 use alloc::vec::Vec;
 use mbrman::{CHS, MBRHeader};
 
@@ -36,7 +36,7 @@ pub fn write(layout: &ResolvedLayout) -> Result<[u8; TABLE_SIZE], TableError> {
             )
         })
         .collect();
-    partitions.sort_by_key(|partition| partition.offset);
+    sort_by_offset(&mut partitions);
     if partitions.len() > MAXIMUM_ENTRIES {
         return Err(TableError::TooManyPartitions {
             writer: WRITER,
