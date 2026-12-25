@@ -1,12 +1,13 @@
-//! Flashing, reading and detecting a board over USB: the DFU and PICOBOOT backends.
+//! Flashing, reading and detecting a board over USB: the DFU, PICOBOOT and FLIP backends.
 //!
 //! A USB device is not a serial port, so these functions take a device and a provider of the USB
 //! traits of `nanoflash::transport`. They run the same sequence as `flash` and `read`: the images
 //! are read and checked before the device is touched, and the board is reset into its application
 //! at the end.
 //!
-//! DFU cannot read the chip of a board, and PICOBOOT tells the chip but not the board, so the
-//! manifest must name one board: by the USB identity of the device, or with `board_identifier`.
+//! DFU cannot read the chip of a board, FLIP names the chip from its USB identity and PICOBOOT
+//! tells the chip but not the board, so the manifest must name one board: by the USB identity of
+//! the device, or with `board_identifier`.
 
 use alloc::format;
 use alloc::string::String;
@@ -16,6 +17,8 @@ use alloc::vec::Vec;
 use nanoflash_backend::error::{Error, ErrorClass};
 #[cfg(feature = "dfu")]
 use nanoflash_dfu::{DfuBackend, DfuOptions};
+#[cfg(feature = "flip")]
+use nanoflash_flip::{APPLICATION_SIZE as FLIP_APPLICATION_SIZE, FlipBackend};
 use nanoflash_layout::manifest::{Manifest, Protocol};
 #[cfg(feature = "dfu")]
 use nanoflash_layout::transport::DeviceFilter;
@@ -33,9 +36,11 @@ use super::{
 };
 #[cfg(feature = "dfu")]
 use super::{bootloader_devices, reset};
+#[cfg(any(feature = "dfu", feature = "picoboot"))]
+use crate::backend::Region;
 #[cfg(feature = "picoboot")]
 use crate::backend::Segment;
-use crate::backend::{BackendOptions, ChipInformation, Progress, Region, Stage};
+use crate::backend::{BackendOptions, ChipInformation, Progress, Stage};
 
 #[cfg(feature = "dfu")]
 impl<U: UsbProvider> Session for DfuBackend<'_, U> {
@@ -104,9 +109,40 @@ impl<D: UsbDevice> Session for PicobootBackend<D> {
     }
 }
 
+#[cfg(feature = "flip")]
+impl<D: UsbDevice> Session for FlipBackend<D> {
+    async fn connect_reporting(
+        &mut self,
+        progress: &mut dyn Progress,
+    ) -> Result<ChipInformation, Error> {
+        let _ = progress;
+        FlipBackend::connect(self).await
+    }
+
+    fn check_layout(&self, prepared: &Prepared) -> Result<(), Error> {
+        check_flip_layout(prepared)
+    }
+
+    fn failed_reset_is_warning(&self) -> bool {
+        true
+    }
+
+    fn starts_after_failure(&self) -> bool {
+        FlipBackend::starts_after_failure(self)
+    }
+}
+
 #[cfg(feature = "dfu")]
 fn dfu_error(message: String) -> Error {
     Error::Dfu {
+        message,
+        class: ErrorClass::Input,
+    }
+}
+
+#[cfg(feature = "flip")]
+fn flip_error(message: String) -> Error {
+    Error::Flip {
         message,
         class: ErrorClass::Input,
     }
@@ -136,6 +172,38 @@ fn check_base_address(
     }
 }
 
+/// Refuses a layout in which an FLIP chip erase would erase a partition that no image writes.
+///
+/// The ATmega16U2 erases the whole 12 KiB application region before writing, so a partition that
+/// lies in it and is not the target of an image would lose its bytes. The bootloader region at
+/// `0x3000..0x4000` is outside the erased region and is not checked.
+#[cfg(feature = "flip")]
+fn check_flip_layout(prepared: &Prepared) -> Result<(), Error> {
+    let Some(layout) = &prepared.layout else {
+        return Ok(());
+    };
+    for partition in &layout.partitions {
+        if partition.size == 0 || partition.offset >= FLIP_APPLICATION_SIZE {
+            continue;
+        }
+        let written = prepared
+            .images
+            .iter()
+            .filter(|image| !image.bytes.is_empty())
+            .any(|image| image.partition.as_deref() == Some(partition.definition.name.as_str()));
+        if !written {
+            return Err(flip_error(format!(
+                "the partition \"{}\" at offsets 0x{:x}..0x{:x} lies in the application region 0x0..0x{:x} of the ATmega16U2, which a FLIP chip erase erases whole: a FLIP flash needs an image for every partition in that region, and no image writes this partition; add an image for the partition or move it outside the application region",
+                partition.definition.name,
+                partition.offset,
+                partition.end(),
+                FLIP_APPLICATION_SIZE,
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Refuses a layout in which writing an image erases the start of another partition.
 ///
 /// A DfuSe device erases whole pages, and the backend erases the last page of an image whole. A
@@ -144,6 +212,7 @@ fn check_base_address(
 /// where the partition starts. `erased_page_at` gives the page that holds a flash offset, as the
 /// backend erases it; it gives `None` for a device without pages and for a page that is not
 /// erased. `error` makes the error of the protocol.
+#[cfg(any(feature = "dfu", feature = "picoboot"))]
 fn check_pages(
     prepared: &Prepared,
     erased_page_at: impl Fn(u64) -> Option<Region>,
@@ -189,8 +258,8 @@ fn check_pages(
     Ok(())
 }
 
-/// The only board that the selection holds. DFU cannot read the chip of a device, and boards
-/// with the same chip cannot be told apart, so several candidates are refused.
+/// The only board that the selection holds. DFU and FLIP cannot read the board from the chip,
+/// and boards with the same chip cannot be told apart, so several candidates are refused.
 fn single_board<'m>(
     selection: &Selection<'m>,
 ) -> Result<&'m nanoflash_layout::manifest::Board, Error> {
@@ -242,19 +311,22 @@ fn dfu_options(
 /// after a detach.
 ///
 /// The board is the one `options.board_identifier` names, else the one that lists the USB
-/// identity of the device. It has the protocol `dfu` or `picoboot`. Its images are read and
-/// checked before the device is touched. After the connection, the layout is checked against the
-/// pages that the device erases (the pages that a DFU device reports, the 4 KiB sectors of an
-/// RP2350): writing an image must not erase the start of another partition (a page is erased
-/// whole). Once connected, the board is reset into its application whether flashing succeeds or
-/// not; a board that stays in its bootloader after a good flash is a warning.
+/// identity of the device. It has the protocol `dfu`, `picoboot` or `flip`. Its images are read
+/// and checked before the device is touched. After the connection, the layout is checked against
+/// the pages that the device erases (the pages that a DFU device reports, the 4 KiB sectors of an
+/// RP2350, the whole 12 KiB application region of an ATmega16U2): writing an image must not erase
+/// the start of another partition (a page is erased whole). Once connected, the board is reset
+/// into its application whether flashing succeeds or not; a board that stays in its bootloader
+/// after a good flash is a warning.
 ///
 /// A board with the protocol `picoboot` needs a layout whose flash is at 0x10000000, when it has
 /// a layout. `provider` is not used for it: the RP2350 does not leave BOOTSEL mode before the
-/// reset.
+/// reset. `provider` is not used for `flip` either: an ATmega16U2 in FLIP DFU mode stays in that
+/// mode until a start-application command.
 ///
 /// `options.erase_all` erases the pages that the device lets the host write, page by page. It
-/// never sends the command that erases the whole memory.
+/// never sends the command that erases the whole memory. For `flip`, `options.erase_all` is
+/// limited to the 12 KiB application region and never reaches the bootloader.
 pub async fn flash_usb<U: UsbProvider, S: ImageSource>(
     manifest: &Manifest,
     device: U::Device,
@@ -296,6 +368,12 @@ pub async fn flash_usb<U: UsbProvider, S: ImageSource>(
             let _ = provider;
             check_base_address(board, base_address)?;
             let mut backend = PicobootBackend::new(device, selection.reset.clone())?;
+            run_flash(&mut backend, &selection, Some(prepared), hooks, options).await
+        }
+        #[cfg(feature = "flip")]
+        Protocol::Flip => {
+            let _ = (provider, base_address);
+            let mut backend = FlipBackend::new(device, selection.reset.clone())?;
             run_flash(&mut backend, &selection, Some(prepared), hooks, options).await
         }
         protocol => Err(Error::ProtocolNotEnabled { protocol }),
@@ -358,6 +436,12 @@ pub async fn read_usb<U: UsbProvider, S: ImageSource>(
             let mut backend = PicobootBackend::new(device, selection.reset.clone())?;
             run_read(&mut backend, &selection, early, hooks, options).await
         }
+        #[cfg(feature = "flip")]
+        Protocol::Flip => {
+            let _ = (provider, base_address);
+            let mut backend = FlipBackend::new(device, selection.reset.clone())?;
+            run_read(&mut backend, &selection, early, hooks, options).await
+        }
         protocol => Err(Error::ProtocolNotEnabled { protocol }),
     }
 }
@@ -366,8 +450,10 @@ pub async fn read_usb<U: UsbProvider, S: ImageSource>(
 ///
 /// The device 2e8a:000f is the boot ROM of an RP2350 in BOOTSEL mode, and speaks PICOBOOT: it
 /// stays in BOOTSEL mode, and `provider` is not used. The device 2e8a:0003 (an RP2040) is refused
-/// with an error that says to write it through its drive. Any other device speaks DFU. For an
-/// RP2350 whose OTP gives the boot ROM another USB identity, call `detect_picoboot`.
+/// with an error that says to write it through its drive. The device 03eb:2fef is an ATmega16U2
+/// in FLIP DFU mode, and speaks FLIP: it stays in the DFU mode, `provider` is not used, and no
+/// start-application command is sent. Any other device speaks DFU. For an RP2350 whose OTP gives
+/// the boot ROM another USB identity, call `detect_picoboot`.
 ///
 /// A DFU device that runs its application is detached into the DFU mode to be identified, and the
 /// function resets it into its application afterwards: a failed reset is a message and the chip is
@@ -375,9 +461,10 @@ pub async fn read_usb<U: UsbProvider, S: ImageSource>(
 /// BOOT0 button, stays in the DFU mode.
 ///
 /// DFU cannot read the chip of a device: the chip is `stm32` for a DfuSe device (the system
-/// bootloader of an STM32 chip) and `dfu` for a DFU 1.1 device. The flash size comes from the
-/// memory layout string of a DfuSe device. `options.bootloader_devices` lists the USB identities
-/// that the device shows in the DFU mode, for an application that has to be detached.
+/// bootloader of an STM32 chip) and `dfu` for a DFU 1.1 device. FLIP reports the chip
+/// `atmega16u2`. The flash size comes from the memory layout string of a DfuSe device, or from
+/// the chip table for FLIP. `options.bootloader_devices` lists the USB identities that the device
+/// shows in the DFU mode, for an application that has to be detached.
 pub async fn detect_usb<U: UsbProvider>(
     device: U::Device,
     provider: &mut U,
@@ -389,6 +476,7 @@ pub async fn detect_usb<U: UsbProvider>(
     let identity = device.identity();
     let protocol = match (identity.vendor, identity.product) {
         (0x2e8a, 0x0003 | 0x000f) => Protocol::Picoboot,
+        (0x03eb, 0x2fef) => Protocol::Flip,
         _ => Protocol::Dfu,
     };
     match protocol {
@@ -399,8 +487,26 @@ pub async fn detect_usb<U: UsbProvider>(
             let _ = (provider, options);
             detect_picoboot(device, progress).await
         }
+        #[cfg(feature = "flip")]
+        Protocol::Flip => {
+            let _ = (provider, options);
+            detect_flip(device, progress).await
+        }
         protocol => Err(Error::ProtocolNotEnabled { protocol }),
     }
+}
+
+/// [`detect_usb`] for an ATmega16U2 in FLIP DFU mode. The device stays in the DFU mode.
+#[cfg(feature = "flip")]
+async fn detect_flip<D: UsbDevice>(
+    device: D,
+    progress: &mut dyn Progress,
+) -> Result<ChipInformation, Error> {
+    let mut backend = FlipBackend::new(device, None)?;
+    super::report(progress, Stage::Connecting, 0, 0, 0);
+    FlipBackend::connect(&mut backend)
+        .await
+        .map_err(|error| error.during(|| "connecting".into()))
 }
 
 /// Connects to the boot ROM of an RP2350 in BOOTSEL mode through its PICOBOOT interface, whatever
@@ -600,5 +706,112 @@ size = "64 KiB"
     fn an_empty_image_is_not_checked() {
         let text = layout("64 KiB", "0x30000");
         assert!(check_pages(&with_layout(&text, 0), page, dfu_error).is_ok());
+    }
+}
+
+#[cfg(all(test, feature = "flip"))]
+mod flip_tests {
+    use super::*;
+    use crate::flash::prepare::{ImagePlacement, PreparedImage, SourceFormat};
+    use alloc::string::ToString;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use nanoflash_layout::layout::Layout;
+
+    const LAYOUT: &str = r#"
+[flash]
+size = "16 KiB"
+alignment = "128 B"
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "12 KiB"
+
+[[partition]]
+name = "bootloader"
+role = "bootloader"
+offset = 0x3000
+size = "4 KiB"
+"#;
+
+    const SHARED_LAYOUT: &str = r#"
+[flash]
+size = "16 KiB"
+alignment = "128 B"
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "8 KiB"
+
+[[partition]]
+name = "settings"
+role = "storage"
+size = "4 KiB"
+
+[[partition]]
+name = "bootloader"
+role = "bootloader"
+offset = 0x3000
+size = "4 KiB"
+"#;
+
+    fn prepared(layout: &str, partition: Option<&str>) -> Prepared {
+        let definition = Layout::from_toml(layout).unwrap();
+        Prepared {
+            layout: Some(definition.resolve().unwrap()),
+            definition: Some(definition),
+            images: partition
+                .map(|name| PreparedImage {
+                    label: name.to_string(),
+                    partition: Some(name.to_string()),
+                    offset: 0,
+                    bytes: vec![0xa5; 300],
+                    placement: ImagePlacement::Partition,
+                    format: SourceFormat::Binary,
+                    data_regions: None,
+                })
+                .into_iter()
+                .collect(),
+            erase: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_layout_with_the_application_and_bootloader_is_accepted() {
+        assert!(check_flip_layout(&prepared(LAYOUT, Some("application"))).is_ok());
+    }
+
+    #[test]
+    fn a_partition_in_the_application_region_that_no_image_writes_is_refused() {
+        let error = check_flip_layout(&prepared(SHARED_LAYOUT, Some("application"))).unwrap_err();
+        assert_eq!(error.class(), ErrorClass::Input);
+        assert!(matches!(error, Error::Flip { .. }));
+        let message = error.to_string();
+        assert!(message.contains("\"settings\""), "{message}");
+        assert!(message.contains("0x2000..0x3000"), "{message}");
+        assert!(message.contains("0x0..0x3000"), "{message}");
+    }
+
+    #[test]
+    fn a_layout_without_an_image_is_refused() {
+        let error = check_flip_layout(&prepared(LAYOUT, None)).unwrap_err();
+        assert!(error.to_string().contains("\"application\""), "{error}");
+    }
+
+    #[test]
+    fn a_layout_with_no_layout_file_gives_no_check() {
+        let prepared = Prepared {
+            layout: None,
+            definition: None,
+            images: Vec::new(),
+            erase: Vec::new(),
+            warnings: Vec::new(),
+        };
+        assert!(check_flip_layout(&prepared).is_ok());
     }
 }

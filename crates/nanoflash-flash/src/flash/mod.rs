@@ -14,7 +14,7 @@ mod uf2_build;
 mod uf2_flash;
 #[cfg(feature = "uf2")]
 mod uf2_image;
-#[cfg(any(feature = "dfu", feature = "picoboot"))]
+#[cfg(any(feature = "dfu", feature = "picoboot", feature = "flip"))]
 mod usb;
 
 use alloc::format;
@@ -48,7 +48,7 @@ pub use uf2_build::image_build_uf2;
 pub use uf2_flash::{UF2_FILE_NAME, Uf2Options, flash_uf2};
 #[cfg(feature = "picoboot")]
 pub use usb::detect_picoboot;
-#[cfg(any(feature = "dfu", feature = "picoboot"))]
+#[cfg(any(feature = "dfu", feature = "picoboot", feature = "flip"))]
 pub use usb::{detect_usb, flash_usb, read_usb};
 
 /// Whether `bytes` start with the magic of an ELF file (`7f 45 4c 46`).
@@ -237,6 +237,13 @@ trait Session: Backend {
     fn failed_reset_is_warning(&self) -> bool {
         false
     }
+
+    /// Whether the board may be reset into its application after a failed operation. FLIP
+    /// returns false once it sent a chip erase: the application may be partly erased or written,
+    /// so a failure keeps the board in its bootloader for another flash.
+    fn starts_after_failure(&self) -> bool {
+        true
+    }
 }
 
 impl<P: PortProvider> Session for Backends<'_, P> {
@@ -403,7 +410,13 @@ async fn run_flash<B: Session, S: ImageSource>(
             Ok(flashed)
         }
         Err(error) => {
-            reset_after_failure(backend, progress).await;
+            if backend.starts_after_failure() {
+                reset_after_failure(backend, progress).await;
+            } else {
+                progress.message(
+                    "the board stays in its bootloader because the flash may be incomplete: flash it again",
+                );
+            }
             Err(error)
         }
     }
