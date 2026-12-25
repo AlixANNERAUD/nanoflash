@@ -553,6 +553,18 @@ fn to_idle_sends_both_requests_for_an_error_or_an_idle_state_with_an_error_statu
 }
 
 #[test]
+fn to_idle_retries_when_clear_status_stalls_in_idle_with_an_old_error() {
+    let (mut device, provider) = session(&format!(
+        "{}> out class interface 04 0000 0000\n! stall\n{}> out class interface 04 0000 0000\n> out class interface 06 0000 0000\n{}",
+        status("07 00 00 00 02 00"),
+        status("0f 00 00 00 0a 00"),
+        status("00 00 00 00 02 00"),
+    ));
+    block_on(to_idle(&mut device, 0)).unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
 fn a_device_in_a_run_time_state_must_be_detached_first() {
     for (bytes, name) in [
         ("00 00 00 00 00 00", "appIDLE"),

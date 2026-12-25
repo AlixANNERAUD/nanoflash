@@ -386,12 +386,11 @@ pub async fn wait_for<D: UsbDevice>(
     wait_for_with_status(device, interface, expected, Status::Ok, budget, what).await
 }
 
-/// Like [`wait_for`], but the device may also report `busy_status` while it works. The FLIP
-/// bootloader of Atmel doc7618 reports `errNOTDONE` during an erase; that status is treated as
-/// busy only for a busy state, and a device in an expected state still needs `OK`.
+/// Like [`wait_for`], but the device may also report `busy_status` while it works. That status
+/// is accepted only in a busy state: a device in an expected state still needs `OK`.
 ///
-/// The busy status is an assumption of the simulator to exercise bounded waits: doc7618 section
-/// 4.9.2 gives only `OK` and `errWRITE` after an erase.
+/// The FLIP backend accepts `errNOTDONE` during an erase. This is an assumption that nobody
+/// checked on a board: doc7618 section 4.9.2 gives only `OK` and `errWRITE` after an erase.
 pub async fn wait_for_with_status<D: UsbDevice>(
     device: &mut D,
     interface: u8,
@@ -483,7 +482,14 @@ pub async fn to_idle<D: UsbDevice>(device: &mut D, interface: u8) -> Result<(), 
             }
             _ if attempt == IDLE_ATTEMPTS => break,
             State::Error | State::Idle => {
-                clear_status(device, interface).await?;
+                match clear_status(device, interface).await {
+                    // DFU 1.1 allows the request only in `dfuERROR`: the next attempt clears it.
+                    Err(Error::Transport {
+                        error: TransportError::Stall,
+                        ..
+                    }) if report.state == State::Idle => continue,
+                    result => result?,
+                }
                 abort(device, interface).await?;
             }
             State::DownloadIdle | State::UploadIdle => abort(device, interface).await?,
