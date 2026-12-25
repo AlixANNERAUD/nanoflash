@@ -99,6 +99,27 @@ A FLIP board with the Atmel factory bootloader (interface protocol `00`) has rea
 the first connection, so a read fails until a full chip erase. The Arduino bootloader
 (interface protocol `02`) allows reads before an erase.
 
+## Back up the firmware first
+
+The first `flash` erases the USB bridge firmware of the board. Without this firmware, the board has
+no serial port. Read it into a file before you flash:
+
+```console
+$ nanoflash read --board examples/flip-boards/arduino-mega2560-usb-bridge.toml \
+    --partition application --output backup.bin
+```
+
+`read` starts the application at the end, so enter the DFU mode again before you flash. `read`
+supports `--partition` and `--address` with `--size`, including the bootloader region when the
+bootloader permits the read.
+
+The Atmel factory bootloader refuses every read before a chip erase, so a backup is not possible
+there. Get the official firmware before you flash. It is in the
+[`arduino-usbserial`](https://github.com/arduino/ArduinoCore-avr/tree/master/firmwares/atmegaxxu2/arduino-usbserial)
+directory of the Arduino core, for example `Arduino-usbserial-atmega16u2-Mega2560-Rev3.hex`. Do
+not use a file with `COMBINED` in its name: it also contains the bootloader, and nanoflash refuses
+it.
+
 ## Flash
 
 ```console
@@ -139,23 +160,13 @@ verified
   `--board-identifier`. A USB transcript cannot be replayed for a serial board, and a serial
   transcript cannot be replayed for a FLIP board.
 
-## Read and restore the firmware
+## Restore the firmware
 
-```console
-$ nanoflash read --board examples/flip-boards/arduino-mega2560-usb-bridge.toml \
-    --partition application --output backup.bin
-connecting
-reading 0x0..0x3000
-resetting
-read partition "application" 0x0..0x3000 (12 KiB) of arduino-mega2560-usb-bridge (atmega16u2) to backup.bin
-```
-
-`read` supports `--partition` and `--address` with `--size`, including the bootloader region when
-the bootloader permits the read. The bytes are kept in `backup.bin`. To restore them, use a
-manifest whose image is `backup.bin` in the `application` partition, or keep the official or custom
-firmware as an Intel HEX file and flash that file. On the tested Arduino bootloader, `read` works
-before any erase. The Atmel factory bootloader refuses reads before its first full chip erase, so
-a read of it fails with a device error that names the page and the status.
+To restore `backup.bin`, use a manifest whose image is `backup.bin` in the `application`
+partition, or keep the official or custom firmware as an Intel HEX file and flash that file. On
+the tested Arduino bootloader, `read` works before any erase. The Atmel factory bootloader refuses
+reads before its first full chip erase, so a read of it fails with a device error that names the
+page and the status.
 
 ## Record and replay a session
 
