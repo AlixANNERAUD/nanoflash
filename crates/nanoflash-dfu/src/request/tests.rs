@@ -257,6 +257,26 @@ fn stops_when_the_time_of_the_budget_is_over() {
 }
 
 #[test]
+fn a_busy_status_can_be_accepted_while_the_device_works() {
+    let (mut device, provider) = session(&format!(
+        "{}! sleep 10\n{}",
+        status("09 0a 00 00 04 00"),
+        status("00 00 00 00 02 00"),
+    ));
+    let report = block_on(wait_for_with_status(
+        &mut device,
+        0,
+        &[State::Idle],
+        Status::NotDone,
+        Budget::BLOCK,
+        WHAT,
+    ))
+    .unwrap();
+    assert_eq!(report.state, State::Idle);
+    provider.finish().unwrap();
+}
+
+#[test]
 fn a_stall_while_the_device_is_busy_is_a_busy_answer() {
     // The STM32L4 stalls the status request while it erases. The host waits the poll timeout of
     // the last answer and asks again.
@@ -329,7 +349,7 @@ fn a_stall_is_an_error_when_the_device_did_not_say_busy_or_stalls_too_often() {
 #[test]
 fn a_status_that_dfu_does_not_define_in_dfu_error_can_be_cleared() {
     let (mut device, provider) = session(&format!(
-        "{}> out class interface 04 0000 0000\n{}",
+        "{}> out class interface 04 0000 0000\n> out class interface 06 0000 0000\n{}",
         status("a5 00 00 00 0a 00"),
         status("00 00 00 00 02 00"),
     ));
@@ -416,9 +436,8 @@ fn an_idle_device_needs_no_request_to_reach_the_idle_state() {
 #[test]
 fn clears_an_error_and_aborts_an_open_transfer() {
     let (mut device, provider) = session(&format!(
-        "{}> out class interface 04 0000 0000\n{}> out class interface 06 0000 0000\n{}",
+        "{}> out class interface 04 0000 0000\n> out class interface 06 0000 0000\n{}",
         status("07 00 00 00 0a 00"),
-        status("00 00 00 00 05 00"),
         status("00 00 00 00 02 00"),
     ));
     block_on(to_idle(&mut device, 0)).unwrap();
@@ -438,6 +457,7 @@ fn gives_up_after_three_corrections() {
     for _ in 0..3 {
         text.push_str(&status("07 00 00 00 0a 00"));
         text.push_str("> out class interface 04 0000 0000\n");
+        text.push_str("> out class interface 06 0000 0000\n");
     }
     text.push_str(&status("07 00 00 00 0a 00"));
     let (mut device, provider) = session(&text);
@@ -446,6 +466,101 @@ fn gives_up_after_three_corrections() {
         message(&error).contains("did not reach dfuIDLE after 3 attempts"),
         "{error}"
     );
+    provider.finish().unwrap();
+}
+
+struct HalfClearDevice {
+    state: u8,
+    status: u8,
+    clears: u8,
+    aborts: u8,
+}
+
+impl UsbDevice for HalfClearDevice {
+    async fn control_in(
+        &mut self,
+        request: ControlRequest,
+        buffer: &mut [u8],
+        _timeout: Duration,
+    ) -> Result<usize, TransportError> {
+        if request.request != GET_STATUS {
+            return Err(TransportError::Stall);
+        }
+        let bytes = [self.status, 0, 0, 0, self.state, 0];
+        let count = bytes.len().min(buffer.len());
+        if let (Some(target), Some(source)) = (buffer.get_mut(..count), bytes.get(..count)) {
+            target.copy_from_slice(source);
+        }
+        Ok(count)
+    }
+
+    async fn control_out(
+        &mut self,
+        request: ControlRequest,
+        _data: &[u8],
+        _timeout: Duration,
+    ) -> Result<(), TransportError> {
+        match request.request {
+            CLEAR_STATUS => {
+                self.status = 0;
+                self.clears = self.clears.saturating_add(1);
+            }
+            ABORT => {
+                self.state = 2;
+                self.aborts = self.aborts.saturating_add(1);
+            }
+            _ => return Err(TransportError::Stall),
+        }
+        Ok(())
+    }
+
+    async fn select_interface(
+        &mut self,
+        _interface: u8,
+        _alternate: u8,
+    ) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    async fn reset(&mut self) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    async fn sleep(&mut self, _duration: Duration) {}
+
+    fn identity(&self) -> nanoflash_layout::transport::UsbIdentity {
+        nanoflash_layout::transport::UsbIdentity {
+            vendor: 0x03eb,
+            product: 0x2fef,
+            serial_number: None,
+        }
+    }
+}
+
+#[test]
+fn to_idle_sends_both_requests_for_an_error_or_an_idle_state_with_an_error_status() {
+    for (state, status) in [(10, 0x06), (2, 0x07)] {
+        let mut device = HalfClearDevice {
+            state,
+            status,
+            clears: 0,
+            aborts: 0,
+        };
+        block_on(to_idle(&mut device, 0)).unwrap();
+        assert_eq!((device.state, device.status), (2, 0));
+        assert_eq!((device.clears, device.aborts), (1, 1));
+    }
+}
+
+#[test]
+fn to_idle_retries_when_clear_status_stalls_in_idle_with_an_old_error() {
+    let (mut device, provider) = session(&format!(
+        "{}> out class interface 04 0000 0000\n! stall\n{}> out class interface 04 0000 0000\n> out class interface 06 0000 0000\n{}",
+        status("07 00 00 00 02 00"),
+        status("0f 00 00 00 0a 00"),
+        status("00 00 00 00 02 00"),
+    ));
+    block_on(to_idle(&mut device, 0)).unwrap();
     provider.finish().unwrap();
 }
 

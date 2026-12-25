@@ -21,7 +21,8 @@ mod backend;
 mod descriptor;
 mod fetch;
 mod layout;
-mod request;
+#[doc(hidden)]
+pub mod request;
 
 pub use backend::{AlternateSelector, DfuBackend, DfuOptions};
 pub use descriptor::{

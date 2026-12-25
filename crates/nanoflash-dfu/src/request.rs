@@ -383,6 +383,22 @@ pub async fn wait_for<D: UsbDevice>(
     budget: Budget,
     what: &dyn Fn() -> String,
 ) -> Result<StatusReport, Error> {
+    wait_for_with_status(device, interface, expected, Status::Ok, budget, what).await
+}
+
+/// Like [`wait_for`], but the device may also report `busy_status` while it works. That status
+/// is accepted only in a busy state: a device in an expected state still needs `OK`.
+///
+/// The FLIP backend accepts `errNOTDONE` during an erase. This is an assumption that nobody
+/// checked on a board: doc7618 section 4.9.2 gives only `OK` and `errWRITE` after an erase.
+pub async fn wait_for_with_status<D: UsbDevice>(
+    device: &mut D,
+    interface: u8,
+    expected: &[State],
+    busy_status: Status,
+    budget: Budget,
+    what: &dyn Fn() -> String,
+) -> Result<StatusReport, Error> {
     let mut left = budget.time;
     let (mut polls, mut stalls, mut last_timeout) = (0u32, 0u8, 0u32);
     loop {
@@ -405,14 +421,14 @@ pub async fn wait_for<D: UsbDevice>(
             Err(error) => return Err(error),
         };
         stalls = 0;
-        if report.status != Status::Ok {
+        if report.status != Status::Ok && report.status != busy_status {
             return Err(device_error(format!(
                 "the device reported {} while {}",
                 report.status.description(),
                 what()
             )));
         }
-        if expected.contains(&report.state) {
+        if report.status == Status::Ok && expected.contains(&report.state) {
             return Ok(report);
         }
         if !report.state.is_busy() {
@@ -448,11 +464,16 @@ const IDLE_ATTEMPTS: u8 = 3;
 ///
 /// A device in a run-time state, or one that waits for a bus reset, gives an error: the host must
 /// detach or reset it first.
+///
+/// An error state and `dfuIDLE` with an error status get both `DFU_CLRSTATUS` and `DFU_ABORT`:
+/// the Arduino bootloader changes only the status on `DFU_CLRSTATUS` and only the state on
+/// `DFU_ABORT`, whereas doc7618 allows both requests and section 4.5.4 allows `DFU_ABORT` from
+/// any state.
 pub async fn to_idle<D: UsbDevice>(device: &mut D, interface: u8) -> Result<(), Error> {
     for attempt in 0..=IDLE_ATTEMPTS {
         let report = get_status(device, interface).await?;
         match report.state {
-            State::Idle => return Ok(()),
+            State::Idle if report.status == Status::Ok => return Ok(()),
             State::AppIdle | State::AppDetach | State::ManifestWaitReset => {
                 return Err(device_error(format!(
                     "the device is in the state {}, not in the DFU mode: detach or reset it",
@@ -460,7 +481,17 @@ pub async fn to_idle<D: UsbDevice>(device: &mut D, interface: u8) -> Result<(), 
                 )));
             }
             _ if attempt == IDLE_ATTEMPTS => break,
-            State::Error => clear_status(device, interface).await?,
+            State::Error | State::Idle => {
+                match clear_status(device, interface).await {
+                    // DFU 1.1 allows the request only in `dfuERROR`: the next attempt clears it.
+                    Err(Error::Transport {
+                        error: TransportError::Stall,
+                        ..
+                    }) if report.state == State::Idle => continue,
+                    result => result?,
+                }
+                abort(device, interface).await?;
+            }
             State::DownloadIdle | State::UploadIdle => abort(device, interface).await?,
             _ => {
                 let sleep = poll_sleep(report.poll_timeout, Budget::BLOCK.time);
