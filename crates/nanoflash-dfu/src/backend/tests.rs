@@ -92,6 +92,50 @@ fn connects_to_a_dfuse_device_in_the_dfu_mode() {
 }
 
 #[test]
+fn refuses_an_atmega16u2_in_flip_mode() {
+    let mut configuration = DfuConfiguration::stm32f411();
+    configuration.dfu_identity = UsbIdentity {
+        vendor: 0x03eb,
+        product: 0x2fef,
+        serial_number: None,
+    };
+    let simulator = DfuSimulator::new(configuration);
+    let (result, _) = connect(&simulator, None, DfuOptions::default());
+    let error = result.unwrap_err();
+    assert_eq!(error.class(), nanoflash_backend::error::ErrorClass::Input);
+    let text = error.to_string();
+    assert!(text.contains("03eb:2fef"), "{text}");
+    assert!(text.contains("protocol flip"), "{text}");
+    assert!(simulator.operations().is_empty());
+}
+
+#[test]
+fn refuses_an_atmega16u2_that_appears_after_detaching_the_application() {
+    let mut configuration = DfuConfiguration::dfu_1_1().in_runtime_mode();
+    configuration.dfu_identity = UsbIdentity {
+        vendor: 0x03eb,
+        product: 0x2fef,
+        serial_number: None,
+    };
+    let simulator = DfuSimulator::new(configuration);
+    let options = DfuOptions {
+        bootloader_devices: vec![filter(0x03eb, 0x2fef)],
+        ..DfuOptions::default()
+    };
+    let (result, _) = connect(&simulator, None, options);
+    let error = result.unwrap_err();
+    assert_eq!(error.class(), nanoflash_backend::error::ErrorClass::Input);
+    let text = error.to_string();
+    assert!(text.contains("03eb:2fef"), "{text}");
+    assert!(text.contains("protocol flip"), "{text}");
+    assert!(
+        simulator
+            .operations()
+            .contains(&Operation::Detach { timeout: 1000 })
+    );
+}
+
+#[test]
 fn reports_the_chip_of_the_manifest() {
     let simulator = DfuSimulator::new(DfuConfiguration::stm32f411());
     let options = DfuOptions {

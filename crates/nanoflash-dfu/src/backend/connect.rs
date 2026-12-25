@@ -24,6 +24,18 @@ use crate::fetch::{buffer_for, read_interfaces, read_language, read_name};
 use crate::layout::{LayoutError, MemoryLayout, MemoryRegion, parse_memory_layout};
 use crate::request::{detach, device_error, download, get_status, to_idle, transport_error};
 
+/// Refuses an ATmega16U2 in FLIP mode, which shares the DFU interface protocol with an STM32 in
+/// the DFU mode.
+fn refuse_flip(identity: &UsbIdentity) -> Result<(), Error> {
+    if (identity.vendor, identity.product) != (0x03eb, 0x2fef) {
+        return Ok(());
+    }
+    Err(input_error(format!(
+        "the USB device {:04x}:{:04x} is an ATmega16U2 in FLIP DFU mode: it speaks the protocol flip, not dfu; set protocol = \"flip\" in the board manifest",
+        identity.vendor, identity.product
+    )))
+}
+
 /// One alternate setting with its name and, on a DfuSe device, its memory layout.
 struct Candidate {
     setting: u8,
@@ -56,9 +68,11 @@ fn list(candidates: &[Candidate]) -> String {
 impl<P: UsbProvider> DfuBackend<'_, P> {
     /// Brings the device to the DFU mode, picks the alternate setting and reads the memory. An
     /// application with a DFU run-time interface gets `DFU_DETACH`, then a bus reset when it does
-    /// not detach by itself, and the backend waits for the device in the DFU mode.
+    /// not detach by itself, and the backend waits for the device in the DFU mode. An ATmega16U2
+    /// in FLIP mode (`03eb:2fef`) is refused with an error that names the protocol `flip`.
     pub async fn connect(&mut self, progress: &mut dyn Progress) -> Result<ChipInformation, Error> {
         self.session = None;
+        refuse_flip(&self.device()?.identity())?;
         let mut interfaces = read_interfaces(self.device()?).await?;
         let mut detached = false;
         if !interfaces.iter().any(DfuInterface::is_dfu_mode) {
@@ -76,6 +90,7 @@ impl<P: UsbProvider> DfuBackend<'_, P> {
             progress.message("the device runs its application: detaching it into the DFU mode");
             self.detach_application(&runtime).await?;
             detached = true;
+            refuse_flip(&self.device()?.identity())?;
             interfaces = read_interfaces(self.device()?).await?;
         }
         let interface = interfaces
