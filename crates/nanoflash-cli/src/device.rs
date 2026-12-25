@@ -385,13 +385,13 @@ pub fn flash_command(arguments: &FlashArguments, choice: &BoardChoice) -> Result
     if crate::usb::is_usb_flash(&manifest, board_identifier) {
         if port.is_some() {
             return Err(input(
-                "a board with the protocol dfu or picoboot has no serial port: use --usb-device"
+                "a board with the protocol dfu, picoboot or flip has no serial port: use --usb-device"
                     .to_string(),
             ));
         }
         if arguments.baud_rate.is_some() {
             return Err(input(
-                "--baud-rate does not apply to a board with the protocol dfu or picoboot: its device is a USB device"
+                "--baud-rate does not apply to a board with the protocol dfu, picoboot or flip: its device is a USB device"
                     .to_string(),
             ));
         }
@@ -411,7 +411,7 @@ pub fn flash_command(arguments: &FlashArguments, choice: &BoardChoice) -> Result
     }
     if usb_device.is_some() {
         return Err(input(
-            "--usb-device is for a board with the protocol dfu or picoboot".to_string(),
+            "--usb-device is for a board with the protocol dfu, picoboot or flip".to_string(),
         ));
     }
     crate::usb::check_replay(replay, false)?;
@@ -445,7 +445,7 @@ pub fn flash_output(report: &FlashReport, json: bool) -> String {
     if json {
         return output::flash_json(report);
     }
-    output::print_warnings(&report.warnings);
+    output::print_warnings(&report.warnings, Some(report.chip.protocol));
     flash_text(report)
 }
 
@@ -526,12 +526,12 @@ pub fn detect_command(arguments: &DetectArguments) -> Result<String, Failure> {
     let usb = arguments.usb_device.is_some()
         || matches!(
             arguments.protocol,
-            Some(ProtocolArgument::Dfu | ProtocolArgument::Picoboot)
+            Some(ProtocolArgument::Dfu | ProtocolArgument::Picoboot | ProtocolArgument::Flip)
         )
         || (usb_replay && arguments.protocol.is_none());
     if !usb && usb_replay {
         return Err(input(format!(
-            "{} is a USB transcript: use it with --protocol dfu or picoboot",
+            "{} is a USB transcript: use it with --protocol dfu, picoboot or flip",
             replay.map_or_else(String::new, |path| path.display().to_string())
         )));
     }
@@ -542,7 +542,7 @@ pub fn detect_command(arguments: &DetectArguments) -> Result<String, Failure> {
     }
     if arguments.port.is_none() && replay.is_none() {
         return Err(input(
-            "detect needs --port (or --usb-device for a device of the protocol dfu or picoboot)"
+            "detect needs --port (or --usb-device for a device of the protocol dfu, picoboot or flip)"
                 .to_string(),
         ));
     }
@@ -563,6 +563,7 @@ pub fn detect_command(arguments: &DetectArguments) -> Result<String, Failure> {
                 ProtocolArgument::Avr109 => Protocol::Avr109,
                 ProtocolArgument::Dfu => Protocol::Dfu,
                 ProtocolArgument::Picoboot => Protocol::Picoboot,
+                ProtocolArgument::Flip => Protocol::Flip,
             }),
             progress: progress_format(arguments.reporting.progress, json),
         },

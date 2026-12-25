@@ -3,6 +3,7 @@
 use nanoflash::backend::ChipInformation;
 use nanoflash::flash::{FlashReport, ReadReport, Warning};
 use nanoflash::layout::{LayoutError, PartitionReport, Report, Role};
+use nanoflash::manifest::Protocol;
 use nanoflash::quantity;
 use nanoflash::table::TableError;
 use nanoflash::{Error, ErrorClass};
@@ -147,25 +148,40 @@ pub fn report_json(report: &Report, warnings: Option<&[Warning]>) -> String {
     match warnings {
         None => render(&json!({"ok": true, "report": report})),
         Some(warnings) => {
-            let warnings: Vec<Value> = warnings.iter().map(warning_json).collect();
+            let warnings: Vec<Value> = warnings
+                .iter()
+                .map(|warning| warning_json(warning, None))
+                .collect();
             render(&json!({"ok": true, "report": report, "warnings": warnings}))
         }
     }
 }
 
-fn warning_json(warning: &Warning) -> Value {
+fn warning_text(warning: &Warning, protocol: Option<Protocol>) -> String {
+    match (warning, protocol) {
+        (Warning::ResetFailed { message }, Some(Protocol::Flip)) => format!(
+            "the board did not leave its bootloader ({message}): unplug the board and plug it in again"
+        ),
+        _ => warning.to_string(),
+    }
+}
+
+fn warning_json(warning: &Warning, protocol: Option<Protocol>) -> Value {
     let mut value = serde_json::to_value(warning).unwrap_or_else(|_| json!({"kind": "unknown"}));
     if let Value::Object(map) = &mut value {
-        map.insert("message".into(), Value::String(warning.to_string()));
+        map.insert(
+            "message".into(),
+            Value::String(warning_text(warning, protocol)),
+        );
     }
     value
 }
 
 /// Print the warnings, one line each, on standard error.
-pub fn print_warnings(warnings: &[Warning]) {
+pub fn print_warnings(warnings: &[Warning], protocol: Option<Protocol>) {
     let mut stderr = std::io::stderr().lock();
     for warning in warnings {
-        let line = format!("warning: {warning}\n");
+        let line = format!("warning: {}\n", warning_text(warning, protocol));
         let _ = std::io::Write::write_all(&mut stderr, line.as_bytes());
     }
 }
@@ -179,7 +195,11 @@ pub fn flash_json(report: &FlashReport) -> String {
 pub fn flash_value(report: &FlashReport) -> Value {
     let mut value = serde_json::to_value(report).unwrap_or(Value::Null);
     if let Some(Value::Array(warnings)) = value.get_mut("warnings") {
-        *warnings = report.warnings.iter().map(warning_json).collect();
+        *warnings = report
+            .warnings
+            .iter()
+            .map(|warning| warning_json(warning, Some(report.chip.protocol)))
+            .collect();
     }
     value
 }
@@ -191,7 +211,13 @@ pub fn read_json(report: &ReadReport, output: &str) -> String {
     if let Value::Object(map) = &mut value {
         map.insert(
             "warnings".into(),
-            Value::Array(report.warnings.iter().map(warning_json).collect()),
+            Value::Array(
+                report
+                    .warnings
+                    .iter()
+                    .map(|warning| warning_json(warning, Some(report.chip.protocol)))
+                    .collect(),
+            ),
         );
         map.insert("output".into(), Value::String(output.into()));
     }
@@ -304,4 +330,24 @@ pub fn report_table(report: &Report) -> String {
         let _ = writeln!(text, "moves with the flash size: {}", moving.join(", "));
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flip_reset_warning_asks_to_replug_the_board() {
+        let warning = Warning::ResetFailed {
+            message: "the device left the bus".to_string(),
+        };
+        let text = warning_text(&warning, Some(Protocol::Flip));
+        assert!(
+            text.contains("unplug the board and plug it in again"),
+            "{text}"
+        );
+        assert!(!text.contains("press its reset button"), "{text}");
+        let other = warning_text(&warning, Some(Protocol::Dfu));
+        assert!(other.contains("press its reset button"), "{other}");
+    }
 }

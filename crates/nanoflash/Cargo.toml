@@ -152,3 +152,7 @@ required-features = ["picoboot", "testing"]
 [[test]]
 name = "flip"
 required-features = ["flip", "testing"]
+
+[[test]]
+name = "flip_transcripts"
+required-features = ["flip", "testing"]

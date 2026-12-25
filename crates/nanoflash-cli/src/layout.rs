@@ -356,7 +356,7 @@ pub fn check(
             .map_err(|LayoutErrors(errors)| Failure::Layout(errors))?;
     }
     if !json {
-        output::print_warnings(warnings.as_deref().unwrap_or(&[]));
+        output::print_warnings(warnings.as_deref().unwrap_or(&[]), None);
     }
     Ok(if json {
         output::report_json(&report, warnings.as_deref())
