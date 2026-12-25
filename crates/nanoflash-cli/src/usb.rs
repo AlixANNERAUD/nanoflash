@@ -1,5 +1,6 @@
-//! The commands for a board with the protocol `dfu` or `picoboot`: its device is a USB device, not
-//! a serial port, so it is found by its USB identity, and a session is a USB transcript.
+//! The commands for a board with the protocol `dfu`, `picoboot` or `flip`: its device is a USB
+//! device, not a serial port, so it is found by its USB identity, and a session is a USB
+//! transcript.
 
 use crate::arguments::DetectArguments;
 use crate::device::{Reporter, progress_format};
@@ -49,7 +50,10 @@ fn input(message: String) -> Failure {
 
 /// Whether the device of a board with the protocol `protocol` is a USB device, not a serial port.
 pub(crate) fn is_usb_protocol(protocol: Protocol) -> bool {
-    matches!(protocol, Protocol::Dfu | Protocol::Picoboot)
+    matches!(
+        protocol,
+        Protocol::Dfu | Protocol::Picoboot | Protocol::Flip
+    )
 }
 
 /// Whether the device of every board that the command may use is a USB device.
@@ -87,7 +91,7 @@ pub(crate) fn refuse_mixed(
         .map(|board| format!("\"{}\" ({})", board.identifier, board.protocol))
         .collect();
     Err(input(format!(
-        "the manifest has a board with the protocol dfu or picoboot and other boards, and a USB device is not a serial port: pass --board-identifier with one of {}",
+        "the manifest has a board with the protocol dfu, picoboot or flip and other boards, and a USB device is not a serial port: pass --board-identifier with one of {}",
         names.join(", ")
     )))
 }
@@ -138,11 +142,11 @@ pub(crate) fn replay_is_usb(replay: &Path) -> Option<bool> {
 pub(crate) fn check_replay(replay: Option<&Path>, usb: bool) -> Result<(), Failure> {
     match (replay.and_then(replay_is_usb), usb) {
         (Some(true), false) => Err(input(format!(
-            "{} is a USB transcript: use it with a board whose protocol is dfu or picoboot, or with `detect --protocol dfu` or `detect --protocol picoboot`",
+            "{} is a USB transcript: use it with a board whose protocol is dfu, picoboot or flip, or with `detect --protocol dfu`, `detect --protocol picoboot` or `detect --protocol flip`",
             replay.map_or_else(String::new, |path| path.display().to_string())
         ))),
         (Some(false), true) => Err(input(format!(
-            "{} is a serial transcript, and a board with the protocol dfu or picoboot has a USB device: replay a USB transcript",
+            "{} is a serial transcript, and a board with the protocol dfu, picoboot or flip has a USB device: replay a USB transcript",
             replay.map_or_else(String::new, |path| path.display().to_string())
         ))),
         _ => Ok(()),
@@ -158,7 +162,7 @@ pub(crate) fn refuse_for_usb(
 ) -> Result<(), Failure> {
     if is_usb_flash(manifest, board_identifier) {
         return Err(input(format!(
-            "`{command}` does not work with a board whose protocol is dfu or picoboot: its device is a USB device that has no serial port in the bootloader, so nanoflash cannot watch the application; use `nanoflash flash`"
+            "`{command}` does not work with a board whose protocol is dfu, picoboot or flip: its device is a USB device that has no serial port in the bootloader, so nanoflash cannot watch the application; use `nanoflash flash`"
         )));
     }
     Ok(())
@@ -242,7 +246,7 @@ fn select_device(
         [] => {
             let names: Vec<String> = wanted.iter().map(ToString::to_string).collect();
             Err(input(format!(
-                "no USB device matches {}: put the board in its bootloader (DFU: hold BOOT0 while you reset the board; PICOBOOT: hold BOOTSEL while you plug the board in), or pass --usb-device. USB devices found: {}",
+                "no USB device matches {}: put the board in its bootloader (DFU: hold BOOT0 while you reset the board; PICOBOOT: hold BOOTSEL while you plug the board in; FLIP: short the RESET pad of the ATmega16U2 to GND, connect USB, and release), or pass --usb-device. USB devices found: {}",
                 if names.is_empty() {
                     "the board".to_string()
                 } else {
@@ -401,8 +405,9 @@ pub(crate) fn flash_command(arguments: UsbFlashArguments<'_>) -> Result<String, 
 }
 
 struct DetectOperation {
-    /// Whether the user asked for PICOBOOT: else the USB identity of the device tells the protocol.
-    picoboot: bool,
+    /// The protocol asked for, when the user passed one. PICOBOOT calls its own detect function;
+    /// the USB identity tells the other protocols apart.
+    protocol: Option<ProtocolArgument>,
     progress: ProgressFormat,
 }
 
@@ -415,21 +420,21 @@ impl UsbOperation for DetectOperation {
         provider: &mut U,
     ) -> Result<ChipInformation, Error> {
         let mut reporter = Reporter::new(self.progress);
-        if self.picoboot {
+        if self.protocol == Some(ProtocolArgument::Picoboot) {
             return detect_picoboot(device, &mut reporter).await;
         }
         detect_usb(device, provider, &BackendOptions::default(), &mut reporter).await
     }
 }
 
-/// The devices that `detect` looks for when it is not told: the system bootloader of an STM32, or
-/// for PICOBOOT the boot ROM of an RP2350 (000f). The boot ROM of an RP2040 (0003) is there too,
-/// so that the error tells how to write that chip.
-fn default_filters(picoboot: bool) -> Vec<DeviceFilter> {
-    let devices: &[(u16, u16)] = if picoboot {
-        &[(0x2e8a, 0x000f), (0x2e8a, 0x0003)]
-    } else {
-        &[(0x0483, 0xdf11)]
+/// The devices that `detect` looks for when it is not told: the system bootloader of an STM32, the
+/// boot ROM of an RP2350 for PICOBOOT, or the ATmega16U2 in FLIP mode for FLIP. The RP2040
+/// (2e8a:0003) is included so that the error tells how to write that chip.
+fn default_filters(protocol: Option<ProtocolArgument>) -> Vec<DeviceFilter> {
+    let devices: &[(u16, u16)] = match protocol {
+        Some(ProtocolArgument::Picoboot) => &[(0x2e8a, 0x000f), (0x2e8a, 0x0003)],
+        Some(ProtocolArgument::Flip) => &[(0x03eb, 0x2fef)],
+        _ => &[(0x0483, 0xdf11)],
     };
     devices
         .iter()
@@ -445,21 +450,20 @@ fn default_filters(picoboot: bool) -> Vec<DeviceFilter> {
 pub(crate) fn detect_chip(arguments: &DetectArguments) -> Result<ChipInformation, Failure> {
     if arguments.port.is_some() {
         return Err(input(
-            "a device of the protocol dfu or picoboot has no serial port: use --usb-device"
+            "a device of the protocol dfu, picoboot or flip has no serial port: use --usb-device"
                 .to_string(),
         ));
     }
-    let picoboot = arguments.protocol == Some(ProtocolArgument::Picoboot);
     let connection = UsbConnection {
         device: arguments.usb_device.as_deref(),
         replay: arguments.replay.as_deref(),
         record: arguments.reporting.record.as_deref(),
-        filters: default_filters(picoboot),
+        filters: default_filters(arguments.protocol),
     };
     connect(
         &connection,
         DetectOperation {
-            picoboot,
+            protocol: arguments.protocol,
             progress: progress_format(arguments.reporting.progress, arguments.reporting.json),
         },
     )
@@ -536,6 +540,7 @@ mod tests {
         assert!(message.contains("1d6b:0002"), "{message}");
         assert!(message.contains("BOOT0"), "{message}");
         assert!(message.contains("BOOTSEL"), "{message}");
+        assert!(message.contains("FLIP"), "{message}");
         let failure = select_device(None, &[], &[filter(0x0483, 0xdf11)]).unwrap_err();
         assert!(failure.human().contains("USB devices found: none"));
     }
@@ -561,5 +566,64 @@ mod tests {
         let devices = [information(0x1209, 0x0002, None)];
         let identity = select_device(Some("1209:0002"), &devices, &[filter(0x0483, 0xdf11)]);
         assert_eq!(identity.unwrap().vendor, 0x1209);
+    }
+
+    #[test]
+    fn a_flip_board_selects_only_its_bootloader_device() {
+        let manifest = Manifest::parse(
+            r#"[[board]]
+identifier = "mega2560-usb-bridge"
+protocol = "flip"
+chip = "atmega16u2"
+layout = "layout.toml"
+reset = "none"
+application-devices = [{ vendor = 0x2341, product = 0x0042 }]
+bootloader-devices = [{ vendor = 0x03eb, product = 0x2fef }]
+"#,
+        )
+        .unwrap();
+        let filters = filters(&manifest, None);
+        assert_eq!(filters.len(), 1);
+        assert_eq!(
+            (filters[0].vendor, filters[0].product),
+            (0x03eb, Some(0x2fef))
+        );
+
+        let application = [information(0x2341, 0x0042, None)];
+        let failure = select_device(None, &application, &filters).unwrap_err();
+        let message = failure.human();
+        assert!(message.contains("03eb:2fef"), "{message}");
+        assert!(!message.contains("is not an ATmega16U2"), "{message}");
+        assert!(
+            message.contains("short the RESET pad of the ATmega16U2 to GND"),
+            "{message}"
+        );
+
+        let both = [
+            information(0x2341, 0x0042, None),
+            information(0x03eb, 0x2fef, None),
+        ];
+        let identity = select_device(None, &both, &filters).unwrap();
+        assert_eq!((identity.vendor, identity.product), (0x03eb, 0x2fef));
+    }
+
+    #[test]
+    fn the_default_filters_follow_the_protocol() {
+        let flip = default_filters(Some(ProtocolArgument::Flip));
+        assert_eq!(flip.len(), 1);
+        assert_eq!((flip[0].vendor, flip[0].product), (0x03eb, Some(0x2fef)));
+        let picoboot = default_filters(Some(ProtocolArgument::Picoboot));
+        assert_eq!(
+            picoboot
+                .iter()
+                .map(|filter| (filter.vendor, filter.product))
+                .collect::<Vec<_>>(),
+            [(0x2e8a, Some(0x000f)), (0x2e8a, Some(0x0003))]
+        );
+        for protocol in [None, Some(ProtocolArgument::Dfu)] {
+            let dfu = default_filters(protocol);
+            assert_eq!(dfu.len(), 1);
+            assert_eq!((dfu[0].vendor, dfu[0].product), (0x0483, Some(0xdf11)));
+        }
     }
 }

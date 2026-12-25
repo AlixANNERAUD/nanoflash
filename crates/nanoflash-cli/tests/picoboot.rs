@@ -171,7 +171,10 @@ fn a_picoboot_board_has_no_serial_port() {
         let output = run(&[&["flash"], &board[..], refused].concat());
         let stderr = text(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{stderr}");
-        assert!(stderr.contains("protocol dfu or picoboot"), "{stderr}");
+        assert!(
+            stderr.contains("protocol dfu, picoboot or flip"),
+            "{stderr}"
+        );
     }
     let image = directory.path().join("firmware.bin");
     let output = run(&[&["run", path_text(&image), "--no-monitor"], &board[..]].concat());

@@ -696,7 +696,7 @@ fn reads_through_the_flasher_stub_of_qemu() {
             &mut MemorySource::default(),
             &options_with_stub(ReadRange::Region(region), Some(460_800), true),
         );
-        let note = "the board did not leave its bootloader (the chip runs the flasher stub, which cannot restart the application): press its reset button";
+        let note = "the board did not leave its bootloader (the chip runs the flasher stub, which cannot restart the application): unplug the board and plug it in again, or press its reset button";
         assert_eq!(outcome.recorder.messages, [note], "{name}");
         let mut outcome = outcome;
         outcome.recorder.messages.clear();

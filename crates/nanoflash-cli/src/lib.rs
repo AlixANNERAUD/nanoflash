@@ -132,6 +132,8 @@ enum ProtocolArgument {
     Dfu,
     /// PICOBOOT: the USB interface of the boot ROM of an RP2350 in BOOTSEL mode, not a serial port.
     Picoboot,
+    /// FLIP v1: the DFU bootloader protocol of the ATmega16U2 USB bridge, not a serial port.
+    Flip,
 }
 
 #[derive(Debug, Subcommand)]
