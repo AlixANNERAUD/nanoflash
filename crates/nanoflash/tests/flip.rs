@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use nanoflash::backend::{BackendOptions, ChipInformation, Progress, ProgressEvent, Stage};
 use nanoflash::flash::{
-    FlashOptions, FlashReport, Hooks, ReadHooks, ReadOptions, ReadRange, ReadReport, detect_usb,
-    flash_usb, read_usb,
+    FlashOptions, FlashReport, Hooks, ReadHooks, ReadOptions, ReadRange, ReadReport, Warning,
+    detect_usb, flash_usb, read_usb,
 };
 use nanoflash::manifest::{Manifest, Protocol};
 use nanoflash::testing::{
-    FlipConfiguration, FlipFault, FlipOperation, FlipSimulator, MemorySource,
+    FlipConfiguration, FlipFault, FlipOperation, FlipSimulator, FlipTarget, MemorySource,
 };
 use nanoflash::transport::UsbIdentity;
 use nanoflash::{Error, ErrorClass};
@@ -270,6 +270,7 @@ fn refuses_a_layout_with_another_partition_in_the_application_region_before_eras
     assert!(!erases_or_writes(&simulator));
     assert_eq!(&simulator.flash()[..128], &[0xaa; 128]);
     assert_eq!(&simulator.flash()[12 * 1024..12 * 1024 + 16], &[0x5a; 16]);
+    assert!(simulator.application_started());
 }
 
 #[test]
@@ -292,8 +293,8 @@ fn a_serial_board_is_refused() {
 }
 
 #[test]
-fn a_verification_mismatch_is_reported_after_the_board_is_reset() {
-    let (result, simulator, _) = flash(
+fn a_verification_mismatch_leaves_the_board_in_dfu_mode() {
+    let (result, simulator, recorder) = flash(
         MANIFEST,
         LAYOUT,
         FlipConfiguration::atmega16u2().with_fault(FlipFault::Mismatch { offset: 3 }),
@@ -305,7 +306,137 @@ fn a_verification_mismatch_is_reported_after_the_board_is_reset() {
     assert!(message.contains("\"application\""), "{message}");
     assert!(message.contains("0x3"), "{message}");
     assert_eq!(&simulator.flash()[..300], application().as_slice());
+    assert!(!simulator.application_started());
+    assert!(simulator.is_on_bus());
+    assert!(
+        recorder
+            .events
+            .iter()
+            .all(|event| event.stage != Stage::Resetting)
+    );
+    assert!(
+        recorder
+            .messages
+            .iter()
+            .any(|message| message.contains("stays in its bootloader"))
+    );
+}
+
+#[test]
+fn a_failed_write_leaves_the_board_in_dfu_mode() {
+    let (result, simulator, recorder) = flash(
+        MANIFEST,
+        LAYOUT,
+        FlipConfiguration::atmega16u2().with_fault(FlipFault::Fail {
+            target: FlipTarget::Write,
+            status: 0x03,
+        }),
+        &FlashOptions::default(),
+    );
+    let error = result.unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device, "{error}");
+    assert!(error.to_string().contains("errWRITE"), "{error}");
+    assert!(!simulator.application_started());
+    assert!(simulator.is_on_bus());
+    assert!(
+        recorder
+            .events
+            .iter()
+            .all(|event| event.stage != Stage::Resetting)
+    );
+}
+
+#[test]
+fn a_failed_erase_leaves_the_board_in_dfu_mode() {
+    let (result, simulator, recorder) = flash(
+        MANIFEST,
+        LAYOUT,
+        FlipConfiguration::atmega16u2().with_fault(FlipFault::Fail {
+            target: FlipTarget::Erase,
+            status: 0x04,
+        }),
+        &FlashOptions::default(),
+    );
+    let error = result.unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device, "{error}");
+    assert!(error.to_string().contains("errERASE"), "{error}");
+    assert!(!simulator.application_started());
+    assert!(simulator.is_on_bus());
+    assert!(
+        recorder
+            .events
+            .iter()
+            .all(|event| event.stage != Stage::Resetting)
+    );
+}
+
+#[test]
+fn a_failed_start_after_a_good_flash_is_a_warning() {
+    let (result, simulator, recorder) = flash(
+        MANIFEST,
+        LAYOUT,
+        FlipConfiguration::atmega16u2().with_fault(FlipFault::StartStalls),
+        &FlashOptions::default(),
+    );
+    let report = result.unwrap();
+    assert!(report.verified);
+    assert_eq!(report.images.len(), 1);
+    assert!(matches!(
+        report.warnings.as_slice(),
+        [Warning::ResetFailed { .. }]
+    ));
+    assert!(!simulator.application_started());
+    assert!(simulator.is_on_bus());
+    assert!(
+        recorder
+            .messages
+            .iter()
+            .any(|message| message.contains("did not leave its bootloader"))
+    );
+}
+
+#[test]
+fn reads_and_flashes_the_atmel_configuration() {
+    let simulator = FlipSimulator::new(FlipConfiguration::atmega16u2_atmel());
+    assert!(simulator.load_flash(0, &vec![0xaa; 12 * 1024]));
+    let bootloader = vec![0x5a; 4 * 1024];
+    assert!(simulator.load_flash(12 * 1024, &bootloader));
+    let (result, bytes) = read_on(
+        &simulator,
+        MANIFEST,
+        LAYOUT,
+        ReadRange::Partition("application".into()),
+    );
+    let error = result.unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    let message = error.to_string();
+    assert!(message.contains("read protection"), "{message}");
+    assert!(bytes.1.is_empty());
+    assert!(!erases_or_writes(&simulator));
+    assert!(
+        simulator.flash()[..12 * 1024]
+            .iter()
+            .all(|byte| *byte == 0xaa)
+    );
+    simulator.enter_dfu_mode();
+    let (result, recorder) = flash_on(&simulator, MANIFEST, LAYOUT, &FlashOptions::default());
+    let report = result.unwrap();
+    assert!(report.verified);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(&simulator.flash()[..300], application().as_slice());
+    assert!(
+        simulator.flash()[300..12 * 1024]
+            .iter()
+            .all(|byte| *byte == 0xff)
+    );
+    assert_eq!(&simulator.flash()[12 * 1024..], bootloader.as_slice());
     assert!(simulator.application_started());
+    assert!(
+        recorder
+            .events
+            .iter()
+            .any(|event| event.stage == Stage::Erasing)
+    );
 }
 
 #[derive(Default)]

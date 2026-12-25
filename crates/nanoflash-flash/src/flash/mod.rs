@@ -237,6 +237,13 @@ trait Session: Backend {
     fn failed_reset_is_warning(&self) -> bool {
         false
     }
+
+    /// Whether the board may be reset into its application after a failed operation. FLIP
+    /// returns false once it sent a chip erase: the application may be partly erased or written,
+    /// so a failure keeps the board in its bootloader for another flash.
+    fn starts_after_failure(&self) -> bool {
+        true
+    }
 }
 
 impl<P: PortProvider> Session for Backends<'_, P> {
@@ -403,7 +410,13 @@ async fn run_flash<B: Session, S: ImageSource>(
             Ok(flashed)
         }
         Err(error) => {
-            reset_after_failure(backend, progress).await;
+            if backend.starts_after_failure() {
+                reset_after_failure(backend, progress).await;
+            } else {
+                progress.message(
+                    "the board stays in its bootloader because the flash may be incomplete: flash it again",
+                );
+            }
             Err(error)
         }
     }

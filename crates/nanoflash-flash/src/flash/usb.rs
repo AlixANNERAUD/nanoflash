@@ -126,6 +126,10 @@ impl<D: UsbDevice> Session for FlipBackend<D> {
     fn failed_reset_is_warning(&self) -> bool {
         true
     }
+
+    fn starts_after_failure(&self) -> bool {
+        FlipBackend::starts_after_failure(self)
+    }
 }
 
 #[cfg(feature = "dfu")]
