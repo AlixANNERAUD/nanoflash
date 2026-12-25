@@ -29,6 +29,7 @@ const ERASE_MILLISECONDS: u32 = 10;
 const IDLE: u8 = 2;
 const DOWNLOAD_BUSY: u8 = 4;
 const DOWNLOAD_IDLE: u8 = 5;
+const UPLOAD_IDLE: u8 = 9;
 const ERROR: u8 = 10;
 const OK: u8 = 0x00;
 const NOT_DONE: u8 = 0x09;
@@ -371,7 +372,7 @@ impl Model {
             return Err(self.refuse());
         };
         self.upload = Some((usize::from(start), bytes));
-        self.state = IDLE;
+        self.state = UPLOAD_IDLE;
         self.status = OK;
         Ok(())
     }
@@ -490,7 +491,7 @@ impl Model {
     }
     fn abort(&mut self) -> Result<(), TransportError> {
         match self.state {
-            IDLE | DOWNLOAD_IDLE => {
+            IDLE | DOWNLOAD_IDLE | UPLOAD_IDLE => {
                 self.state = IDLE;
                 self.status = OK;
                 self.busy_until = None;

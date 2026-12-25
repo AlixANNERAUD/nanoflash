@@ -316,7 +316,9 @@ fn read_before_erase_gives_the_flash_pages() {
         assert_eq!(&second[32..], &[0xff; 96]);
         assert_eq!(&second[..32], &data[128..160]);
         download(&mut dev, 4, &display(0, 0x7f)).await.unwrap();
+        assert_eq!(status(&mut dev).await.unwrap(), [0, 0, 0, 0, 9, 0]);
         dev.control_out(class(6, 0), &[], TIMEOUT).await.unwrap();
+        assert_eq!(status(&mut dev).await.unwrap(), [0, 0, 0, 0, 2, 0]);
         assert!(matches!(
             upload(&mut dev, 5, 128).await,
             Err(TransportError::Stall)

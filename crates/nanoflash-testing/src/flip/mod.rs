@@ -16,9 +16,10 @@
 //!
 //! Stricter than a real Arduino board: a refused class request sets `dfuERROR` with
 //! `errSTALLEDPKT`, a page write only clears bits instead of erasing the page, an odd length
-//! stalls, and an erase reports `errNOTDONE` and `dfuDNBUSY` for 10 ms. The Atmel bootloader
-//! requires an error state for a refused request; the 10 ms busy period is an assumption that no
-//! board was checked for, kept to exercise the bounded waits.
+//! stalls, the 3-byte start command `04 03 00` stalls, and an erase reports `errNOTDONE` and
+//! `dfuDNBUSY` for 10 ms. The Atmel bootloader requires an error state for a refused request; the
+//! 10 ms busy period is an assumption that no board was checked for, kept to exercise the bounded
+//! waits.
 //!
 //! An Arduino configuration allows reads before an erase unless [`FlipFault::ReadBlocked`] is
 //! set. A device that leaves the bus on the start command is [`FlipFault::LeaveOnStart`], and
