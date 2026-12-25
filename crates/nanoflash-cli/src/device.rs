@@ -328,10 +328,12 @@ pub fn board_filters(manifest: &Manifest, board_identifier: Option<&str>) -> Vec
         .iter()
         .filter(|board| board_identifier.is_none_or(|identifier| board.identifier == identifier))
         .flat_map(|board| {
-            board
-                .application_devices
-                .iter()
-                .chain(&board.bootloader_devices)
+            // nanoflash cannot detach an ATmega16U2 that runs its application.
+            let application = match board.protocol {
+                Protocol::Flip => &[][..],
+                _ => &board.application_devices[..],
+            };
+            application.iter().chain(&board.bootloader_devices)
         })
         .cloned()
         .collect()
@@ -445,7 +447,7 @@ pub fn flash_output(report: &FlashReport, json: bool) -> String {
     if json {
         return output::flash_json(report);
     }
-    output::print_warnings(&report.warnings, Some(report.chip.protocol));
+    output::print_warnings(&report.warnings);
     flash_text(report)
 }
 

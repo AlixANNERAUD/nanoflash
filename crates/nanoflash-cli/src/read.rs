@@ -347,7 +347,7 @@ fn finish(
     if arguments.reporting.json {
         return Ok(output::read_json(&report, &file));
     }
-    output::print_warnings(&report.warnings, Some(report.chip.protocol));
+    output::print_warnings(&report.warnings);
     let what = match &report.partition {
         Some(name) => format!("partition \"{name}\""),
         None => "flash".to_string(),

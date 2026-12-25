@@ -286,7 +286,7 @@ impl MonitorOperation for RunOperation {
         let signals = device::monitor_signals(board, identity.as_ref());
         let target = application_target(board, identity.as_ref(), path.as_deref());
         if !self.json {
-            output::print_warnings(&report.warnings, Some(report.chip.protocol));
+            output::print_warnings(&report.warnings);
         }
         // The terminal changes only now: the progress of flashing is written on a normal one.
         let mut console = TerminalConsole::for_run(self.raw, &self.end)?;

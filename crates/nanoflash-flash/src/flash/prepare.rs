@@ -185,7 +185,9 @@ pub enum Warning {
     },
     /// The board could not be reset into its application after a read. The bytes read are
     /// complete: only the board stays in its bootloader.
-    #[error("the board did not leave its bootloader ({message}): press its reset button")]
+    #[error(
+        "the board did not leave its bootloader ({message}): unplug the board and plug it in again, or press its reset button"
+    )]
     ResetFailed {
         /// The error of the reset.
         message: String,
