@@ -271,8 +271,8 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
 - `detect_usb` knows the boot ROM by its USB identity. The OTP memory can change this identity, so
   `detect_picoboot` takes any device and finds the interface by its class (`0xFF`, subclass 0,
   protocol 0).
-- The error `not-usb-protocol` exists only with the feature `dfu` or `picoboot`, so that the other
-  WebAssembly modules do not grow.
+- The error `not-usb-protocol` exists only with the features `dfu`, `picoboot` and `flip`, so
+  that the other WebAssembly modules do not grow.
 - A UF2 file for the RP2350 names an architecture. nanoflash cannot tell which one the chip runs, so
   it takes a file with one image family and refuses a file with several. It also refuses a file with
   an image and blocks of the family data: the reader takes one family, and the data would be lost.

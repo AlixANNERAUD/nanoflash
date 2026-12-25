@@ -68,6 +68,8 @@ needs no alignment: nanoflash reads whole pages and keeps the bytes that you ask
 | `samba`, SAMD21 chips | The whole flash, the bootloader included. | The `R` command, 63 bytes at a time. A CRC-16 (`Z`) of every block of 4 KiB checks the bytes. |
 | `samba`, `nrf52840` (Nano 33 BLE) | Nothing. | The bootloader has no command that reads the flash, as far as its binary shows (see below). Read it with a debug probe. |
 | `espressif` | The whole flash, the bootloader included. Nothing in secure download mode. | Through Espressif's flasher stub, which nanoflash loads into the RAM of the chip: the stub command `READ_FLASH`, in frames of 4096 bytes, at most 256 KiB for each command. The stub sends the MD5 digest of the data of each command, and nanoflash compares it with its own digest. With `--no-stub`, on the ESP32-P4, and when the stub does not start: the ROM command `READ_FLASH_SLOW`, 64 bytes at a time. An MD5 digest (`SPI_FLASH_MD5`) of every chunk of 64 KiB checks the bytes. |
+| `dfu`, `picoboot` | The flash that the bootloader permits. | Through the USB control transfers of the protocol. |
+| `flip` | The application region, or the whole flash including the bootloader, when the bootloader permits reads. The Arduino bootloader of the Mega 2560 Rev3 allowed reads before an erase; the Atmel factory bootloader refuses them until a full chip erase. | Display command for each 128-byte page, then `DFU_UPLOAD`. |
 
 The command refuses a protocol that cannot read with the error kind `read-not-supported`. When the
 board of the manifest already tells (a board whose chip is an nRF52840), the refusal comes before

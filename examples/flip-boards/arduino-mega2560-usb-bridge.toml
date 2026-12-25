@@ -1,0 +1,21 @@
+# An Arduino Mega 2560 Rev3 whose ATmega16U2 USB bridge runs the Arduino DFU bootloader with
+# FLIP v1. Short the RESET pad of the ATmega16U2 to GND, connect USB, and release the short: the
+# bridge shows the USB device 03eb:2fef and nanoflash can flash it.
+#
+# Tested on a Mega 2560 Rev3 ATmega16U2 with the Arduino DFU bootloader. The Atmel factory
+# bootloader of doc7618 is covered by the simulator only.
+[[board]]
+identifier = "arduino-mega2560-usb-bridge"
+name = "Arduino Mega 2560 Rev3 USB bridge (ATmega16U2)"
+protocol = "flip"
+chip = "atmega16u2"
+layout = "arduino-mega2560-usb-bridge.layout.toml"
+# The board is in FLIP DFU mode already: nanoflash cannot enter it by reset.
+reset = "none"
+# The official Arduino usbserial application shows 2341:0042. A custom application can differ.
+application-devices = [{ vendor = 0x2341, product = 0x0042 }]
+bootloader-devices = [{ vendor = 0x03eb, product = 0x2fef }]
+
+[[board.image]]
+partition = "application"
+path = "firmware.hex"

@@ -1,0 +1,18 @@
+# The flash of an Arduino Mega 2560 Rev3 ATmega16U2 bridge: 16 KiB in 128-byte write pages. FLIP
+# has only a full chip erase of the 12 KiB application region; the 4 KiB bootloader at 0x3000 is
+# never erased or written.
+[flash]
+size = "16 KiB"
+alignment = "128 B"
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "12 KiB"
+
+[[partition]]
+name = "bootloader"
+role = "bootloader"
+offset = 0x3000
+size = "4 KiB"

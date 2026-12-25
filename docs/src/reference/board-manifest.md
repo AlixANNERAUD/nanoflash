@@ -42,7 +42,7 @@ partition = "nvs"
 | --- | --- | --- |
 | `identifier` | yes | The board, as `--board-identifier`, `boardIdentifier` and `board-identifier` of the Cargo metadata name it. |
 | `name` | no | A name for people. |
-| `protocol` | yes | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `dfu`, `picoboot` or `uf2`. The aliases are the names of Arduino's `boards.txt`. |
+| `protocol` | yes | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `dfu`, `picoboot`, `flip` or `uf2`. The aliases are the names of Arduino's `boards.txt`. |
 | `chip` | yes | The chip. See [Supported boards](supported-boards.md). |
 | `layout` | no | The layout file, relative to the manifest, or a URL in the browser. Without a layout, images are placed by offset only. |
 | `reset` | no | The reset sequence. See [Reset sequences](#reset-sequences). |
@@ -68,6 +68,31 @@ The USB identity of the selected port picks the board among the boards of the ma
 application and bootloader identities also let nanoflash find the board again after a reset that
 changes its USB identity (a 1200-baud touch). See [How nanoflash
 works](../explanation/how-it-works.md#choosing-a-backend-before-detection).
+
+A board with the protocol `flip` is an ATmega16U2 USB bridge in FLIP DFU mode. You enter that mode
+by hand, so set `reset = "none"`, list the bootloader identity `03eb:2fef` in `bootloader-devices`,
+and, when you want to name the application, list its identity in `application-devices`. The
+official Arduino Mega 2560 Rev3 bridge application shows `2341:0042`; a custom firmware can show
+another identity. For example:
+
+```toml
+[[board]]
+identifier = "arduino-mega2560-usb-bridge"
+protocol = "flip"
+chip = "atmega16u2"
+layout = "arduino-mega2560-usb-bridge.layout.toml"
+reset = "none"
+application-devices = [{ vendor = 0x2341, product = 0x0042 }]
+bootloader-devices = [{ vendor = 0x03eb, product = 0x2fef }]
+
+[[board.image]]
+partition = "application"
+path = "firmware.hex"
+```
+
+FLIP has only a full chip erase of the 12 KiB application region, so an erase entry must cover
+`0x0..0x3000` and images must start at 0 and stay below `0x3000`. See [Flash an
+ATmega16U2](../how-to/flash-an-atmega16u2.md).
 
 ### `[[board.image]]`
 
@@ -141,7 +166,7 @@ size = "24 KiB"
 | `espressif-usb-serial-jtag` | The USB-Serial-JTAG peripheral of the ESP32-S3, ESP32-C3 and later chips. |
 | `touch-1200` | Open the port at 1200 baud and clear DTR: the sketch restarts into its bootloader, which appears as another USB device. SAM-BA and AVR109 boards. |
 | `uf2-touch-1200` | The same touch, for UF2 bootloaders. `flash` then waits up to 10 seconds for the drive of the bootloader, and opens no serial port after the touch. Only the protocol `uf2` accepts it. |
-| `none` | No reset: the board is already in its bootloader. The protocol `picoboot` accepts no other value. |
+| `none` | No reset: the board is already in its bootloader. The protocols `picoboot` and `flip` accept no other value. |
 | `{ custom = [...] }` | A list of steps, each `{ dtr = true, rts = false, wait = "100 ms" }`. `wait` is a number of milliseconds or text such as `"100 ms"` or `"2 s"`, at most 10 s. |
 
 Without `reset`, the backend chooses the usual sequence of its protocol: `touch-1200` on SAM-BA and
