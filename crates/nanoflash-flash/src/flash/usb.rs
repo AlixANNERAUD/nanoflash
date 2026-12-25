@@ -18,7 +18,7 @@ use nanoflash_backend::error::{Error, ErrorClass};
 #[cfg(feature = "dfu")]
 use nanoflash_dfu::{DfuBackend, DfuOptions};
 #[cfg(feature = "flip")]
-use nanoflash_flip::FlipBackend;
+use nanoflash_flip::{APPLICATION_SIZE as FLIP_APPLICATION_SIZE, FlipBackend};
 use nanoflash_layout::manifest::{Manifest, Protocol};
 #[cfg(feature = "dfu")]
 use nanoflash_layout::transport::DeviceFilter;
@@ -168,10 +168,6 @@ fn check_base_address(
     }
 }
 
-/// The size of the application region that a FLIP v1 chip erase erases on the ATmega16U2.
-#[cfg(feature = "flip")]
-const FLIP_APPLICATION_SIZE: u64 = 12 * 1024;
-
 /// Refuses a layout in which an FLIP chip erase would erase a partition that no image writes.
 ///
 /// The ATmega16U2 erases the whole 12 KiB application region before writing, so a partition that
@@ -193,7 +189,7 @@ fn check_flip_layout(prepared: &Prepared) -> Result<(), Error> {
             .any(|image| image.partition.as_deref() == Some(partition.definition.name.as_str()));
         if !written {
             return Err(flip_error(format!(
-                "the partition \"{}\" at offsets 0x{:x}..0x{:x} lies in the application region 0x0..0x{:x} of the ATmega16U2, which a FLIP chip erase erases whole, and no image writes it: add an image for the partition or move it outside the application region",
+                "the partition \"{}\" at offsets 0x{:x}..0x{:x} lies in the application region 0x0..0x{:x} of the ATmega16U2, which a FLIP chip erase erases whole: a FLIP flash needs an image for every partition in that region, and no image writes this partition; add an image for the partition or move it outside the application region",
                 partition.definition.name,
                 partition.offset,
                 partition.end(),
