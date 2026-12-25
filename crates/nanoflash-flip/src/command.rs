@@ -9,6 +9,13 @@ const WRITE_COMMAND: u8 = 0x04;
 const FLASH: u8 = 0x00;
 const ERASE_ALL: u8 = 0xFF;
 const START_APP: u8 = 0x03;
+/// The start-application argument that jumps to the address in the last two bytes without a
+/// reset.
+///
+/// The 3-byte `04 03 00` watchdog form only arms a 250 ms watchdog; after that reset the fuses
+/// and the board decide what runs. On the tested Mega 2560 Rev3 ATmega16U2 it returned to DFU
+/// mode, while the 5-byte `04 03 01 00 00` jump left the bootloader loop and started the
+/// application.
 const START_JUMP: u8 = 0x01;
 const WRITE_HEADER: usize = 32;
 const DFU_SUFFIX: [u8; 16] = [
@@ -17,6 +24,9 @@ const DFU_SUFFIX: [u8; 16] = [
 pub(crate) fn chip_erase() -> [u8; 3] {
     [WRITE_COMMAND, FLASH, ERASE_ALL]
 }
+/// Sends the 5-byte jump form `04 03 01 00 00` to start the application without a hardware
+/// reset. The 3-byte `04 03 00` watchdog form returned the tested Mega 2560 Rev3 ATmega16U2 to
+/// DFU mode after its reset, while this jump left DFU and started the application.
 pub(crate) fn start_application() -> [u8; 5] {
     [WRITE_COMMAND, START_APP, START_JUMP, 0x00, 0x00]
 }
