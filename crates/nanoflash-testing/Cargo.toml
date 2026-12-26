@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-testing"
-version = "0.3.4"
+version = "0.3.5"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -29,8 +29,8 @@ flip = []
 all-features = true
 
 [dependencies]
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.4" }
-nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.4", optional = true }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.5" }
+nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.5", optional = true }
 thiserror = { version = "2", default-features = false }
 
 [lints]
