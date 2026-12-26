@@ -4,8 +4,9 @@ A UF2 bootloader shows the board as a USB drive. You copy one file to the drive,
 restarts with the new firmware. nanoflash builds that file from the images of a board manifest and
 copies it to the drive. It works for the Raspberry Pi Pico (RP2040), the Adafruit Feather nRF52840,
 SAMD boards with a UF2 bootloader, and boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that
-run TinyUF2. For a Raspberry Pi Pico 2 (RP2350), see [Flash an RP2350
-board](flash-an-rp2350-board.md) instead.
+run TinyUF2. nanoflash can also write a [Raspberry Pi Pico](flash-an-rp2040-board.md) through the
+PICOBOOT interface of its boot ROM, and then reads the flash back to verify it. For a Raspberry Pi
+Pico 2 (RP2350), see [Flash an RP2350 board](flash-an-rp2350-board.md) instead.
 
 A UF2 board differs from the other boards in three ways:
 

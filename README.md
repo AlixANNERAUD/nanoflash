@@ -19,8 +19,8 @@
 ---
 
 nanoflash **flashes ESP32, ESP32-S3, ESP32-C3 and the other Espressif chips, the Arduino Uno, Nano,
-Pro Mini, Mega 2560 and Leonardo, the Arduino Nano 33 BLE and SAMD21 boards, STM32 boards and
-RP2350 boards such as the Raspberry Pi Pico 2** from one command. It is an **alternative to esptool,
+Pro Mini, Mega 2560 and Leonardo, the Arduino Nano 33 BLE and SAMD21 boards, STM32 boards, the
+Raspberry Pi Pico (RP2040) and the Pico 2 (RP2350)** from one command. It is an **alternative to esptool,
 bossac and avrdude, written in Rust**: the same engine runs in your terminal, as a **Cargo runner**
 behind `cargo run`, in a **serial monitor with defmt decoding**, and in the browser as a **Web Serial
 and WebUSB flasher**. A TOML layout file describes the **partition table** once: nanoflash computes the offsets, checks them, and writes the Espressif partition table, an MBR,
@@ -35,7 +35,7 @@ and one format.
 
 - **One tool for several vendors.** The Espressif ROM loader, SAM-BA with the Arduino extensions of
   bossac, and the STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards. Over USB, the
-  DFU bootloader of STM32 chips, PICOBOOT of the RP2350 and FLIP of the ATmega16U2. For the boards
+  DFU bootloader of STM32 chips, PICOBOOT of the RP2040 and RP2350 and FLIP of the ATmega16U2. For the boards
   that show a drive, nanoflash copies a UF2 file to it.
 - **Nothing erased before every check passes.** Digests, alignment, overlap, partition sizes, flash
   size and the limits of the bootloader are checked before the first erase, then again against the
@@ -147,9 +147,9 @@ full example.
 | Arduino AVR | Uno, Nano, Pro Mini (ATmega328P) | STK500v1 |
 | Arduino AVR | Mega 2560 (ATmega2560) | STK500v2 |
 | Arduino AVR | Leonardo, Micro, Pro Micro (ATmega32U4) | AVR109 |
-| UF2 | Raspberry Pi Pico (RP2040), Feather nRF52840, SAMD boards and ESP32 boards with TinyUF2 | Copy of a UF2 file to the drive (accepted, not verified) |
+| UF2 | Feather nRF52840, SAMD boards, ESP32 boards with TinyUF2, and the drive of the Raspberry Pi Pico (RP2040) | Copy of a UF2 file to the drive (accepted, not verified) |
 | USB DFU | STM32 boards in the system bootloader, such as the WeAct Black Pill F411 | DfuSe over USB, from the command and from the browser over WebUSB (checked against a simulator only, not on a board) |
-| PICOBOOT | Boards with an RP2350, such as the Raspberry Pi Pico 2 | PICOBOOT over USB, from the command and from the browser over WebUSB (checked against a simulator only, not on a board) |
+| PICOBOOT | Raspberry Pi Pico (RP2040), Pico 2 (RP2350) and other boards with these chips | PICOBOOT over USB, from the command and from the browser over WebUSB (checked against a simulator only, not on a board) |
 | FLIP | ATmega16U2 USB bridge on Arduino boards such as the Mega 2560 Rev3 | FLIP v1 over USB, from the command and from the browser over WebUSB (Arduino bootloader tested on a board; Atmel factory bootloader checked against a simulator only) |
 
 CMSIS-DAP and Nordic serial DFU come next. See [supported boards and
@@ -180,6 +180,7 @@ The full guide lives at **<https://alixanneraud.github.io/nanoflash/>**:
   [write a layout](https://alixanneraud.github.io/nanoflash/how-to/write-a-layout.html),
   [write a board manifest](https://alixanneraud.github.io/nanoflash/how-to/write-a-board-manifest.html),
   [flash a board](https://alixanneraud.github.io/nanoflash/how-to/flash-a-board.html),
+  [flash a Raspberry Pi Pico](https://alixanneraud.github.io/nanoflash/how-to/flash-an-rp2040-board.html),
   [flash an RP2350 board](https://alixanneraud.github.io/nanoflash/how-to/flash-an-rp2350-board.html),
   [flash an ATmega16U2 over FLIP](https://alixanneraud.github.io/nanoflash/how-to/flash-an-atmega16u2.html),
   [erase](https://alixanneraud.github.io/nanoflash/how-to/erase-the-flash.html),
@@ -222,7 +223,7 @@ Tested on real boards:
 
 Not tested on a real board yet:
 
-- **USB DFU (STM32) and PICOBOOT (RP2350)**: simulators only.
+- **USB DFU (STM32) and PICOBOOT (RP2040, RP2350)**: simulators only.
 - **UF2**: simulated drives only (a directory, and a drive in memory).
 
 Did you flash a board? [Open an issue](https://github.com/AlixANNERAUD/nanoflash/issues/new) with the

@@ -75,10 +75,12 @@ Arduino never sends it. On AVR, "erased" means "programmed with `0xFF`".
 
 ### PICOBOOT
 
-The RP2350 erases sectors of 4 KiB. nanoflash erases the sectors of each image, the last one whole,
+The boot ROM of the RP2040 and of the RP2350 erases sectors of 4 KiB. nanoflash erases the sectors of each image, the last one whole,
 and refuses a layout in which another partition starts in that last sector. The boot ROM does not
 tell the size of the flash, so `--erase-all` and the checks use the size of the layout. `connect`
-reports the limit of the boot ROM as `writable_to` (16 MiB by default), and `--erase-all` stops there.
+reports the end of the flash that PICOBOOT can use as `writable_to`, and `--erase-all` stops there. It
+is 16 MiB on the RP2040, and the limit of the boot ROM on the RP2350 (16 MiB by default). `connect`
+also tells the chip from the version of the boot ROM, and an image for the other chip is refused.
 
 After these checks and before the first erase, the backend reads the flash and compares it with
 itself. A chip that repeats itself before the end of the plan is smaller than the layout says, and

@@ -20,8 +20,7 @@ An RP2350 board differs from the other boards in four ways:
   a UF2 file and writes its content through PICOBOOT, then reads the flash back to verify it.
 
 `run` refuses an RP2350 board. The boot ROM has no serial port, so nanoflash cannot watch the
-application. The RP2040 has PICOBOOT too, but nanoflash refuses it: write an RP2040 through its
-drive, see [Flash a UF2 board](flash-a-uf2-board.md).
+application. For the RP2040, see [Flash a Raspberry Pi Pico](flash-an-rp2040-board.md).
 
 ## Write the manifest and the layout
 
@@ -207,8 +206,7 @@ WebAssembly. It takes the same manifest, in JSON, and reads binary, Intel HEX an
 - **One click.** The user puts the board in BOOTSEL mode, clicks and chooses the device. The board
   keeps its USB identity until the end of the flash, so there is no second click.
 - **`detect`.** `detect({ protocol: "picoboot" })` asks the user for a device, by default
-  `2e8a:000f` or `2e8a:0003`. The second one is an RP2040: the error says to write it through its
-  drive.
+  `2e8a:000f` (the RP2350) or `2e8a:0003` (the RP2040).
 - **The options.** `baudRate` is refused: a USB device has none. There is no `read`.
 - **The browsers.** WebUSB exists in Chrome, Edge and Opera, on a secure origin (`https:` or
   `localhost`). Firefox and Safari do not have it: use the command. A page in an iframe needs

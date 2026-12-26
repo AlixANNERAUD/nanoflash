@@ -45,7 +45,7 @@ The backends are:
 | STK500v2 | Arduino Mega 2560 (the wiring bootloader) |
 | AVR109 | Arduino Leonardo, Micro, Pro Micro (Caterina) |
 | USB DFU (DfuSe), over USB | STM32 system bootloader, such as the WeAct Black Pill F411 |
-| PICOBOOT, over USB | Boards with an RP2350, such as the Raspberry Pi Pico 2 |
+| PICOBOOT, over USB | Boards with an RP2040 or an RP2350, such as the Raspberry Pi Pico and the Pico 2 |
 | FLIP v1, over USB | The ATmega16U2 USB bridge of Arduino boards, such as the Mega 2560 Rev3 |
 
 UF2 is a copy of one file to a drive. CMSIS-DAP and Nordic serial DFU come later. See

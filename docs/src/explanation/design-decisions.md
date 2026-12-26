@@ -14,7 +14,7 @@ choices.
   transport trait.
 - Backends, in order: Espressif ROM loader, SAM-BA (with the Arduino dialect of bossac), the
   STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU and
-  PICOBOOT for the RP2350 (both done, in the command and in the browser, checked against a simulator
+  PICOBOOT for the RP2040 and the RP2350 (both done, in the command and in the browser, checked against a simulator
   only), then CMSIS-DAP (in the command only) and Nordic serial DFU. UF2 bootloaders are a copy step, not a backend.
 - Binary, Intel HEX and ELF images for every backend.
 - A `build` feature, so that the `build.rs` of a firmware reads the same layout file: one source of
@@ -98,7 +98,7 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 | Espressif partition table | `md-5` | About 100 lines: 32-byte entries and the MD5 row. `esp-idf-part` (needs `std`, `regex`, `deku`) is a test-only dependency that reads the output back. |
 | MBR | `mbrman` (optional, feature `table-mbr`): the header and entry structures and the byte layout of the 512-byte record | About 130 lines: the choice of the entries, the checks and the CHS and LBA values. A test reads the output back with `mbrman`. |
 | USB DFU | `dfu-core` as a test-only reference, not at run time (see "USB devices" below) | The DFU 1.1 and DfuSe engine in its own `no_std` crate, over the USB transport traits. |
-| PICOBOOT | none: the crates on crates.io need `std` or libusb (see "PICOBOOT" below) | The commands, the recovery after an error and the backend in `nanoflash-picoboot`, over the USB transport traits. The boot ROM of the RP2350 and picotool (BSD-3-Clause) are behaviour references only. |
+| PICOBOOT | none: the crates on crates.io need `std` or libusb (see "PICOBOOT" below) | The commands, the recovery after an error and the backend in `nanoflash-picoboot`, over the USB transport traits. The boot ROMs of the RP2040 and of the RP2350 and picotool (BSD-3-Clause) are behaviour references only. |
 | UF2 | none: `uftwo` is MPL-2.0, its writer needs `std` and its functions can panic; `uf2_block` has one release, from 2020. `uf2-decode` is a test-only dependency that reads our files back. | Encoder, decoder, family table, `INFO_UF2.TXT` reader and drive traits in `nanoflash-uf2`. TinyUF2, the Adafruit nRF52 bootloader and the Pico SDK are behaviour references only. |
 | CMSIS-DAP (later) | `probe-rs` natively; none in the browser | Glue in the command. |
 
@@ -237,26 +237,35 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
 - PICOBOOT is a backend of the `Backend` trait, and the drive of BOOTSEL mode is not used. PICOBOOT
   has an erase, a write, a read and a start of the application, so nanoflash can verify what it
   wrote. The drive has none of these.
-- The RP2350 only. The boot ROM of the RP2040 has other commands to start the application and needs
-  more steps before a write. nanoflash writes an RP2040 through its drive, and the error says so.
+- One backend for the RP2040 and the RP2350: the erase, the write and the read are the same commands.
+  The version of the boot ROM tells the chip. The RP2040 has no `GET_INFO` and no `REBOOT2`: the
+  backend reports no identifier for it, and starts its application with `REBOOT`.
+- The boot ROM of the RP2040 takes every flash address below its RAM, but the flash commands that it
+  sends have 24 bits of address. After 16 MiB an erase or a write does nothing, and the boot ROM says
+  that it is good. The backend stops at 16 MiB.
+- The boot ROM of the RP2040 ends a refused erase as if it were good. The backend checks the sectors
+  and the addresses before the command, and reads the sectors back after it. The check of the images
+  is not enough: `--erase-all` and an erase entry also erase sectors that no image writes.
+- The protocol `uf2` stays for the RP2040. The drive needs no driver on Windows, and an application
+  can start it with a 1200-baud touch.
 - The engine sends `EXIT_XIP` before the first command and after each reset of the interface. The
-  datasheet says that this command does nothing on the RP2350. In the source of the boot ROM it
+  datasheet says that this command does nothing on the RP2350. In the source of both boot ROMs it
   connects the flash again and ends an abort of the flash. The configuration of the device sets this
   abort, and so does `INTERFACE_RESET` while a command is in progress. Until it ends, an erase and a
-  write change nothing and end with `PICOBOOT_OK`, and a read gives zeros.
+  write do nothing or a part of their work and end with `PICOBOOT_OK`, and a read gives zeros.
 - The engine reads the version of the boot ROM before it takes the exclusive access. This access
   makes the drive of the board refuse each write until a release or a reset of the interface, and
-  closing the device does neither. A refused RP2040 must keep its drive, because the error tells the
-  user to use it. `detect_picoboot` releases the access at the end.
+  closing the device does neither. A device that nanoflash does not know keeps its drive.
+  `detect_picoboot` releases the access at the end.
 - The boot ROM does not tell the size of the flash, and the backend reports none. It does not guess
-  one: a wrong size would pass the checks. The layout gives it. `GET_INFO` tells `FLASH_DEVINFO`, the
-  limit of the addresses, which is 16 MiB when nobody wrote it in the OTP memory. The backend reports
+  one: a wrong size would pass the checks. The layout gives it. On the RP2350, `GET_INFO` tells
+  `FLASH_DEVINFO`, the limit of the addresses, which is 16 MiB when nobody wrote it in the OTP memory. The backend reports
   it as `writable_to`, because as a size it would make a `detect` layout grow to 16 MiB.
 - Before the first erase the backend compares the flash with itself, to find a chip that is smaller
   than the plan. It compares 16 sectors at a distance of each power of two. A repeat counts only when
   the same 16 sectors also repeat at each larger power of two up to 16 MiB, so that two slots with
   the same image are not one. Sectors of one repeated byte are no evidence.
-- After a good write the engine sends `REBOOT2` with the type `FLASH_UPDATE` and the lowest address
+- After a good write to an RP2350, the engine sends `REBOOT2` with the type `FLASH_UPDATE` and the lowest address
   that it wrote, as the drive of the boot ROM does. With the type `NORMAL`, a chip with two slots
   could start the old one. The address of no slot gives a normal start. After an error, or when
   nothing was written, the type is `NORMAL`.
@@ -265,7 +274,7 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
   command again, at most 3 times in all, only when the status does not tell a failure. Each command
   that it repeats gives the same result when it runs twice. A browser cannot cancel a transfer that
   passed its timeout, and that transfer would take the end of the next try: the engine then stops at
-  the first timeout. `REBOOT2` is sent once.
+  the first timeout. `REBOOT` and `REBOOT2` are sent once.
 - The transports send no `SET_INTERFACE` for an interface that has one alternate setting. USB 2.0
   (9.4.10) allows a device to stall this request, and the boot ROM of the RP2350 does. Linux ignores
   the stall, and other hosts can report it.

@@ -30,10 +30,10 @@ No feature is enabled by default. Every feature only adds code.
 | `elf` | Reading the loadable segments of ELF images, over the `object` crate. Implies `flash`. | no |
 | `uf2` | The UF2 file format: an encoder and a decoder for UF2 files, the table of chip families, the information file of a UF2 bootloader and the traits of its drive. Image preparation reads UF2 images. Implies `flash`. | no |
 | `dfu` | The USB DFU engine (DFU 1.1 and DfuSe) and the orchestration over a USB device: `flash_usb`, `read_usb` and `detect_usb`. Implies `flash`. | no |
-| `picoboot` | The PICOBOOT backend of the RP2350 and its orchestration over a USB device: `flash_usb`, `read_usb`, `detect_usb` and `detect_picoboot`. UF2 images also need `uf2`. Implies `flash`. | no |
+| `picoboot` | The PICOBOOT backend of the RP2040 and the RP2350 and its orchestration over a USB device: `flash_usb`, `read_usb`, `detect_usb` and `detect_picoboot`. UF2 images also need `uf2`. Implies `flash`. | no |
 | `flip` | The FLIP v1 backend of Atmel AVR USB bridges, the ATmega16U2, and its orchestration over a USB device: `flash_usb`, `read_usb`, `detect_usb` and `detect_flip`. Implies `flash`. | no |
 | `session` | Scripted serial sessions: send text, wait for a regular expression with a time limit, answer a prompt when the device is quiet. | no |
-| `testing` | Transcript replay and recording transports, and `MemorySource`. With `dfu`, the simulator of a DFU device. With `picoboot`, the simulator of the boot ROM of an RP2350. With `flip`, the simulator of an ATmega16U2 in FLIP DFU mode. With `session`, a fake device on a virtual clock. | no |
+| `testing` | Transcript replay and recording transports, and `MemorySource`. With `dfu`, the simulator of a DFU device. With `picoboot`, the simulator of the boot ROM of an RP2040 or an RP2350. With `flip`, the simulator of an ATmega16U2 in FLIP DFU mode. With `session`, a fake device on a virtual clock. | no |
 | `native` | The host serial port over the `serialport` crate, and port listing. | yes |
 | `native-usb` | The USB transport of the host over the `nusb` crate (control and bulk transfers), and device listing. | yes |
 | `web` | The serial port of the browser over Web Serial, through hand-written `wasm-bindgen` bindings, without `web-sys`. No `web_sys_unstable_apis` flag is needed downstream. | no |

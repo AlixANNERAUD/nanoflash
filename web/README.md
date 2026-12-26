@@ -11,7 +11,8 @@ It lays out the flash of a board and writes `.bin` or Intel HEX (`.hex`) images 
 - the Arduino Uno, Nano and Pro Mini over STK500v1, the Mega 2560 over STK500v2, and the Leonardo,
   Micro and Pro Micro over AVR109;
 - STM32 boards in their system bootloader (USB DFU, DfuSe) over WebUSB;
-- boards with an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico 2 (PICOBOOT), over WebUSB.
+- the Raspberry Pi Pico (RP2040), the Pico 2 (RP2350) and other boards with these chips in BOOTSEL
+  mode (PICOBOOT), over WebUSB.
   This module also reads UF2 images;
 - the ATmega16U2 USB bridge of Arduino boards in FLIP DFU mode, over WebUSB.
 
