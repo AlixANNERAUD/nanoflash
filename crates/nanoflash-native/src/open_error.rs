@@ -115,6 +115,23 @@ mod tests {
     }
 
     #[test]
+    fn a_port_that_the_host_does_not_list_is_absent() {
+        assert!(!is_listed("nanoflash-missing"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_refused_port_names_its_group_or_a_udev_rule() {
+        // Any file has a group: the test program stands for the port.
+        let path = std::env::current_exe().expect("the path of the test program");
+        let advice = denied(path.to_str().expect("a path in UTF-8"));
+        assert!(
+            advice.contains("usermod -aG") || advice.contains("udev rule"),
+            "{advice}"
+        );
+    }
+
+    #[test]
     fn the_group_of_a_port_is_named() {
         let groups = "root:x:0:\nbroken line\ndialout:x:20:alice\n";
         assert_eq!(group_name(groups, 20).as_deref(), Some("dialout"));
