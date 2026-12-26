@@ -1,7 +1,7 @@
 # A session of the boot ROM of an RP2350 or an RP2040 in BOOTSEL mode (PICOBOOT). Made from the
 # PICOBOOT simulator of nanoflash-testing. Not recorded on hardware: the simulator and the
 # engine agree on it, and nothing tells that a real device answers the same.
-! identity 2e8a:0003 E660C0D1C7432F2E
+! identity 2e8a:0003 E0C9125B0D9B
 > in standard device 06 0200 0000 len 9
 < 09 02 37 00 02 01 00 80 19
 > in standard device 06 0200 0000 len 55
@@ -17,3 +17,9 @@
 > bulk-in 84 len 4
 < 4d 75 01 03
 > bulk-out 03
+> bulk-out 03 0b d1 1f 43 03 00 00 00 01 01 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> bulk-in 84 len 64
+<
+> bulk-out 03 0b d1 1f 43 04 00 00 00 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+> bulk-in 84 len 64
+<

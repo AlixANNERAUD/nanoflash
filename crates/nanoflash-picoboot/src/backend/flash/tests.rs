@@ -8,6 +8,7 @@ use nanoflash_testing::{
 use pollster::block_on;
 
 const FLASH_ERASE: u8 = 0x03;
+const REBOOT: u8 = 0x02;
 const REBOOT2: u8 = 0x0a;
 const READ: u8 = 0x84;
 const WRITE: u8 = 0x05;
@@ -206,6 +207,89 @@ fn reset_to_application_starts_it_and_the_device_leaves() {
     let mut backend = connected(&simulator);
     block_on(Backend::reset_to_application(&mut backend)).unwrap();
     assert!(simulator.application_started());
+}
+
+#[test]
+fn an_rp2040_is_written_checked_and_started_with_reboot() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    simulator.load_flash(0, &vec![0u8; 0x3000]);
+    let mut backend = connected(&simulator);
+    let data = image(5000);
+    let segments = [segment("application", 0, &data)];
+    block_on(backend.write(&segments, &mut ())).unwrap();
+    block_on(backend.verify(&segments, &mut ())).unwrap();
+    let flash = simulator.flash();
+    assert_eq!(flash[..5000], data[..]);
+    assert!(flash[5000..0x2000].iter().all(|byte| *byte == 0xff));
+    assert!(flash[0x2000..0x3000].iter().all(|byte| *byte == 0));
+    block_on(backend.reset_to_application()).unwrap();
+    assert!(simulator.application_started());
+    // The same restart after a write and without one: `dPC` 0 and `dSP` 0, then the delay.
+    let restart = PicobootOperation::Command {
+        id: REBOOT,
+        arguments: [0, 0, 500, 0],
+        transfer: 0,
+    };
+    assert_eq!(simulator.operations().last(), Some(&restart));
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    block_on(connected(&simulator).reset_to_application()).unwrap();
+    assert_eq!(simulator.operations().last(), Some(&restart));
+}
+
+#[test]
+fn an_erase_that_an_rp2040_refuses_without_telling_it_is_an_error() {
+    // The second erase of 64 KiB does nothing, and the boot ROM says that it is good.
+    let fault = PicobootFault::FailAfter {
+        command: FLASH_ERASE,
+        successes: 1,
+        status: 8,
+    };
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040().with_fault(fault));
+    simulator.load_flash(0, &vec![0xff; 0x1_1004]);
+    simulator.load_flash(0x1_1004, &[0x55; 16]);
+    let mut backend = connected(&simulator);
+    let region = Region {
+        offset: 0,
+        size: 0x2_0000,
+    };
+    let error = block_on(backend.erase(region, &mut ())).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    assert!(
+        error
+            .to_string()
+            .starts_with("the flash is not erased at 0x11004"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_rp2040_has_16_mib_of_flash_addresses() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    let mut backend = connected(&simulator);
+    // The boot ROM takes this address, but the erase command of the chip has 24 bits of address.
+    let beyond = Region {
+        offset: CHIP_SELECT,
+        size: SECTOR,
+    };
+    let error = block_on(backend.erase(beyond, &mut ())).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Input);
+    assert!(error.to_string().contains("passes 0x1000000"), "{error}");
+}
+
+#[test]
+fn an_erase_that_an_rp2040_interrupts_is_done_again() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040().with_fault(
+        PicobootFault::Interrupted {
+            command: FLASH_ERASE,
+        },
+    ));
+    simulator.load_flash(0, &[0; 0x2000]);
+    let mut backend = connected(&simulator);
+    let data = image(5000);
+    let segments = [segment("application", 0, &data)];
+    block_on(backend.write(&segments, &mut ())).unwrap();
+    block_on(backend.verify(&segments, &mut ())).unwrap();
+    assert_eq!(simulator.exclusive_access(), 1);
 }
 
 /// The arguments of the last command.

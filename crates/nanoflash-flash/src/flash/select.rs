@@ -85,9 +85,12 @@ pub fn protocol_for_identity(identity: &UsbIdentity) -> Option<Protocol> {
     if (identity.vendor, identity.product) == (0x0483, 0xdf11) {
         return Some(Protocol::Dfu);
     }
-    // The boot ROM of the RP2350 in BOOTSEL mode, with its PICOBOOT interface. The RP2040 has
-    // 0003, and nanoflash writes it through its drive (UF2).
-    if (identity.vendor, identity.product) == (0x2e8a, 0x000f) {
+    // The boot ROM of the RP2040 (0003) and of the RP2350 (000f) in BOOTSEL mode, with its
+    // PICOBOOT interface.
+    if matches!(
+        (identity.vendor, identity.product),
+        (0x2e8a, 0x0003 | 0x000f)
+    ) {
         return Some(Protocol::Picoboot);
     }
     // The FLIP DFU mode of the ATmega16U2. The other Atmel USB bridges are not supported yet.
@@ -440,12 +443,15 @@ path = "a.bin"
         );
         assert_eq!(protocol_for_identity(&identity(0x0483, 0x5740)), None);
         assert_eq!(protocol_for_identity(&identity(0x0483, 0x374b)), None);
-        // The boot ROM of the RP2350 speaks PICOBOOT. The RP2040 is written through its drive.
-        assert_eq!(
-            protocol_for_identity(&identity(0x2e8a, 0x000f)),
-            Some(Protocol::Picoboot)
-        );
-        assert_eq!(protocol_for_identity(&identity(0x2e8a, 0x0003)), None);
+        // The boot ROM of the RP2040 and of the RP2350 speaks PICOBOOT. The serial port of an
+        // application made with the Pico SDK does not.
+        for product in [0x0003, 0x000f] {
+            assert_eq!(
+                protocol_for_identity(&identity(0x2e8a, product)),
+                Some(Protocol::Picoboot)
+            );
+        }
+        assert_eq!(protocol_for_identity(&identity(0x2e8a, 0x000a)), None);
         // The FLIP DFU mode of the ATmega16U2. The other Atmel USB bridges are not supported yet.
         assert_eq!(
             protocol_for_identity(&identity(0x03eb, 0x2fef)),

@@ -130,7 +130,7 @@ enum ProtocolArgument {
     Avr109,
     /// USB DFU: the system bootloader of an STM32, found by its USB identity, not a serial port.
     Dfu,
-    /// PICOBOOT: the USB interface of the boot ROM of an RP2350 in BOOTSEL mode, not a serial port.
+    /// PICOBOOT: the USB interface of the boot ROM of an RP2040 or an RP2350 in BOOTSEL mode, not a serial port.
     Picoboot,
     /// FLIP v1: the DFU bootloader protocol of the ATmega16U2 USB bridge, not a serial port.
     Flip,

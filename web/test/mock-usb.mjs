@@ -26,8 +26,8 @@ function hexNumber(word, line) {
 export const DFU_MODE_INTERFACE = { interfaceClass: 0xfe, interfaceSubclass: 1, interfaceProtocol: 2 };
 
 /**
- * The interfaces of the boot ROM of an RP2350 in BOOTSEL mode: the mass storage of its drive, then
- * PICOBOOT with its two bulk endpoints.
+ * The interfaces of the boot ROM of an RP2040 or an RP2350 in BOOTSEL mode: the mass storage of its
+ * drive, then PICOBOOT with its two bulk endpoints.
  */
 export const BOOTSEL_INTERFACES = [
   { interfaceClass: 0x08, interfaceSubclass: 0x06, interfaceProtocol: 0x50, endpoints: [0x02, 0x81] },

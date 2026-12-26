@@ -38,8 +38,8 @@ pub enum Protocol {
     /// USB DFU 1.1 and its STMicroelectronics extension, DfuSe: the board shows a USB device
     /// with a DFU interface, and the host writes flash with control transfers.
     Dfu,
-    /// PICOBOOT, the USB interface of the boot ROM of the RP2350 in BOOTSEL mode: the host
-    /// erases, writes and reads flash with commands on two bulk endpoints.
+    /// PICOBOOT, the USB interface of the boot ROM of the RP2040 and of the RP2350 in BOOTSEL
+    /// mode: the host erases, writes and reads flash with commands on two bulk endpoints.
     Picoboot,
     /// FLIP v1, the DFU bootloader protocol of Atmel AVR USB bridges such as the ATmega16U2:
     /// the host sends FLIP commands and write frames with class control transfers.
@@ -71,8 +71,8 @@ impl fmt::Display for Protocol {
 /// size of the DfuSe memories that this library knows: 128 bytes on the STM32L0 (RM0377), 256
 /// bytes on the STM32L1, 1 KiB or more on the other STM32 chips. It is a lower bound for the checks
 /// before the connection: the check against the real pages runs after it. A DfuSe memory with a
-/// page under 128 bytes is not covered. The boot ROM of the RP2350 erases sectors of 4 KiB
-/// through PICOBOOT. FLIP has no page erase, only a full chip erase: its unit is the page of 128
+/// page under 128 bytes is not covered. The boot ROM of the RP2040 and of the RP2350 erases
+/// sectors of 4 KiB through PICOBOOT. FLIP has no page erase, only a full chip erase: its unit is the page of 128
 /// bytes that the ATmega16U2 writes, and the backend refuses an erase entry that does not cover
 /// the whole application region.
 ///
@@ -94,7 +94,7 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
 /// addresses reach 64 KiB. FLIP can select another 64 KiB page of a larger chip: this library
 /// does not send that command. The target address of a UF2 block is a 32-bit word. The boot ROM of
 /// the RP2350 takes PICOBOOT flash addresses in the first 32 MiB of the flash window at
-/// 0x10000000.
+/// 0x10000000. The RP2040 has 16 MiB: the check after the connection refuses the rest.
 ///
 /// The match is exhaustive, as the match of [`erase_unit`]. The flash checks and the AVR backend
 /// share this function. It is not a part of the interface of the library.

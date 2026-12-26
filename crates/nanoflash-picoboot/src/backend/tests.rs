@@ -64,17 +64,40 @@ impl Progress for Messages<'_> {
 }
 
 #[test]
-fn an_rp2040_a_device_without_picoboot_and_a_reset_are_refused() {
-    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+fn connect_tells_an_rp2040_by_the_version_of_its_boot_rom() {
+    let mut messages = Vec::new();
+    for (minor, revision) in [(1, "revision B0"), (3, "revision B2"), (9, "boot ROM 1.9")] {
+        let configuration = PicobootConfiguration::rp2040().with_rom_version(1, minor);
+        let simulator = PicobootSimulator::new(configuration);
+        let mut backend = PicobootBackend::new(simulator.device(), None).unwrap();
+        let chip = block_on(backend.connect(&mut Messages(&mut messages))).unwrap();
+        assert_eq!(chip.chip, "rp2040");
+        assert_eq!(chip.flash_size, None);
+        assert_eq!(chip.writable_to, Some(CHIP_SELECT));
+        assert_eq!(
+            messages.pop().unwrap(),
+            alloc::format!(
+                "found an RP2040, {revision}; the boot ROM does not tell the size of the flash"
+            )
+        );
+        // The boot ROM has no `GET_INFO`.
+        assert_eq!(commands(&simulator), [EXIT_XIP, READ, EXCLUSIVE_ACCESS]);
+        assert!(!simulator.drive_is_writable());
+        block_on(backend.release()).unwrap();
+        assert!(simulator.drive_is_writable());
+    }
+}
+
+#[test]
+fn an_unknown_boot_rom_a_device_without_picoboot_and_a_reset_are_refused() {
+    let configuration = PicobootConfiguration::rp2350().with_rom_version(3, 0);
+    let simulator = PicobootSimulator::new(configuration);
     let reset = PicobootBackend::new(simulator.device(), Some(ResetSequence::Touch1200));
     assert!(matches!(reset.err(), Some(Error::UnsupportedReset { .. })));
     let mut backend = PicobootBackend::new(simulator.device(), None).unwrap();
     let error = block_on(backend.connect(&mut ())).unwrap_err();
-    assert!(
-        error.to_string().contains("RP2040 (boot ROM 1.3)"),
-        "{error}"
-    );
-    // The error names the BOOTSEL drive, so the drive must take files.
+    assert!(error.to_string().contains("[4d, 75, 03, 00]"), "{error}");
+    // A device that is refused keeps its drive.
     assert!(simulator.drive_is_writable());
     let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350().without_picoboot());
     let mut backend = PicobootBackend::new(simulator.device(), None).unwrap();

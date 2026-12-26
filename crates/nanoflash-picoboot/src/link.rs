@@ -13,8 +13,8 @@
 //!
 //! A reset of the interface has two effects on the flash. It drops the exclusive access, and it
 //! aborts the flash when a command was in progress (the configuration of the device aborts it
-//! too). The boot ROM then skips each erase and each write and reports success, and a read gives
-//! zeros, until `EXIT_XIP` or `GET_INFO` ends the abort. The first command after a reset thus
+//! too). The boot ROM then does not do the erases and the writes, or does a part of them, and
+//! reports success, and a read gives zeros, until `EXIT_XIP` (or `GET_INFO` on the RP2350) ends the abort. The first command after a reset thus
 //! sends `EXIT_XIP`, and `EXCLUSIVE_ACCESS` when the engine had it.
 
 use alloc::format;

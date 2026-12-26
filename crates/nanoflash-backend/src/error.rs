@@ -1125,7 +1125,7 @@ fn fmt_above_writable_flash(
     } else if cfg!(feature = "picoboot") && *protocol == Protocol::Picoboot {
         write!(
             formatter,
-            "the {what} ends at 0x{end:x}, past 0x{writable_to:x}: the boot ROM of the RP2350 lets PICOBOOT use the flash below 0x{writable_to:x} only, the size that FLASH_DEVINFO in the OTP of the chip gives (16 MiB by default); make it end at 0x{writable_to:x} or below"
+            "the {what} ends at 0x{end:x}, past 0x{writable_to:x}: PICOBOOT reaches the flash below 0x{writable_to:x} only: 16 MiB on the RP2040, and on the RP2350 the size that FLASH_DEVINFO in the OTP of the chip gives (16 MiB by default); make it end at 0x{writable_to:x} or below"
         )
     } else {
         write!(

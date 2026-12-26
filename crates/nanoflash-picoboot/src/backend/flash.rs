@@ -11,14 +11,15 @@ use nanoflash_backend::error::{Error, ErrorClass};
 use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::{Duration, TransportError, UsbDevice};
 
-use super::PicobootBackend;
+use super::{Chip, PicobootBackend};
 use crate::command::Command;
+use crate::device_error;
 
-/// The address of the flash offset 0 in the memory map of the RP2350.
+/// The address of the flash offset 0 in the memory map of the RP2040 and of the RP2350.
 pub const FLASH_BASE: u64 = 0x1000_0000;
 /// The sector that `FLASH_ERASE` erases: images and erase entries start on one.
 pub const SECTOR: u64 = 0x1000;
-/// The flash of one chip select of the RP2350.
+/// The flash of one chip select: all that the RP2040 addresses, and a half for the RP2350.
 pub(super) const CHIP_SELECT: u64 = 16 * 1024 * 1024;
 /// The flash that the RP2350 addresses: two chip selects. The boot ROM lets PICOBOOT use the first
 /// one only, unless the OTP of the chip says more: see `ChipInformation::writable_to`.
@@ -35,11 +36,11 @@ const ERASE_CHUNK: u64 = 0x1_0000;
 /// Any other address, or a chip without a partition table, gives a normal start.
 const REBOOT_NORMAL: u32 = 0;
 const REBOOT_FLASH_UPDATE: u32 = 4;
-/// The delay of `REBOOT2` in milliseconds, the one that picotool uses.
+/// The delay of `REBOOT` and of `REBOOT2` in milliseconds, the one that picotool uses.
 const REBOOT_DELAY: u32 = 500;
 /// The first parameter of a normal start: no partition for the diagnostics.
 const NO_PARTITION: u32 = 0xffff_ffff;
-/// The time after which a device that took `REBOOT2` must be gone.
+/// The time after which a device that took `REBOOT` or `REBOOT2` must be gone.
 const REBOOT_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) fn input_error(message: String) -> Error {
@@ -72,7 +73,7 @@ fn check_end(what: &str, offset: u64, size: u64, limit: u64) -> Result<u64, Erro
         .filter(|end| *end <= limit)
         .ok_or_else(|| {
             input_error(format!(
-                "{what} at 0x{offset:x} ({size} bytes) passes 0x{limit:x}, the end of the flash that the boot ROM lets PICOBOOT use"
+                "{what} at 0x{offset:x} ({size} bytes) passes 0x{limit:x}, the end of the flash that PICOBOOT can use"
             ))
         })
 }
@@ -124,6 +125,9 @@ impl<D: UsbDevice> PicobootBackend<D> {
     /// Erases `region`, whose offset and size are multiples of the sector, in commands of 64 KiB.
     /// It does not check that the flash is as large as the layout says: call
     /// [`PicobootBackend::check_repeat`] first, as `flash_usb` does.
+    ///
+    /// The boot ROM of the RP2040 does not tell that an erase failed: on this chip, the backend reads
+    /// the sectors back after each command, and a byte that is not `0xFF` is an error.
     pub async fn erase(
         &mut self,
         region: Region,
@@ -136,6 +140,9 @@ impl<D: UsbDevice> PicobootBackend<D> {
             let start = address(region.offset + done)?;
             self.command(Command::erase(start, chunk as u32), &[], &mut [])
                 .await?;
+            if self.chip == Chip::Rp2040 {
+                self.check_erased(region.offset + done, chunk).await?;
+            }
             done += chunk;
             progress.report(ProgressEvent {
                 stage: Stage::Erasing,
@@ -143,6 +150,21 @@ impl<D: UsbDevice> PicobootBackend<D> {
                 done,
                 total: region.size,
             });
+        }
+        Ok(())
+    }
+
+    /// Checks that the `size` bytes at `offset`, whole sectors, are erased.
+    async fn check_erased(&mut self, offset: u64, size: u64) -> Result<(), Error> {
+        for sector in (offset..offset + size).step_by(CHUNK) {
+            let mut buffer = [0u8; CHUNK];
+            self.read_into(sector, &mut buffer).await?;
+            if let Some(index) = buffer.iter().position(|byte| *byte != 0xff) {
+                return Err(device_error(format!(
+                    "the flash is not erased at 0x{:x} after the PICOBOOT command FLASH_ERASE, and the boot ROM of the RP2040 does not tell why: the flash chip can have a write protection",
+                    sector + index as u64
+                )));
+            }
         }
         Ok(())
     }
@@ -269,7 +291,8 @@ impl<D: UsbDevice> PicobootBackend<D> {
         Ok(())
     }
 
-    /// Starts the application with `REBOOT2`, as an update of the flash when the session wrote it.
+    /// Starts the application: with `REBOOT` on the RP2040, and with `REBOOT2` on the RP2350, as an
+    /// update of the flash when the session wrote it.
     ///
     /// The device leaves the bus. It may leave before the host sees the end of the command: that is
     /// not an error, but a device that still answers one second later did not start the
@@ -278,11 +301,14 @@ impl<D: UsbDevice> PicobootBackend<D> {
         let mut link = self.link.take().ok_or(Error::NotConnected {
             protocol: Protocol::Picoboot,
         })?;
-        let command = match self.updated {
-            Some(offset) => {
+        let command = match (self.chip, self.updated) {
+            (Chip::Rp2040, _) => Command::reboot(REBOOT_DELAY),
+            (Chip::Rp2350, Some(offset)) => {
                 Command::reboot2(REBOOT_FLASH_UPDATE, REBOOT_DELAY, [address(offset)?, 0])
             }
-            None => Command::reboot2(REBOOT_NORMAL, REBOOT_DELAY, [NO_PARTITION, 0]),
+            (Chip::Rp2350, None) => {
+                Command::reboot2(REBOOT_NORMAL, REBOOT_DELAY, [NO_PARTITION, 0])
+            }
         };
         let device = &mut self.device;
         let error = match link.send(device, &command, &[], &mut []).await {

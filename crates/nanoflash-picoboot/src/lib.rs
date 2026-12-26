@@ -1,8 +1,9 @@
 // Commands, values and sequences from the "USB PICOBOOT interface" section of the RP2350 datasheet
-// and from observing the boot ROM sources of pico-bootrom-rp2350 and picotool (BSD-3-Clause);
-// behaviour references only, no code is taken from them.
+// and from observing the boot ROM sources of pico-bootrom-rp2040, pico-bootrom-rp2350 and picotool
+// (BSD-3-Clause); behaviour references only, no code is taken from them.
 
-//! The PICOBOOT backend: the USB interface of the boot ROM of the RP2350 in BOOTSEL mode.
+//! The PICOBOOT backend: the USB interface of the boot ROM of the RP2040 and of the RP2350 in
+//! BOOTSEL mode.
 //!
 //! The host sends a command of 32 bytes on a bulk OUT endpoint, then the data of the command in
 //! its direction, then a packet without data in the other direction ends it. The engine is a set
@@ -10,8 +11,9 @@
 //! transfer has a timeout and a bounded length, and every answer of a device is checked: none of
 //! them can make the engine panic.
 //!
-//! The RP2040 also has PICOBOOT, with other commands to start the application. This backend
-//! refuses it: write an RP2040 through its UF2 drive.
+//! The version of the boot ROM tells the chip. The RP2040 starts the application with `REBOOT`,
+//! and the RP2350 with `REBOOT2`. The RP2040 has no `GET_INFO`, and it does not tell that an erase
+//! failed: the engine reads the flash back after each erase of this chip.
 //!
 //! This crate is a part of nanoflash. Use it through the crate `nanoflash` with the feature
 //! `picoboot`, which re-exports it as `nanoflash::picoboot`.

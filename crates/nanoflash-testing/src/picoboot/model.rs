@@ -1,6 +1,8 @@
 // The behaviour follows the "USB PICOBOOT interface" section of the RP2350 datasheet (section
-// 5.6) and the boot ROM sources of `pico-bootrom-rp2350` (`src/nsboot`), which are a behaviour
-// reference only: this file states facts, values and command sequences, and copies no code.
+// 5.6) and the boot ROM sources of `pico-bootrom-rp2350` (`src/nsboot`) and of
+// `pico-bootrom-rp2040` (`bootrom/usb_boot_device.c`, `bootrom/async_task.c`), which are a
+// behaviour reference only: this file states facts, values and command sequences, and copies no
+// code.
 
 //! The model of a PICOBOOT device: its descriptors, the phases of a command, its flash and its
 //! read-only memory.
@@ -16,14 +18,23 @@ use super::{PicobootConfiguration, PicobootFault as Fault, PicobootOperation as 
 
 /// The address of the first byte of flash in the memory map.
 const FLASH_BASE: u32 = 0x1000_0000;
-/// The flash addresses from `FLASH_BASE` that the boot ROM takes: 16 MiB for each chip select.
+/// The flash addresses from `FLASH_BASE` that the boot ROM of the RP2350 takes: 16 MiB for each
+/// chip select.
 const ADDRESSABLE_FLASH: u32 = 32 * 1024 * 1024;
+/// The flash addresses that the boot ROM of the RP2040 takes: all those below its RAM.
+const ADDRESSABLE_FLASH_RP2040: u32 = 0x1000_0000;
+/// The flash that a command with an address of 24 bits reaches. The boot ROM of the RP2040 mixes
+/// the higher bits into the command byte, so an erase or a write after it does not reach its
+/// address. The simulator changes nothing there.
+const COMMAND_ADDRESSES: u32 = 16 * 1024 * 1024;
 /// The sector that `FLASH_ERASE` erases.
 const SECTOR: u32 = 4096;
 /// The page that `WRITE` programs and that a flash `READ` starts on.
 const PAGE: u32 = 256;
 /// The part of the read-only memory that a `READ` may reach.
 const ROM_SIZE: u32 = 0x7e00;
+/// The same part for the RP2040: the end of a `READ` must be below 8 KiB too.
+const ROM_SIZE_RP2040: u32 = 0x1fff;
 /// The size of a packet of the bulk endpoints.
 const PACKET: u16 = 64;
 
@@ -32,6 +43,7 @@ const MAGIC: u32 = 0x431f_d10b;
 
 // The commands.
 const EXCLUSIVE_ACCESS: u8 = 0x01;
+const REBOOT: u8 = 0x02;
 const FLASH_ERASE: u8 = 0x03;
 const READ: u8 = 0x84;
 const WRITE: u8 = 0x05;
@@ -100,12 +112,13 @@ pub(super) struct Model {
     halted_in: bool,
     halted_out: bool,
     phase: Phase,
-    /// A `REBOOT2` waits for the host to read its end.
+    /// A `REBOOT` or a `REBOOT2` waits for the host to read its end.
     reboot: bool,
     /// Whether the input of the flash is held low: the boot ROM aborts the flash when the host
     /// configures the device, and when `INTERFACE_RESET` ends a command in progress. `EXIT_XIP`
     /// and `GET_INFO` end the abort. An aborted flash reads as zeros, and an erase or a write
-    /// changes nothing and ends well.
+    /// changes nothing and ends well. The RP2040 still sends the commands to the chip without
+    /// waiting for it, so that a part of the flash can change: the simulator changes nothing.
     aborted: bool,
     /// The status of the last command: token, status, command, in progress.
     status: (u32, u32, u8, bool),
@@ -147,6 +160,11 @@ impl Model {
             status: (0, OK, 0, false),
             successes: Vec::new(),
         }
+    }
+
+    /// Whether the device is an RP2040: its boot ROM has the major version 1.
+    fn is_rp2040(&self) -> bool {
+        self.configuration.rom_version.0 == 1
     }
 
     /// The number of the PICOBOOT interface: 1 after the mass storage interface, else 0.
@@ -341,6 +359,17 @@ impl Model {
         TransportError::Stall
     }
 
+    /// Ends a command that the boot ROM refuses. The RP2040 does not tell it for a command without
+    /// data: the command ends as if it were good, and does nothing.
+    fn refuse(&mut self, status: u32) -> Result<(), TransportError> {
+        if self.is_rp2040() && !matches!(self.status.2, READ | WRITE) {
+            self.status.3 = false;
+            self.phase = Phase::AcknowledgeIn;
+            return Ok(());
+        }
+        Err(self.fail(status))
+    }
+
     /// Ends the execution of a command that went well.
     fn succeed(&mut self, command: u8, next: Phase) {
         self.count_success(command);
@@ -472,12 +501,13 @@ impl Model {
         let transfer = word(packet, 12);
         let arguments: [u32; 4] = core::array::from_fn(|index| word(packet, 16 + 4 * index));
         self.status = (token, UNKNOWN_COMMAND, id, false);
-        let rp2350 = self.configuration.rom_version.0 >= 2;
+        let rp2040 = self.is_rp2040();
         let expected_size = match id {
             EXCLUSIVE_ACCESS => 1,
             FLASH_ERASE | READ | WRITE => 8,
             EXIT_XIP | ENTER_XIP => 0,
-            REBOOT2 | GET_INFO if rp2350 => 16,
+            REBOOT if rp2040 => 12,
+            REBOOT2 | GET_INFO if !rp2040 => 16,
             _ => return Err(self.fail(UNKNOWN_COMMAND)),
         };
         if size != expected_size {
@@ -491,8 +521,8 @@ impl Model {
         if expected_transfer != Some(transfer) {
             return Err(self.fail(INVALID_TRANSFER_LENGTH));
         }
-        // `REBOOT2` is not a task of the flash: it is never in progress.
-        self.status = (token, OK, id, id != REBOOT2);
+        // `REBOOT` and `REBOOT2` are not tasks of the flash: they are never in progress.
+        self.status = (token, OK, id, !matches!(id, REBOOT | REBOOT2));
         if matches!(id, EXIT_XIP | GET_INFO) {
             self.aborted = false;
         }
@@ -510,7 +540,7 @@ impl Model {
             return Err(TransportError::Disconnected);
         }
         if let Some(status) = self.injected_failure(id) {
-            return Err(self.fail(status));
+            return self.refuse(status);
         }
         match id {
             EXCLUSIVE_ACCESS => {
@@ -530,10 +560,14 @@ impl Model {
                     return self.write(arguments[0], &[]);
                 }
             }
-            REBOOT2 => {
-                // Only the types `NORMAL` and `FLASH_UPDATE`, which start the application, are
-                // simulated.
-                if !matches!(arguments[0] & 0x0f, 0 | 4) {
+            REBOOT | REBOOT2 => {
+                // Only the restarts that start the application from flash are simulated: `REBOOT`
+                // at the address 0, and `REBOOT2` of the types `NORMAL` and `FLASH_UPDATE`.
+                let starts = match id {
+                    REBOOT => arguments[0] == 0,
+                    _ => matches!(arguments[0] & 0x0f, 0 | 4),
+                };
+                if !starts {
                     return Err(self.fail(NOT_PERMITTED));
                 }
                 self.reboot = true;
@@ -552,18 +586,27 @@ impl Model {
         Ok(())
     }
 
-    /// The flash offset of `address` when the `size` bytes from it are in the 32 MiB that the boot
+    /// The flash offset of `address` when the `size` bytes from it are in the range that the boot
     /// ROM takes as flash addresses.
     fn flash_offset(&self, address: u32, size: u32) -> Option<u32> {
         let offset = address.checked_sub(FLASH_BASE)?;
         let end = offset.checked_add(size)?;
-        (end <= ADDRESSABLE_FLASH).then_some(offset)
+        let limit = if self.is_rp2040() {
+            ADDRESSABLE_FLASH_RP2040
+        } else {
+            ADDRESSABLE_FLASH
+        };
+        (end <= limit).then_some(offset)
     }
 
     /// Whether the flash device information has the flash offset `offset`: bits 11 to 8 give the
     /// size of the first chip select, bits 15 to 12 the size of the second one, at 16 MiB. The
-    /// size is 4 KiB shifted left by the value, and 0 means no device.
+    /// size is 4 KiB shifted left by the value, and 0 means no device. The RP2040 has no such
+    /// information and no such check.
     fn is_in_bounds(&self, offset: u32) -> bool {
+        if self.is_rp2040() {
+            return true;
+        }
         let information = u32::from(self.configuration.flash_device_information);
         let size = |shift: u32| match (information >> shift) & 0x0f {
             0 => 0,
@@ -576,6 +619,11 @@ impl Model {
         }
     }
 
+    /// Whether an erase or a write at `offset` reaches its address.
+    fn reaches(&self, offset: u32) -> bool {
+        !self.is_rp2040() || offset < COMMAND_ADDRESSES
+    }
+
     /// The page of flash at `offset`. The chip ignores the bits of an address above its size, so
     /// an offset after its end reaches the chip from its start again.
     fn page(&mut self, offset: u32) -> Option<&mut [u8]> {
@@ -586,10 +634,10 @@ impl Model {
     /// Erases one sector after the other: the sectors before one that is out of bounds are erased.
     fn erase(&mut self, address: u32, size: u32) -> Result<(), TransportError> {
         if !address.is_multiple_of(SECTOR) || !size.is_multiple_of(SECTOR) {
-            return Err(self.fail(BAD_ALIGNMENT));
+            return self.refuse(BAD_ALIGNMENT);
         }
         let Some(start) = self.flash_offset(address, size) else {
-            return Err(self.fail(INVALID_ADDRESS));
+            return self.refuse(INVALID_ADDRESS);
         };
         let stop = self.interruption(FLASH_ERASE, size);
         for (index, offset) in (0..).zip((start..start + size).step_by(PAGE as usize)) {
@@ -600,7 +648,7 @@ impl Model {
             if !self.is_in_bounds(offset) {
                 return Err(self.fail(NOT_PERMITTED));
             }
-            if self.aborted {
+            if self.aborted || !self.reaches(offset) {
                 continue;
             }
             if let Some(page) = self.page(offset) {
@@ -630,7 +678,7 @@ impl Model {
             if !self.is_in_bounds(offset) {
                 return Err(self.fail(NOT_PERMITTED));
             }
-            if self.aborted {
+            if self.aborted || !self.reaches(offset) {
                 continue;
             }
             for (index, byte) in self.page(offset).into_iter().flatten().enumerate() {
@@ -644,6 +692,11 @@ impl Model {
 
     fn read(&mut self, address: u32, size: u32) -> Result<(), TransportError> {
         let mut data = Vec::new();
+        let rom_size = if self.is_rp2040() {
+            ROM_SIZE_RP2040
+        } else {
+            ROM_SIZE
+        };
         if let Some(start) = self.flash_offset(address, size) {
             if !address.is_multiple_of(PAGE) {
                 return Err(self.fail(BAD_ALIGNMENT));
@@ -657,7 +710,7 @@ impl Model {
                 data.extend(page.map(|byte| if aborted { 0 } else { *byte }));
             }
             data.truncate(size as usize);
-        } else if address.checked_add(size).is_some_and(|end| end <= ROM_SIZE) {
+        } else if address.checked_add(size).is_some_and(|end| end <= rom_size) {
             let rom = self.rom();
             data.extend((address..address + size).map(|at| rom.get(at as usize).unwrap_or(&0)));
         } else {

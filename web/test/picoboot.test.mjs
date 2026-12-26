@@ -136,11 +136,23 @@ test("detects an RP2350 that the user chose, and leaves it in BOOTSEL mode", asy
   mock.finish();
 });
 
-test("an RP2040 is refused, with the way to write it", async () => {
+test("detects an RP2040", async () => {
   const mock = bootsel("rp2040-detect");
-  const error = await rejection(detect({ protocol: "picoboot", device: mock.device }));
-  assert.equal(error.errorClass, "device");
-  assert.match(error.message, /RP2040.*uf2/);
+  const chip = await detect({ protocol: "picoboot", device: mock.device });
+  assert.equal(chip.chip, "rp2040");
+  assert.equal(chip.flashSize, null);
+  assert.equal(chip.writableTo, 0x100_0000);
+  mock.finish();
+});
+
+test("flashes, verifies and starts the application of an RP2040", async () => {
+  const { flash } = await loadModule("picoboot");
+  const mock = bootsel("rp2040-flash");
+  const manifest = repositoryFile(`${TESTS}/boards/rp2040-picoboot.json`);
+  const report = await flash(manifest, mock.device, FLASH_OPTIONS, boardFile, () => {});
+  assert.equal(report.verified, true);
+  assert.equal(report.chip.chip, "rp2040");
+  assert.deepEqual(report.warnings, []);
   mock.finish();
 });
 

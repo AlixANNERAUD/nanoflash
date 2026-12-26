@@ -154,12 +154,32 @@ fn detect_replays_a_picoboot_transcript() {
 }
 
 #[test]
-fn detect_refuses_an_rp2040_and_names_its_drive() {
+fn detect_tells_an_rp2040() {
     let output = detect(&["--protocol", "picoboot"], "rp2040-detect.txt");
     let stderr = text(&output.stderr);
-    assert_eq!(output.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("RP2040"), "{stderr}");
-    assert!(stderr.contains("uf2"), "{stderr}");
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("found an RP2040, revision B2"), "{stderr}");
+    assert_eq!(
+        text(&output.stdout),
+        "protocol picoboot\nchip rp2040\nflash unknown\nwritable to 0x1000000\nusb 2e8a:0003\n"
+    );
+}
+
+#[test]
+fn an_rp2040_board_is_flashed_from_its_manifest() {
+    let manifest = repository("crates/nanoflash/tests/boards/rp2040-picoboot.json");
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--replay",
+        path_text(&transcript("rp2040-flash.txt")),
+    ]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "flashed pico (rp2040, unknown flash size)\n  0x0  application  300 B\nverified\n"
+    );
 }
 
 #[test]
