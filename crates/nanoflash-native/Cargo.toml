@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-native"
-version = "0.3.2"
+version = "0.3.3"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -21,9 +21,9 @@ uf2 = ["dep:nanoflash-uf2"]
 all-features = true
 
 [dependencies]
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.2" }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.3" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
-nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.2", optional = true }
+nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.3", optional = true }
 serialport = { version = "4.10", default-features = false }
 
 [lints]
