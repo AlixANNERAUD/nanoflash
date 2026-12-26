@@ -181,10 +181,11 @@ and resets into the application with the jump command. The same rules for `--usb
 `--no-stub` and `run` apply. `--erase-all` is limited to the application region and never touches
 the bootloader. See [Flash an ATmega16U2](../how-to/flash-an-atmega16u2.md).
 
-On an RP2350 board (the protocol `picoboot`), `flash` also writes through the USB device, and the
+On an RP2040 or RP2350 board (the protocol `picoboot`), `flash` also writes through the USB device, and the
 rules above for the options, the manifest, `run`, `--record` and `--replay` are the same. It erases
 the sectors of each image, writes and reads back its pages, and starts the application.
-`--erase-all` erases the flash that the layout describes. See [Flash an RP2350
+`--erase-all` erases the flash that the layout describes. See [Flash a Raspberry Pi
+Pico](../how-to/flash-an-rp2040-board.md) and [Flash an RP2350
 board](../how-to/flash-an-rp2350-board.md).
 
 ## `nanoflash read`
@@ -238,7 +239,7 @@ Connects to a device and tells what chip it is.
 | Option | Meaning |
 | --- | --- |
 | `--port <port>` | The serial port. Required, unless `--usb-device`, `--protocol dfu`, `--protocol picoboot`, `--protocol flip` or `--replay` is given. |
-| `--usb-device <device>` | The USB device of the protocol `dfu`, `picoboot` or `flip`, as for `flash`. By default `--protocol dfu` looks for the only device `0483:df11`, `--protocol picoboot` for the only device `2e8a:000f` or `2e8a:0003` (an RP2040, which it refuses with the way to write it), and `--protocol flip` for the only device `03eb:2fef`. |
+| `--usb-device <device>` | The USB device of the protocol `dfu`, `picoboot` or `flip`, as for `flash`. By default `--protocol dfu` looks for the only device `0483:df11`, `--protocol picoboot` for the only device `2e8a:000f` (an RP2350) or `2e8a:0003` (an RP2040), and `--protocol flip` for the only device `03eb:2fef`. |
 | `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `dfu`, `picoboot` or `flip`, when the USB identity of the device does not tell. `dfu`, `picoboot` and `flip` make `detect` look for a USB device, not a serial port. `--replay` of a USB transcript also takes the USB path, without `--protocol`. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
@@ -259,8 +260,8 @@ the size of the memory named `Flash`. There is no line `secure download mode`. `
 DFU device into its application only when it detached the application to identify it: a board in
 the DFU mode stays in the DFU mode. On an ATmega16U2 in FLIP mode the chip is `atmega16u2`, the
 flash is 16 KiB, `writable to` is `0x3000`, there is no line `secure download mode`, and the board
-stays in FLIP DFU mode. On an RP2350 the flash size is `unknown`, `writable to` is the
-limit of the boot ROM, there is no line `secure download mode`, and the board stays in BOOTSEL mode
+stays in FLIP DFU mode. On an RP2040 or an RP2350 the flash size is `unknown`,
+`writable to` is the end of the flash that PICOBOOT can use, there is no line `secure download mode`, and the board stays in BOOTSEL mode
 with a drive that takes files.
 
 ## `nanoflash image build`

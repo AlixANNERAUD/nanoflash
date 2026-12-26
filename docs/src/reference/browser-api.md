@@ -25,7 +25,7 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 `protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"`, `"avr109"`, `"dfu"`,
 `"picoboot"` or `"flip"`. The three AVR protocols share the `avr` module. The first five protocols
 talk to a serial port over Web Serial. `dfu` (the system bootloader of an STM32 chip), `picoboot`
-(the boot ROM of an RP2350) and `flip` (FLIP v1, the DFU bootloader of an ATmega16U2 USB bridge)
+(the boot ROM of an RP2040 or an RP2350) and `flip` (FLIP v1, the DFU bootloader of an ATmega16U2 USB bridge)
 talk to a USB device over WebUSB, and the modules with these names take a `USBDevice` where the
 other modules take a `SerialPort`.
 
@@ -88,11 +88,11 @@ See [Errors and warnings](errors.md#warnings) for their meaning.
 | --- | --- |
 | `protocol` | The protocol. |
 | `chip` | The chip, such as `esp32-s3`. A DFU device cannot tell its chip: it is the chip that the manifest names for a flash, and `stm32` for `detect`. |
-| `flashSize` | The flash size in bytes, or `null` when the chip does not tell, as the RP2350. |
+| `flashSize` | The flash size in bytes, or `null` when the chip does not tell, as the RP2040 and the RP2350. |
 | `secureDownloadMode` | Whether an Espressif chip is in secure download mode. |
 | `usb` | `{ vendor, product, serialNumber }`, or `null`. |
 | `writableFrom` | The lowest offset that the bootloader writes, when it protects the flash below it: `0x10000` on the Nano 33 BLE, `0x2000` on the SAMD21 boards. Nothing below it is written or erased. |
-| `writableTo` | The end of the flash that the bootloader writes, where an AVR bootloader starts: `0x7e00` on an Uno. On an RP2350, the limit of the boot ROM (`0x1000000` by default). Nothing at or above it is written. |
+| `writableTo` | The end of the flash that the bootloader writes, where an AVR bootloader starts: `0x7e00` on an Uno. On an RP2040, `0x1000000`. On an RP2350, the limit of the boot ROM (`0x1000000` by default). Nothing at or above it is written. |
 | `erasesToEnd` | Whether the bootloader erases from an offset to the end of flash (SAMD21). |
 
 ## `LayoutReport`

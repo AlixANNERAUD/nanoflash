@@ -1,0 +1,20 @@
+# The flash of a Raspberry Pi Pico: 2 MiB. The boot ROM of the RP2040 erases sectors of 4 KiB, so
+# every partition starts and ends on a sector boundary.
+[flash]
+size = "2 MiB"
+alignment = "4 KiB"
+# The flash starts at 0x10000000 in the memory map of the RP2040, and nanoflash refuses a layout
+# with another base address.
+base-address = 0x1000_0000
+
+# The first 256 bytes of the application are the second stage bootloader, with its checksum.
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "1536 KiB"
+
+[[partition]]
+name = "storage"
+role = "storage"
+size = "512 KiB"

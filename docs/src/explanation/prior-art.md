@@ -256,7 +256,7 @@ in [`src/const.ts`](https://github.com/esphome/esp-web-tools/blob/main/src/const
 | dfu-core | MIT OR Apache-2.0 | dependency |
 | microsoft/uf2 | MIT | specification and family identifiers |
 | pico-sdk | BSD-3-Clause | family identifiers (cross-check) |
-| pico-bootrom-rp2350, picotool | BSD-3-Clause | behaviour reference for PICOBOOT, no code ported |
+| pico-bootrom-rp2040, pico-bootrom-rp2350, picotool | BSD-3-Clause | behaviour reference for PICOBOOT, no code ported |
 | probe-rs | MIT OR Apache-2.0 | dependency (later) |
 | DAPjs | MIT | **not used** |
 | serialport | MPL-2.0 | dependency only |

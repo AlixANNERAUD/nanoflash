@@ -9,9 +9,9 @@ byte.
 It flashes the ESP32 family (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C5, ESP32-C6,
 ESP32-H2, ESP32-P4) through the Espressif ROM loader, the Arduino Nano 33 BLE and the Arduino SAMD21
 boards through SAM-BA, and Arduino's AVR boards (Uno, Nano, Pro Mini, Mega 2560, Leonardo, Micro,
-Pro Micro) through their STK500v1, STK500v2 and AVR109 bootloaders. It flashes STM32 boards over USB DFU and
-RP2350 boards, such as the Raspberry Pi Pico 2, over PICOBOOT: both are checked against a simulator
-only, not on a board. It flashes the ATmega16U2 USB bridge of Arduino boards over FLIP, and writes UF2
+Pro Micro) through their STK500v1, STK500v2 and AVR109 bootloaders. It flashes STM32 boards over USB DFU, and
+the Raspberry Pi Pico (RP2040), the Pico 2 (RP2350) and other boards with these chips over PICOBOOT:
+both protocols are checked against a simulator only, not on a board. It flashes the ATmega16U2 USB bridge of Arduino boards over FLIP, and writes UF2
 files to boards that show a drive.
 
 ## What it does
@@ -47,7 +47,7 @@ files to boards that show a drive.
   hook of the caller.
 - It is not a debugger. Debug probes (CMSIS-DAP) come later.
 - It does not flash from Safari, which implements neither Web Serial nor WebUSB, and it does not
-  flash USB boards (STM32, RP2350, ATmega16U2) from Firefox, which has no WebUSB. Use the command there.
+  flash USB boards (STM32, RP2040, RP2350, ATmega16U2) from Firefox, which has no WebUSB. Use the command there.
 - It does not patch the Espressif bootloader header or initialise `otadata`.
 
 ## How this guide is organized

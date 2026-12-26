@@ -17,6 +17,7 @@
 - [Flash a board](how-to/flash-a-board.md)
 - [Flash a UF2 board](how-to/flash-a-uf2-board.md)
 - [Flash a DFU board](how-to/flash-a-dfu-board.md)
+- [Flash a Raspberry Pi Pico (RP2040)](how-to/flash-an-rp2040-board.md)
 - [Flash an RP2350 board](how-to/flash-an-rp2350-board.md)
 - [Flash an ATmega16U2](how-to/flash-an-atmega16u2.md)
 - [Erase the flash](how-to/erase-the-flash.md)

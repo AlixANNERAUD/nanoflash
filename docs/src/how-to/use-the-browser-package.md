@@ -1,8 +1,8 @@
 # Use the browser package
 
 The npm package `nanoflash` flashes boards from a web page over Web Serial, and over WebUSB for
-STM32 boards in their DFU bootloader, RP2350 boards in BOOTSEL mode and ATmega16U2 USB bridges in
-FLIP DFU mode. It is the Rust library compiled to WebAssembly, behind a TypeScript API with no
+STM32 boards in their DFU bootloader, RP2040 and RP2350 boards in BOOTSEL mode and ATmega16U2 USB
+bridges in FLIP DFU mode. It is the Rust library compiled to WebAssembly, behind a TypeScript API with no
 runtime dependency. Every export is in
 [Browser API](../reference/browser-api.md).
 
@@ -14,7 +14,8 @@ runtime dependency. Every export is in
 - `isSupported()` (or `isSupported("serial")`) tells whether the browser has Web Serial, and
   `isSupported("usb")` tells whether it has WebUSB. A board with the protocol
   `dfu`, `picoboot` or `flip` uses WebUSB, the other boards use Web Serial. See [Flash a DFU
-  board](flash-a-dfu-board.md#flash-from-the-browser), [Flash an RP2350
+  board](flash-a-dfu-board.md#flash-from-the-browser), [Flash a Raspberry Pi
+  Pico](flash-an-rp2040-board.md#flash-from-the-browser), [Flash an RP2350
   board](flash-an-rp2350-board.md#flash-from-the-browser) and [Flash an ATmega16U2
   over FLIP](flash-an-atmega16u2.md#flash-from-the-browser).
 - The browser reads JSON manifests: nanoflash's (the keys of the TOML manifest, with `board` as an

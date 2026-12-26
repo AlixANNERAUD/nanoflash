@@ -89,10 +89,11 @@ transcript is one such read.
   the native USB transport and a real kernel (the script `hardware/usb-gadget/run.sh`, which needs
   root).
 - **The PICOBOOT simulator** (`PicobootSimulator` in the feature `picoboot` of `nanoflash-testing`), the
-  boot ROM of an RP2350 in memory. It has its own model of the commands, of the flash and of the
+  boot ROM of an RP2040 or an RP2350 in memory. It has its own model of the commands, of the flash and of the
   halts, and it does not depend on the engine. It follows the source of the boot ROM: the abort of the
-  flash, the exclusive access that locks the drive, the limit of `FLASH_DEVINFO`, and an address
-  after the end of the chip that wraps to its start. The transcripts in
+  flash, the exclusive access that locks the drive, the limit of `FLASH_DEVINFO` on the
+  RP2350, the erase that the RP2040 refuses without telling it, and an address after the end of the
+  chip that wraps to its start. The transcripts in
   `crates/nanoflash/tests/transcripts/picoboot` come from it, and their first lines say that they
   were not recorded on hardware. Nobody has tested PICOBOOT on a real board. Set
   `NANOFLASH_UPDATE_TRANSCRIPTS=1` to write them again with
