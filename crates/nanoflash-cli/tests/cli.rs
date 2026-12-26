@@ -657,6 +657,15 @@ fn several_boards_refuse_what_is_for_one_board() {
         "flash",
         "--board",
         path_text(&manifest),
+        "--all-ports",
+        "--port",
+        "/nowhere/a",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
         "--port",
         "/nowhere/a",
         "--port",

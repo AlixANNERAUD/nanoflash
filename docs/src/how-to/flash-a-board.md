@@ -32,7 +32,8 @@ checks what it wrote, and resets the board into its application.
 
 ## Flash several boards at the same time
 
-Give `--port` once for each board:
+Give `--port` once for each board, or `--all-ports` to take every serial port whose USB identity
+suits the board of the manifest:
 
 ```console
 $ nanoflash flash --board boards/esp32-s3.toml --port /dev/ttyUSB0 --port /dev/ttyUSB1
@@ -56,16 +57,27 @@ others. The result of a board is printed when its session ends, and a summary co
 The exit code is the highest one of the failed boards, or 0. With `--json`, the document has one
 entry for each port.
 
+> **Caution.** `--all-ports` writes to each selected board that has the chip of the manifest, also
+> when it is a different product. A USB identity names a bridge or a chip, not your product: every
+> ESP32-S3, ESP32-C3 and ESP32-C6 on USB-Serial-JTAG is `303a:1001`. Unplug the other boards, or
+> pass `--port` for each board. With `--erase-all`, the whole flash of each board is erased.
+
+- **What `--all-ports` takes.** Every port whose USB identity is in `application-devices` or
+  `bootloader-devices` of the board. nanoflash prints the list before it opens the first port. It
+  also resets another device with such an identity, and refuses it before the first erase when its
+  chip is not the one of the board. A converter with two ports, such as an FT2232 or a CP2105, gives
+  two ports with one identity: `--all-ports` takes both, and one of them fails.
 - **Which boards.** Boards with the protocol `espressif`, `stk500v1` or `stk500v2`, and `samba` or
   `avr109` boards with `reset = "none"`. A reset at 1200 baud starts a bootloader with another USB
   identity, which nanoflash cannot tell from the one of another board, so the command refuses it.
   It also refuses USB and UF2 boards.
-- **A board that leaves the bus** fails, because nanoflash cannot tell which port is then its own.
-  Flash such a board alone.
+- **A board that leaves the bus.** When a reset makes the board come back, nanoflash takes the
+  port with the same USB serial number, also on another path. A board without a serial number of
+  its own fails: a port path does not prove which board is behind it. Flash such a board alone.
 - **Ctrl-C** stops all the sessions at once. The results already printed stay. A board whose
   session did not end can be partly written: flash it again.
 
-This is tested with recorded sessions, not yet with several real boards.
+This is tested with recorded sessions and fake ports, not yet with several real boards.
 
 ## Find out what is attached
 
