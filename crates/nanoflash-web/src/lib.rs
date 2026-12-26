@@ -5,8 +5,9 @@
 //! and `detect`, which run that backend over Web Serial. The module with the feature `uf2` has no
 //! backend: it exports `buildUf2`, which builds a UF2 file for the user to copy to the drive of a
 //! UF2 bootloader. The modules with the feature `dfu` (USB DFU, the system bootloader of an STM32
-//! chip) and `picoboot` (the boot ROM of an RP2350) export `flash` and `detect` over WebUSB: they
-//! take a `USBDevice` where the other modules take a `SerialPort`. Values cross as plain JavaScript
+//! chip), `picoboot` (the boot ROM of an RP2350) and `flip` (FLIP v1, the DFU bootloader of an
+//! ATmega16U2 USB bridge) export `flash` and `detect` over WebUSB: they take a `USBDevice` where
+//! the other modules take a `SerialPort`. Values cross as plain JavaScript
 //! objects in the serde form of the library (snake_case fields, kebab-case `kind`). A failure is
 //! thrown as the serde form of a [`nanoflash::Error`] with its `message` (the text to show) and
 //! its `class` (`input`, `device` or `verification`); a malformed argument of these functions is
@@ -149,7 +150,8 @@ pub fn write_layout(
     feature = "avr",
     feature = "uf2",
     feature = "dfu",
-    feature = "picoboot"
+    feature = "picoboot",
+    feature = "flip"
 ))]
 mod source {
     //! Reading the files of a manifest through a JavaScript function.
@@ -221,7 +223,8 @@ mod source {
     feature = "samba",
     feature = "avr",
     feature = "dfu",
-    feature = "picoboot"
+    feature = "picoboot",
+    feature = "flip"
 ))]
 mod session {
     //! What the functions `flash` and `detect` of every backend share: the options, the progress
@@ -414,12 +417,15 @@ mod device {
     }
 }
 
-#[cfg(any(feature = "dfu", feature = "picoboot"))]
+#[cfg(any(feature = "dfu", feature = "picoboot", feature = "flip"))]
 mod usb {
-    //! Flashing and detecting a USB DFU device, or an RP2350 over PICOBOOT, over WebUSB.
+    //! Flashing and detecting a USB DFU device, an RP2350 over PICOBOOT, or an ATmega16U2 over
+    //! FLIP, over WebUSB.
 
     use js_sys::Function;
     use nanoflash::Error;
+    #[cfg(feature = "flip")]
+    use nanoflash::flash::detect_flip;
     #[cfg(feature = "picoboot")]
     use nanoflash::flash::detect_picoboot;
     use nanoflash::flash::{BackendOptions, FlashOptions, Hooks, detect_usb, flash_usb};
@@ -460,7 +466,8 @@ mod usb {
         /// `detect` detaches: `[{"vendor": "0x0483", "product": "0xdf11"}]`.
         bootloader_devices: Vec<DeviceFilter>,
         /// `"picoboot"` finds the interface of the boot ROM of an RP2350 whatever its USB
-        /// identity is. Without a protocol, the USB identity tells it.
+        /// identity is; `"flip"` requires the ATmega16U2 in FLIP DFU mode. Without a protocol,
+        /// the USB identity tells it.
         protocol: Option<Protocol>,
     }
 
@@ -550,6 +557,8 @@ mod usb {
             match options.protocol {
                 #[cfg(feature = "picoboot")]
                 Some(Protocol::Picoboot) => detect_picoboot(opened, &mut progress).await,
+                #[cfg(feature = "flip")]
+                Some(Protocol::Flip) => detect_flip(opened, &mut progress).await,
                 None | Some(Protocol::Dfu) => {
                     detect_usb(opened, &mut provider, &backend, &mut progress).await
                 }

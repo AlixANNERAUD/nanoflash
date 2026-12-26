@@ -90,6 +90,9 @@ partition = "application"
 path = "firmware.hex"
 ```
 
+The browser package uses only `bootloader-devices` for the chooser of a FLIP board, because
+nanoflash cannot detach the application.
+
 FLIP has only a full chip erase of the 12 KiB application region, so an erase entry must cover
 `0x0..0x3000` and images must start at 0 and stay below `0x3000`. See [Flash an
 ATmega16U2](../how-to/flash-an-atmega16u2.md).

@@ -379,14 +379,17 @@ test("prepares an AVR manifest, the arduino and wiring aliases too", async () =>
   assert.deepEqual((await prepare(`${BASE}/aliases.json`)).protocols, ["stk500v1", "stk500v2"]);
 });
 
-test("an unknown protocol names the six", async () => {
+test("an unknown protocol names the supported protocols", async () => {
   const manifest = { board: [{ identifier: "b", protocol: "swd", chip: "rp2040", image: [] }] };
   const served = globalThis.fetch;
   globalThis.fetch = async (input) =>
     String(input) === `${BASE}/unknown-protocol.json` ? new Response(JSON.stringify(manifest)) : served(input);
   const error = await rejection(prepare(`${BASE}/unknown-protocol.json`));
   assert.equal(error.kind, "manifest");
-  assert.match(error.message, /"espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu" or "picoboot", found "swd"/);
+  assert.match(
+    error.message,
+    /"espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu", "picoboot" or "flip", found "swd"/,
+  );
 });
 
 test("flashes an Uno and reports where its bootloader starts", async () => {

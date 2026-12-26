@@ -512,6 +512,18 @@ test("flashes an RP2350 in BOOTSEL mode with the device the user chose", async (
   assert.match(part("message").textContent, /^Done: pico-2 was written and restarted\.$/);
 });
 
+test("flashes an ATmega16U2 over FLIP with the device the user chose", async () => {
+  const mock = mockUsb(repositoryFile("crates/nanoflash/tests/transcripts/flip/atmega16u2-flash.txt"));
+  restoreNavigator = installUsbNavigator(mock.usb);
+  mount("atmega16u2-flip.json");
+  await waitFor("ready");
+  part("button").click();
+  await waitFor("done");
+  mock.finish();
+  assert.deepEqual(mock.requests, [{ filters: [{ vendorId: 0x03eb, productId: 0x2fef }] }]);
+  assert.match(part("message").textContent, /^Done: mega2560-usb-bridge was written and restarted\.$/);
+});
+
 test("a closed device chooser returns to ready", async () => {
   const mock = mockUsb(dfuTranscript("stm32f411-flash"), {
     onRequestDevice: () => {

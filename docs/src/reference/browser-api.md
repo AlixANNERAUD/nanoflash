@@ -10,7 +10,7 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 | --- | --- |
 | `isSupported(transport?): boolean` | Whether the browser has Web Serial (`"serial"`, the default) or WebUSB (`"usb"`). |
 | `prepare(manifestUrl): Promise<Prepared>` | Reads the manifest and starts to load the WebAssembly module. Call it before the click. |
-| `detect({ protocol, port?, device?, devices?, onProgress? }): Promise<ChipInformation>` | Tells what chip the device on a port is. Without `port`, asks the user to choose one. With `protocol: "dfu"` or `"picoboot"`, it takes a USB device (`device`) instead of a port. Without it, it asks the user to choose a device among `devices` (by default the system bootloader of an STM32 chip, `0483:df11`, for `dfu`, and the boot ROM of an RP2350 or an RP2040, `2e8a:000f` or `2e8a:0003`, for `picoboot`). For `dfu`, `devices` is the filter of the chooser and also the list of identities that the backend waits for after a detach (`bootloader-devices`). This is harmless: the backend accepts only a device with an interface in the DFU mode (class `0xFE`, subclass 1, protocol 2), which excludes the application. |
+| `detect({ protocol, port?, device?, devices?, onProgress? }): Promise<ChipInformation>` | Tells what chip the device on a port is. Without `port`, asks the user to choose one. With `protocol: "dfu"`, `"picoboot"` or `"flip"`, it takes a USB device (`device`) instead of a port. Without it, it asks the user to choose a device among `devices` (by default the system bootloader of an STM32 chip, `0483:df11`, for `dfu`; the boot ROM of an RP2350 or an RP2040, `2e8a:000f` or `2e8a:0003`, for `picoboot`; and the FLIP DFU bootloader `03eb:2fef` for `flip`). For `dfu`, `devices` is the filter of the chooser and also the list of identities that the backend waits for after a detach (`bootloader-devices`). This is harmless: the backend accepts only a device with an interface in the DFU mode (class `0xFE`, subclass 1, protocol 2), which excludes the application. |
 | `requestDevice(filters): Promise<UsbDeviceLike>` | Asks the user to choose a USB device with `navigator.usb.requestDevice`. Call it from a click handler, before any other `await`. A closed chooser rejects with `no-device-chosen`. |
 | `requestPort(filters): Promise<SerialPortLike>` | The same for a serial port, with `navigator.serial.requestPort`. |
 | `checkLayout(text, images, name?, options?): Promise<LayoutReport>` | Checks a layout. `images` is a list of `{ partition, size }`. |
@@ -22,11 +22,12 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 | `NanoflashError` | The class of every failure. |
 | `camelize`, `fromWasm` | Helpers that turn the values of the library into the types of the package. |
 
-`protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"`, `"avr109"`, `"dfu"` or
-`"picoboot"`. The three AVR protocols share the `avr` module. The first five protocols talk to a serial port over Web
-Serial. `dfu` (the system bootloader of an STM32 chip) and `picoboot` (the boot ROM of an RP2350) talk
-to a USB device over WebUSB, and the modules with these names take a `USBDevice` where the other
-modules take a `SerialPort`.
+`protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"`, `"avr109"`, `"dfu"`,
+`"picoboot"` or `"flip"`. The three AVR protocols share the `avr` module. The first five protocols
+talk to a serial port over Web Serial. `dfu` (the system bootloader of an STM32 chip), `picoboot`
+(the boot ROM of an RP2350) and `flip` (FLIP v1, the DFU bootloader of an ATmega16U2 USB bridge)
+talk to a USB device over WebUSB, and the modules with these names take a `USBDevice` where the
+other modules take a `SerialPort`.
 
 ## `Prepared`
 
@@ -37,21 +38,21 @@ modules take a `SerialPort`.
 | `transports` | How the boards reach the page: `"serial"`, `"usb"` or both. |
 | `filters` | Filters for `requestPort`: the devices of the boards that have a serial port. Empty when any of those boards lists none. |
 | `bootloaderFilters` | The devices of those boards in their bootloader (`bootloader-devices`). |
-| `usbFilters` | Filters for `requestDevice`: the devices of the boards with the protocol `dfu` or `picoboot`, `{ vendorId, productId? }`. Empty when any of those boards lists none. |
+| `usbFilters` | Filters for `requestDevice`: the devices of the boards with the protocol `dfu`, `picoboot` or `flip`, `{ vendorId, productId? }`. For `flip`, only `bootloader-devices`: nanoflash cannot detach an ATmega16U2 that runs its application. Empty when any of those boards lists none. |
 | `usbBootloaderFilters` | The devices of those boards in their bootloader (`bootloader-devices`). |
 | `promptErase` | Whether to offer to erase the whole flash (`prompt-erase`, `new_install_prompt_erase`). |
-| `flash(options?): Promise<FlashReport>` | Asks the user to choose a port (or a USB device for a board with the protocol `dfu` or `picoboot`), filtered by the devices of the manifest, before its first `await`, then flashes. A manifest with boards of both kinds needs `boardIdentifier`, `port` or `device`: without them the call fails with `transport-required`. |
+| `flash(options?): Promise<FlashReport>` | Asks the user to choose a port (or a USB device for a board with the protocol `dfu`, `picoboot` or `flip`), filtered by the devices of the manifest, before its first `await`, then flashes. A manifest with boards of both kinds needs `boardIdentifier`, `port` or `device`: without them the call fails with `transport-required`. |
 
 ## `FlashOptions`
 
 | Option | Value |
 | --- | --- |
 | `port` | The port to use. Without it, the user is asked to choose one. For a board that has a serial port. |
-| `device` | The USB device to use, a `USBDevice` of WebUSB. Without it, the user is asked to choose one. For a board with the protocol `dfu` or `picoboot`. `port` and `device` together are an error. |
+| `device` | The USB device to use, a `USBDevice` of WebUSB. Without it, the user is asked to choose one. For a board with the protocol `dfu`, `picoboot` or `flip`. `port` and `device` together are an error. |
 | `boardIdentifier` | The board of the manifest to flash. Without it, the board that the chip is. |
 | `eraseAll` | Erase the whole flash first. |
 | `verify` | Read back and check what was written. Default `true`. |
-| `baudRate` | The baud rate to flash at. USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud ([Espressif](supported-boards.md#espressif)). A USB device has none: a board with the protocol `dfu` or `picoboot` refuses it. |
+| `baudRate` | The baud rate to flash at. USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud ([Espressif](supported-boards.md#espressif)). A USB device has none: a board with the protocol `dfu`, `picoboot` or `flip` refuses it. |
 | `onProgress(event)` | Receives a `ProgressEvent`: `stage` (`connecting`, `erasing`, `writing`, `verifying`, `resetting`), `offset`, `done` and `total` in bytes. |
 | `onMessage(text)` | Receives the notes of the library, and the warnings about the flash size. |
 
@@ -185,7 +186,7 @@ esp-web-tools manifest, in JSON.
 | `erase-all` | Erase the whole flash first. Without it, the element offers a checkbox when the manifest asks for it. |
 
 The element asks for the port inside the click, or for the USB device when the manifest has boards
-with the protocol `dfu` or `picoboot`. It shows the progress, the notes of the library,
+with the protocol `dfu`, `picoboot` or `flip`. It shows the progress, the notes of the library,
 the result with what was not verified and every warning, and the errors. A broken module asks the
 user to reload the page. In a browser without Web Serial (or without WebUSB for a board that needs it), it says
 so and points to the `nanoflash` command. When the board comes back in its bootloader under another
@@ -207,6 +208,6 @@ loads: the state is `error` and the error has the kind `transport-required`. Use
 
 The WebAssembly modules ship in `dist/wasm` and are loaded relative to the module that imports them
 (`new URL("...wasm", import.meta.url)`). Each module (`espressif`, `samba`, `avr` for the three
-AVR protocols, `dfu` and `picoboot`) is a separate dynamic import, so a bundler loads only the module of the board that
-is flashed. If your bundler does not copy `.wasm` files that it finds this way, copy
+AVR protocols, `uf2`, `dfu`, `picoboot` and `flip`) is a separate dynamic import, so a bundler loads
+only the module of the board that is flashed. If your bundler does not copy `.wasm` files that it finds this way, copy
 `node_modules/nanoflash/dist/wasm` next to the chunk.

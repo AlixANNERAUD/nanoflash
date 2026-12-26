@@ -12,6 +12,8 @@
     "stm32",
     "rp2350",
     "picoboot",
+    "flip",
+    "atmega16u2",
     "flasher",
     "firmware",
     "microcontroller",

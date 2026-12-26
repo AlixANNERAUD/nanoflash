@@ -22,6 +22,7 @@ const PROTOCOLS: readonly Protocol[] = [
   "avr109",
   "dfu",
   "picoboot",
+  "flip",
 ];
 
 /** The system bootloader of an STM32 chip in DFU mode. */
@@ -36,9 +37,12 @@ const PICO_BOOTLOADERS: readonly UsbDeviceFilter[] = [
   { vendorId: 0x2e8a, productId: 0x0003 },
 ];
 
+/** The FLIP DFU bootloader of an ATmega16U2 USB bridge. */
+const FLIP_BOOTLOADER: UsbDeviceFilter = { vendorId: 0x03eb, productId: 0x2fef };
+
 /** How the board of `protocol` reaches the page: a USB device or a serial port. */
 function transportOf(protocol: Protocol): TransportKind {
-  return protocol === "dfu" || protocol === "picoboot" ? "usb" : "serial";
+  return protocol === "dfu" || protocol === "picoboot" || protocol === "flip" ? "usb" : "serial";
 }
 
 /** The other names a manifest may give a protocol, as Arduino's `boards.txt` does. */
@@ -205,7 +209,7 @@ function read(value: unknown): Reading {
     const protocol = protocolNamed(board["protocol"]);
     if (protocol === undefined) {
       throw manifestError(
-        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu" or "picoboot", found ${JSON.stringify(board["protocol"])}`,
+        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu", "picoboot" or "flip", found ${JSON.stringify(board["protocol"])}`,
       );
     }
     if (!protocols.includes(protocol)) protocols.push(protocol);
@@ -213,10 +217,12 @@ function read(value: unknown): Reading {
     const boot = parseDevices(identifier, "bootloader-devices", board["bootloader-devices"]);
     const reset = board["reset"];
     const usb = transportOf(protocol) === "usb";
+    // nanoflash cannot detach an ATmega16U2 that runs its application.
+    const listed = protocol === "flip" ? [] : own;
     boards.push({
       identifier,
       protocol,
-      devices: [...own, ...boot],
+      devices: [...listed, ...boot],
       // A USB device has no serial bridge in front of it.
       suitsBridge:
         !usb &&
@@ -224,8 +230,8 @@ function read(value: unknown): Reading {
         (reset === undefined || reset === null || reset === "espressif-classic" || reset === "none" || isRecord(reset)),
     });
     if (usb) {
-      if (own.length + boot.length === 0) everyUsbBoardHasDevices = false;
-      usbApplication.push(...own);
+      if (listed.length + boot.length === 0) everyUsbBoardHasDevices = false;
+      usbApplication.push(...listed);
       usbBootloader.push(...boot);
     } else {
       if (own.length + boot.length === 0) everyBoardHasDevices = false;
@@ -483,7 +489,7 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
           throw new NanoflashError(
             "invalid-argument",
             "input",
-            "a USB device has no baud rate: leave baudRate out for a board with the protocol dfu or picoboot",
+            "a USB device has no baud rate: leave baudRate out for a board with the protocol dfu, picoboot or flip",
           );
         }
         // The first await: a click handler loses its user activation after others.
@@ -538,12 +544,13 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
 }
 
 /**
- * Tells what chip the device on a port is, or the USB device (protocols `dfu` and `picoboot`).
+ * Tells what chip the device on a port is, or the USB device (protocols `dfu`, `picoboot` and
+ * `flip`).
  *
  * For a USB device, `device` is the device, else the user is asked to choose one among `devices`:
- * by default the system bootloader of an STM32 chip for `dfu`, and the boot ROM of an RP2350 or an
- * RP2040 for `picoboot`. For `dfu`, `devices` also names, when the device runs an application, the
- * identities it shows in the DFU mode.
+ * by default the system bootloader of an STM32 chip for `dfu`, the boot ROM of an RP2350 or an
+ * RP2040 for `picoboot`, and the FLIP DFU bootloader `03eb:2fef` for `flip`. For `dfu`, `devices`
+ * also names, when the device runs an application, the identities it shows in the DFU mode.
  */
 export async function detect(options: {
   protocol: Protocol;
@@ -556,7 +563,12 @@ export async function detect(options: {
   assertUsable(key);
   if (transportOf(options.protocol) === "usb") {
     const filters =
-      options.devices ?? (options.protocol === "picoboot" ? PICO_BOOTLOADERS : [STM32_BOOTLOADER]);
+      options.devices ??
+      (options.protocol === "picoboot"
+        ? PICO_BOOTLOADERS
+        : options.protocol === "flip"
+          ? [FLIP_BOOTLOADER]
+          : [STM32_BOOTLOADER]);
     const device = options.device ?? (await requestDevice(filters));
     const backend = await loadBackend(options.protocol);
     const chip = await guard(key, [device], () =>

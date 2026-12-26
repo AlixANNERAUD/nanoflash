@@ -15,14 +15,14 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
 | `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Command line and browser (WebUSB). Checked against a simulator only | Read-back, when the device can upload | Binary, Intel HEX, ELF |
 | `picoboot` | `rp2350` | Boards with an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico 2. Command line and browser (WebUSB). Checked against a simulator only, not on a board | Read-back | Binary, Intel HEX, ELF, UF2 |
-| `flip` | `atmega16u2` | Arduino Mega 2560 Rev3 and other ATmega16U2 USB bridges in FLIP DFU mode. Command line only; tested on a board with the Arduino DFU bootloader, the Atmel factory bootloader with the simulator only | Read-back | Binary, Intel HEX, ELF |
+| `flip` | `atmega16u2` | Arduino Mega 2560 Rev3 and other ATmega16U2 USB bridges in FLIP DFU mode. Command line and browser (WebUSB). Tested on a board with the Arduino DFU bootloader, the Atmel factory bootloader with the simulator only | Read-back | Binary, Intel HEX, ELF |
 | `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images: its WebAssembly modules do not have the
-`elf` feature. Its modules `picoboot` and `uf2` also read UF2 images. The ESP8266 is not supported.
+`elf` feature. Its `picoboot` and `uf2` modules also read UF2 images. The ESP8266 is not supported.
 CMSIS-DAP (in the command only) and Nordic serial DFU are planned. The browser package flashes a
-`dfu` board and a `picoboot` board over WebUSB (modules `dfu` and `picoboot`), and reads no flash in
-the browser: the TypeScript API has no `read`. The `flip` protocol is command line only for now.
+`dfu` board, a `picoboot` board and a `flip` board over WebUSB (modules `dfu`, `picoboot` and
+`flip`), and reads no flash in the browser: the TypeScript API has no `read`.
 
 ## Espressif
 
@@ -122,7 +122,13 @@ doc7618 was tested with the simulator only. ATmega8U2 and ATmega32U2 are not sup
   bootloader instead of starting a partly written application, so another `flash` can run without
   finding the RESET pads. When a good flash does not leave the bootloader, the warning
   `reset-failed` tells to unplug the board and plug it in again.
-- **Browser.** The browser package has no FLIP module yet.
+- **Browser.** The module `flip` of the browser package flashes and detects an ATmega16U2 over
+  WebUSB, with the same engine compiled to WebAssembly and the same JSON manifest. The chooser
+  filters only the bootloader device `03eb:2fef`; `application-devices` is not used because
+  nanoflash cannot detach the application. It has no `read`: back up the firmware with the command
+  first. The Node tests replay the hardware transcripts through a mocked `USBDevice`, and the
+  module flashed a test image and restored the official firmware on a Mega 2560 Rev3 ATmega16U2
+  with the Arduino DFU bootloader in a Chromium-based browser.
 
 ## PICOBOOT (RP2350 boot ROM)
 

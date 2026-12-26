@@ -498,7 +498,7 @@ pub async fn detect_usb<U: UsbProvider>(
 
 /// [`detect_usb`] for an ATmega16U2 in FLIP DFU mode. The device stays in the DFU mode.
 #[cfg(feature = "flip")]
-async fn detect_flip<D: UsbDevice>(
+pub async fn detect_flip<D: UsbDevice>(
     device: D,
     progress: &mut dyn Progress,
 ) -> Result<ChipInformation, Error> {

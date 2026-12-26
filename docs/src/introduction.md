@@ -46,7 +46,7 @@ only, not on a board.
   hook of the caller.
 - It is not a debugger. Debug probes (CMSIS-DAP) come later.
 - It does not flash from Safari, which implements neither Web Serial nor WebUSB, and it does not
-  flash USB boards (STM32, RP2350) from Firefox, which has no WebUSB. Use the command there.
+  flash USB boards (STM32, RP2350, ATmega16U2) from Firefox, which has no WebUSB. Use the command there.
 - It does not patch the Espressif bootloader header or initialise `otadata`.
 
 ## How this guide is organized
