@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.3...v0.3.4) - 2026-12-26
+
+### Added
+
+- *(picoboot)* write, check and start the RP2040 ([#81](https://github.com/AlixANNERAUD/nanoflash/pull/81))
+
+### Documentation
+
+- describe the current board families and their tests ([#79](https://github.com/AlixANNERAUD/nanoflash/pull/79))
+- describe the RP2040 over PICOBOOT ([#82](https://github.com/AlixANNERAUD/nanoflash/pull/82))
+
 ## [0.3.3](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.2...v0.3.3) - 2026-12-26
 
 ### Added
