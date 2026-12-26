@@ -200,6 +200,9 @@ first.
 - **Tested.** The Node tests of the package replay the hardware transcripts through a mocked
   `USBDevice`. The module flashed the test image and restored the official firmware on a Mega 2560
   Rev3 ATmega16U2 with the Arduino DFU bootloader in a Chromium-based browser.
+- **The button hint.** When the device chooser closes without a device, `<nanoflash-button>` shows
+  a short hint to enter bootloader mode. Set the `bootloader-hint` attribute to replace or
+  translate the text, or set it to `""` to hide the hint.
 
 ## Record and replay a session
 

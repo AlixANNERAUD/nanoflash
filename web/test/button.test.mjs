@@ -541,6 +541,46 @@ test("a closed device chooser returns to ready", async () => {
   assert.equal(failures.length, 0);
 });
 
+test("shows a bootloader hint when the chooser closes for flip and picoboot", async () => {
+  for (const [manifest, file, options] of [
+    ["atmega16u2-flip.json", "crates/nanoflash/tests/transcripts/flip/atmega16u2-flash.txt", {}],
+    [
+      "rp2350-picoboot.json",
+      "crates/nanoflash/tests/transcripts/picoboot/rp2350-flash.txt",
+      { interfaces: BOOTSEL_INTERFACES },
+    ],
+  ]) {
+    let requests = 0;
+    const mock = mockUsb(repositoryFile(file), {
+      ...options,
+      onRequestDevice: () => {
+        requests += 1;
+        if (requests === 1) throw new DOMException("No device selected.", "NotFoundError");
+        return mock.device;
+      },
+    });
+    restoreNavigator = installUsbNavigator(mock.usb);
+    mount(manifest);
+    const failures = events(element, "nanoflash-error");
+    await waitFor("ready");
+    part("button").click();
+    await until(() => part("message").textContent !== "", "the bootloader hint");
+    assert.equal(state(), "ready");
+    assert.equal(part("message").getAttribute("role"), "status");
+    assert.match(part("message").textContent, /bootloader mode/);
+    assert.equal(failures.length, 0);
+    // The hint disappears at the next click.
+    part("button").click();
+    assert.equal(part("message").textContent, "");
+    await waitFor("done");
+    mock.finish();
+    element.remove();
+    element = null;
+    restoreNavigator();
+    restoreNavigator = null;
+  }
+});
+
 test("asks for the DFU device when the detached application did not show it", async () => {
   // The backend gives the device of the DFU mode 10 s to appear before it says the page has no
   // permission for it; `fastPolls` makes its 40 polls of 250 ms instant. The application has
