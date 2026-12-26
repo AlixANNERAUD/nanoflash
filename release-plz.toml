@@ -80,8 +80,9 @@ git_release_latest = false
 # of nanoflash, which marks the release of the whole library. Without it, every release of the
 # command also releases the library. Tags before v0.1.3 do not contain these crates, and tags
 # before v0.3.0 do not contain nanoflash-uf2, nanoflash-dfu and nanoflash-native-usb. Tags before
-# v0.3.1 do not contain nanoflash-session and nanoflash-web-usb, and tags before v0.3.2 do not
-# contain nanoflash-picoboot. See docs/src/how-to/release-and-publish.md.
+# v0.3.1 do not contain nanoflash-session and nanoflash-web-usb, tags before v0.3.2 do not contain
+# nanoflash-picoboot, and tags before v0.3.3 do not contain nanoflash-flip. See
+# docs/src/how-to/release-and-publish.md.
 [[package]]
 name = "nanoflash-avr"
 version_group = "nanoflash"
@@ -154,12 +155,10 @@ git_tag_enable = false
 git_release_enable = false
 changelog_update = false
 
-# No tag of nanoflash contains this crate yet, so it has no `git_tag_name`: with it, release-plz
-# looks for the crate in the tree of the last tag and stops with `cannot find package`. Add the
-# line after the first tag that contains the crate.
 [[package]]
 name = "nanoflash-flip"
 version_group = "nanoflash"
+git_tag_name = "v{{ version }}"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
