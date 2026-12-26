@@ -71,11 +71,18 @@ fn detect(extra: &[&str], name: &str) -> Output {
 }
 
 #[test]
-fn the_example_board_is_valid() {
+fn the_example_boards_are_valid() {
     let directory = scratch();
-    let manifest = board(directory.path());
-    let output = run(&["layout", "check", "--manifest", path_text(&manifest)]);
-    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    board(directory.path());
+    for name in ["raspberry-pi-pico.toml", "raspberry-pi-pico.layout.toml"] {
+        let source = repository("examples/picoboot-boards").join(name);
+        fs::copy(source, directory.path().join(name)).unwrap();
+    }
+    for name in ["raspberry-pi-pico-2.toml", "raspberry-pi-pico.toml"] {
+        let manifest = directory.path().join(name);
+        let output = run(&["layout", "check", "--manifest", path_text(&manifest)]);
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    }
 }
 
 #[test]

@@ -1,0 +1,21 @@
+# A Raspberry Pi Pico, a board with an RP2040. The boot ROM of the chip speaks PICOBOOT over USB in
+# BOOTSEL mode. Hold the button BOOTSEL while you plug the board in, then release it: the board shows
+# the USB device 2e8a:0003, and a drive that nanoflash does not use here. The example
+# ../uf2-boards/raspberry-pi-pico.toml writes the same board through its drive.
+#
+# The USB identity, the commands and the memory map are those of the source of the boot ROM. They
+# were not checked on a board: nanoflash tests PICOBOOT against a simulator only.
+[[board]]
+identifier = "raspberry-pi-pico"
+name = "Raspberry Pi Pico (RP2040)"
+protocol = "picoboot"
+chip = "rp2040"
+layout = "raspberry-pi-pico.layout.toml"
+# The board is in BOOTSEL mode already: nanoflash cannot start this mode.
+reset = "none"
+bootloader-devices = [{ vendor = 0x2e8a, product = 0x0003 }]
+
+# A binary image, or the .uf2, .elf or .hex file of the build.
+[[board.image]]
+partition = "application"
+path = "firmware.bin"
