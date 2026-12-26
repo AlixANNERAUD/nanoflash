@@ -31,6 +31,15 @@ pub(crate) struct FlashArguments {
     /// The serial port; by default the only one that suits the board. Repeat it to flash several boards at the same time. For a board with a UF2 bootloader it is the port to touch at 1200 baud when the board has the reset "uf2-touch-1200".
     #[arg(long, conflicts_with = "replay")]
     pub(crate) port: Vec<String>,
+    /// Flash every serial port that suits the board, all at the same time, with one result for each.
+    #[arg(
+        long,
+        conflicts_with = "port",
+        conflicts_with = "replay",
+        conflicts_with = "usb_device",
+        conflicts_with = "volume"
+    )]
+    pub(crate) all_ports: bool,
     /// The directory where the system mounted the drive of a UF2 bootloader; by default the FAT drive that has INFO_UF2.TXT.
     #[arg(long, value_name = "DIRECTORY", conflicts_with = "replay")]
     pub(crate) volume: Option<PathBuf>,

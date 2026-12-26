@@ -6,7 +6,7 @@ the serial output of a board. It has these subcommands:
 ```text
 nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <manifest>] [--board-identifier <identifier>] [--flash-size <size>] [--json]
 nanoflash layout write <layout> --format espressif|mbr|linker|constants --output <file> [--flash-size <size>] [--json]
-nanoflash flash [--board <manifest>] [--port <port>]... [--volume <directory>] [--usb-device <device>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
+nanoflash flash [--board <manifest>] [--port <port>]... [--all-ports] [--volume <directory>] [--usb-device <device>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
 nanoflash read [--board <manifest>] [--port <port>] [--usb-device <device>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
 nanoflash detect [--port <port> | --usb-device <device>] [--protocol <protocol>] [--progress <format>] [--json]
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--format binary|uf2] [--fill] [--flash-size <size>] [--json]
@@ -122,6 +122,7 @@ serial ports ([Several boards](#several-boards)).
 | --- | --- |
 | `--board <manifest>` | The board manifest (TOML or JSON). By default the board of the Cargo package. |
 | `--port <port>` | The serial port. By default the only one that suits the board. Repeat it to flash several boards at the same time. For a UF2 board with the reset `uf2-touch-1200`, the port to touch at 1200 baud. |
+| `--all-ports` | Flash every serial port whose USB identity suits the board, all at the same time. Excludes `--port`, `--usb-device` and `--volume`. |
 | `--volume <directory>` | The directory where the system mounted the drive of a UF2 bootloader. It makes `flash` write the images as one UF2 file to that drive. By default, for a manifest whose boards all have the protocol `uf2`, the FAT drive that has `INFO_UF2.TXT`. |
 | `--usb-device <device>` | The USB device of a board with the protocol `dfu`, `picoboot` or `flip`, as `VENDOR:PRODUCT` or `VENDOR:PRODUCT:SERIAL` with the numbers in hexadecimal, such as `0483:df11` or `03eb:2fef`. By default the only USB device that the board lists. When none matches, the error lists the USB devices that the host found. Excludes `--port` and `--volume`. |
 | `--board-identifier <identifier>` | The board of the manifest to flash, when the device cannot tell. By default the one that the Cargo package names. |
@@ -191,7 +192,7 @@ board](../how-to/flash-an-rp2350-board.md).
 
 ### Several boards
 
-With several `--port` options, `flash` runs one session for each port at the same time. See [Flash
+With several `--port` options or with `--all-ports`, `flash` runs one session for each port at the same time. See [Flash
 several boards at the same time](../how-to/flash-a-board.md#flash-several-boards-at-the-same-time)
 for the boards that can do this.
 
@@ -202,6 +203,10 @@ for the boards that can do this.
   With `--json`, a line `<port>: done` or `<port>: error: ...` goes to standard error.
 - With `--progress json`, the end of a session is one line of JSON with the members `port`,
   `stage` (`done` or `failed`), `warnings` and `errors`.
+- With `--all-ports`, a line on standard error names the selected ports before the first session.
+  With `--progress json`, this line is `{"stage": "selected", "ports": [...]}`.
+- `--all-ports` writes to each selected board that has the chip of the manifest, also when it is a
+  different product. The shape of the output is the same when it finds one port.
 - The summary comes after the last session: `<port>: passed` or `<port>: failed` in the order of
   the ports, then `<n> of <m> boards flashed`.
 - With `--json`, the document is `{"ok": <all passed>, "boards": [...]}`. An entry of `boards` is
