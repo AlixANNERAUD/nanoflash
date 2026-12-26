@@ -542,8 +542,12 @@ fn an_rp2040_does_not_tell_that_it_refused_an_erase() {
             assert_eq!(status_code(&mut device).await, 0);
         }
         assert!(simulator.flash()[..8192].iter().all(|byte| *byte == 0x55));
-        // An address after 16 MiB reaches the chip from its start again.
+        // An erase after 16 MiB reaches the chip as another command.
         simple(&mut device, FLASH_ERASE, 8, &words(&[0x1100_0000, 4096]))
+            .await
+            .unwrap();
+        assert!(simulator.flash()[..8192].iter().all(|byte| *byte == 0x55));
+        simple(&mut device, FLASH_ERASE, 8, &words(&[BASE, 4096]))
             .await
             .unwrap();
         // A read tells an address that is wrong.

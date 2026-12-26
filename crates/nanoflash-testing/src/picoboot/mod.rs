@@ -24,8 +24,9 @@
 //! others with `PICOBOOT_NOT_PERMITTED`. An address after the end of the chip wraps to its start.
 //!
 //! The boot ROM of the RP2040 has the major version 1. It has `REBOOT`, and it does not have
-//! `GET_INFO` and `REBOOT2`. It does not tell that it refused an erase: the command ends as if it
-//! were good. The simulator halts both endpoints after a `READ` or a `WRITE` that fails, and the
+//! `GET_INFO` and `REBOOT2`. It does not tell that it refused a command without data, such as an
+//! erase: the command ends as if it were good. It takes the addresses after 16 MiB, where an erase
+//! and a write change nothing. The simulator halts both endpoints after a `READ` or a `WRITE` that fails, and the
 //! boot ROM of the RP2040 halts the endpoint of the data only.
 //!
 //! [`PicobootFault`] lists the failures of a real device: a command that ends with an error
@@ -64,7 +65,8 @@ use model::Model;
 pub enum PicobootFault {
     /// The next command with this identifier ends with this status: the device halts both
     /// endpoints, and the host sees a stall. 4 is `PICOBOOT_INVALID_ADDRESS`, 8 is
-    /// `PICOBOOT_UNKNOWN_ERROR`, 10 is `PICOBOOT_NOT_PERMITTED`.
+    /// `PICOBOOT_UNKNOWN_ERROR`, 10 is `PICOBOOT_NOT_PERMITTED`. On an RP2040, a command without
+    /// data (all except `READ` and `WRITE`) does nothing and ends as if it were good.
     Fail {
         /// `bCmdId`.
         command: u8,

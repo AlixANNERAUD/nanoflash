@@ -21,9 +21,11 @@ const FLASH_BASE: u32 = 0x1000_0000;
 /// The flash addresses from `FLASH_BASE` that the boot ROM of the RP2350 takes: 16 MiB for each
 /// chip select.
 const ADDRESSABLE_FLASH: u32 = 32 * 1024 * 1024;
-/// The flash addresses that the boot ROM of the RP2040 takes: all those below its RAM. The chip
-/// gets the low 24 bits only.
+/// The flash addresses that the boot ROM of the RP2040 takes: all those below its RAM.
 const ADDRESSABLE_FLASH_RP2040: u32 = 0x1000_0000;
+/// The flash that a command with an address of 24 bits reaches. The boot ROM of the RP2040 mixes
+/// the higher bits into the command byte: an erase or a write is then another command.
+const COMMAND_ADDRESSES: u32 = 16 * 1024 * 1024;
 /// The sector that `FLASH_ERASE` erases.
 const SECTOR: u32 = 4096;
 /// The page that `WRITE` programs and that a flash `READ` starts on.
@@ -114,7 +116,8 @@ pub(super) struct Model {
     /// Whether the input of the flash is held low: the boot ROM aborts the flash when the host
     /// configures the device, and when `INTERFACE_RESET` ends a command in progress. `EXIT_XIP`
     /// and `GET_INFO` end the abort. An aborted flash reads as zeros, and an erase or a write
-    /// changes nothing and ends well.
+    /// changes nothing and ends well. The RP2040 still sends the commands to the chip without
+    /// waiting for it, so that a part of the flash can change: the simulator changes nothing.
     aborted: bool,
     /// The status of the last command: token, status, command, in progress.
     status: (u32, u32, u8, bool),
@@ -355,10 +358,10 @@ impl Model {
         TransportError::Stall
     }
 
-    /// Ends a `FLASH_ERASE` that the boot ROM refuses. The RP2040 does not tell it: the command
-    /// ends as if it were good, and the flash does not change.
-    fn refuse_erase(&mut self, status: u32) -> Result<(), TransportError> {
-        if self.is_rp2040() {
+    /// Ends a command that the boot ROM refuses. The RP2040 does not tell it for a command without
+    /// data: the command ends as if it were good, and does nothing.
+    fn refuse(&mut self, status: u32) -> Result<(), TransportError> {
+        if self.is_rp2040() && !matches!(self.status.2, READ | WRITE) {
             self.status.3 = false;
             self.phase = Phase::AcknowledgeIn;
             return Ok(());
@@ -536,7 +539,7 @@ impl Model {
             return Err(TransportError::Disconnected);
         }
         if let Some(status) = self.injected_failure(id) {
-            return Err(self.fail(status));
+            return self.refuse(status);
         }
         match id {
             EXCLUSIVE_ACCESS => {
@@ -615,6 +618,11 @@ impl Model {
         }
     }
 
+    /// Whether an erase or a write at `offset` reaches the chip as such.
+    fn reaches(&self, offset: u32) -> bool {
+        !self.is_rp2040() || offset < COMMAND_ADDRESSES
+    }
+
     /// The page of flash at `offset`. The chip ignores the bits of an address above its size, so
     /// an offset after its end reaches the chip from its start again.
     fn page(&mut self, offset: u32) -> Option<&mut [u8]> {
@@ -625,10 +633,10 @@ impl Model {
     /// Erases one sector after the other: the sectors before one that is out of bounds are erased.
     fn erase(&mut self, address: u32, size: u32) -> Result<(), TransportError> {
         if !address.is_multiple_of(SECTOR) || !size.is_multiple_of(SECTOR) {
-            return self.refuse_erase(BAD_ALIGNMENT);
+            return self.refuse(BAD_ALIGNMENT);
         }
         let Some(start) = self.flash_offset(address, size) else {
-            return self.refuse_erase(INVALID_ADDRESS);
+            return self.refuse(INVALID_ADDRESS);
         };
         let stop = self.interruption(FLASH_ERASE, size);
         for (index, offset) in (0..).zip((start..start + size).step_by(PAGE as usize)) {
@@ -639,7 +647,7 @@ impl Model {
             if !self.is_in_bounds(offset) {
                 return Err(self.fail(NOT_PERMITTED));
             }
-            if self.aborted {
+            if self.aborted || !self.reaches(offset) {
                 continue;
             }
             if let Some(page) = self.page(offset) {
@@ -669,7 +677,7 @@ impl Model {
             if !self.is_in_bounds(offset) {
                 return Err(self.fail(NOT_PERMITTED));
             }
-            if self.aborted {
+            if self.aborted || !self.reaches(offset) {
                 continue;
             }
             for (index, byte) in self.page(offset).into_iter().flatten().enumerate() {

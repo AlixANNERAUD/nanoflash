@@ -13,6 +13,7 @@ use nanoflash_layout::transport::{Duration, TransportError, UsbDevice};
 
 use super::{Chip, PicobootBackend};
 use crate::command::Command;
+use crate::device_error;
 
 /// The address of the flash offset 0 in the memory map of the RP2040 and of the RP2350.
 pub const FLASH_BASE: u64 = 0x1000_0000;
@@ -72,7 +73,7 @@ fn check_end(what: &str, offset: u64, size: u64, limit: u64) -> Result<u64, Erro
         .filter(|end| *end <= limit)
         .ok_or_else(|| {
             input_error(format!(
-                "{what} at 0x{offset:x} ({size} bytes) passes 0x{limit:x}, the end of the flash that the boot ROM lets PICOBOOT use"
+                "{what} at 0x{offset:x} ({size} bytes) passes 0x{limit:x}, the end of the flash that PICOBOOT can use"
             ))
         })
 }
@@ -125,9 +126,8 @@ impl<D: UsbDevice> PicobootBackend<D> {
     /// It does not check that the flash is as large as the layout says: call
     /// [`PicobootBackend::check_repeat`] first, as `flash_usb` does.
     ///
-    /// The boot ROM of the RP2040 does not tell that an erase failed. The checks of the sectors and
-    /// of the limit run before the command, and [`PicobootBackend::verify`] finds a flash that did
-    /// not change.
+    /// The boot ROM of the RP2040 does not tell that an erase failed: on this chip, the backend reads
+    /// the sectors back after each command, and a byte that is not `0xFF` is an error.
     pub async fn erase(
         &mut self,
         region: Region,
@@ -140,6 +140,9 @@ impl<D: UsbDevice> PicobootBackend<D> {
             let start = address(region.offset + done)?;
             self.command(Command::erase(start, chunk as u32), &[], &mut [])
                 .await?;
+            if self.chip == Chip::Rp2040 {
+                self.check_erased(region.offset + done, chunk).await?;
+            }
             done += chunk;
             progress.report(ProgressEvent {
                 stage: Stage::Erasing,
@@ -147,6 +150,21 @@ impl<D: UsbDevice> PicobootBackend<D> {
                 done,
                 total: region.size,
             });
+        }
+        Ok(())
+    }
+
+    /// Checks that the `size` bytes at `offset`, whole sectors, are erased.
+    async fn check_erased(&mut self, offset: u64, size: u64) -> Result<(), Error> {
+        for sector in (offset..offset + size).step_by(CHUNK) {
+            let mut buffer = [0u8; CHUNK];
+            self.read_into(sector, &mut buffer).await?;
+            if let Some(index) = buffer.iter().position(|byte| *byte != 0xff) {
+                return Err(device_error(format!(
+                    "the flash is not erased at 0x{:x} after the PICOBOOT command FLASH_ERASE, and the boot ROM of the RP2040 does not tell why: the flash chip can have a write protection",
+                    sector + index as u64
+                )));
+            }
         }
         Ok(())
     }

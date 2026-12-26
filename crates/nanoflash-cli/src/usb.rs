@@ -259,7 +259,7 @@ fn select_device(
             let found: Vec<UsbDeviceInformation> =
                 several.iter().map(|device| (*device).clone()).collect();
             Err(input(format!(
-                "several USB devices match: pass --usb-device with the serial number, such as VENDOR:PRODUCT:SERIAL. Candidates: {}",
+                "several USB devices match: unplug the others, or pass --usb-device with the serial number, such as VENDOR:PRODUCT:SERIAL, when the serial numbers differ. Candidates: {}",
                 describe(&found)
             )))
         }

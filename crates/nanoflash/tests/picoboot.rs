@@ -202,6 +202,8 @@ fn an_image_for_the_other_chip_is_refused_before_the_first_erase() {
             "{error}"
         );
         assert!(simulator.flash()[..4096].iter().all(|byte| *byte == 0x55));
+        // The board goes back to the application that it had.
+        assert!(simulator.application_started());
     }
 }
 

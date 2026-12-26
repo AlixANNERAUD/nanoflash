@@ -13,7 +13,7 @@
 //!
 //! The version of the boot ROM tells the chip. The RP2040 starts the application with `REBOOT`,
 //! and the RP2350 with `REBOOT2`. The RP2040 has no `GET_INFO`, and it does not tell that an erase
-//! failed: the check that reads the flash back finds it.
+//! failed: the engine reads the flash back after each erase of this chip.
 //!
 //! This crate is a part of nanoflash. Use it through the crate `nanoflash` with the feature
 //! `picoboot`, which re-exports it as `nanoflash::picoboot`.

@@ -225,13 +225,40 @@ fn an_rp2040_is_written_checked_and_started_with_reboot() {
     block_on(backend.reset_to_application()).unwrap();
     assert!(simulator.application_started());
     // The same restart after a write and without one: `dPC` 0 and `dSP` 0, then the delay.
-    assert_eq!(
-        simulator.operations().last(),
-        Some(&PicobootOperation::Command {
-            id: REBOOT,
-            arguments: [0, 0, 500, 0],
-            transfer: 0
-        })
+    let restart = PicobootOperation::Command {
+        id: REBOOT,
+        arguments: [0, 0, 500, 0],
+        transfer: 0,
+    };
+    assert_eq!(simulator.operations().last(), Some(&restart));
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    block_on(connected(&simulator).reset_to_application()).unwrap();
+    assert_eq!(simulator.operations().last(), Some(&restart));
+}
+
+#[test]
+fn an_erase_that_an_rp2040_refuses_without_telling_it_is_an_error() {
+    // The second erase of 64 KiB does nothing, and the boot ROM says that it is good.
+    let fault = PicobootFault::FailAfter {
+        command: FLASH_ERASE,
+        successes: 1,
+        status: 8,
+    };
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040().with_fault(fault));
+    simulator.load_flash(0, &vec![0xff; 0x1_1004]);
+    simulator.load_flash(0x1_1004, &[0x55; 16]);
+    let mut backend = connected(&simulator);
+    let region = Region {
+        offset: 0,
+        size: 0x2_0000,
+    };
+    let error = block_on(backend.erase(region, &mut ())).unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Device);
+    assert!(
+        error
+            .to_string()
+            .starts_with("the flash is not erased at 0x11004"),
+        "{error}"
     );
 }
 
@@ -239,7 +266,7 @@ fn an_rp2040_is_written_checked_and_started_with_reboot() {
 fn an_rp2040_has_16_mib_of_flash_addresses() {
     let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
     let mut backend = connected(&simulator);
-    // The boot ROM takes this address, and the chip would erase its start.
+    // The boot ROM takes this address, but the erase command of the chip has 24 bits of address.
     let beyond = Region {
         offset: CHIP_SELECT,
         size: SECTOR,
