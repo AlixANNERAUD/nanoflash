@@ -24,7 +24,8 @@ const ADDRESSABLE_FLASH: u32 = 32 * 1024 * 1024;
 /// The flash addresses that the boot ROM of the RP2040 takes: all those below its RAM.
 const ADDRESSABLE_FLASH_RP2040: u32 = 0x1000_0000;
 /// The flash that a command with an address of 24 bits reaches. The boot ROM of the RP2040 mixes
-/// the higher bits into the command byte: an erase or a write is then another command.
+/// the higher bits into the command byte, so an erase or a write after it does not reach its
+/// address. The simulator changes nothing there.
 const COMMAND_ADDRESSES: u32 = 16 * 1024 * 1024;
 /// The sector that `FLASH_ERASE` erases.
 const SECTOR: u32 = 4096;
@@ -618,7 +619,7 @@ impl Model {
         }
     }
 
-    /// Whether an erase or a write at `offset` reaches the chip as such.
+    /// Whether an erase or a write at `offset` reaches its address.
     fn reaches(&self, offset: u32) -> bool {
         !self.is_rp2040() || offset < COMMAND_ADDRESSES
     }
