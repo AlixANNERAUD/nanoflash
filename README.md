@@ -1,7 +1,7 @@
 <h1 align="center">nanoflash</h1>
 
 <p align="center">
-  <strong>Flash ESP32 and Arduino boards from one Rust tool: command line, Cargo runner, serial monitor and browser.</strong><br>
+  <strong>Flash ESP32, Arduino, STM32 and RP2350 boards from one Rust tool: command line, Cargo runner, serial monitor and browser.</strong><br>
   One layout file for the partitions, one manifest for the images, and every image checked before
   the first erase.
 </p>
@@ -19,11 +19,11 @@
 ---
 
 nanoflash **flashes ESP32, ESP32-S3, ESP32-C3 and the other Espressif chips, the Arduino Uno, Nano,
-Pro Mini, Mega 2560 and Leonardo, the Arduino Nano 33 BLE and SAMD21 boards** from one command. It
-is an **alternative to esptool, bossac and avrdude, written in Rust**: the same engine runs in your
-terminal, as a **Cargo runner** behind `cargo run`, in a **serial monitor with defmt decoding**, and
-in the browser as a **Web Serial flasher**. A TOML layout file describes the **partition table**
-once: nanoflash computes the offsets, checks them, and writes the Espressif partition table, an MBR,
+Pro Mini, Mega 2560 and Leonardo, the Arduino Nano 33 BLE and SAMD21 boards, STM32 boards and
+RP2350 boards such as the Raspberry Pi Pico 2** from one command. It is an **alternative to esptool,
+bossac and avrdude, written in Rust**: the same engine runs in your terminal, as a **Cargo runner**
+behind `cargo run`, in a **serial monitor with defmt decoding**, and in the browser as a **Web Serial
+and WebUSB flasher**. A TOML layout file describes the **partition table** once: nanoflash computes the offsets, checks them, and writes the Espressif partition table, an MBR,
 linker regions or Rust constants from it.
 
 It is for firmware developers who flash boards of several vendors, Rust embedded developers who want
@@ -33,8 +33,10 @@ and one format.
 
 ## Why nanoflash
 
-- **One tool for three families.** The Espressif ROM loader, SAM-BA with the Arduino extensions of
-  bossac, and the STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards.
+- **One tool for several vendors.** The Espressif ROM loader, SAM-BA with the Arduino extensions of
+  bossac, and the STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards. Over USB, the
+  DFU bootloader of STM32 chips, PICOBOOT of the RP2350 and FLIP of the ATmega16U2. For the boards
+  that show a drive, nanoflash copies a UF2 file to it.
 - **Nothing erased before every check passes.** Digests, alignment, overlap, partition sizes, flash
   size and the limits of the bootloader are checked before the first erase, then again against the
   flash that the chip reports.
@@ -203,12 +205,28 @@ Its source is in [`docs/src`](docs/src/SUMMARY.md).
 
 ## Status
 
-Layout checks, the table writers and flashing work natively and in the browser. The monitor and the
-Cargo runner work in the command. USB DFU and PICOBOOT are tested against simulators only. The
-other protocols are tested against recorded transcripts, Espressif's QEMU, arduino/BOSSA's emulated
-SAM-BA bootloader and the Arduino bootloaders emulated by simavr. The release workflow attaches the
-binaries of the command to its GitHub releases. The crates `nanoflash` and `nanoflash-cli` are on
-crates.io, and the browser package `nanoflash` is on npm.
+Layout checks, the table writers and flashing work natively and in the browser. For a UF2 board, the
+browser builds the file and you copy it to the drive. The monitor and the Cargo runner work in the
+command. The release workflow attaches the binaries of the command to its GitHub releases. The crates
+`nanoflash` and `nanoflash-cli` are on crates.io, and the browser package `nanoflash` is on npm.
+
+Tested on real boards:
+
+- **Espressif**: ESP32 (WT32-SC01) and ESP32-S3 (WT32-SC01 Plus). The automatic tests use Espressif's
+  QEMU and recorded transcripts.
+- **SAM-BA and AVR**: Arduino Nano 33 BLE, Uno and Mega 2560. The automatic tests use the SAM-BA
+  emulator of arduino/BOSSA, simavr with the Arduino bootloaders, and recorded transcripts.
+- **FLIP**: the ATmega16U2 of an Arduino Mega 2560 Rev3 with the Arduino bootloader, from the command
+  and from a Chromium-based browser. The automatic tests use a simulator and the transcripts of that
+  board. The Atmel factory bootloader is tested against the simulator only.
+
+Not tested on a real board yet:
+
+- **USB DFU (STM32) and PICOBOOT (RP2350)**: simulators only.
+- **UF2**: simulated drives only (a directory, and a drive in memory).
+
+Did you flash a board? [Open an issue](https://github.com/AlixANNERAUD/nanoflash/issues/new) with the
+board, the command and its output, also when it works.
 
 ## Contributing
 

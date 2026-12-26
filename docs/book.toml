@@ -1,6 +1,6 @@
 [book]
 title = "nanoflash"
-description = "Flash ESP32 and Arduino boards from one Rust tool, on the command line or in the browser over Web Serial. An alternative to esptool, bossac and avrdude."
+description = "Flash ESP32, Arduino, STM32 and RP2350 boards from one Rust tool, on the command line or in the browser over Web Serial and WebUSB. An alternative to esptool, bossac and avrdude."
 authors = ["Alix ANNERAUD"]
 language = "en"
 src = "src"

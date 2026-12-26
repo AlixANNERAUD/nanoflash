@@ -1,7 +1,7 @@
-# Flash ESP32 and Arduino boards from Rust and the browser
+# Flash ESP32, Arduino, STM32 and RP2350 boards from Rust and the browser
 
-nanoflash is a Rust toolkit that **lays out flash and writes firmware** to ESP32 and Arduino
-boards, from the command line, as a Cargo runner and in the browser. One API serves the boards of
+nanoflash is a Rust toolkit that **lays out flash and writes firmware** to ESP32, Arduino, STM32 and
+RP2350 boards, from the command line, as a Cargo runner and in the browser. One API serves the boards of
 several vendors. In the browser, it uses Web Serial and WebUSB. One layout file describes the partitions of a
 board, one manifest describes what to write, and nanoflash checks every image before it erases a
 byte.
@@ -11,7 +11,8 @@ ESP32-H2, ESP32-P4) through the Espressif ROM loader, the Arduino Nano 33 BLE an
 boards through SAM-BA, and Arduino's AVR boards (Uno, Nano, Pro Mini, Mega 2560, Leonardo, Micro,
 Pro Micro) through their STK500v1, STK500v2 and AVR109 bootloaders. It flashes STM32 boards over USB DFU and
 RP2350 boards, such as the Raspberry Pi Pico 2, over PICOBOOT: both are checked against a simulator
-only, not on a board.
+only, not on a board. It flashes the ATmega16U2 USB bridge of Arduino boards over FLIP, and writes UF2
+files to boards that show a drive.
 
 ## What it does
 
@@ -28,13 +29,13 @@ only, not on a board.
 - **Monitors the board.** `nanoflash monitor` shows the serial output, sends what you type, follows
   the board through resets, and decodes defmt frames.
 - **Runs in the browser.** The npm package and the `<nanoflash-button>` web component use the same
-  Rust code, compiled to WebAssembly, over Web Serial. The [flasher page](https://alixanneraud.github.io/nanoflash/flasher/) flashes a board
+  Rust code, compiled to WebAssembly, over Web Serial and WebUSB. The [flasher page](https://alixanneraud.github.io/nanoflash/flasher/) flashes a board
   from a manifest URL or from files on your computer, with nothing to install.
 - **Works in CI.** No prompts, `--json` output, clear exit codes.
 
 ## Who it is for
 
-- Firmware developers who flash ESP32 and Arduino boards and want one tool instead of esptool,
+- Firmware developers who flash boards of several vendors and want one tool instead of esptool,
   bossac and avrdude.
 - Rust embedded developers who want `cargo run` to flash and monitor, and a layout file as the one
   source of truth for the partitions and the linker regions.
