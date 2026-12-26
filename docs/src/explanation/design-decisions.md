@@ -182,11 +182,12 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
 - A WebUSB transport claims the interface of a request lazily. WebUSB refuses a class request to
   an interface that the page has not claimed, and `DFU_DETACH` goes out before the engine selects
   an interface. The transport claims the interface of such a request first.
-- The browser package has one WebAssembly module `dfu` for both DFU 1.1 and DfuSe, and no browser
-  `read`: the first need is to flash, and the module stays below the size limit. The module
-  takes a `USBDevice`, where the serial modules take a `SerialPort`. The module `dfu` has about
-  2200 bytes left under the limit of 256000 bytes (compressed with `gzip -9`), so a browser `read`
-  needs size work or a module of its own first.
+- The browser package has one WebAssembly module `dfu` for both DFU 1.1 and DfuSe, a separate
+  module `picoboot`, and a separate module `flip`, and no browser `read`: the first need is to
+  flash, and the modules stay below the size limit. The modules take a `USBDevice`, where the
+  serial modules take a `SerialPort`. The module `dfu` has about 2200 bytes left under the limit of
+  256000 bytes (compressed with `gzip -9`), so a browser `read` needs size work or a module of its
+  own first.
 - `Prepared` carries the USB filters (`usbFilters`, `usbBootloaderFilters`) next to the serial
   filters, because a page must call `requestDevice` before its first `await`. A manifest with
   serial boards and USB boards needs a `boardIdentifier`, a port or a device (`transport-required`),
@@ -414,7 +415,10 @@ The work came in stacked deliverables, one pull request each:
 
 Next, in this order unless the order changes: the GPT writer and file system images, CMSIS-DAP,
 Nordic serial DFU. USB DFU and PICOBOOT are done in the library, the command and the browser
-(WebUSB), and checked against a simulator only. UF2 is done in the library and the command. In the browser it
+(WebUSB), and checked against a simulator only. FLIP is done in the library, the command and the
+browser, tested on a Mega 2560 Rev3 board through the command and in a Chromium-based browser,
+and against hardware transcripts through a mocked WebUSB device. UF2 is done in the library and
+the command. In the browser it
 builds a file for a download. Writing it through the File System Access API (the user picks the
 drive once) needs tests on hardware first.
 

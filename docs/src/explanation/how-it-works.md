@@ -46,6 +46,7 @@ The backends are:
 | AVR109 | Arduino Leonardo, Micro, Pro Micro (Caterina) |
 | USB DFU (DfuSe), over USB | STM32 system bootloader, such as the WeAct Black Pill F411 |
 | PICOBOOT, over USB | Boards with an RP2350, such as the Raspberry Pi Pico 2 |
+| FLIP v1, over USB | The ATmega16U2 USB bridge of Arduino boards, such as the Mega 2560 Rev3 |
 
 UF2 is a copy of one file to a drive. CMSIS-DAP and Nordic serial DFU come later. See
 [Design decisions](design-decisions.md) for the order.
@@ -65,7 +66,7 @@ UF2 is a copy of one file to a drive. CMSIS-DAP and Nordic serial DFU come later
    the reported flash. Every image and erase entry must fit what the chip reports, and the backend
    checks the order of the whole flash.
 6. **Erase, write and verify.** Verification uses MD5 on Espressif, CRC-16 through the `Z` command
-   on SAM-BA, and a read-back on AVR, DFU and PICOBOOT.
+   on SAM-BA, and a read-back on AVR, DFU, PICOBOOT and FLIP.
 7. **Reset** the board into its application.
 
 Nothing is erased before steps 2 to 5 pass. [Checks before the first erase](checks-before-erase.md)
@@ -144,8 +145,8 @@ web component. See [Browser API](../reference/browser-api.md).
 ## The web layer
 
 - `nanoflash-web` builds one WebAssembly module per backend with `wasm-bindgen-cli`: `core`
-  (layouts), `espressif`, `samba`, and `avr` for the three AVR protocols. Each flashing module
-  contains the core and its backend only.
+  (layouts), `espressif`, `samba`, `avr` for the three AVR protocols, `uf2`, `dfu`, `picoboot` and
+  `flip`. Each flashing module contains the core and its backend only.
 - `nanoflash-web-session` builds the module `session`: scripted serial sessions over
   `nanoflash-session` and Web Serial.
 - The npm package exposes `prepare(manifestUrl)`, whose `flash(options)` asks for the port inside

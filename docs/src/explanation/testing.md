@@ -122,8 +122,9 @@ for the Espressif table, `mbrman` and `sfdisk --dump` for the MBR.
 The backends and the library build for `wasm32-unknown-unknown` in CI. Replay tests run the
 WebAssembly modules in Node against a Web Serial mock (`mock-serial.mjs`) or a WebUSB mock
 (`mock-usb.mjs`) that a transcript drives. The USB mock plays the DFU and PICOBOOT
-transcripts of the simulators through a `USBDevice`, so that the modules `dfu` and `picoboot` and the
-WebUSB transport run the same sessions as the command. The check in a real
+transcripts of the simulators and the FLIP transcripts recorded on a Mega 2560 Rev3 ATmega16U2
+through a `USBDevice`, so that the modules `dfu`, `picoboot` and `flip` and the WebUSB transport
+run the same sessions as the command. The check in a real
 browser is manual: see [Run the hardware
 tests](../how-to/run-hardware-tests.md#check-the-browser-package).
 

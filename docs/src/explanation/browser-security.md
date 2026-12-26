@@ -3,7 +3,7 @@
 ## Which browsers flash
 
 The browser package flashes over Web Serial, and over WebUSB for the boards with the protocol
-`dfu` or `picoboot`. Both need a secure origin (`https:` or `localhost`).
+`dfu`, `picoboot` or `flip`. Both need a secure origin (`https:` or `localhost`).
 
 | Browser | Web Serial | WebUSB |
 | --- | --- | --- |

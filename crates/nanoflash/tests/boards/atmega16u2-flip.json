@@ -1,0 +1,16 @@
+{
+  "board": [
+    {
+      "identifier": "mega2560-usb-bridge",
+      "name": "Arduino Mega 2560 Rev3 USB bridge (ATmega16U2)",
+      "protocol": "flip",
+      "chip": "atmega16u2",
+      "layout": "../layouts/atmega16u2-flip.toml",
+      "reset": "none",
+      "application-devices": [{ "vendor": "0x2341", "product": "0x0042" }],
+      "bootloader-devices": [{ "vendor": "0x03eb", "product": "0x2fef" }],
+      "erase": [{ "partition": "application" }],
+      "image": [{ "partition": "application", "path": "../images/atmega16u2-application.bin" }]
+    }
+  ]
+}

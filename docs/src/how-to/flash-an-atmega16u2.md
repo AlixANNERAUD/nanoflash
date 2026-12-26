@@ -6,8 +6,9 @@ with DfuSe. The board shows a USB device, not a serial port, and nanoflash can r
 and verify the bridge firmware through it. The example board is the Mega 2560 Rev3 USB bridge.
 
 > **Status.** nanoflash has flashed, read and restored a Mega 2560 Rev3 ATmega16U2 that runs the
-> Arduino DFU bootloader. The Atmel factory bootloader of doc7618 is covered by the simulator
-> only. ATmega8U2 and ATmega32U2 are not supported yet, and the browser package has no FLIP module.
+> Arduino DFU bootloader, from the command and from the browser package over WebUSB. The Atmel
+> factory bootloader of doc7618 is covered by the simulator only. ATmega8U2 and ATmega32U2 are not
+> supported yet.
 
 A FLIP board differs from the other boards in five ways:
 
@@ -168,6 +169,34 @@ the tested Arduino bootloader, `read` works before any erase. The Atmel factory 
 reads before its first full chip erase, so a read of it fails with a device error that names the
 page and the status.
 
+## Flash from the browser
+
+The browser package flashes an ATmega16U2 over WebUSB, with the same engine compiled to
+WebAssembly and the same manifest in JSON. It has no `read`: back up the firmware with the command
+first.
+
+```html
+<script type="module">import "nanoflash/button";</script>
+<nanoflash-button manifest="firmware/manifest.json" label="Install"></nanoflash-button>
+```
+
+- **One click.** The user puts the ATmega16U2 in FLIP DFU mode by shorting its RESET pad to GND,
+  connects USB and releases the short, then clicks and chooses the device. The board stays in DFU
+  mode until the flash starts the application, so there is no second click.
+- **The device.** The chooser filters the bootloader device `03eb:2fef` from `bootloader-devices`.
+  `application-devices` is not used: nanoflash cannot detach an ATmega16U2 that runs its
+  application.
+- **`detect`.** `detect({ protocol: "flip" })` asks the user for a device, by default `03eb:2fef`,
+  reports `chip atmega16u2`, 16 KiB of flash and `writable to 0x3000`, and leaves the board in DFU
+  mode.
+- **The options.** `baudRate` is refused: a USB device has none. There is no `read`.
+- **The browsers.** WebUSB exists in Chrome, Edge and Opera, on a secure origin (`https:` or
+  `localhost`). Firefox and Safari do not have it: use the command. A page in an iframe needs
+  `allow="usb"`.
+- **Tested.** The Node tests of the package replay the hardware transcripts through a mocked
+  `USBDevice`. The module flashed the test image and restored the official firmware on a Mega 2560
+  Rev3 ATmega16U2 with the Arduino DFU bootloader in a Chromium-based browser.
+
 ## Record and replay a session
 
 ```console
@@ -206,7 +235,8 @@ close it first.
 The tests of nanoflash replay the hardware transcripts in
 `crates/nanoflash/tests/transcripts/flip/` with `cargo test -p nanoflash --no-default-features
 --features flip,testing --test flip_transcripts`, and the CLI replay tests with `cargo test -p
-nanoflash-cli --test flip`. The FLIP simulator in `nanoflash-testing` has two configurations:
-`FlipConfiguration::atmega16u2()` for the Arduino bootloader and
+nanoflash-cli --test flip`. The browser package replays the same transcripts through a mocked
+WebUSB device in `web/test/flip.test.mjs`. The FLIP simulator in `nanoflash-testing` has two
+configurations: `FlipConfiguration::atmega16u2()` for the Arduino bootloader and
 `FlipConfiguration::atmega16u2_atmel()` for the Atmel factory bootloader of doc7618. The hardware
 tests used the Arduino bootloader; the Atmel factory bootloader has not been tested on a board.

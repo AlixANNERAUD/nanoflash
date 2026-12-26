@@ -3,7 +3,7 @@
 The flasher page at <https://alixanneraud.github.io/nanoflash/flasher/> flashes a board from a
 manifest that you give as an `https:` URL or as files on your computer. Nothing to install: open it
 in Chrome, Edge or Opera. Firefox 151 or later on a computer has Web Serial, but not WebUSB: it can
-reach the serial boards, not the boards with the protocol `dfu` or `picoboot`, and it asks you to
+reach the serial boards, not the boards with the protocol `dfu`, `picoboot` or `flip`, and it asks you to
 install a site permission add-on first. The site hosts no firmware and no manifest.
 
 ## Flash from files on your computer

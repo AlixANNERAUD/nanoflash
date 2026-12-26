@@ -26,6 +26,8 @@ dfu = ["nanoflash/dfu", "nanoflash/web-usb"]
 # Flashing and detecting an RP2350 in BOOTSEL mode over PICOBOOT, through WebUSB. Its images can be
 # UF2 files.
 picoboot = ["nanoflash/picoboot", "nanoflash/uf2", "nanoflash/web-usb"]
+# Flashing and detecting an ATmega16U2 in FLIP DFU mode over WebUSB.
+flip = ["nanoflash/flip", "nanoflash/web-usb"]
 # Building UF2 files, for the user to copy to the drive of a UF2 bootloader. No serial port.
 uf2 = ["nanoflash/uf2"]
 
