@@ -349,7 +349,7 @@ fn a_stall_is_an_error_when_the_device_did_not_say_busy_or_stalls_too_often() {
 #[test]
 fn a_status_that_dfu_does_not_define_in_dfu_error_can_be_cleared() {
     let (mut device, provider) = session(&format!(
-        "{}> out class interface 04 0000 0000\n> out class interface 06 0000 0000\n{}",
+        "{}> out class interface 04 0000 0000\n{}",
         status("a5 00 00 00 0a 00"),
         status("00 00 00 00 02 00"),
     ));
@@ -436,8 +436,9 @@ fn an_idle_device_needs_no_request_to_reach_the_idle_state() {
 #[test]
 fn clears_an_error_and_aborts_an_open_transfer() {
     let (mut device, provider) = session(&format!(
-        "{}> out class interface 04 0000 0000\n> out class interface 06 0000 0000\n{}",
+        "{}> out class interface 04 0000 0000\n{}> out class interface 06 0000 0000\n{}",
         status("07 00 00 00 0a 00"),
+        status("00 00 00 00 05 00"),
         status("00 00 00 00 02 00"),
     ));
     block_on(to_idle(&mut device, 0)).unwrap();
@@ -457,7 +458,6 @@ fn gives_up_after_three_corrections() {
     for _ in 0..3 {
         text.push_str(&status("07 00 00 00 0a 00"));
         text.push_str("> out class interface 04 0000 0000\n");
-        text.push_str("> out class interface 06 0000 0000\n");
     }
     text.push_str(&status("07 00 00 00 0a 00"));
     let (mut device, provider) = session(&text);
@@ -538,8 +538,8 @@ impl UsbDevice for HalfClearDevice {
 }
 
 #[test]
-fn to_idle_sends_both_requests_for_an_error_or_an_idle_state_with_an_error_status() {
-    for (state, status) in [(10, 0x06), (2, 0x07)] {
+fn to_idle_aborts_only_when_clear_status_leaves_the_error_state() {
+    for (state, status, requests) in [(10, 0x06, (2, 1)), (2, 0x07, (1, 0))] {
         let mut device = HalfClearDevice {
             state,
             status,
@@ -548,14 +548,14 @@ fn to_idle_sends_both_requests_for_an_error_or_an_idle_state_with_an_error_statu
         };
         block_on(to_idle(&mut device, 0)).unwrap();
         assert_eq!((device.state, device.status), (2, 0));
-        assert_eq!((device.clears, device.aborts), (1, 1));
+        assert_eq!((device.clears, device.aborts), requests);
     }
 }
 
 #[test]
 fn to_idle_retries_when_clear_status_stalls_in_idle_with_an_old_error() {
     let (mut device, provider) = session(&format!(
-        "{}> out class interface 04 0000 0000\n! stall\n{}> out class interface 04 0000 0000\n> out class interface 06 0000 0000\n{}",
+        "{}> out class interface 04 0000 0000\n! stall\n{}> out class interface 04 0000 0000\n{}",
         status("07 00 00 00 02 00"),
         status("0f 00 00 00 0a 00"),
         status("00 00 00 00 02 00"),

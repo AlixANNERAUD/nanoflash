@@ -465,10 +465,10 @@ const IDLE_ATTEMPTS: u8 = 3;
 /// A device in a run-time state, or one that waits for a bus reset, gives an error: the host must
 /// detach or reset it first.
 ///
-/// An error state and `dfuIDLE` with an error status get both `DFU_CLRSTATUS` and `DFU_ABORT`:
-/// the Arduino bootloader changes only the status on `DFU_CLRSTATUS` and only the state on
-/// `DFU_ABORT`, whereas doc7618 allows both requests and section 4.5.4 allows `DFU_ABORT` from
-/// any state.
+/// An error state and `dfuIDLE` with an error status get `DFU_CLRSTATUS`. The Arduino bootloader
+/// changes only the status on `DFU_CLRSTATUS` and only the state on `DFU_ABORT`, so a device that
+/// stays in `dfuERROR` with the status `OK` also gets `DFU_ABORT`. A DFU 1.1 device goes to
+/// `dfuIDLE` on the first request and never gets it.
 pub async fn to_idle<D: UsbDevice>(device: &mut D, interface: u8) -> Result<(), Error> {
     for attempt in 0..=IDLE_ATTEMPTS {
         let report = get_status(device, interface).await?;
@@ -490,7 +490,10 @@ pub async fn to_idle<D: UsbDevice>(device: &mut D, interface: u8) -> Result<(), 
                     }) if report.state == State::Idle => continue,
                     result => result?,
                 }
-                abort(device, interface).await?;
+                // The Arduino bootloader clears only the status: the state needs `DFU_ABORT`.
+                if report.state == State::Error && report.status == Status::Ok {
+                    abort(device, interface).await?;
+                }
             }
             State::DownloadIdle | State::UploadIdle => abort(device, interface).await?,
             _ => {
