@@ -241,8 +241,8 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
   The version of the boot ROM tells the chip. The RP2040 has no `GET_INFO` and no `REBOOT2`: the
   backend reports no identifier for it, and starts its application with `REBOOT`.
 - The boot ROM of the RP2040 takes every flash address below its RAM, but the flash commands that it
-  sends have 24 bits of address. After 16 MiB an erase or a write does nothing, and the boot ROM says
-  that it is good. The backend stops at 16 MiB.
+  sends have 24 bits of address. An erase or a write after 16 MiB does not reach its address, and
+  the boot ROM says that it is good. The backend stops at 16 MiB.
 - The boot ROM of the RP2040 ends a refused erase as if it were good. The backend checks the sectors
   and the addresses before the command, and reads the sectors back after it. The check of the images
   is not enough: `--erase-all` and an erase entry also erase sectors that no image writes.

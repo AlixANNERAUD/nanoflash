@@ -2,7 +2,8 @@
 
 The RP2040 is the chip of the Raspberry Pi Pico, the Pico W and many other boards. When the chip is
 in BOOTSEL mode, its boot ROM speaks PICOBOOT, a USB protocol of Raspberry Pi. nanoflash erases,
-writes and reads the flash through it, from the command line and from the browser.
+writes and checks the flash through it, from the command line and from the browser. Only the command
+line can save the flash to a file (`read`).
 
 > **Status.** nanoflash checks the PICOBOOT backend against a simulator of the boot ROM and against
 > transcripts that the simulator made. Nobody has tested it on a real board. The commands, the USB
@@ -66,7 +67,8 @@ size = "512 KiB"
 - **The size.** The boot ROM does not tell the size of the flash. The Raspberry Pi Pico has 2 MiB,
   and other boards have up to 16 MiB: read it in the documentation of the board. nanoflash refuses a
   flash that repeats itself before the end of what it erases and writes. This check has
-  [limits](flash-an-rp2350-board.md#the-size-of-the-flash), which are the same for both chips.
+  [limits](flash-an-rp2350-board.md#the-size-of-the-flash). They are the same for both chips, but the
+  RP2040 always permits the reads.
 - **The base address.** `base-address` must be `0x1000_0000`, the address of the flash in the memory
   map of the RP2040.
 - **The sectors.** PICOBOOT erases sectors of 4 KiB. Every image starts on a sector, and nanoflash
@@ -125,10 +127,14 @@ see [Flash an RP2350 board](flash-an-rp2350-board.md#flash). These points are di
 - **The reset.** nanoflash asks the boot ROM to start the application with the command `REBOOT`.
   When that fails after a good flash, the report has the warning `reset-failed`: unplug the board and
   plug it in again.
+- **One slot.** The RP2040 has no partition table and no `REBOOT2`, so the point "Two slots" does not
+  apply.
+- **A refused command.** The status `PICOBOOT_NOT_PERMITTED` does not exist on the RP2040.
 - **Several boards.** The boot ROM makes the USB serial number from its own version, so two chips of
   one revision have the same one. `--usb-device` cannot tell them apart: plug one board at a time.
 - **The other chip.** nanoflash reads the version of the boot ROM before the first erase, and refuses
-  to write the image of an RP2350 board to an RP2040, or the reverse.
+  the flash when the chip of the board entry is not the connected chip. It cannot tell that a binary,
+  Intel HEX or ELF file is a build for the other chip.
 
 `run` refuses the board: the boot ROM has no serial port. To read the flash, use `read` as for the
 [RP2350](flash-an-rp2350-board.md#back-up-the-flash).
