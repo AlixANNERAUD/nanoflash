@@ -37,6 +37,10 @@ const WORKING = ["connecting", "erasing", "writing", "verifying", "resetting"];
 const CATERINA =
   "press the board's reset button once, then choose its port while the LED pulses (the bootloader stays for 8 seconds).";
 
+/** Shown when the chooser closes without a device for a protocol that cannot reset the board. */
+const MANUAL_BOOTLOADER =
+  "If the list was empty, enter bootloader mode on the board, then try again.";
+
 /** What the done state says: the board, whether it was verified, and every warning. */
 function summary(report: FlashReport): string {
   const unverified = report.warnings.find(
@@ -233,7 +237,7 @@ export class NanoflashButton extends HTMLElement {
       },
       (error: unknown) => {
         if (chooserClosed(error)) {
-          this.#render("ready", "");
+          this.#render("ready", this.#closedChooserHint());
         } else if (error instanceof NanoflashError && error.kind === "not-granted") {
           this.#render("bootloader-permission", this.#permission(error.message));
         } else {
@@ -241,6 +245,15 @@ export class NanoflashButton extends HTMLElement {
         }
       },
     );
+  }
+
+  /** Hint for a closed chooser on protocols that cannot reset into their bootloader. */
+  #closedChooserHint(): string {
+    const protocols = this.#prepared?.protocols ?? [];
+    if (!protocols.some((protocol) => protocol === "flip" || protocol === "picoboot")) {
+      return "";
+    }
+    return this.getAttribute("bootloader-hint") ?? MANUAL_BOOTLOADER;
   }
 
   /** What the bootloader-permission state says: `message`, and on AVR109 boards how to catch Caterina. */

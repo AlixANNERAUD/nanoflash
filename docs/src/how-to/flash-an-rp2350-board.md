@@ -215,6 +215,9 @@ WebAssembly. It takes the same manifest, in JSON, and reads binary, Intel HEX an
   `allow="usb"`.
 - **Tested.** The Node tests of the package replay the transcripts of the simulator through a mocked
   `USBDevice`. Nobody has flashed an RP2350 board from a browser yet.
+- **The button hint.** When the device chooser closes without a device, `<nanoflash-button>` shows
+  a short hint to enter bootloader mode. Set the `bootloader-hint` attribute to replace or
+  translate the text, or set it to `""` to hide the hint.
 
 ## Linux: udev rule
 
