@@ -25,7 +25,9 @@ pub enum Error {
         during: Option<String>,
     },
     /// The board did not answer a command.
-    #[error("the board did not answer {command}: check the port and the cable, then try again")]
+    #[error(
+        "the board did not answer {command}: check the port and the cable, press the reset button of the board, then try again"
+    )]
     NoResponse {
         /// The command, such as `GET_SECURITY_INFO`.
         command: &'static str,
@@ -959,8 +961,20 @@ fn fmt_transport(
     formatter: &mut fmt::Formatter<'_>,
 ) -> fmt::Result {
     write!(formatter, "{error}{}", Optional(" while ", during, ""))?;
-    if *error == TransportError::Disconnected {
-        formatter.write_str(": check the cable and the port, then try again")?;
+    match error {
+        TransportError::Disconnected => {
+            formatter.write_str(": check the cable and the port, then try again")?;
+            let unfinished = during.as_deref().is_some_and(|during| {
+                during.starts_with("writing") || during.starts_with("erasing")
+            });
+            if unfinished {
+                formatter.write_str(" (the board may hold a partial image)")?;
+            }
+        }
+        TransportError::NotFound { .. } => {
+            formatter.write_str(": plug the board in and check the cable, then try again")?;
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -1261,6 +1275,19 @@ pub(crate) fn stub_error(code: u8) -> &'static str {
 mod tests {
     use super::*;
     use alloc::string::ToString;
+
+    #[test]
+    fn a_missing_device_tells_the_next_action() {
+        let error = Error::from(TransportError::NotFound {
+            filter: "303a:1001".to_string(),
+        });
+        assert!(
+            error
+                .to_string()
+                .ends_with(": plug the board in and check the cable, then try again"),
+            "{error}"
+        );
+    }
 
     #[cfg(feature = "dfu")]
     #[test]
