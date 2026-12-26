@@ -10,6 +10,7 @@ const OUT: u8 = 0x03;
 const IN: u8 = 0x84;
 const BASE: u32 = 0x1000_0000;
 const EXCLUSIVE_ACCESS: u8 = 0x01;
+const REBOOT: u8 = 0x02;
 const FLASH_ERASE: u8 = 0x03;
 const READ: u8 = 0x84;
 const WRITE: u8 = 0x05;
@@ -501,6 +502,60 @@ fn an_rp2040_has_no_get_info() {
             .unwrap_err();
         assert_eq!(&status(&mut device).await[4..8], &1u32.to_le_bytes());
     });
+}
+
+#[test]
+fn an_rp2040_starts_the_application_with_reboot() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    let mut device = simulator.device();
+    block_on(simple(&mut device, REBOOT, 12, &words(&[0, 0, 500]))).unwrap();
+    assert!(simulator.application_started());
+    assert!(!simulator.is_on_bus());
+    // Each chip has its own command.
+    for (configuration, id, size) in [
+        (PicobootConfiguration::rp2040(), REBOOT2, 16),
+        (PicobootConfiguration::rp2350(), REBOOT, 12),
+    ] {
+        let simulator = PicobootSimulator::new(configuration);
+        let mut device = simulator.device();
+        assert_eq!(
+            block_on(simple(&mut device, id, size, &words(&[0, 0, 500]))),
+            Err(TransportError::Stall)
+        );
+        assert_eq!(block_on(status_code(&mut device)), 1);
+        assert!(simulator.is_on_bus());
+    }
+}
+
+#[test]
+fn an_rp2040_does_not_tell_that_it_refused_an_erase() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    simulator.load_flash(0, &[0x55; 8192]);
+    let mut device = simulator.device();
+    block_on(async {
+        simple(&mut device, EXIT_XIP, 0, &[]).await.unwrap();
+        // The address is not on a sector, then it is in the RAM.
+        for address in [0x1000_0100, 0x2000_0000] {
+            simple(&mut device, FLASH_ERASE, 8, &words(&[address, 4096]))
+                .await
+                .unwrap();
+            assert_eq!(status_code(&mut device).await, 0);
+        }
+        assert!(simulator.flash()[..8192].iter().all(|byte| *byte == 0x55));
+        // An address after 16 MiB reaches the chip from its start again.
+        simple(&mut device, FLASH_ERASE, 8, &words(&[0x1100_0000, 4096]))
+            .await
+            .unwrap();
+        // A read tells an address that is wrong.
+        assert!(read(&mut device, 0x1000_0010, 4).await.is_err());
+        assert_eq!(status_code(&mut device).await, 5);
+    });
+    assert!(simulator.flash()[..4096].iter().all(|byte| *byte == 0xff));
+    assert!(
+        simulator.flash()[4096..8192]
+            .iter()
+            .all(|byte| *byte == 0x55)
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! A PICOBOOT device in memory, to test a PICOBOOT engine without a board.
 //!
-//! PICOBOOT is the USB interface of the boot ROM of the RP2350 (and of the RP2040) in BOOTSEL
+//! PICOBOOT is the USB interface of the boot ROM of the RP2040 and of the RP2350 in BOOTSEL
 //! mode: a vendor interface (class `ff`, subclass `00`, protocol `00`) with one bulk OUT and one
 //! bulk IN endpoint. The host sends a command of 32 bytes on the OUT endpoint, then the data of
 //! the command in its direction, then a packet without data in the other direction ends it. A
@@ -10,26 +10,32 @@
 //! The simulator is a [`UsbDevice`] and a [`UsbProvider`] over one model of a device. The model
 //! has the descriptors (a mass storage interface first, as the boot ROM has it, then the PICOBOOT
 //! interface with the endpoints `03` and `84`), a flash in which a write only clears bits, and the
-//! start of the read-only memory, which tells the chip. A `REBOOT2` to the application makes the
-//! device leave the bus once the host reads the end of the command: a handle of the device fails
-//! with `Disconnected` after that.
+//! start of the read-only memory, which tells the chip. A `REBOOT` (RP2040) or a `REBOOT2`
+//! (RP2350) to the application makes the device leave the bus once the host reads the end of the
+//! command: a handle of the device fails with `Disconnected` after that.
 //!
 //! The boot ROM aborts the flash when the host configures the device, and when an
 //! `INTERFACE_RESET` ends a command in progress. `EXIT_XIP` and `GET_INFO` end the abort. Until
 //! then a read of the flash gives zeros, and an erase or a write changes nothing and ends well:
 //! the simulator does the same.
 //!
-//! The boot ROM does not know the size of the flash chip. It takes the addresses that the flash
-//! device information (`FLASH_DEVINFO`) has, 16 MiB by default, and refuses the others with
-//! `PICOBOOT_NOT_PERMITTED`. An address after the end of the chip wraps to its start.
+//! The boot ROM does not know the size of the flash chip. On the RP2350, it takes the addresses
+//! that the flash device information (`FLASH_DEVINFO`) has, 16 MiB by default, and refuses the
+//! others with `PICOBOOT_NOT_PERMITTED`. An address after the end of the chip wraps to its start.
+//!
+//! The boot ROM of the RP2040 has the major version 1. It has `REBOOT`, and it does not have
+//! `GET_INFO` and `REBOOT2`. It does not tell that it refused an erase: the command ends as if it
+//! were good. The simulator halts both endpoints after a `READ` or a `WRITE` that fails, and the
+//! boot ROM of the RP2040 halts the endpoint of the data only.
 //!
 //! [`PicobootFault`] lists the failures of a real device: a command that ends with an error
 //! status, an end of command that never comes, an erase or a write that stops in the middle, a
-//! short transfer, a device that leaves the bus before the end of `REBOOT2` or in the middle of a
-//! session.
+//! short transfer, a device that leaves the bus before the end of its restart or in the middle of
+//! a session.
 //!
 //! The behaviour comes from the "USB PICOBOOT interface" section of the RP2350 datasheet and from
-//! the boot ROM sources of `pico-bootrom-rp2350`; `picotool` is a reference for what a host sends.
+//! the boot ROM sources of `pico-bootrom-rp2350` and `pico-bootrom-rp2040`; `picotool` is a
+//! reference for what a host sends.
 //! No code of them is copied: the files of this module state facts, values and command sequences
 //! only.
 
@@ -49,9 +55,10 @@ use model::Model;
 
 /// A failure that the simulated device shows.
 ///
-/// A command is named by its identifier `bCmdId`: `0x01` is `EXCLUSIVE_ACCESS`, `0x03`
-/// `FLASH_ERASE`, `0x84` `READ`, `0x05` `WRITE`, `0x06` `EXIT_XIP`, `0x07` `ENTER_XIP`, `0x0a`
-/// `REBOOT2` and `0x8b` `GET_INFO`. The simulator does not have the other commands.
+/// A command is named by its identifier `bCmdId`: `0x01` is `EXCLUSIVE_ACCESS`, `0x02` `REBOOT`
+/// (RP2040 only), `0x03` `FLASH_ERASE`, `0x84` `READ`, `0x05` `WRITE`, `0x06` `EXIT_XIP`, `0x07`
+/// `ENTER_XIP`, `0x0a` `REBOOT2` and `0x8b` `GET_INFO` (RP2350 only). The simulator does not have
+/// the other commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PicobootFault {
@@ -93,8 +100,8 @@ pub enum PicobootFault {
         /// `bCmdId`.
         command: u8,
     },
-    /// The device leaves the bus when it takes a `REBOOT2`, before the host reads the end of the
-    /// command.
+    /// The device leaves the bus when it takes a `REBOOT` or a `REBOOT2`, before the host reads
+    /// the end of the command.
     LeaveBeforeAcknowledgement,
     /// The device leaves the bus when it takes the command that comes after `successes` commands
     /// with this identifier: the user unplugged it.
@@ -180,14 +187,15 @@ impl PicobootConfiguration {
     }
 
     /// An RP2040 of revision B2 (boot ROM 1.3) in BOOTSEL mode, as on the Raspberry Pi Pico, with
-    /// 2 MiB of flash. It has no `GET_INFO` and no `REBOOT2`, and the simulator does not have its
-    /// `REBOOT`.
+    /// 2 MiB of flash. Its boot ROM makes the serial number from its own version, 12 digits: two
+    /// chips of one revision have the same one. The chip identifier, the critical flags and the
+    /// flash device information do not apply to it.
     pub fn rp2040() -> PicobootConfiguration {
         PicobootConfiguration {
             identity: UsbIdentity {
                 vendor: 0x2e8a,
                 product: 0x0003,
-                serial_number: Some(String::from("E660C0D1C7432F2E")),
+                serial_number: Some(String::from("E0C9125B0D9B")),
             },
             rom_version: (1, 3),
             package: 0,
@@ -307,7 +315,7 @@ impl PicobootSimulator {
         self.model.borrow().operations.clone()
     }
 
-    /// Whether the application started: a `REBOOT2` ended the BOOTSEL mode.
+    /// Whether the application started: a `REBOOT` or a `REBOOT2` ended the BOOTSEL mode.
     pub fn application_started(&self) -> bool {
         self.model.borrow().application_started
     }
