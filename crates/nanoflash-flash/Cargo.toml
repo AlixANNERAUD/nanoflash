@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-flash"
-version = "0.3.2"
+version = "0.3.3"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -38,15 +38,15 @@ flip = ["dep:nanoflash-flip"]
 all-features = true
 
 [dependencies]
-nanoflash-avr = { path = "../nanoflash-avr", version = "0.3.2", optional = true }
-nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.2" }
-nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.2", optional = true }
-nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.3.2", optional = true }
-nanoflash-flip = { path = "../nanoflash-flip", version = "0.3.2", optional = true }
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.2", features = ["toml", "table-espressif"] }
-nanoflash-picoboot = { path = "../nanoflash-picoboot", version = "0.3.2", optional = true }
-nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.2", optional = true }
-nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.2", optional = true }
+nanoflash-avr = { path = "../nanoflash-avr", version = "0.3.3", optional = true }
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.3" }
+nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.3", optional = true }
+nanoflash-espressif = { path = "../nanoflash-espressif", version = "0.3.3", optional = true }
+nanoflash-flip = { path = "../nanoflash-flip", version = "0.3.3", optional = true }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.3", features = ["toml", "table-espressif"] }
+nanoflash-picoboot = { path = "../nanoflash-picoboot", version = "0.3.3", optional = true }
+nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.3", optional = true }
+nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.3", optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 sha2 = { version = "0.11", default-features = false }
@@ -57,6 +57,6 @@ workspace = true
 
 [dev-dependencies]
 ihex = "3"
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.2", features = ["json"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.3", features = ["json"] }
 pollster = "1"
 proptest = "1.12"
