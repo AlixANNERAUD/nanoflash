@@ -3,6 +3,8 @@
 nanoflash flashes these chips natively and in the browser. Each protocol is one backend and, in the
 browser, one WebAssembly module (the three AVR protocols share the `avr` module).
 
+[Hardware validation](hardware-validation.md) tells how far each protocol and board is proven.
+
 ## Summary
 
 | Protocol (`protocol =`) | Chips (`chip =`) | Boards | Verify | Images |
@@ -13,9 +15,9 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v1` (alias `arduino`) | `atmega328p` | Arduino Uno, Nano, Pro Mini (Optiboot, ATmegaBOOT) | Read-back | Binary, Intel HEX, ELF |
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
-| `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Command line and browser (WebUSB). Checked against a simulator only | Read-back, when the device can upload | Binary, Intel HEX, ELF |
-| `picoboot` | `rp2040`, `rp2350` | Boards with an RP2040 or an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico and the Pico 2. Command line and browser (WebUSB). Checked against a simulator only, not on a board | Read-back | Binary, Intel HEX, ELF, UF2 |
-| `flip` | `atmega16u2` | Arduino Mega 2560 Rev3 and other ATmega16U2 USB bridges in FLIP DFU mode. Command line and browser (WebUSB). Tested on a board with the Arduino DFU bootloader, the Atmel factory bootloader with the simulator only | Read-back | Binary, Intel HEX, ELF |
+| `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Command line and browser (WebUSB) | Read-back, when the device can upload | Binary, Intel HEX, ELF |
+| `picoboot` | `rp2040`, `rp2350` | Boards with an RP2040 or an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico and the Pico 2. Command line and browser (WebUSB) | Read-back | Binary, Intel HEX, ELF, UF2 |
+| `flip` | `atmega16u2` | Arduino Mega 2560 Rev3 and other ATmega16U2 USB bridges in FLIP DFU mode. Command line and browser (WebUSB) | Read-back | Binary, Intel HEX, ELF |
 | `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images: its WebAssembly modules do not have the
@@ -62,8 +64,7 @@ CMSIS-DAP (in the command only) and Nordic serial DFU are planned. The browser p
 
 The system bootloader of an STM32 shows a USB device (`0483:df11`) that speaks DFU 1.1 with the
 DfuSe extension of STMicroelectronics. The guide [Flash a DFU board](../how-to/flash-a-dfu-board.md)
-has the steps. The backend is checked against a simulator and transcripts that the simulator made.
-It has not run on a real board.
+has the steps.
 
 - The device is a USB device, found by its USB identity. The functions are `flash_usb`, `read_usb`
   and `detect_usb` in the library, and `nanoflash flash`, `read` and `detect` call them for a board
@@ -94,9 +95,8 @@ It has not run on a real board.
 
 The ATmega16U2 USB-to-serial bridge of Arduino boards uses the FLIP v1 protocol of Atmel doc7618 in
 its DFU bootloader. It shows the USB device `03eb:2fef` in the DFU mode and the guide
-[Flash an ATmega16U2](../how-to/flash-an-atmega16u2.md) has the steps. The Arduino DFU bootloader
-was tested on a Mega 2560 Rev3 with detect, read, flash and restore. The Atmel factory bootloader of
-doc7618 was tested with the simulator only. ATmega8U2 and ATmega32U2 are not supported yet.
+[Flash an ATmega16U2](../how-to/flash-an-atmega16u2.md) has the steps. ATmega8U2 and ATmega32U2 are
+not supported yet.
 
 - The device is a USB device, found by its USB identity `03eb:2fef`. The functions are `flash_usb`,
   `read_usb` and `detect_usb` in the library, and `nanoflash flash`, `read` and `detect` call them
@@ -126,17 +126,14 @@ doc7618 was tested with the simulator only. ATmega8U2 and ATmega32U2 are not sup
   WebUSB, with the same engine compiled to WebAssembly and the same JSON manifest. The chooser
   filters only the bootloader device `03eb:2fef`; `application-devices` is not used because
   nanoflash cannot detach the application. It has no `read`: back up the firmware with the command
-  first. The Node tests replay the hardware transcripts through a mocked `USBDevice`, and the
-  module flashed a test image and restored the official firmware on a Mega 2560 Rev3 ATmega16U2
-  with the Arduino DFU bootloader in a Chromium-based browser.
+  first.
 
 ## PICOBOOT (Raspberry Pi Pico and Pico 2)
 
 The boot ROM of the RP2040 (`2e8a:0003`) and of the RP2350 (`2e8a:000f`) shows a USB device in
 BOOTSEL mode, with an interface that speaks PICOBOOT over two bulk endpoints. The guides [Flash a
 Raspberry Pi Pico](../how-to/flash-an-rp2040-board.md) and [Flash an RP2350
-board](../how-to/flash-an-rp2350-board.md) have the steps. The backend is checked against a simulator
-and transcripts that the simulator made. It has not run on a real board.
+board](../how-to/flash-an-rp2350-board.md) have the steps.
 
 - The device is a USB device, found by its USB identity. The functions are `flash_usb`, `read_usb`,
   `detect_usb` and `detect_picoboot` in the library, and `nanoflash flash`, `read` and `detect` call
@@ -234,7 +231,7 @@ guide [Flash a UF2 board](../how-to/flash-a-uf2-board.md) has the steps.
   at that rate.
 - **Browser.** A browser cannot write to the drive. The browser package builds the file
   (`buildUf2`, in the module `uf2`) and offers it as a download.
-- **Boards tested.** None on hardware. The manifests of the
+- **Examples.** The manifests of the
   [examples](https://github.com/AlixANNERAUD/nanoflash/tree/main/examples/uf2-boards) are checked
   against a directory that acts as a drive, and the ESP32-S3 with TinyUF2 against the files of its
   release. Hardware steps are in the guide.

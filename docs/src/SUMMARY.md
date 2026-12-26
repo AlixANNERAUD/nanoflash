@@ -44,6 +44,7 @@
 - [Test server interface](reference/test-server-api.md)
 - [Errors and warnings](reference/errors.md)
 - [Supported boards and protocols](reference/supported-boards.md)
+- [Hardware validation](reference/hardware-validation.md)
 - [Library](reference/library.md)
 - [Build and cargo features](reference/build-and-cargo.md)
 - [Browser API](reference/browser-api.md)
