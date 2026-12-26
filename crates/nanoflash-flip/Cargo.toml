@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-flip"
-version = "0.3.3"
+version = "0.3.4"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -16,13 +16,13 @@ categories = ["embedded", "no-std", "hardware-support"]
 all-features = true
 
 [dependencies]
-nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.3", features = ["flip"] }
-nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.3" }
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.3" }
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.4", features = ["flip"] }
+nanoflash-dfu = { path = "../nanoflash-dfu", version = "0.3.4" }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.4" }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.3", features = ["flip"] }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.4", features = ["flip"] }
 pollster = "1"

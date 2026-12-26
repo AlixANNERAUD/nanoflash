@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-backend"
-version = "0.3.3"
+version = "0.3.4"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -34,7 +34,7 @@ all-features = true
 [dependencies]
 # The errors hold the errors of the table writers: the table module needs one writer, and every
 # flash writes the Espressif table.
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.3", features = ["table-espressif"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.4", features = ["table-espressif"] }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 
@@ -42,5 +42,5 @@ thiserror = { version = "2", default-features = false }
 workspace = true
 
 [dev-dependencies]
-nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.3" }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.4" }
 pollster = "1"

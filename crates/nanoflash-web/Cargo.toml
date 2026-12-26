@@ -32,7 +32,7 @@ flip = ["nanoflash/flip", "nanoflash/web-usb"]
 uf2 = ["nanoflash/uf2"]
 
 [dependencies]
-nanoflash = { path = "../nanoflash", version = "0.3.3", default-features = false, features = ["flash", "json", "table-espressif", "table-mbr", "table-linker", "web"] }
+nanoflash = { path = "../nanoflash", version = "0.3.4", default-features = false, features = ["flash", "json", "table-espressif", "table-mbr", "table-linker", "web"] }
 # Pinned: the wasm-bindgen command of mise.toml must be of this exact version.
 wasm-bindgen = { version = "=0.2.130", default-features = false }
 js-sys = { version = "0.3.107", default-features = false }
