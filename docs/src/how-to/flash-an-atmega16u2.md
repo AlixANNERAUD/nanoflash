@@ -186,6 +186,10 @@ first.
 - **The device.** The chooser filters the bootloader device `03eb:2fef` from `bootloader-devices`.
   `application-devices` is not used: nanoflash cannot detach an ATmega16U2 that runs its
   application.
+- **An empty chooser.** The board runs its application. Enter the DFU mode (see
+  [Enter the DFU mode](#enter-the-dfu-mode)), then click again.
+- **The platforms.** On Linux, the browser needs the udev rule below. On Windows, it needs the
+  WinUSB driver for `03eb:2fef`.
 - **`detect`.** `detect({ protocol: "flip" })` asks the user for a device, by default `03eb:2fef`,
   reports `chip atmega16u2`, 16 KiB of flash and `writable to 0x3000`, and leaves the board in DFU
   mode.

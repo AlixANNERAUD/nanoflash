@@ -536,9 +536,9 @@ mod usb {
     /// mode. A DFU device that runs its application is detached into the DFU mode to be
     /// identified, then reset into its application: its DFU identity is a device that the user has
     /// to choose again, so the detach needs `bootloader_devices` that the page was granted.
-    /// Returns the chip information: the chip is `rp2350` for an RP2350, `stm32` for a DfuSe
-    /// device and `dfu` for a DFU 1.1 device. The device and every device opened on the way are closed
-    /// before returning.
+    /// Returns the chip information: the chip is `rp2350` for an RP2350, `atmega16u2` for
+    /// an ATmega16U2, `stm32` for a DfuSe device and `dfu` for a DFU 1.1 device. The device and
+    /// every device opened on the way are closed before returning.
     #[wasm_bindgen]
     pub async fn detect(
         device: JsValue,
