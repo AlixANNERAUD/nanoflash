@@ -212,9 +212,10 @@ command. The release workflow attaches the binaries of the command to its GitHub
 
 Tested on real boards:
 
-- **Espressif, SAM-BA and AVR**: ESP32, Arduino Nano 33 BLE, Uno and Mega 2560. The automatic tests
-  use emulators (Espressif's QEMU, the SAM-BA emulator of arduino/BOSSA, and simavr with the Arduino
-  bootloaders) and recorded transcripts.
+- **Espressif**: ESP32 (WT32-SC01) and ESP32-S3 (WT32-SC01 Plus). The automatic tests use Espressif's
+  QEMU and recorded transcripts.
+- **SAM-BA and AVR**: Arduino Nano 33 BLE, Uno and Mega 2560. The automatic tests use the SAM-BA
+  emulator of arduino/BOSSA, simavr with the Arduino bootloaders, and recorded transcripts.
 - **FLIP**: the ATmega16U2 of an Arduino Mega 2560 Rev3 with the Arduino bootloader, from the command
   and from a Chromium-based browser. The automatic tests use a simulator and the transcripts of that
   board. The Atmel factory bootloader is tested against the simulator only.
