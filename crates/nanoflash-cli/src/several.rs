@@ -405,7 +405,11 @@ fn flash_boards(
         if matches!(progress, ProgressFormat::Json) {
             Reporter::new(progress).json_line(json!({"stage": "selected", "ports": paths}));
         } else {
-            eprintln!("selected {} port(s): {}", paths.len(), paths.join(", "));
+            stderr_line(&format!(
+                "selected {} port(s): {}",
+                paths.len(),
+                paths.join(", ")
+            ));
         }
     }
     let options = crate::device::flash_options(
