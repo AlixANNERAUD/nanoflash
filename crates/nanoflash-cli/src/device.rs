@@ -26,7 +26,7 @@ use nanoflash::transport::{
 };
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The baud rate a serial port is opened at: the one the ROM loader starts at. The backend
 /// switches to its own baud rate once connected.
@@ -59,15 +59,45 @@ pub(crate) trait Operation {
 pub struct Reporter {
     format: ProgressFormat,
     last: Option<(Stage, u64)>,
+    /// The port of the board, when the command flashes several.
+    port: Option<String>,
 }
 
 impl Reporter {
     pub fn new(format: ProgressFormat) -> Reporter {
-        Reporter { format, last: None }
+        Reporter {
+            format,
+            last: None,
+            port: None,
+        }
+    }
+
+    /// A reporter whose lines name `port`.
+    pub(crate) fn for_port(format: ProgressFormat, port: &str) -> Reporter {
+        Reporter {
+            port: Some(port.to_string()),
+            ..Reporter::new(format)
+        }
+    }
+
+    /// A line for a person, after the port of the board.
+    fn human_line(&self, line: &str) {
+        match &self.port {
+            Some(port) => stderr_line(&format!("{port}: {line}")),
+            None => stderr_line(line),
+        }
+    }
+
+    /// A line of JSON, with the member `port` for several boards.
+    pub(crate) fn json_line(&self, mut value: serde_json::Value) {
+        if let (Some(port), Some(map)) = (&self.port, value.as_object_mut()) {
+            map.insert("port".into(), port.clone().into());
+        }
+        stderr_line(&value.to_string());
     }
 }
 
-fn stderr_line(line: &str) {
+pub(crate) fn stderr_line(line: &str) {
     let mut stderr = std::io::stderr().lock();
     let _ = stderr.write_all(line.as_bytes());
     let _ = stderr.write_all(b"\n");
@@ -78,8 +108,13 @@ impl Progress for Reporter {
         match self.format {
             ProgressFormat::Quiet => {}
             ProgressFormat::Json => {
-                if let Ok(line) = serde_json::to_string(&event) {
-                    stderr_line(&line);
+                // Without a port, the members keep the order of the event: a value sorts them.
+                if self.port.is_none() {
+                    if let Ok(line) = serde_json::to_string(&event) {
+                        stderr_line(&line);
+                    }
+                } else if let Ok(value) = serde_json::to_value(event) {
+                    self.json_line(value);
                 }
             }
             ProgressFormat::Human => {
@@ -110,7 +145,7 @@ impl Progress for Reporter {
                     // A stage that this version of the command does not know.
                     _ => "working".to_string(),
                 };
-                stderr_line(&line);
+                self.human_line(&line);
             }
         }
     }
@@ -119,9 +154,9 @@ impl Progress for Reporter {
         match self.format {
             ProgressFormat::Quiet => {}
             ProgressFormat::Json => {
-                stderr_line(&serde_json::json!({ "stage": "note", "message": text }).to_string());
+                self.json_line(serde_json::json!({ "stage": "note", "message": text }));
             }
-            ProgressFormat::Human => stderr_line(&format!("note: {text}")),
+            ProgressFormat::Human => self.human_line(&format!("note: {text}")),
         }
     }
 }
@@ -185,7 +220,7 @@ fn transcript_error(path: &Path, error: impl std::fmt::Display) -> Failure {
 
 /// Runs `operation` over a port and its provider, recording the session when asked, and, for a
 /// replay, checking that the whole transcript was used.
-fn drive<P: PortProvider, O: Operation>(
+pub(crate) fn drive<P: PortProvider, O: Operation>(
     operation: O,
     port: P::Port,
     provider: P,
@@ -359,11 +394,20 @@ pub fn flash_options(
 
 pub fn flash_command(arguments: &FlashArguments, choice: &BoardChoice) -> Result<String, Failure> {
     let board_identifier = choice.board_identifier.as_deref();
-    let port = arguments.port.as_deref();
-    let replay = arguments.replay.as_deref();
+    let port = arguments.port.first().map(String::as_str);
+    let replay = arguments.replay.first().map(PathBuf::as_path);
     let record = arguments.reporting.record.as_deref();
     let (progress, json) = (arguments.reporting.progress, arguments.reporting.json);
     let (manifest, source) = source::load_manifest(&choice.manifest)?;
+    if crate::several::is_several(arguments) {
+        return crate::several::flash_command(
+            arguments,
+            &manifest,
+            &source,
+            board_identifier,
+            progress_format(progress, json),
+        );
+    }
     let volume = arguments.volume.as_deref();
     if crate::volume::is_volume_flash(&manifest, board_identifier, volume) {
         if replay.is_some() || record.is_some() {

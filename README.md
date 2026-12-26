@@ -46,6 +46,9 @@ and one format.
   they are. The `build` feature writes your `memory.x` from the layout.
 - **The same engine in the browser.** The library compiles to WebAssembly: an npm package, a
   `<nanoflash-button>` web component and a hosted flasher page.
+- **Several boards at once.** `flash` with several `--port` options flashes the boards at the same
+  time, with one result for each, for Espressif and STK500 boards (not yet tested with several
+  real boards).
 - **Made for CI.** No prompts, `--json` output, exit codes that tell an input error from a device
   error and a failed verification.
 - **Binary, Intel HEX and ELF images.** Existing esp-web-tools manifests work unchanged.

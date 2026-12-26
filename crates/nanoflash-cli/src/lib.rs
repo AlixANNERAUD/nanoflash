@@ -18,6 +18,7 @@ mod output;
 mod read;
 mod remote;
 mod run;
+mod several;
 mod source;
 mod usb;
 mod volume;
@@ -228,6 +229,7 @@ pub fn main_with(arguments: Vec<OsString>) -> ExitCode {
     let (mode, result) = run(arguments_parsed.command);
     match result {
         Ok(text) => emit(&mut io::stdout().lock(), &text, 0),
+        Err(Failure::Boards { output, code }) => emit(&mut io::stdout().lock(), &output, code),
         // The monitor printed the result of the run: only the exit code is left.
         Err(failure) if failure.is_reported() => ExitCode::from(failure.code()),
         Err(failure) => match mode {

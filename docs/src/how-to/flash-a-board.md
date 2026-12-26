@@ -30,6 +30,43 @@ checks what it wrote, and resets the board into its application.
 - **Scripts.** `--json` prints one JSON document. The exit code is 0 on success, 1 for an input
   error, 2 for a device or connection error and 3 when the flash does not read back as written.
 
+## Flash several boards at the same time
+
+Give `--port` once for each board:
+
+```console
+$ nanoflash flash --board boards/esp32-s3.toml --port /dev/ttyUSB0 --port /dev/ttyUSB1
+/dev/ttyUSB0: connecting
+/dev/ttyUSB1: connecting
+...
+/dev/ttyUSB1: error: the board did not answer SYNC after 4 resets: check the port and the cable, or hold BOOT (GPIO0) while pressing RESET
+...
+/dev/ttyUSB0: flashed esp32-s3-devkitc (esp32-s3, 8 MiB)
+/dev/ttyUSB0:   0x0  bootloader  21 KiB
+/dev/ttyUSB0:   0x8000  partition-table  3 KiB
+/dev/ttyUSB0:   0x10000  application  812 KiB
+/dev/ttyUSB0: verified
+/dev/ttyUSB0: passed
+/dev/ttyUSB1: failed
+1 of 2 boards flashed
+```
+
+Each board has its own checks and its own result: the failure of one board does not stop the
+others. The result of a board is printed when its session ends, and a summary comes at the end.
+The exit code is the highest one of the failed boards, or 0. With `--json`, the document has one
+entry for each port.
+
+- **Which boards.** Boards with the protocol `espressif`, `stk500v1` or `stk500v2`, and `samba` or
+  `avr109` boards with `reset = "none"`. A reset at 1200 baud starts a bootloader with another USB
+  identity, which nanoflash cannot tell from the one of another board, so the command refuses it.
+  It also refuses USB and UF2 boards.
+- **A board that leaves the bus** fails, because nanoflash cannot tell which port is then its own.
+  Flash such a board alone.
+- **Ctrl-C** stops all the sessions at once. The results already printed stay. A board whose
+  session did not end can be partly written: flash it again.
+
+This is tested with recorded sessions, not yet with several real boards.
+
 ## Find out what is attached
 
 ```console

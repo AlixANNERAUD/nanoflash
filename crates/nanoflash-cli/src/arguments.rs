@@ -28,9 +28,9 @@ pub(crate) struct FlashArguments {
     /// The board manifest (TOML or JSON); by default the board of the Cargo package.
     #[arg(long, value_name = "MANIFEST")]
     pub(crate) board: Option<PathBuf>,
-    /// The serial port; by default the only one that suits the board. For a board with a UF2 bootloader it is the port to touch at 1200 baud when the board has the reset "uf2-touch-1200".
+    /// The serial port; by default the only one that suits the board. Repeat it to flash several boards at the same time. For a board with a UF2 bootloader it is the port to touch at 1200 baud when the board has the reset "uf2-touch-1200".
     #[arg(long, conflicts_with = "replay")]
-    pub(crate) port: Option<String>,
+    pub(crate) port: Vec<String>,
     /// The directory where the system mounted the drive of a UF2 bootloader; by default the FAT drive that has INFO_UF2.TXT.
     #[arg(long, value_name = "DIRECTORY", conflicts_with = "replay")]
     pub(crate) volume: Option<PathBuf>,
@@ -58,7 +58,7 @@ pub(crate) struct FlashArguments {
     #[command(flatten)]
     pub(crate) reporting: Reporting,
     #[arg(long, hide)]
-    pub(crate) replay: Option<PathBuf>,
+    pub(crate) replay: Vec<PathBuf>,
 }
 
 #[derive(Debug, GetArgs)]

@@ -534,6 +534,186 @@ fn disconnect_exits_2() {
     );
 }
 
+/// `flash` with one recorded session for each board.
+fn flash_several(transcripts: &[&str], extra: &[&str]) -> Output {
+    let board = boards(USB_BOARD);
+    let paths: Vec<PathBuf> = transcripts
+        .iter()
+        .map(|name| transcript_path(name))
+        .collect();
+    let mut arguments = vec!["flash", "--board", path_text(&board)];
+    for path in &paths {
+        arguments.extend(["--replay", path_text(path)]);
+    }
+    arguments.extend_from_slice(extra);
+    run(&arguments)
+}
+
+#[test]
+fn several_boards_give_one_result_each() {
+    let output = flash_several(
+        &[
+            "flash-esp32s3-usb.transcript",
+            "flash-md5-mismatch.transcript",
+            "flash-disconnect.transcript",
+        ],
+        &["--json"],
+    );
+    // The highest exit code of the failures: a verification failure.
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output.stderr));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains(".transcript: done\n"), "{stderr}");
+    assert!(
+        stderr.contains("flash-md5-mismatch.transcript: error: "),
+        "{stderr}"
+    );
+    let document = document(&output);
+    assert_eq!(document["ok"], false);
+    let boards = document["boards"].as_array().unwrap();
+    assert_eq!(boards.len(), 3);
+    assert_eq!(boards[0]["ok"], true);
+    assert_eq!(boards[0]["report"]["verified"], true);
+    assert!(
+        boards[0]["port"]
+            .as_str()
+            .unwrap()
+            .ends_with("flash-esp32s3-usb.transcript")
+    );
+    assert_eq!(boards[1]["errors"][0]["kind"], "verification-failed");
+    assert_eq!(boards[2]["errors"][0]["class"], "device");
+}
+
+#[test]
+fn several_boards_for_humans() {
+    let output = flash_several(
+        &["flash-esp32s3-usb.transcript", "flash-no-sync.transcript"],
+        &[],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("flash-esp32s3-usb.transcript: flashed esp32-s3-devkitc"),
+        "{stdout}"
+    );
+    // Every line of the output names its board, the count excepted.
+    for line in stdout
+        .lines()
+        .filter(|line| !line.ends_with("boards flashed"))
+    {
+        assert!(line.contains(".transcript: "), "{line}");
+    }
+    assert!(
+        stdout.contains("flash-no-sync.transcript: failed\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("flash-esp32s3-usb.transcript: passed\n"),
+        "{stdout}"
+    );
+    assert!(stdout.ends_with("1 of 2 boards flashed\n"), "{stdout}");
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains("flash-no-sync.transcript: error: "),
+        "{stderr}"
+    );
+    // Every line of progress names its board.
+    for line in stderr.lines() {
+        assert!(line.contains(".transcript: "), "{line}");
+    }
+}
+
+#[test]
+fn several_boards_that_pass_exit_0() {
+    let output = flash_several(
+        &[
+            "flash-esp32s3-usb.transcript",
+            "flash-esp32s3-usb.transcript",
+        ],
+        &["--progress", "json"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).ends_with("2 of 2 boards flashed\n"));
+    for line in text(&output.stderr).lines() {
+        let event: Value = serde_json::from_str(line).unwrap();
+        assert!(event["port"].is_string(), "{line}");
+    }
+}
+
+#[test]
+fn several_boards_refuse_what_is_for_one_board() {
+    let manifest = boards(USB_BOARD);
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--port",
+        "/nowhere/a",
+        "--port",
+        "/nowhere/a",
+    ]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("given twice"));
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--port",
+        "/nowhere/a",
+        "--port",
+        "/nowhere/b",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).ends_with("0 of 2 boards flashed\n"));
+}
+
+#[test]
+fn several_boards_of_different_chips_each_get_their_own() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let board = |identifier: &str, chip: &str, layout: PathBuf, rest: &str| {
+        format!(
+            "[[board]]\nidentifier = \"{identifier}\"\nprotocol = \"espressif\"\nchip = \"{chip}\"\n\
+             layout = \"{}\"\n{rest}\n\
+             [[board.image]]\npartition = \"bootloader\"\npath = \"{}\"\n\
+             [[board.image]]\npartition = \"application\"\npath = \"{}\"\n",
+            path_text(&layout),
+            path_text(&images("bootloader.bin")),
+            path_text(&images("application.bin")),
+        )
+    };
+    // The S3 has a USB identity; the C3 is the board behind a serial bridge.
+    let manifest = directory.path().join("two-chips.toml");
+    let s3 = board(
+        "s3",
+        "esp32-s3",
+        fixture(ESP32),
+        "reset = \"espressif-usb-serial-jtag\"\napplication-devices = [{ vendor = 0x303a, product = 0x1001 }]",
+    );
+    let c3 = board(
+        "c3",
+        "esp32-c3",
+        workspace.join("hardware/qemu/esp32c3-4mb.toml"),
+        "reset = \"none\"",
+    );
+    fs::write(&manifest, s3 + &c3).unwrap();
+    let first = transcript_path("flash-esp32s3-usb.transcript");
+    let second = transcript_path("flash-esp32c3-qemu.transcript");
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&manifest),
+        "--replay",
+        path_text(&first),
+        "--replay",
+        path_text(&second),
+        "--json",
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["boards"][0]["report"]["board"], "s3");
+    assert_eq!(document["boards"][1]["report"]["board"], "c3");
+}
+
 fn manifest_with_image(directory: &Path, path: &str) -> PathBuf {
     let manifest = directory.join("manifest.toml");
     let layout = fixture(ESP32);
