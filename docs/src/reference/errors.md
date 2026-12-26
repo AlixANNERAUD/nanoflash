@@ -137,7 +137,12 @@ kind of these transport errors is always `io`. The table also names the failures
 | The device left during a transfer. | `disconnected` | Check the cable and the port. After an interrupted erase or write, the board may hold a partial image: flash it again. |
 | The bootloader does not answer. | error kind `no-sync` or `no-response` | Check the cable, reset the board into its bootloader, then try again. |
 
-Versions up to 0.3.4 reported a busy port as `disconnected`.
+A udev rule with `TAG+="uaccess"` works only in a file whose name sorts before
+`73-seat-late.rules`, such as `/etc/udev/rules.d/50-nanoflash.rules`. It gives access to the user who
+is logged in at the computer, not to a user who is connected through SSH.
+
+Versions up to 0.3.4 reported a busy port as `disconnected`. On Windows, they also reported a port
+that does not exist as `disconnected`.
 
 The browser package gives a `transport` error the kind of the transport error inside it, such as
 `not-granted` or `disconnected`.

@@ -80,7 +80,7 @@ fn linux_denied(path: &str, group: Option<&str>) -> String {
             "{path}: permission denied: join the group \"{group}\" with `sudo usermod -aG {group} \"$USER\"`, then log out and log in again"
         ),
         None => std::format!(
-            "{path}: permission denied: give your user access with a udev rule such as `SUBSYSTEM==\"tty\", SUBSYSTEMS==\"usb\", TAG+=\"uaccess\"`, then plug the board in again"
+            "{path}: permission denied: give your user access with a udev rule, such as `SUBSYSTEM==\"tty\", SUBSYSTEMS==\"usb\", TAG+=\"uaccess\"` in /etc/udev/rules.d/50-nanoflash.rules, then plug the board in again"
         ),
     }
 }
@@ -141,6 +141,7 @@ mod tests {
         for group in [None, Some("root")] {
             let advice = linux_denied("/dev/ttyUSB0", group);
             assert!(advice.contains("udev rule"), "{advice}");
+            assert!(advice.contains("rules.d/50-nanoflash.rules"), "{advice}");
         }
     }
 }
