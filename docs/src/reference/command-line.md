@@ -6,7 +6,7 @@ the serial output of a board. It has these subcommands:
 ```text
 nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <manifest>] [--board-identifier <identifier>] [--flash-size <size>] [--json]
 nanoflash layout write <layout> --format espressif|mbr|linker|constants --output <file> [--flash-size <size>] [--json]
-nanoflash flash [--board <manifest>] [--port <port>] [--volume <directory>] [--usb-device <device>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
+nanoflash flash [--board <manifest>] [--port <port>]... [--volume <directory>] [--usb-device <device>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
 nanoflash read [--board <manifest>] [--port <port>] [--usb-device <device>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
 nanoflash detect [--port <port> | --usb-device <device>] [--protocol <protocol>] [--progress <format>] [--json]
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--format binary|uf2] [--fill] [--flash-size <size>] [--json]
@@ -115,12 +115,13 @@ See [Layout file](layout-file.md#table-writers) for the formats.
 
 ## `nanoflash flash`
 
-Writes the images of a board to the device on a serial port.
+Writes the images of a board to the device on a serial port, or to several boards on several
+serial ports ([Several boards](#several-boards)).
 
 | Option | Meaning |
 | --- | --- |
 | `--board <manifest>` | The board manifest (TOML or JSON). By default the board of the Cargo package. |
-| `--port <port>` | The serial port. By default the only one that suits the board. For a UF2 board with the reset `uf2-touch-1200`, the port to touch at 1200 baud. |
+| `--port <port>` | The serial port. By default the only one that suits the board. Repeat it to flash several boards at the same time. For a UF2 board with the reset `uf2-touch-1200`, the port to touch at 1200 baud. |
 | `--volume <directory>` | The directory where the system mounted the drive of a UF2 bootloader. It makes `flash` write the images as one UF2 file to that drive. By default, for a manifest whose boards all have the protocol `uf2`, the FAT drive that has `INFO_UF2.TXT`. |
 | `--usb-device <device>` | The USB device of a board with the protocol `dfu`, `picoboot` or `flip`, as `VENDOR:PRODUCT` or `VENDOR:PRODUCT:SERIAL` with the numbers in hexadecimal, such as `0483:df11` or `03eb:2fef`. By default the only USB device that the board lists. When none matches, the error lists the USB devices that the host found. Excludes `--port` and `--volume`. |
 | `--board-identifier <identifier>` | The board of the manifest to flash, when the device cannot tell. By default the one that the Cargo package names. |
@@ -187,6 +188,30 @@ the sectors of each image, writes and reads back its pages, and starts the appli
 `--erase-all` erases the flash that the layout describes. See [Flash a Raspberry Pi
 Pico](../how-to/flash-an-rp2040-board.md) and [Flash an RP2350
 board](../how-to/flash-an-rp2350-board.md).
+
+### Several boards
+
+With several `--port` options, `flash` runs one session for each port at the same time. See [Flash
+several boards at the same time](../how-to/flash-a-board.md#flash-several-boards-at-the-same-time)
+for the boards that can do this.
+
+- Each line of progress on standard error starts with the port and `: `. With `--progress json`,
+  each line has the member `port`.
+- The result of a board is printed when its session ends: the report of `flash` on standard
+  output, or the warnings and errors on standard error. Each of their lines starts with the port.
+  With `--json`, a line `<port>: done` or `<port>: error: ...` goes to standard error.
+- With `--progress json`, the end of a session is one line of JSON with the members `port`,
+  `stage` (`done` or `failed`), `warnings` and `errors`.
+- The summary comes after the last session: `<port>: passed` or `<port>: failed` in the order of
+  the ports, then `<n> of <m> boards flashed`.
+- With `--json`, the document is `{"ok": <all passed>, "boards": [...]}`. An entry of `boards` is
+  `{"port": <port>, "ok": true, "report": {...}}` or `{"port": <port>, "ok": false, "errors":
+  [...]}`, with the report and the errors of `flash --json`.
+- The exit code is 0 when all the boards passed, else the highest exit code of the failed boards.
+- An error that stops the command before the sessions, such as an unreadable manifest, gives the
+  document of one board: `{"ok": false, "errors": [...]}`.
+- Ctrl-C stops all the sessions at once. The results already printed stay. A board whose session
+  did not end can be partly written.
 
 ## `nanoflash read`
 

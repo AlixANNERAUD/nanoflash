@@ -43,6 +43,9 @@ pub enum Failure {
     Ended { code: u8 },
     /// A signal stopped the command before it finished, and it left nothing behind.
     Interrupted(String),
+    /// At least one of several boards failed. `output` is the whole output of the command for
+    /// standard output; `code` is the highest exit code of the failures.
+    Boards { output: String, code: u8 },
 }
 
 impl Failure {
@@ -51,7 +54,7 @@ impl Failure {
     /// interruption.
     pub fn code(&self) -> u8 {
         match self {
-            Failure::Ended { code } => *code,
+            Failure::Ended { code } | Failure::Boards { code, .. } => *code,
             Failure::Interrupted(_) => crate::monitor::end::EXIT_INTERRUPTED,
             Failure::Error(error) => match error.class() {
                 ErrorClass::Input => 1,
@@ -66,13 +69,13 @@ impl Failure {
     }
 
     /// The errors as one line each.
-    fn messages(&self) -> Vec<String> {
+    pub(crate) fn messages(&self) -> Vec<String> {
         match self {
             Failure::Input(message) | Failure::Interrupted(message) => vec![message.clone()],
             Failure::Layout(errors) => errors.iter().map(ToString::to_string).collect(),
             Failure::Table(error) => vec![error.to_string()],
             Failure::Error(error) => error.to_string().lines().map(String::from).collect(),
-            Failure::Ended { .. } => Vec::new(),
+            Failure::Ended { .. } | Failure::Boards { .. } => Vec::new(),
         }
     }
 
@@ -96,7 +99,7 @@ impl Failure {
                 .collect(),
             Failure::Table(error) => vec![with_message(error, error, ErrorClass::Input)],
             Failure::Error(error) => vec![with_message(error, error, error.class())],
-            Failure::Ended { .. } => Vec::new(),
+            Failure::Ended { .. } | Failure::Boards { .. } => Vec::new(),
         }
     }
 
