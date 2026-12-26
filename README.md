@@ -148,6 +148,7 @@ full example.
 | UF2 | Raspberry Pi Pico (RP2040), Feather nRF52840, SAMD boards and ESP32 boards with TinyUF2 | Copy of a UF2 file to the drive (accepted, not verified) |
 | USB DFU | STM32 boards in the system bootloader, such as the WeAct Black Pill F411 | DfuSe over USB, from the command and from the browser over WebUSB (checked against a simulator only, not on a board) |
 | PICOBOOT | Boards with an RP2350, such as the Raspberry Pi Pico 2 | PICOBOOT over USB, from the command and from the browser over WebUSB (checked against a simulator only, not on a board) |
+| FLIP | ATmega16U2 USB bridge on Arduino boards such as the Mega 2560 Rev3 | FLIP v1 over USB, from the command and from the browser over WebUSB (Arduino bootloader tested on a board; Atmel factory bootloader checked against a simulator only) |
 
 CMSIS-DAP and Nordic serial DFU come next. See [supported boards and
 protocols](https://alixanneraud.github.io/nanoflash/reference/supported-boards.html).
@@ -178,6 +179,7 @@ The full guide lives at **<https://alixanneraud.github.io/nanoflash/>**:
   [write a board manifest](https://alixanneraud.github.io/nanoflash/how-to/write-a-board-manifest.html),
   [flash a board](https://alixanneraud.github.io/nanoflash/how-to/flash-a-board.html),
   [flash an RP2350 board](https://alixanneraud.github.io/nanoflash/how-to/flash-an-rp2350-board.html),
+  [flash an ATmega16U2 over FLIP](https://alixanneraud.github.io/nanoflash/how-to/flash-an-atmega16u2.html),
   [erase](https://alixanneraud.github.io/nanoflash/how-to/erase-the-flash.html),
   [monitor](https://alixanneraud.github.io/nanoflash/how-to/monitor-the-serial-output.html),
   [script a serial session](https://alixanneraud.github.io/nanoflash/how-to/script-a-serial-session.html),
