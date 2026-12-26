@@ -428,8 +428,7 @@ impl UsbOperation for DetectOperation {
 }
 
 /// The devices that `detect` looks for when it is not told: the system bootloader of an STM32, the
-/// boot ROM of an RP2350 for PICOBOOT, or the ATmega16U2 in FLIP mode for FLIP. The RP2040
-/// (2e8a:0003) is included so that the error tells how to write that chip.
+/// boot ROM of an RP2350 or an RP2040 for PICOBOOT, or the ATmega16U2 in FLIP mode for FLIP.
 fn default_filters(protocol: Option<ProtocolArgument>) -> Vec<DeviceFilter> {
     let devices: &[(u16, u16)] = match protocol {
         Some(ProtocolArgument::Picoboot) => &[(0x2e8a, 0x000f), (0x2e8a, 0x0003)],

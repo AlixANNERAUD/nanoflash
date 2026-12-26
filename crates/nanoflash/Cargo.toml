@@ -42,7 +42,8 @@ uf2 = ["flash", "dep:nanoflash-uf2", "nanoflash-flash/uf2", "nanoflash-native?/u
 # The USB DFU backend: DFU 1.1 and DfuSe, the extension of STMicroelectronics (STM32 system
 # bootloaders), over the USB traits.
 dfu = ["flash", "dep:nanoflash-dfu", "nanoflash-flash/dfu", "nanoflash-testing?/dfu"]
-# The PICOBOOT backend: the USB interface of the boot ROM of the RP2350, over the USB traits.
+# The PICOBOOT backend: the USB interface of the boot ROM of the RP2040 and the RP2350, over the USB
+# traits.
 picoboot = ["flash", "dep:nanoflash-picoboot", "nanoflash-flash/picoboot", "nanoflash-testing?/picoboot"]
 # The FLIP v1 backend: the DFU bootloader protocol of Atmel AVR USB bridges such as the ATmega16U2,
 # over the USB traits.

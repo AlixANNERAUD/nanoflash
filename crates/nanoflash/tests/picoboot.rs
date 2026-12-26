@@ -1,5 +1,5 @@
-//! Tests of the flash of an RP2350 over PICOBOOT, over a simulated device: the checks before the
-//! first erase and the UF2 images of the RP2350.
+//! Tests of the flash of an RP2040 and an RP2350 over PICOBOOT, over a simulated device: the checks
+//! before the first erase and the UF2 images.
 
 use std::collections::BTreeMap;
 
@@ -74,7 +74,19 @@ fn flash_on(
     path: &str,
     image: Vec<u8>,
 ) -> Result<FlashReport, Error> {
-    let manifest = Manifest::from_toml(&MANIFEST.replace("IMAGE", path)).unwrap();
+    flash_board(simulator, "rp2350", layout, path, image)
+}
+
+/// Flashes a board whose chip is `chip`.
+fn flash_board(
+    simulator: &PicobootSimulator,
+    chip: &str,
+    layout: &str,
+    path: &str,
+    image: Vec<u8>,
+) -> Result<FlashReport, Error> {
+    let manifest = MANIFEST.replace("IMAGE", path).replace("rp2350", chip);
+    let manifest = Manifest::from_toml(&manifest).unwrap();
     let mut files = BTreeMap::new();
     files.insert("layout.toml".to_string(), layout.as_bytes().to_vec());
     files.insert(path.to_string(), image);
@@ -148,6 +160,49 @@ fn a_uf2_image_for_two_architectures_is_refused() {
         "{error}"
     );
     assert!(simulator.operations().is_empty());
+}
+
+#[test]
+fn a_uf2_image_of_the_rp2040_is_flashed_and_checked() {
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    let layout = layout("0x1000_0000", "1 MiB").replace("4 MiB", "2 MiB");
+    let mut file = block(0x2000, 0x1000_0000, 0xe48b_ff56, 0x11);
+    file.extend(block(0x2000, 0x1000_0100, 0xe48b_ff56, 0x22));
+    let report = flash_board(&simulator, "rp2040", &layout, "a.uf2", file).unwrap();
+    assert!(report.verified);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    assert_eq!(report.chip.chip, "rp2040");
+    assert!(simulator.flash()[..0x100].iter().all(|byte| *byte == 0x11));
+    assert!(
+        simulator.flash()[0x100..0x200]
+            .iter()
+            .all(|byte| *byte == 0x22)
+    );
+    assert!(simulator.application_started());
+    // The file of an RP2350 is not for this board.
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    let file = block(0x2000, 0x1000_0000, 0xe48b_ff59, 0x11);
+    let error = flash_board(&simulator, "rp2040", &layout, "a.uf2", file).unwrap_err();
+    assert!(matches!(error, Error::ImageRejected { .. }), "{error}");
+    assert!(simulator.operations().is_empty());
+}
+
+#[test]
+fn an_image_for_the_other_chip_is_refused_before_the_first_erase() {
+    for (configuration, detected, board) in [
+        (PicobootConfiguration::rp2040(), "rp2040", "rp2350"),
+        (PicobootConfiguration::rp2350(), "rp2350", "rp2040"),
+    ] {
+        let simulator = PicobootSimulator::new(configuration);
+        simulator.load_flash(0, &[0x55; 4096]);
+        let layout = layout("0x1000_0000", "1 MiB");
+        let error = flash_board(&simulator, board, &layout, "a.bin", vec![1; 300]).unwrap_err();
+        assert!(
+            matches!(&error, Error::WrongChip { detected: chip, .. } if chip == detected),
+            "{error}"
+        );
+        assert!(simulator.flash()[..4096].iter().all(|byte| *byte == 0x55));
+    }
 }
 
 #[test]
@@ -226,23 +281,29 @@ fn an_image_after_the_limit_of_the_boot_rom_is_refused_before_the_first_erase() 
 }
 
 #[test]
-fn detect_and_a_refused_chip_leave_a_drive_that_takes_files() {
-    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2350());
-    let chip = block_on(detect_picoboot(simulator.device(), &mut ())).unwrap();
-    assert_eq!(chip.chip, "rp2350");
-    assert!(simulator.drive_is_writable());
-    assert!(!simulator.application_started());
-    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
-    let options = FlashOptions::default().backend;
-    let mut provider = simulator.provider();
-    block_on(detect_usb(
-        simulator.device(),
-        &mut provider,
-        &options,
-        &mut (),
-    ))
-    .unwrap_err();
-    assert!(simulator.drive_is_writable());
+fn detect_leaves_a_drive_that_takes_files() {
+    for (configuration, name) in [
+        (PicobootConfiguration::rp2350(), "rp2350"),
+        (PicobootConfiguration::rp2040(), "rp2040"),
+    ] {
+        let simulator = PicobootSimulator::new(configuration);
+        let options = FlashOptions::default().backend;
+        let mut provider = simulator.provider();
+        let detected = [
+            block_on(detect_picoboot(simulator.device(), &mut ())),
+            block_on(detect_usb(
+                simulator.device(),
+                &mut provider,
+                &options,
+                &mut (),
+            )),
+        ];
+        for chip in detected {
+            assert_eq!(chip.unwrap().chip, name);
+        }
+        assert!(simulator.drive_is_writable());
+        assert!(!simulator.application_started());
+    }
 }
 
 #[test]

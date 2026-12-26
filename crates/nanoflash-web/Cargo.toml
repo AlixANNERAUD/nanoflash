@@ -23,8 +23,8 @@ samba = ["nanoflash/samba"]
 avr = ["nanoflash/avr"]
 # Flashing and detecting USB DFU devices (the system bootloader of STM32 chips) over WebUSB.
 dfu = ["nanoflash/dfu", "nanoflash/web-usb"]
-# Flashing and detecting an RP2350 in BOOTSEL mode over PICOBOOT, through WebUSB. Its images can be
-# UF2 files.
+# Flashing and detecting an RP2040 or an RP2350 in BOOTSEL mode over PICOBOOT, through WebUSB. Its
+# images can be UF2 files.
 picoboot = ["nanoflash/picoboot", "nanoflash/uf2", "nanoflash/web-usb"]
 # Flashing and detecting an ATmega16U2 in FLIP DFU mode over WebUSB.
 flip = ["nanoflash/flip", "nanoflash/web-usb"]

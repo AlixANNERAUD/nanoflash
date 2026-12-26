@@ -8,6 +8,7 @@ const MAGIC: u32 = 0x431f_d10b;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommandId {
     ExclusiveAccess = 0x01,
+    Reboot = 0x02,
     FlashErase = 0x03,
     ExitXip = 0x06,
     Read = 0x84,
@@ -20,6 +21,7 @@ impl CommandId {
     pub(crate) fn name(self) -> &'static str {
         match self {
             CommandId::ExclusiveAccess => "EXCLUSIVE_ACCESS",
+            CommandId::Reboot => "REBOOT",
             CommandId::FlashErase => "FLASH_ERASE",
             CommandId::ExitXip => "EXIT_XIP",
             CommandId::Read => "READ",
@@ -59,7 +61,7 @@ impl Command {
     }
 
     /// `EXIT_XIP`: it ends an abort of the flash. The datasheet says that it does nothing on the
-    /// RP2350, but the boot ROM connects the flash again for it.
+    /// RP2350, but the boot ROM of both chips connects the flash again for it.
     pub(crate) fn exit_xip() -> Command {
         Command::new(CommandId::ExitXip, 0, [0; 4], 0)
     }
@@ -74,13 +76,18 @@ impl Command {
         Command::new(CommandId::Write, 8, [address, size, 0, 0], size)
     }
 
-    /// `REBOOT2` with its flags, its delay in milliseconds and its two parameters.
+    /// `REBOOT` of the RP2040 into the application in flash (`dPC` 0), after `delay` milliseconds.
+    pub(crate) fn reboot(delay: u32) -> Command {
+        Command::new(CommandId::Reboot, 12, [0, 0, delay, 0], 0)
+    }
+
+    /// `REBOOT2` of the RP2350 with its flags, its delay in milliseconds and its two parameters.
     pub(crate) fn reboot2(flags: u32, delay: u32, parameters: [u32; 2]) -> Command {
         let [first, second] = parameters;
         Command::new(CommandId::Reboot2, 16, [flags, delay, first, second], 0)
     }
 
-    /// `GET_INFO` of the kind `INFO_SYS` (1) with the items `flags`, into `transfer` bytes.
+    /// `GET_INFO` of the RP2350, of the kind `INFO_SYS` (1) with the items `flags`, into `transfer` bytes.
     pub(crate) fn system_information(flags: u32, transfer: u32) -> Command {
         Command::new(CommandId::GetInfo, 16, [1, flags, 0, 0], transfer)
     }

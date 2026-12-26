@@ -47,6 +47,18 @@ fn a_chip_that_is_smaller_than_the_plan_is_refused() {
 }
 
 #[test]
+fn an_rp2040_board_with_a_smaller_flash_than_the_layout_is_refused() {
+    // The Raspberry Pi Pico has 2 MiB, and other boards have 4, 8 or 16 MiB.
+    let simulator = PicobootSimulator::new(PicobootConfiguration::rp2040());
+    simulator.load_flash(0, &image(5000));
+    let mut backend = connected(&simulator);
+    let error = block_on(backend.check_repeat(16 * MIB, Some(16 * MIB), &mut ())).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("every 2048 KiB (0x200000)"), "{message}");
+    block_on(backend.check_repeat(2 * MIB, Some(2 * MIB), &mut ())).unwrap();
+}
+
+#[test]
 fn a_smaller_chip_with_little_data_is_refused() {
     // The start of the flash is erased, and one sector holds data: the second of the 16 sectors
     // that the check compares for 2 MiB. The check must compare it again for each larger size.

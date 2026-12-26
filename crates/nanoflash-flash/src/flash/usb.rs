@@ -156,8 +156,8 @@ fn picoboot_error(message: String) -> Error {
     }
 }
 
-/// Refuses a layout whose flash is not at the address of the flash of the RP2350, 0x10000000: the
-/// addresses of an Intel HEX, ELF or UF2 image, and those of the messages, would be wrong.
+/// Refuses a layout whose flash is not at the address of the flash of the RP2040 and of the RP2350,
+/// 0x10000000: the addresses of an Intel HEX, ELF or UF2 image, and those of the messages, would be wrong.
 #[cfg(feature = "picoboot")]
 fn check_base_address(
     board: &nanoflash_layout::manifest::Board,
@@ -165,7 +165,7 @@ fn check_base_address(
 ) -> Result<(), Error> {
     match base_address {
         Some(base) if base != FLASH_BASE => Err(picoboot_error(format!(
-            "the layout of the board \"{}\" has the base address 0x{base:x}, but the flash of the RP2350 is at 0x{FLASH_BASE:x}: set base-address = 0x{FLASH_BASE:x} in the section [flash] of the layout",
+            "the layout of the board \"{}\" has the base address 0x{base:x}, but the flash of the RP2040 and of the RP2350 is at 0x{FLASH_BASE:x}: set base-address = 0x{FLASH_BASE:x} in the section [flash] of the layout",
             board.identifier
         ))),
         _ => Ok(()),
@@ -314,13 +314,13 @@ fn dfu_options(
 /// identity of the device. It has the protocol `dfu`, `picoboot` or `flip`. Its images are read
 /// and checked before the device is touched. After the connection, the layout is checked against
 /// the pages that the device erases (the pages that a DFU device reports, the 4 KiB sectors of an
-/// RP2350, the whole 12 KiB application region of an ATmega16U2): writing an image must not erase
+/// RP2040 or an RP2350, the whole 12 KiB application region of an ATmega16U2): writing an image must not erase
 /// the start of another partition (a page is erased whole). Once connected, the board is reset
 /// into its application whether flashing succeeds or not; a board that stays in its bootloader
 /// after a good flash is a warning.
 ///
 /// A board with the protocol `picoboot` needs a layout whose flash is at 0x10000000, when it has
-/// a layout. `provider` is not used for it: the RP2350 does not leave BOOTSEL mode before the
+/// a layout. `provider` is not used for it: the chip does not leave BOOTSEL mode before the
 /// reset. `provider` is not used for `flip` either: an ATmega16U2 in FLIP DFU mode stays in that
 /// mode until a start-application command.
 ///
@@ -448,9 +448,9 @@ pub async fn read_usb<U: UsbProvider, S: ImageSource>(
 
 /// Connects to the USB device `device` and tells what it is. Nothing is transferred.
 ///
-/// The device 2e8a:000f is the boot ROM of an RP2350 in BOOTSEL mode, and speaks PICOBOOT: it
-/// stays in BOOTSEL mode, and `provider` is not used. The device 2e8a:0003 (an RP2040) is refused
-/// with an error that says to write it through its drive. The device 03eb:2fef is an ATmega16U2
+/// The devices 2e8a:0003 and 2e8a:000f are the boot ROM of an RP2040 and of an RP2350 in BOOTSEL
+/// mode, and speak PICOBOOT: they stay in BOOTSEL mode, and `provider` is not used. The device
+/// 03eb:2fef is an ATmega16U2
 /// in FLIP DFU mode, and speaks FLIP: it stays in the DFU mode, `provider` is not used, and no
 /// start-application command is sent. Any other device speaks DFU. For an RP2350 whose OTP gives
 /// the boot ROM another USB identity, call `detect_picoboot`.
@@ -471,8 +471,6 @@ pub async fn detect_usb<U: UsbProvider>(
     options: &BackendOptions,
     progress: &mut dyn Progress,
 ) -> Result<ChipInformation, Error> {
-    // The boot ROM of the RP2040 (0003) has a PICOBOOT interface too: the backend tells that
-    // nanoflash writes it through its drive.
     let identity = device.identity();
     let protocol = match (identity.vendor, identity.product) {
         (0x2e8a, 0x0003 | 0x000f) => Protocol::Picoboot,
@@ -509,8 +507,8 @@ pub async fn detect_flip<D: UsbDevice>(
         .map_err(|error| error.during(|| "connecting".into()))
 }
 
-/// Connects to the boot ROM of an RP2350 in BOOTSEL mode through its PICOBOOT interface, whatever
-/// its USB identity is, and tells what it is. Nothing is written, and the device stays in BOOTSEL
+/// Connects to the boot ROM of an RP2040 or an RP2350 in BOOTSEL mode through its PICOBOOT
+/// interface, whatever its USB identity is, and tells what it is. Nothing is written, and the device stays in BOOTSEL
 /// mode. The function releases the exclusive access to the flash at the end, so that the BOOTSEL
 /// drive takes files; when that fails, it says so in a message and returns the chip.
 #[cfg(feature = "picoboot")]

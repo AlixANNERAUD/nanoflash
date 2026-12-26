@@ -1,0 +1,14 @@
+{
+  "board": [
+    {
+      "identifier": "pico",
+      "name": "Raspberry Pi Pico (RP2040)",
+      "protocol": "picoboot",
+      "chip": "rp2040",
+      "layout": "../layouts/rp2040-picoboot.toml",
+      "reset": "none",
+      "bootloader-devices": [{ "vendor": "0x2e8a", "product": "0x0003" }],
+      "image": [{ "partition": "application", "path": "../images/rp2350-application.bin" }]
+    }
+  ]
+}

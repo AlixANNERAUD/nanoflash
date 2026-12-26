@@ -1,5 +1,5 @@
-//! PICOBOOT sessions of an RP2350 in BOOTSEL mode, as transcripts, replayed through `flash_usb`,
-//! `read_usb` and `detect_usb`, and the refusal of an RP2040.
+//! PICOBOOT sessions of an RP2040 and an RP2350 in BOOTSEL mode, as transcripts, replayed through
+//! `flash_usb`, `read_usb` and `detect_usb`.
 //!
 //! The transcripts come from the PICOBOOT simulator of `nanoflash-testing`, recorded through
 //! `record_usb`. They were NOT recorded on a board: the simulator and the engine agree on them,
@@ -21,6 +21,7 @@ use nanoflash::testing::{
     MemorySource, PicobootConfiguration, PicobootFault, PicobootSimulator, UsbTranscript,
     record_usb, replay_usb,
 };
+use nanoflash::transport::UsbDevice;
 use nanoflash::{Error, ErrorClass};
 use pollster::block_on;
 
@@ -41,6 +42,7 @@ path = "application.bin"
 /// The layout and the image are files that the tests of the browser package can read too, so
 /// that both replay the same sessions.
 const LAYOUT: &str = include_str!("layouts/rp2350-picoboot.toml");
+const LAYOUT_RP2040: &str = include_str!("layouts/rp2040-picoboot.toml");
 
 /// An image of 300 bytes: one sector to erase, two pages to write.
 const IMAGE: &[u8] = include_bytes!("images/rp2350-application.bin");
@@ -48,11 +50,22 @@ const IMAGE: &[u8] = include_bytes!("images/rp2350-application.bin");
 /// `WRITE`, as `bCmdId`.
 const WRITE: u8 = 0x05;
 
-fn source() -> MemorySource {
+/// The manifest and the files of the board whose boot ROM has the USB product `product`.
+fn board(product: u16) -> (Manifest, MemorySource) {
+    let (manifest, layout) = if product == 0x0003 {
+        let manifest = MANIFEST
+            .replace("pico-2", "pico")
+            .replace("rp2350", "rp2040")
+            .replace("0x000f", "0x0003");
+        (manifest, LAYOUT_RP2040)
+    } else {
+        (MANIFEST.to_string(), LAYOUT)
+    };
     let mut files = BTreeMap::new();
-    files.insert("layout.toml".to_string(), LAYOUT.as_bytes().to_vec());
+    files.insert("layout.toml".to_string(), layout.as_bytes().to_vec());
     files.insert("application.bin".to_string(), IMAGE.to_vec());
-    MemorySource { files }
+    let manifest = Manifest::from_toml(&manifest).unwrap();
+    (manifest, MemorySource { files })
 }
 
 #[derive(Default)]
@@ -84,8 +97,7 @@ async fn run<P: nanoflash::transport::UsbProvider>(
     device: P::Device,
     provider: &mut P,
 ) -> Outcome {
-    let manifest = Manifest::from_toml(MANIFEST).unwrap();
-    let mut source = source();
+    let (manifest, mut source) = board(device.identity().product);
     match session {
         Session::Detect => Outcome::Detected(Box::new(
             detect_usb(device, provider, &BackendOptions::default(), &mut ()).await,
@@ -185,6 +197,11 @@ fn sessions() -> Vec<(&'static str, Session, PicobootConfiguration)> {
             Session::Detect,
             PicobootConfiguration::rp2040(),
         ),
+        (
+            "rp2040-flash.txt",
+            Session::Flash,
+            PicobootConfiguration::rp2040(),
+        ),
     ]
 }
 
@@ -224,13 +241,20 @@ fn detects_an_rp2350_from_the_transcript() {
 }
 
 #[test]
-fn an_rp2040_is_refused_from_the_transcript() {
-    let Outcome::Detected(result) = replay(Session::Detect, "rp2040-detect.txt") else {
+fn detects_and_flashes_an_rp2040_from_the_transcripts() {
+    let Outcome::Detected(chip) = replay(Session::Detect, "rp2040-detect.txt") else {
         unreachable!()
     };
-    let error = result.unwrap_err();
-    assert!(error.to_string().contains("RP2040"), "{error}");
-    assert!(error.to_string().contains("uf2"), "{error}");
+    let chip = chip.unwrap();
+    assert_eq!(chip.chip, "rp2040");
+    assert_eq!(chip.flash_size, None);
+    assert_eq!(chip.writable_to, Some(16 * 1024 * 1024));
+    let Outcome::Flashed(result) = replay(Session::Flash, "rp2040-flash.txt") else {
+        unreachable!()
+    };
+    let report = result.unwrap();
+    assert!(report.verified);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }
 
 #[test]

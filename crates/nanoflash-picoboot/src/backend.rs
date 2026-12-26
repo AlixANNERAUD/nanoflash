@@ -26,17 +26,26 @@ const CHIP_INFO: u32 = 0x01;
 /// The item `FLASH_DEV_INFO` of `GET_INFO`: the size of the flash of each chip select.
 const FLASH_DEV_INFO: u32 = 0x08;
 
-/// A connection to the PICOBOOT interface of an RP2350 in BOOTSEL mode.
+/// The chip, as the major version of its boot ROM tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chip {
+    Rp2040,
+    Rp2350,
+}
+
+/// A connection to the PICOBOOT interface of an RP2040 or an RP2350 in BOOTSEL mode.
 ///
 /// The flash offset 0 is the address `0x10000000`. The boot ROM does not tell the size of the
-/// flash, so `connect` reports none and the layout gives it. The boot ROM has a limit for the
-/// addresses, 16 MiB unless the OTP of the chip says another size: `connect` reports it as
-/// `writable_to`.
+/// flash, so `connect` reports none and the layout gives it. `connect` reports the end of the
+/// flash that PICOBOOT can use as `writable_to`: 16 MiB on the RP2040, which has no more
+/// addresses, and on the RP2350 the limit of its boot ROM, 16 MiB unless the OTP of the chip says
+/// another size.
 pub struct PicobootBackend<D: UsbDevice> {
     device: D,
     /// Set by a successful `connect`.
     link: Option<Link>,
-    /// The end of the flash that the boot ROM lets PICOBOOT use.
+    chip: Chip,
+    /// The end of the flash that PICOBOOT can use.
     limit: u64,
     /// The lowest offset that the session wrote, when each write and each check ended well.
     updated: Option<u64>,
@@ -50,6 +59,7 @@ impl<D: UsbDevice> PicobootBackend<D> {
             None | Some(ResetSequence::None) => Ok(PicobootBackend {
                 device,
                 link: None,
+                chip: Chip::Rp2350,
                 limit: MAXIMUM_FLASH,
                 updated: None,
             }),
@@ -97,35 +107,41 @@ impl<D: UsbDevice> PicobootBackend<D> {
         self.command(Command::read(ROM_VERSION, 4), &[], &mut version)
             .await?;
         let [first, second, major, minor] = version;
-        let refusal = match (&[first, second], major) {
-            (b"Mu", 2) => None,
-            (b"Mu", 1) => Some(format!(
-                "the device is an RP2040 (boot ROM 1.{minor}): nanoflash writes the RP2040 through its BOOTSEL drive, with the protocol uf2, not through PICOBOOT"
-            )),
-            _ => Some(format!(
-                "the boot ROM of the device says the version bytes {version:02x?} at 0x10, and nanoflash knows the RP2350 only (\"Mu\", then 2)"
-            )),
+        self.chip = match (&[first, second], major) {
+            (b"Mu", 1) => Chip::Rp2040,
+            (b"Mu", 2) => Chip::Rp2350,
+            _ => {
+                self.link = None;
+                return Err(device_error(format!(
+                    "the boot ROM of the device says the version bytes {version:02x?} at 0x10, and nanoflash knows the RP2040 (\"Mu\", then 1) and the RP2350 (\"Mu\", then 2) only"
+                )));
+            }
         };
-        if let Some(message) = refusal {
-            self.link = None;
-            return Err(device_error(message));
-        }
         if let Some(link) = &mut self.link {
             link.claim(&mut self.device).await?;
         }
-        let mut information = [0u8; 32];
-        self.command(
-            Command::system_information(CHIP_INFO | FLASH_DEV_INFO, 32),
-            &[],
-            &mut information,
-        )
-        .await?;
-        progress.message(&describe(minor, &information));
-        let limit = flash_limit(&information);
+        let (name, limit) = match self.chip {
+            // The boot ROM of the RP2040 has no `GET_INFO`: its version is all that it tells.
+            Chip::Rp2040 => {
+                progress.message(&describe_rp2040(minor));
+                ("rp2040", Some(CHIP_SELECT))
+            }
+            Chip::Rp2350 => {
+                let mut information = [0u8; 32];
+                self.command(
+                    Command::system_information(CHIP_INFO | FLASH_DEV_INFO, 32),
+                    &[],
+                    &mut information,
+                )
+                .await?;
+                progress.message(&describe(minor, &information));
+                ("rp2350", flash_limit(&information))
+            }
+        };
         self.limit = limit.unwrap_or(MAXIMUM_FLASH);
         Ok(ChipInformation {
             protocol: Protocol::Picoboot,
-            chip: "rp2350".to_string(),
+            chip: name.to_string(),
             flash_size: None,
             secure_download_mode: false,
             usb: Some(self.device.identity()),
@@ -134,6 +150,7 @@ impl<D: UsbDevice> PicobootBackend<D> {
             erases_to_end: false,
         })
     }
+
     /// Releases the exclusive access to the flash, so that the BOOTSEL drive takes files again.
     pub async fn release(&mut self) -> Result<(), Error> {
         match &mut self.link {
@@ -169,7 +186,16 @@ fn flash_limit(information: &[u8]) -> Option<u64> {
     })
 }
 
-/// The text of the chip that `GET_INFO` describes: the package, the revision and the identifier.
+/// The text of an RP2040: its revision, from the minor version of its boot ROM.
+fn describe_rp2040(minor: u8) -> String {
+    let revision = match minor {
+        1..=3 => format!("revision B{}", minor - 1),
+        _ => format!("boot ROM 1.{minor}"),
+    };
+    format!("found an RP2040, {revision}; the boot ROM does not tell the size of the flash")
+}
+
+/// The text of the RP2350 that `GET_INFO` describes: the package, the revision and the identifier.
 fn describe(minor: u8, information: &[u8]) -> String {
     let word = |index: usize| word(information, index);
     let revision = match minor {

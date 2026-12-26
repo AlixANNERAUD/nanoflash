@@ -112,7 +112,7 @@ pub(crate) struct DetectArguments {
     /// The serial port. Not needed with --replay, with --usb-device or with --protocol dfu, picoboot or flip.
     #[arg(long, conflicts_with = "replay", conflicts_with = "usb_device")]
     pub(crate) port: Option<String>,
-    /// The USB device of the protocol dfu, picoboot or flip, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only device 0483:df11 (the system bootloader of an STM32) for dfu, 2e8a:000f (an RP2350 in BOOTSEL mode) for picoboot, and 03eb:2fef (an ATmega16U2 in FLIP DFU mode) for flip.
+    /// The USB device of the protocol dfu, picoboot or flip, as VENDOR:PRODUCT or VENDOR:PRODUCT:SERIAL in hexadecimal; by default the only device 0483:df11 (the system bootloader of an STM32) for dfu, 2e8a:0003 or 2e8a:000f (an RP2040 or an RP2350 in BOOTSEL mode) for picoboot, and 03eb:2fef (an ATmega16U2 in FLIP DFU mode) for flip.
     #[arg(
         long,
         value_name = "DEVICE",

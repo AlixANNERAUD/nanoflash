@@ -28,10 +28,7 @@ const PROTOCOLS: readonly Protocol[] = [
 /** The system bootloader of an STM32 chip in DFU mode. */
 const STM32_BOOTLOADER: UsbDeviceFilter = { vendorId: 0x0483, productId: 0xdf11 };
 
-/**
- * The boot ROM of an RP2350 in BOOTSEL mode, and that of an RP2040: the module refuses the second
- * one with an error that tells how to write it.
- */
+/** The boot ROM of an RP2350 and that of an RP2040, in BOOTSEL mode. */
 const PICO_BOOTLOADERS: readonly UsbDeviceFilter[] = [
   { vendorId: 0x2e8a, productId: 0x000f },
   { vendorId: 0x2e8a, productId: 0x0003 },

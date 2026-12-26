@@ -27,7 +27,8 @@ elf = ["nanoflash-backend/elf", "dep:object"]
 uf2 = ["dep:nanoflash-uf2", "nanoflash-backend/touch", "nanoflash-backend/uf2"]
 # Flashing, reading and detecting a board over USB DFU (DFU 1.1 and DfuSe), over the USB traits.
 dfu = ["dep:nanoflash-dfu"]
-# Flashing, reading and detecting an RP2350 over PICOBOOT, the USB interface of its boot ROM.
+# Flashing, reading and detecting an RP2040 or an RP2350 over PICOBOOT, the USB interface of its boot
+# ROM.
 picoboot = ["dep:nanoflash-picoboot"]
 # Flashing, reading and detecting an ATmega16U2 over FLIP v1, the DFU bootloader protocol of Atmel
 # AVR USB bridges.
