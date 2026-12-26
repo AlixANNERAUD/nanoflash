@@ -1,6 +1,6 @@
 # Summary
 
-[Flash ESP32 and Arduino boards from Rust and the browser](introduction.md)
+[Flash ESP32, Arduino, STM32 and RP2350 boards from Rust and the browser](introduction.md)
 
 # Tutorials
 
