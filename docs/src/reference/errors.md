@@ -124,6 +124,21 @@ in its `error` field:
 | `unsupported` | The host cannot send the request, and the same call fails again. This is not an error of the device. |
 | `replay` | A replayed transcript diverged from what the host did (tests only). |
 
+### Messages of a serial port
+
+On the host, the message of a port that does not open tells the cause and the next action. The
+kind of these transport errors is always `io`. The table also names the failures of an open port.
+
+| Cause | Kind | The message tells you to |
+| --- | --- | --- |
+| Another program holds the port. | `io` | Close the serial monitor, the IDE or the service that holds it. |
+| Your user may not open the port. | `io` | Join the group that owns the port, or add a udev rule (Linux). |
+| The port does not exist. | `io` | Check the port name and the cable. |
+| The device left during a transfer. | `disconnected` | Check the cable and the port. After an interrupted erase or write, the board may hold a partial image: flash it again. |
+| The bootloader does not answer. | error kind `no-sync` or `no-response` | Check the cable, reset the board into its bootloader, then try again. |
+
+Versions up to 0.3.4 reported a busy port as `disconnected`.
+
 The browser package gives a `transport` error the kind of the transport error inside it, such as
 `not-granted` or `disconnected`.
 

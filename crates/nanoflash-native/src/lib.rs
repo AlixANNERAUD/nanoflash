@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+mod open_error;
+use open_error::open_error;
 #[cfg(feature = "uf2")]
 mod volume;
 #[cfg(feature = "uf2")]
@@ -152,7 +154,7 @@ impl NativeSerialPort {
         let port = serialport::new(path, baud_rate)
             .timeout(timeout)
             .open()
-            .map_err(|error| serial_error(path, &error))?;
+            .map_err(|error| open_error(path, &error))?;
         Ok(NativeSerialPort {
             port,
             path: path.to_string(),
@@ -488,12 +490,40 @@ mod tests {
         assert_eq!(failure, None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_port_that_is_locked_is_busy_and_not_disconnected() {
+        use serialport::SerialPort as _;
+        let (_master, slave) = serialport::TTYPort::pair().expect("a pty pair");
+        let path = slave.name().expect("the path of the slave");
+        drop(slave);
+        let _holder = NativeSerialPort::open(&path, 115200).expect("the first open");
+        match NativeSerialPort::open(&path, 115200).err() {
+            Some(TransportError::Io { message }) => {
+                assert!(message.starts_with(&path), "{message}");
+                assert!(message.contains("in use by another program"), "{message}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_device_that_leaves_during_a_transfer_is_disconnected() {
+        let (master, slave) = serialport::TTYPort::pair().expect("a pty pair");
+        let mut port = NativeSerialPort::from_port(Box::new(slave), "slave");
+        drop(master);
+        let result = pollster::block_on(port.write(&[1, 2, 3]));
+        assert_eq!(result, Err(TransportError::Disconnected));
+    }
+
     #[test]
     fn opening_a_missing_port_names_it() {
         let error = NativeSerialPort::open("/dev/nanoflash-missing", 115200).err();
         match error {
             Some(nanoflash_layout::transport::TransportError::Io { message }) => {
-                assert!(message.contains("/dev/nanoflash-missing"), "{message}")
+                assert!(message.contains("/dev/nanoflash-missing"), "{message}");
+                assert!(message.contains("cable"), "{message}");
             }
             other => panic!("unexpected {other:?}"),
         }

@@ -668,7 +668,7 @@ fn a_disconnection_says_what_was_being_done() {
     );
     assert_eq!(
         error.to_string(),
-        "the device disconnected while writing \"bootloader\" at 0x0: check the cable and the port, then try again"
+        "the device disconnected while writing \"bootloader\" at 0x0: check the cable and the port, then try again (the board may hold a partial image)"
     );
 }
 
