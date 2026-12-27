@@ -20,7 +20,8 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 use nanoflash_layout::transport::{
-    Clock, DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
+    Clock, DeviceFilter, Duration, Parity, PortProvider, SerialPort, Signals, TransportError,
+    UsbIdentity,
 };
 
 /// The receive buffer of the browser, large enough for a whole flash block.
@@ -209,10 +210,25 @@ fn identity_of(port: &bindings::SerialPort) -> Option<UsbIdentity> {
     })
 }
 
-/// Opens `port` at `baud_rate`, again while it is still open or closing (`InvalidStateError`).
-async fn open_port(port: &bindings::SerialPort, baud_rate: u32) -> Result<(), TransportError> {
+/// Opens `port` at `baud_rate` with `parity`, again while it is still open or closing
+/// (`InvalidStateError`).
+async fn open_port(
+    port: &bindings::SerialPort,
+    baud_rate: u32,
+    parity: Parity,
+) -> Result<(), TransportError> {
+    let parity = match parity {
+        Parity::None => "none",
+        Parity::Even => "even",
+        other => {
+            return Err(TransportError::Unsupported {
+                message: alloc::format!("the parity {other:?}"),
+            });
+        }
+    };
     let options = object(&[
         ("baudRate", JsValue::from(baud_rate)),
+        ("parity", JsValue::from(parity)),
         ("bufferSize", JsValue::from(BUFFER_SIZE)),
     ]);
     let mut retries = 0;
@@ -284,13 +300,14 @@ pub struct WebSerialPort {
     identity: Option<UsbIdentity>,
     /// The baud rate the port is open at, which bounds how long a write may take.
     baud_rate: u32,
+    parity: Parity,
 }
 
 impl WebSerialPort {
     /// Opens `port`, a `SerialPort` of Web Serial, at `baud_rate`, and locks its streams.
     pub async fn open(port: JsValue, baud_rate: u32) -> Result<WebSerialPort, TransportError> {
         let port: bindings::SerialPort = port.unchecked_into();
-        open_port(&port, baud_rate).await?;
+        open_port(&port, baud_rate, Parity::None).await?;
         let (reader, writer) = match lock_streams(&port) {
             Ok(streams) => streams,
             Err(error) => {
@@ -307,6 +324,7 @@ impl WebSerialPort {
             leftover: None,
             identity,
             baud_rate,
+            parity: Parity::None,
         })
     }
 
@@ -369,6 +387,19 @@ impl WebSerialPort {
             self.leftover = Some(chunk.subarray(count, length));
         }
         destination.len()
+    }
+
+    /// Closes the port and opens it again: Web Serial cannot change the settings of an open port.
+    async fn reopen(&mut self, baud_rate: u32, parity: Parity) -> Result<(), TransportError> {
+        self.release().await;
+        close_port(&self.port).await?;
+        open_port(&self.port, baud_rate, parity).await?;
+        self.baud_rate = baud_rate;
+        self.parity = parity;
+        let (reader, writer) = lock_streams(&self.port)?;
+        self.reader = Some(reader);
+        self.writer = Some(writer);
+        Ok(())
     }
 
     fn not_open() -> TransportError {
@@ -452,15 +483,11 @@ impl SerialPort for WebSerialPort {
     }
 
     async fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), TransportError> {
-        // Web Serial has no baud rate change: close the port and open it again.
-        self.release().await;
-        close_port(&self.port).await?;
-        open_port(&self.port, baud_rate).await?;
-        self.baud_rate = baud_rate;
-        let (reader, writer) = lock_streams(&self.port)?;
-        self.reader = Some(reader);
-        self.writer = Some(writer);
-        Ok(())
+        self.reopen(baud_rate, self.parity).await
+    }
+
+    async fn set_parity(&mut self, parity: Parity) -> Result<(), TransportError> {
+        self.reopen(self.baud_rate, parity).await
     }
 
     async fn set_signals(&mut self, signals: Signals) -> Result<(), TransportError> {

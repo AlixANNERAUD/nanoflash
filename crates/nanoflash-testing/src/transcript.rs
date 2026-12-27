@@ -5,7 +5,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use nanoflash_layout::transport::{Duration, Signals, UsbIdentity};
+use nanoflash_layout::transport::{Duration, Parity, Signals, UsbIdentity};
 
 /// A byte the host writes, or a wildcard for some bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +40,8 @@ pub enum Event {
     Signals(Signals),
     /// `set_baud_rate`.
     BaudRate(u32),
+    /// `set_parity`.
+    Parity(Parity),
     /// `sleep`.
     Sleep(Duration),
     /// A read that returned 0.
@@ -322,6 +324,11 @@ fn parse_directive(text: &str, first: bool) -> Result<Directive, String> {
                 .map_err(|_| format!("`{value}` is not a baud rate")),
             _ => Err("expected `baud <rate>`".to_string()),
         },
+        "parity" => match arguments {
+            ["none"] => Ok(Directive::Event(Event::Parity(Parity::None))),
+            ["even"] => Ok(Directive::Event(Event::Parity(Parity::Even))),
+            _ => Err("expected `parity none` or `parity even`".to_string()),
+        },
         "sleep" => match arguments {
             [value] => value
                 .parse::<u64>()
@@ -427,6 +434,8 @@ impl fmt::Display for Event {
                 u8::from(signals.rts)
             ),
             Event::BaudRate(baud_rate) => write!(formatter, "! baud {baud_rate}"),
+            Event::Parity(Parity::Even) => formatter.write_str("! parity even"),
+            Event::Parity(_) => formatter.write_str("! parity none"),
             Event::Sleep(duration) => write!(formatter, "! sleep {}", duration.as_millis()),
             Event::Timeout => formatter.write_str("! timeout"),
             Event::Disconnect => formatter.write_str("! disconnect"),
@@ -469,6 +478,7 @@ mod tests {
         < c0 01 08 04 00 c0\n\
         ! signals dtr=1 rts=0\n\
         ! baud 460800\n\
+        ! parity even\n\
         ! sleep 100\n\
         ! timeout\n\
         ! disconnect\n\
@@ -504,6 +514,7 @@ mod tests {
                     rts: false
                 }),
                 Event::BaudRate(460_800),
+                Event::Parity(Parity::Even),
                 Event::Sleep(Duration::from_millis(100)),
                 Event::Timeout,
                 Event::Disconnect,
@@ -520,6 +531,8 @@ mod tests {
             ("# a\n> c0 ..", 2),
             ("> c0\n! identity 303a:1001", 2),
             ("! wait 3", 1),
+            ("! parity odd", 1),
+            ("! parity", 1),
             ("< c0 .. c0", 1),
             ("> c0 zz", 1),
             ("> c0 .. ..", 1),
@@ -536,6 +549,8 @@ mod tests {
             < c0 01 c0\n\
             ! signals dtr=1 rts=0\n\
             ! baud 460800\n\
+            ! parity even\n\
+            ! parity none\n\
             ! sleep 100\n\
             ! timeout\n\
             ! disconnect\n\

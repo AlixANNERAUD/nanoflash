@@ -9,7 +9,7 @@
 use alloc::vec::Vec;
 use core::cell::Cell;
 use nanoflash_layout::transport::{
-    Clock, Duration, SerialPort, Signals, TransportError, UsbIdentity,
+    Clock, Duration, Parity, SerialPort, Signals, TransportError, UsbIdentity,
 };
 
 use alloc::rc::Rc;
@@ -190,6 +190,10 @@ impl SerialPort for TimedPort {
     }
 
     async fn set_baud_rate(&mut self, _baud_rate: u32) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    async fn set_parity(&mut self, _parity: Parity) -> Result<(), TransportError> {
         Ok(())
     }
 

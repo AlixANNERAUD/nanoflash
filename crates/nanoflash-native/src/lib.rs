@@ -23,7 +23,8 @@ use serde::Serialize;
 use serialport::{SerialPortType, UsbPortInfo};
 
 use nanoflash_layout::transport::{
-    Clock, DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
+    Clock, DeviceFilter, Duration, Parity, PortProvider, SerialPort, Signals, TransportError,
+    UsbIdentity,
 };
 
 /// How often the provider looks for a device that has not appeared yet.
@@ -265,6 +266,21 @@ impl SerialPort for NativeSerialPort {
     async fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), TransportError> {
         self.port
             .set_baud_rate(baud_rate)
+            .map_err(|error| serial_error(&self.path, &error))
+    }
+
+    async fn set_parity(&mut self, parity: Parity) -> Result<(), TransportError> {
+        let parity = match parity {
+            Parity::None => serialport::Parity::None,
+            Parity::Even => serialport::Parity::Even,
+            other => {
+                return Err(TransportError::Unsupported {
+                    message: std::format!("{}: the parity {other:?}", self.path),
+                });
+            }
+        };
+        self.port
+            .set_parity(parity)
             .map_err(|error| serial_error(&self.path, &error))
     }
 

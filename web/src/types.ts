@@ -23,7 +23,7 @@ export type TransportKind = "serial" | "usb";
 
 /** What the package needs from a Web Serial `SerialPort` (a mock fits as well). */
 export interface SerialPortLike {
-  open(options: { baudRate: number; bufferSize?: number }): Promise<void>;
+  open(options: { baudRate: number; bufferSize?: number; parity?: "none" | "even" }): Promise<void>;
   close(): Promise<void>;
   readonly readable: ReadableStream<Uint8Array> | null;
   readonly writable: WritableStream<Uint8Array> | null;

@@ -6,7 +6,7 @@ use core::cell::RefCell;
 
 use super::transcript::{Entry, Event, HostToken, OpenFailure, Transcript};
 use nanoflash_layout::transport::{
-    DeviceFilter, Duration, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
+    DeviceFilter, Duration, Parity, PortProvider, SerialPort, Signals, TransportError, UsbIdentity,
 };
 
 struct Recording {
@@ -122,6 +122,16 @@ impl<S: SerialPort> SerialPort for RecordingPort<S> {
         result
     }
 
+    async fn set_parity(&mut self, parity: Parity) -> Result<(), TransportError> {
+        let result = self.inner.set_parity(parity).await;
+        let mut recording = self.recording.borrow_mut();
+        match &result {
+            Ok(()) => recording.events.push(Event::Parity(parity)),
+            Err(error) => recording.note_error(error),
+        }
+        result
+    }
+
     async fn set_signals(&mut self, signals: Signals) -> Result<(), TransportError> {
         let result = self.inner.set_signals(signals).await;
         let mut recording = self.recording.borrow_mut();
@@ -200,6 +210,7 @@ mod tests {
              < c0 05 06 07 c0\n\
              ! signals dtr=1 rts=0\n\
              ! baud 460800\n\
+             ! parity even\n\
              ! sleep 100\n\
              ! timeout\n\
              ! disconnect\n\
@@ -223,6 +234,7 @@ mod tests {
             .await
             .unwrap();
             port.set_baud_rate(460_800).await.unwrap();
+            port.set_parity(Parity::Even).await.unwrap();
             port.sleep(Duration::from_millis(100)).await;
             assert_eq!(port.read(&mut buffer, timeout).await.unwrap(), 0);
             assert_eq!(

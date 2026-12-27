@@ -13,7 +13,7 @@ extern "C" {
     /// A `SerialPort` of Web Serial.
     pub type SerialPort;
 
-    /// Opens the port with `{ baudRate, bufferSize }`.
+    /// Opens the port with `{ baudRate, bufferSize, parity }`.
     #[wasm_bindgen(method, catch)]
     pub fn open(this: &SerialPort, options: &Object) -> Result<Promise, JsValue>;
 

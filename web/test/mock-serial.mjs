@@ -179,6 +179,13 @@ export function parseTranscript(text) {
           event.kind = "baud";
           event.baudRate = Number.parseInt(argumentsList[0], 10);
           break;
+        case "parity":
+          if (argumentsList.length !== 1 || !["none", "even"].includes(argumentsList[0])) {
+            throw new Error(`transcript line ${line}: expected \`parity none\` or \`parity even\``);
+          }
+          event.kind = "parity";
+          event.parity = argumentsList[0];
+          break;
         case "sleep":
         case "timeout":
         case "disconnect":
@@ -237,7 +244,10 @@ export function mockPort(transcriptText, { stallWrites = false } = {}) {
   let wildcardCount = 0;
   let lost = false;
   let open = false;
-  let expectedBaudRate = null;
+  let baudRate = null;
+  let parity = "none";
+  // The `baud` or `parity` event that the port was closed for: the next open must match it.
+  let change = null;
   let readable = null;
   let writable = null;
   let readableController = null;
@@ -380,26 +390,27 @@ export function mockPort(transcriptText, { stallWrites = false } = {}) {
     log,
     chunks,
     async open(options) {
-      const baudRate = options?.baudRate;
+      const asked = { baudRate: options?.baudRate, parity: options?.parity ?? "none" };
       if (open) {
         throw new DOMException("The port is already open.", "InvalidStateError");
       }
       if (lost) throw lostDevice();
-      if (!Number.isInteger(baudRate) || baudRate <= 0) {
-        throw new TypeError(`invalid baudRate ${baudRate}`);
+      if (!Number.isInteger(asked.baudRate) || asked.baudRate <= 0) {
+        throw new TypeError(`invalid baudRate ${asked.baudRate}`);
       }
-      if (expectedBaudRate !== null) {
-        if (baudRate !== expectedBaudRate) throw divergence(`an open at ${baudRate} baud`);
-        expectedBaudRate = null;
-        log.push(`open ${baudRate}`);
-        open = true;
-        createStreams();
-        advance();
-        return;
+      // A change of one setting keeps the other one.
+      const expected = change === null ? asked : { baudRate, parity, ...change };
+      if (asked.baudRate !== expected.baudRate || asked.parity !== expected.parity) {
+        throw divergence(`an open at ${asked.baudRate} baud, parity ${asked.parity}`);
       }
-      log.push(`open ${baudRate}`);
+      ({ baudRate, parity } = asked);
+      log.push(parity === "none" ? `open ${baudRate}` : `open ${baudRate} ${parity}`);
       open = true;
       createStreams();
+      if (change !== null) {
+        change = null;
+        advance();
+      }
     },
     async close() {
       if (!open) {
@@ -419,7 +430,9 @@ export function mockPort(transcriptText, { stallWrites = false } = {}) {
       writable = null;
       readableController = null;
       writableController = null;
-      if (current()?.kind === "baud") expectedBaudRate = current().baudRate;
+      const event = current();
+      if (event?.kind === "baud") change = { baudRate: event.baudRate };
+      if (event?.kind === "parity") change = { parity: event.parity };
     },
     async setSignals(signals) {
       if (lost) throw lostDevice();
