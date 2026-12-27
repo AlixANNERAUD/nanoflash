@@ -1,0 +1,17 @@
+# The flash of a Blue Pill (STM32F103C8) for the tests of the serial bootloader: 64 KiB at
+# 0x08000000, in pages of 1 KiB.
+[flash]
+size = "64 KiB"
+alignment = "1 KiB"
+base-address = 0x0800_0000
+
+[[partition]]
+name = "application"
+role = "firmware"
+offset = 0
+size = "60 KiB"
+
+[[partition]]
+name = "storage"
+role = "storage"
+size = "4 KiB"

@@ -5,6 +5,8 @@
 #[cfg(feature = "elf")]
 pub(crate) mod elf;
 mod intel_hex;
+#[cfg(any(feature = "dfu", feature = "picoboot", feature = "stm32-serial"))]
+mod pages;
 pub(crate) mod prepare;
 mod read;
 mod select;
@@ -31,6 +33,8 @@ use crate::backend::{
 pub use elf::{ElfError, ElfImage, ElfSegment, ElfWindow, decode_elf, is_avr_elf, validate_elf};
 pub use intel_hex::{IntelHexError, IntelHexImage, decode_intel_hex, is_intel_hex};
 use nanoflash_backend::error::Error;
+#[cfg(feature = "stm32-serial")]
+use nanoflash_backend::error::ErrorClass;
 #[cfg(feature = "uf2")]
 pub use nanoflash_backend::touch::{VOLUME_TIMEOUT_AFTER_TOUCH, touch_for_volume};
 use nanoflash_layout::layout::{ResolvedLayout, Role};
@@ -196,8 +200,8 @@ fn report(progress: &mut dyn Progress, stage: Stage, offset: u64, done: u64, tot
 }
 
 /// What the flash and read sequences ask of a backend beyond the `Backend` trait: the connection
-/// with a progress sink, and the few points where a backend differs. The serial backends take the
-/// defaults.
+/// with a progress sink, and the few points where a backend differs. Most serial backends take
+/// the defaults.
 trait Session: Backend {
     /// Resets the board into its bootloader and detects the chip, reporting through `progress`
     /// the settings the backend could not apply.
@@ -241,8 +245,9 @@ trait Session: Backend {
     }
 
     /// Whether the board may be reset into its application after a failed operation. FLIP
-    /// returns false once it sent a chip erase: the application may be partly erased or written,
-    /// so a failure keeps the board in its bootloader for another flash.
+    /// returns false once it sent a chip erase, and the serial bootloader of an STM32 once it
+    /// erased or wrote: the application may be partly erased or written, so a failure keeps the
+    /// board in its bootloader for another flash.
     fn starts_after_failure(&self) -> bool {
         true
     }
@@ -254,6 +259,37 @@ impl<P: PortProvider> Session for Backends<'_, P> {
         progress: &mut dyn Progress,
     ) -> Result<ChipInformation, Error> {
         Backends::connect(self, progress).await
+    }
+
+    #[cfg(feature = "stm32-serial")]
+    fn check_layout(&self, prepared: &Prepared) -> Result<(), Error> {
+        let Backends::Stm32Serial(backend) = self else {
+            return Ok(());
+        };
+        let page = |offset| {
+            let page = backend.erased_page_at(offset)?;
+            Some(Region {
+                offset: page.offset,
+                size: page.size,
+            })
+        };
+        pages::check_pages(prepared, page, |message| Error::Stm32Serial {
+            message,
+            class: ErrorClass::Input,
+        })
+    }
+
+    #[cfg(feature = "stm32-serial")]
+    fn failed_reset_is_warning(&self) -> bool {
+        matches!(self, Backends::Stm32Serial(_))
+    }
+
+    #[cfg(feature = "stm32-serial")]
+    fn starts_after_failure(&self) -> bool {
+        match self {
+            Backends::Stm32Serial(backend) => backend.starts_after_failure(),
+            _ => true,
+        }
     }
 }
 
@@ -319,7 +355,8 @@ async fn erase<B: Backend>(
 /// The board is the one `options.board_identifier` names, else the boards that list the USB
 /// identity of the port, else those that suit a serial bridge; the chip found picks among them.
 /// The images of a single candidate are read and checked before the device is touched. Once
-/// connected, the board is reset into its application whether flashing succeeds or not.
+/// connected, the board is reset into its application whether flashing succeeds or not. An STM32 on
+/// its serial bootloader stays there after a failure that follows an erase or a write.
 pub async fn flash<P: PortProvider, S: ImageSource>(
     manifest: &Manifest,
     port: P::Port,
@@ -368,7 +405,7 @@ pub async fn flash<P: PortProvider, S: ImageSource>(
 }
 
 /// Connects `backend`, flashes and resets it into its application, whether flashing succeeds or
-/// not. `flash` and `flash_usb` share it.
+/// not, except when `starts_after_failure` is false. `flash` and `flash_usb` share it.
 async fn run_flash<B: Session, S: ImageSource>(
     backend: &mut B,
     selection: &Selection<'_>,
@@ -785,7 +822,8 @@ async fn flash_connected<B: Session, S: ImageSource>(
 }
 
 /// Connects to the device on `port` and tells what chip it is, then resets it into its
-/// application. The baud rate the bootloader starts at is kept: nothing is transferred.
+/// application. The baud rate the bootloader starts at is kept: nothing is transferred. An STM32 on
+/// its serial bootloader stays there.
 ///
 /// The protocol is `protocol`, else the one the USB vendor of the port speaks.
 pub async fn detect<P: PortProvider>(
@@ -805,6 +843,12 @@ pub async fn detect<P: PortProvider>(
         .identify(progress)
         .await
         .map_err(|error| error.during(|| "connecting".into()))?;
+    // The user starts this bootloader by hand: the board stays there, ready for a flash.
+    #[cfg(feature = "stm32-serial")]
+    if protocol == Protocol::Stm32Serial {
+        progress.message("the board stays in its bootloader");
+        return Ok(chip);
+    }
     reset(&mut backend, progress).await?;
     Ok(chip)
 }

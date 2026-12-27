@@ -658,7 +658,26 @@ pub(super) async fn read_layout<S: ImageSource>(
         .map_err(|error| file_error(format!("the file is not UTF-8 text: {error}")))?;
     let layout = Layout::from_toml(text).map_err(|error| file_error(error.message))?;
     let resolved = resolve(&layout, None)?;
+    #[cfg(feature = "stm32-serial")]
+    check_stm32_base_address(board, resolved.flash.base_address)?;
     Ok(Some((layout, resolved)))
+}
+
+/// Refuses the layout of an STM32 whose flash is not at the address of the flash of the chip: the
+/// addresses of an Intel HEX or ELF image would be wrong.
+#[cfg(feature = "stm32-serial")]
+fn check_stm32_base_address(board: &Board, base_address: u64) -> Result<(), Error> {
+    use nanoflash_stm32_serial::FLASH_BASE;
+    if board.protocol != Protocol::Stm32Serial || base_address == FLASH_BASE {
+        return Ok(());
+    }
+    Err(Error::Stm32Serial {
+        message: format!(
+            "the layout of the board \"{}\" has the base address 0x{base_address:x}, but the flash of an STM32 is at 0x{FLASH_BASE:x}: set base-address = 0x{FLASH_BASE:x} in the section [flash] of the layout",
+            board.identifier
+        ),
+        class: nanoflash_backend::error::ErrorClass::Input,
+    })
 }
 
 /// Resolves `layout` for `flash_size`, or for its own flash size.

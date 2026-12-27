@@ -49,7 +49,7 @@ picoboot = ["flash", "dep:nanoflash-picoboot", "nanoflash-flash/picoboot", "nano
 # over the USB traits.
 flip = ["flash", "dep:nanoflash-flip", "nanoflash-flash/flip", "nanoflash-testing?/flip"]
 # The backend of the serial bootloader in the ROM of an STM32 (AN3155).
-stm32-serial = ["flash", "dep:nanoflash-stm32-serial", "nanoflash-testing?/stm32-serial"]
+stm32-serial = ["flash", "dep:nanoflash-stm32-serial", "nanoflash-flash/stm32-serial", "nanoflash-testing?/stm32-serial"]
 # Scripted serial sessions: send text, wait for a regular expression with a time limit, answer a
 # prompt when the device is quiet.
 session = ["dep:nanoflash-session", "nanoflash-testing?/session"]
@@ -160,3 +160,7 @@ required-features = ["flip", "testing"]
 [[test]]
 name = "flip_transcripts"
 required-features = ["flip", "testing"]
+
+[[test]]
+name = "stm32_serial"
+required-features = ["stm32-serial", "json", "testing"]
