@@ -114,6 +114,11 @@ mod feature_picoboot {
     };
 }
 
+#[cfg(feature = "stm32-serial")]
+mod feature_stm32_serial {
+    use nanoflash::stm32_serial::{CHIPS as _, Stm32SerialBackend as _, Stm32SerialOptions as _};
+}
+
 #[cfg(feature = "flip")]
 mod feature_flip {
     use nanoflash::flash::{detect_flip as _, detect_usb as _, flash_usb as _, read_usb as _};

@@ -48,6 +48,8 @@ picoboot = ["flash", "dep:nanoflash-picoboot", "nanoflash-flash/picoboot", "nano
 # The FLIP v1 backend: the DFU bootloader protocol of Atmel AVR USB bridges such as the ATmega16U2,
 # over the USB traits.
 flip = ["flash", "dep:nanoflash-flip", "nanoflash-flash/flip", "nanoflash-testing?/flip"]
+# The backend of the serial bootloader in the ROM of an STM32 (AN3155).
+stm32-serial = ["flash", "dep:nanoflash-stm32-serial", "nanoflash-testing?/stm32-serial"]
 # Scripted serial sessions: send text, wait for a regular expression with a time limit, answer a
 # prompt when the device is quiet.
 session = ["dep:nanoflash-session", "nanoflash-testing?/session"]
@@ -84,6 +86,7 @@ nanoflash-native-usb = { path = "../nanoflash-native-usb", version = "0.3.4", op
 nanoflash-picoboot = { path = "../nanoflash-picoboot", version = "0.3.4", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.4", optional = true }
 nanoflash-session = { path = "../nanoflash-session", version = "0.3.4", optional = true }
+nanoflash-stm32-serial = { path = "../nanoflash-stm32-serial", version = "0.3.4", optional = true }
 nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.4", optional = true }
 nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.4", optional = true }
 nanoflash-web-serial = { path = "../nanoflash-web-serial", version = "0.3.4", optional = true }

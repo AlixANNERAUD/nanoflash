@@ -11,6 +11,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "stm32-serial")]
+#[doc(inline)]
+pub use nanoflash_stm32_serial as stm32_serial;
 #[cfg(feature = "testing")]
 pub mod testing;
 
