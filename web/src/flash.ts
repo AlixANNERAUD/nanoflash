@@ -20,6 +20,7 @@ const PROTOCOLS: readonly Protocol[] = [
   "stk500v1",
   "stk500v2",
   "avr109",
+  "stm32-serial",
   "dfu",
   "picoboot",
   "flip",
@@ -206,7 +207,7 @@ function read(value: unknown): Reading {
     const protocol = protocolNamed(board["protocol"]);
     if (protocol === undefined) {
       throw manifestError(
-        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu", "picoboot" or "flip", found ${JSON.stringify(board["protocol"])}`,
+        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109", "stm32-serial", "dfu", "picoboot" or "flip", found ${JSON.stringify(board["protocol"])}`,
       );
     }
     if (!protocols.includes(protocol)) protocols.push(protocol);
@@ -542,7 +543,8 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
 
 /**
  * Tells what chip the device on a port is, or the USB device (protocols `dfu`, `picoboot` and
- * `flip`).
+ * `flip`). The device restarts its application, except an STM32 with the protocol `stm32-serial`:
+ * it stays in its bootloader.
  *
  * For a USB device, `device` is the device, else the user is asked to choose one among `devices`:
  * by default the system bootloader of an STM32 chip for `dfu`, the boot ROM of an RP2350 or an

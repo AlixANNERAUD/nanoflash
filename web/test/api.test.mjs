@@ -388,7 +388,7 @@ test("an unknown protocol names the supported protocols", async () => {
   assert.equal(error.kind, "manifest");
   assert.match(
     error.message,
-    /"espressif", "samba", "stk500v1", "stk500v2", "avr109", "dfu", "picoboot" or "flip", found "swd"/,
+    /"espressif", "samba", "stk500v1", "stk500v2", "avr109", "stm32-serial", "dfu", "picoboot" or "flip", found "swd"/,
   );
 });
 

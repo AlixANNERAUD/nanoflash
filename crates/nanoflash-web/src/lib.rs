@@ -1,16 +1,17 @@
 //! The WebAssembly modules of the nanoflash web package.
 //!
 //! Every module exports `checkLayout` and `writeLayout`; with the feature of a backend
-//! (`espressif`, `samba`, or `avr` for STK500v1, STK500v2 and AVR109), it also exports `flash`
-//! and `detect`, which run that backend over Web Serial. The module with the feature `uf2` has no
-//! backend: it exports `buildUf2`, which builds a UF2 file for the user to copy to the drive of a
-//! UF2 bootloader. The modules with the feature `dfu` (USB DFU, the system bootloader of an STM32
-//! chip), `picoboot` (the boot ROM of an RP2040 or an RP2350) and `flip` (FLIP v1, the DFU
-//! bootloader of an ATmega16U2 USB bridge) export `flash` and `detect` over WebUSB: they take a `USBDevice` where
-//! the other modules take a `SerialPort`. Values cross as plain JavaScript
-//! objects in the serde form of the library (snake_case fields, kebab-case `kind`). A failure is
-//! thrown as the serde form of a [`nanoflash::Error`] with its `message` (the text to show) and
-//! its `class` (`input`, `device` or `verification`); a malformed argument of these functions is
+//! (`espressif`, `samba`, `avr` for STK500v1, STK500v2 and AVR109, or `stm32-serial` for the serial
+//! bootloader in the ROM of an STM32), it also exports `flash` and `detect`, which run that backend
+//! over Web Serial. The module with the feature `uf2` has no backend: it exports `buildUf2`, which
+//! builds a UF2 file for the user to copy to the drive of a UF2 bootloader. The modules with the
+//! feature `dfu` (USB DFU, the system bootloader of an STM32 chip), `picoboot` (the boot ROM of an
+//! RP2040 or an RP2350) and `flip` (FLIP v1, the DFU bootloader of an ATmega16U2 USB bridge) export
+//! `flash` and `detect` over WebUSB: they take a `USBDevice` where the other modules take a
+//! `SerialPort`. Values cross as plain JavaScript objects in the serde form of the library
+//! (snake_case fields, kebab-case `kind`). A failure is thrown as the serde form of a
+//! [`nanoflash::Error`] with its `message` (the text to show) and its `class` (`input`, `device` or
+//! `verification`); a malformed argument of these functions is
 //! `{ kind: "invalid-argument", message, class: "input" }`.
 
 #![forbid(unsafe_code)]
@@ -148,6 +149,7 @@ pub fn write_layout(
     feature = "espressif",
     feature = "samba",
     feature = "avr",
+    feature = "stm32-serial",
     feature = "uf2",
     feature = "dfu",
     feature = "picoboot",
@@ -222,6 +224,7 @@ mod source {
     feature = "espressif",
     feature = "samba",
     feature = "avr",
+    feature = "stm32-serial",
     feature = "dfu",
     feature = "picoboot",
     feature = "flip"
@@ -281,7 +284,12 @@ mod session {
     }
 }
 
-#[cfg(any(feature = "espressif", feature = "samba", feature = "avr"))]
+#[cfg(any(
+    feature = "espressif",
+    feature = "samba",
+    feature = "avr",
+    feature = "stm32-serial"
+))]
 mod device {
     //! Flashing and detecting over Web Serial.
 
@@ -391,7 +399,8 @@ mod device {
             .map_err(|error| failure(&error))
     }
 
-    /// Tells what chip the device on `port` is, then resets it into its application.
+    /// Tells what chip the device on `port` is, then resets it into its application. An STM32 on
+    /// its serial bootloader stays there.
     ///
     /// `options` is `{"protocol": null}`, or a protocol such as `"espressif"` when the USB
     /// identity of the port does not tell it. Returns the chip information. The port and every
