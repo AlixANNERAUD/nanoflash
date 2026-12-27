@@ -13,9 +13,9 @@ choices.
 - One asynchronous code path for every backend, running natively and in WebAssembly over a
   transport trait.
 - Backends, in order: Espressif ROM loader, SAM-BA (with the Arduino dialect of bossac), the
-  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU and
-  PICOBOOT for the RP2040 and the RP2350 (both done, in the command and in the browser, checked against a simulator
-  only), then CMSIS-DAP (in the command only) and Nordic serial DFU. UF2 bootloaders are a copy step, not a backend.
+  STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards, USB DFU,
+  PICOBOOT for the RP2040 and the RP2350 and the serial bootloader of the STM32 (all three done, in
+  the command and in the browser, checked against a simulator only), then CMSIS-DAP (in the command only) and Nordic serial DFU. UF2 bootloaders are a copy step, not a backend.
 - Binary, Intel HEX and ELF images for every backend.
 - A `build` feature, so that the `build.rs` of a firmware reads the same layout file: one source of
   truth.
@@ -97,6 +97,7 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 | Intel HEX | `ihex` as a test-only dependency, to read the fixture back | A decoder of about 300 lines: `ihex` needs `std`. |
 | Espressif partition table | `md-5` | About 100 lines: 32-byte entries and the MD5 row. `esp-idf-part` (needs `std`, `regex`, `deku`) is a test-only dependency that reads the output back. |
 | MBR | `mbrman` (optional, feature `table-mbr`): the header and entry structures and the byte layout of the 512-byte record | About 130 lines: the choice of the entries, the checks and the CHS and LBA values. A test reads the output back with `mbrman`. |
+| STM32 serial bootloader | none: no maintained `no_std` crate over an asynchronous serial trait fits | The commands, the chip table and the backend in `nanoflash-stm32-serial`, written from AN3155, AN2606 and the reference manuals. stm32flash (GPL-2.0-or-later) and stm32loader (GPL-3.0) are behaviour references only. |
 | USB DFU | `dfu-core` as a test-only reference, not at run time (see "USB devices" below) | The DFU 1.1 and DfuSe engine in its own `no_std` crate, over the USB transport traits. |
 | PICOBOOT | none: the crates on crates.io need `std` or libusb (see "PICOBOOT" below) | The commands, the recovery after an error and the backend in `nanoflash-picoboot`, over the USB transport traits. The boot ROMs of the RP2040 and of the RP2350 and picotool (BSD-3-Clause) are behaviour references only. |
 | UF2 | none: `uftwo` is MPL-2.0, its writer needs `std` and its functions can panic; `uf2_block` has one release, from 2020. `uf2-decode` is a test-only dependency that reads our files back. | Encoder, decoder, family table, `INFO_UF2.TXT` reader and drive traits in `nanoflash-uf2`. TinyUF2, the Adafruit nRF52 bootloader and the Pico SDK are behaviour references only. |
@@ -105,6 +106,14 @@ Dependencies count as code: they weigh on the WebAssembly bundle and on `no_std`
 Two small tasks use a crate instead of code of our own. `thiserror` (without `std`) writes the
 `Display` and `Error` implementations of the error types of the library. `percent-encoding` encodes
 the path and the query of the requests of `run --remote`.
+
+Three choices of the STM32 serial backend are not obvious:
+
+- **No mass erase.** It would erase the partitions that the layout keeps. The backend erases pages.
+- **No change of the protections.** To remove the read protection erases the whole flash, and a
+  protection is a choice of the owner of the board. STM32CubeProgrammer does it.
+- **`Go` to start the application.** A serial adapter has no standard way to reset the chip or to
+  set BOOT0, and `Go` needs neither. The next reset still follows BOOT0.
 
 `espflash` as a dependency was considered: it builds for WebAssembly without its serial feature.
 But it would bring `regex`, `deku`, `object` and `esp-idf-part` into the bundle for about 40 lines

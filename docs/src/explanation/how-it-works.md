@@ -44,6 +44,7 @@ The backends are:
 | STK500v1 | Arduino Uno, Nano, Pro Mini (Optiboot, ATmegaBOOT) |
 | STK500v2 | Arduino Mega 2560 (the wiring bootloader) |
 | AVR109 | Arduino Leonardo, Micro, Pro Micro (Caterina) |
+| STM32 serial bootloader (AN3155) | STM32F1 and STM32F4 behind a serial adapter, such as the Blue Pill |
 | USB DFU (DfuSe), over USB | STM32 system bootloader, such as the WeAct Black Pill F411 |
 | PICOBOOT, over USB | Boards with an RP2040 or an RP2350, such as the Raspberry Pi Pico and the Pico 2 |
 | FLIP v1, over USB | The ATmega16U2 USB bridge of Arduino boards, such as the Mega 2560 Rev3 |
@@ -66,8 +67,9 @@ UF2 is a copy of one file to a drive. CMSIS-DAP and Nordic serial DFU come later
    the reported flash. Every image and erase entry must fit what the chip reports, and the backend
    checks the order of the whole flash.
 6. **Erase, write and verify.** Verification uses MD5 on Espressif, CRC-16 through the `Z` command
-   on SAM-BA, and a read-back on AVR, DFU, PICOBOOT and FLIP.
-7. **Reset** the board into its application.
+   on SAM-BA, and a read-back on AVR, STM32 serial, DFU, PICOBOOT and FLIP.
+7. **Reset** the board into its application. On the STM32 serial bootloader, the `Go` command
+   starts it without a reset.
 
 Nothing is erased before steps 2 to 5 pass. [Checks before the first erase](checks-before-erase.md)
 explains why and what each bootloader erases.
@@ -103,7 +105,7 @@ The workspace holds the library, the command and the WebAssembly modules, plus t
 | `nanoflash-web` (`crates/nanoflash-web`) | The `wasm-bindgen` bindings, built once per backend into separate WebAssembly modules. It is not published. |
 | `nanoflash-web-session` (`crates/nanoflash-web-session`) | The WebAssembly module `session`: scripted serial sessions. It is not published. |
 
-The crate `nanoflash` is a facade: it holds only re-exports. Its modules are in seventeen crates
+The crate `nanoflash` is a facade: it holds only re-exports. Its modules are in eighteen crates
 behind it, which follow the dependencies between the modules:
 
 | Crate | Modules | Depends on |
@@ -113,6 +115,7 @@ behind it, which follow the dependencies between the modules:
 | `nanoflash-espressif` | `espressif` | `nanoflash-backend` |
 | `nanoflash-samba` | `samba` | `nanoflash-backend` |
 | `nanoflash-avr` | `avr` | `nanoflash-backend` |
+| `nanoflash-stm32-serial` | `stm32_serial` | `nanoflash-backend`, `nanoflash-layout` |
 | `nanoflash-uf2` | `uf2` | |
 | `nanoflash-dfu` | `dfu` | `nanoflash-backend` |
 | `nanoflash-picoboot` | `picoboot` | `nanoflash-backend` |
@@ -145,8 +148,8 @@ web component. See [Browser API](../reference/browser-api.md).
 ## The web layer
 
 - `nanoflash-web` builds one WebAssembly module per backend with `wasm-bindgen-cli`: `core`
-  (layouts), `espressif`, `samba`, `avr` for the three AVR protocols, `uf2`, `dfu`, `picoboot` and
-  `flip`. Each flashing module contains the core and its backend only.
+  (layouts), `espressif`, `samba`, `avr` for the three AVR protocols, `stm32-serial`, `uf2`, `dfu`,
+  `picoboot` and `flip`. Each flashing module contains the core and its backend only.
 - `nanoflash-web-session` builds the module `session`: scripted serial sessions over
   `nanoflash-session` and Web Serial.
 - The npm package exposes `prepare(manifestUrl)`, whose `flash(options)` asks for the port inside

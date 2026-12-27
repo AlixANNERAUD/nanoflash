@@ -79,6 +79,12 @@ transcript is one such read.
 - **arduino/BOSSA's SAM-BA emulator**, for SAM-BA.
 - **simavr** (GPL-3.0, installed or downloaded at test time, never committed or distributed)
   running Optiboot, ATmegaBOOT and the wiring bootloader of the Mega 2560 from ArduinoCore-avr.
+- **The STM32 serial simulator** (`Stm32SerialSimulator` in the feature `stm32-serial` of
+  `nanoflash-testing`), the bootloader of AN3155 in memory: its commands, its parity, pages that an
+  erase clears, the protections and the reset lines. It does not depend on the engine. The
+  transcripts in `crates/nanoflash/tests/transcripts/stm32-serial` come from it, and their first
+  lines say that they were not recorded on hardware. Nobody has tested this protocol on a real
+  board.
 - **The DFU simulator** (`DfuSimulator` in the feature `dfu` of `nanoflash-testing`), a USB DFU
   device in memory with its own memory model and a virtual clock. The USB transcripts in
   `crates/nanoflash/tests/transcripts/dfu` come from it. Their first lines say that they were not

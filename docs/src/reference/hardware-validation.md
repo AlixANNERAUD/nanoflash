@@ -28,6 +28,7 @@ The levels are independent: a board can be tested on hardware without a recorded
 | `stk500v1` | Arduino Nano | yes | simavr with the Arduino bootloader | | |
 | `stk500v2` | Arduino Mega 2560 | yes | simavr with the Arduino bootloader | | yes |
 | `avr109` | Arduino Leonardo, Micro | yes | Test sessions (`transcripts/avr`) | | |
+| `stm32-serial` | STM32 serial bootloader (AN3155) | yes | Simulator of nanoflash | | |
 | `dfu` | STM32 system bootloader (DfuSe) | yes | Simulator of nanoflash, also as a USB gadget of Linux | | |
 | `picoboot` | RP2040, RP2350 | yes | Simulator of nanoflash | | |
 | `flip` | ATmega16U2, Arduino DFU bootloader | yes | Simulator of nanoflash and sessions recorded on a board | [#61](https://github.com/AlixANNERAUD/nanoflash/issues/61) | yes |

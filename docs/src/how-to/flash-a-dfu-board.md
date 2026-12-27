@@ -5,6 +5,10 @@ The board shows a USB device, not a serial port, and nanoflash writes the flash 
 backend handles DFU 1.1 and the DfuSe extension of STMicroelectronics. The example board is the
 WeAct Black Pill with an STM32F411CE.
 
+The ROM of an STM32F103 has no USB bootloader. For that chip, and for a board that you connect
+with a serial adapter, see [Flash an STM32 over its serial
+bootloader](flash-an-stm32-over-serial.md).
+
 > **Status.** nanoflash checks the DFU backend against a simulator of a DFU device and against
 > transcripts that the simulator made. It has not flashed a real board. The USB identity and the
 > memory map of the example come from the documentation of STMicroelectronics. Test with a board

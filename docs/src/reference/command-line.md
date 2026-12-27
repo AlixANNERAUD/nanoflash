@@ -128,7 +128,7 @@ serial ports ([Several boards](#several-boards)).
 | `--board-identifier <identifier>` | The board of the manifest to flash, when the device cannot tell. By default the one that the Cargo package names. |
 | `--erase-all` | Erase the whole flash first, from the lowest offset that the bootloader writes to the end. A protected bootloader stays. On AVR, pages are programmed with `0xFF` up to where the bootloader starts. |
 | `--no-verify` | Do not check what was written (MD5, CRC-16 or read-back). |
-| `--baud-rate <rate>` | The baud rate to flash at. Default 460800 through a UART bridge on an Espressif board. USB-Serial-JTAG and the ESP32-C2 stay at 115200 baud whatever the value ([Espressif](supported-boards.md#espressif)). On STK500 it is the rate of the bootloader: STK500v1 tries 115200, then 57600; STK500v2 uses 115200 only. SAM-BA and AVR109 ignore it. |
+| `--baud-rate <rate>` | The baud rate to flash at. Default 460800 through a UART bridge on an Espressif board. USB-Serial-JTAG and the ESP32-C2 stay at 115200 baud whatever the value ([Espressif](supported-boards.md#espressif)). On STK500 it is the rate of the bootloader: STK500v1 tries 115200, then 57600; STK500v2 uses 115200 only. SAM-BA and AVR109 ignore it. `stm32-serial` uses 115200. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
 
@@ -189,6 +189,13 @@ the sectors of each image, writes and reads back its pages, and starts the appli
 `--erase-all` erases the flash that the layout describes. See [Flash a Raspberry Pi
 Pico](../how-to/flash-an-rp2040-board.md) and [Flash an RP2350
 board](../how-to/flash-an-rp2350-board.md).
+
+On an STM32 on its serial bootloader (the protocol `stm32-serial`), `flash` uses a serial port.
+It erases the pages of each image, writes and reads back blocks of 256 bytes, and starts the
+application with `Go`. A start that fails after a good flash is the warning `reset-failed`. After
+the connection, `flash` refuses a layout in which writing an image would erase the start of
+another partition in the same page. See [Flash an STM32 over its serial
+bootloader](../how-to/flash-an-stm32-over-serial.md).
 
 ### Several boards
 
@@ -270,7 +277,7 @@ Connects to a device and tells what chip it is.
 | --- | --- |
 | `--port <port>` | The serial port. Required, unless `--usb-device`, `--protocol dfu`, `--protocol picoboot`, `--protocol flip` or `--replay` is given. |
 | `--usb-device <device>` | The USB device of the protocol `dfu`, `picoboot` or `flip`, as for `flash`. By default `--protocol dfu` looks for the only device `0483:df11`, `--protocol picoboot` for the only device `2e8a:000f` (an RP2350) or `2e8a:0003` (an RP2040), and `--protocol flip` for the only device `03eb:2fef`. |
-| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `dfu`, `picoboot` or `flip`, when the USB identity of the device does not tell. `dfu`, `picoboot` and `flip` make `detect` look for a USB device, not a serial port. `--replay` of a USB transcript also takes the USB path, without `--protocol`. |
+| `--protocol <protocol>` | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `stm32-serial`, `dfu`, `picoboot` or `flip`, when the USB identity of the device does not tell. `dfu`, `picoboot` and `flip` make `detect` look for a USB device, not a serial port. `--replay` of a USB transcript also takes the USB path, without `--protocol`. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |
 
@@ -284,7 +291,8 @@ secure download mode no
 ```
 
 On SAM-BA and AVR boards, the output also has the lines `writable from <offset>` and `writable to
-<offset>`, before the `usb` line. `detect` resets the board into its application at the end. On a
+<offset>`, before the `usb` line. `detect` resets the board into its application at the end, except an STM32 on its serial
+bootloader, which stays there. On a
 device of the protocol `dfu` the chip is `stm32`: DFU does not tell the chip, and the flash size is
 the size of the memory named `Flash`. There is no line `secure download mode`. `detect` resets a
 DFU device into its application only when it detached the application to identify it: a board in

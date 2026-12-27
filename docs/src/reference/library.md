@@ -27,13 +27,14 @@ No feature is enabled by default. Every feature only adds code.
 | `espressif-stub` | Espressif's flasher stubs (esp-flasher-stub v1.4.1, Apache-2.0 OR MIT, about 57 KB) for every supported chip except the ESP32-P4, and their loading into RAM. The read of the backend uses them, unless the option `no_stub` of `EspressifOptions` (`BackendOptions::no_stub`) is set. The WebAssembly modules of the browser package leave them out. Implies `espressif`. | no |
 | `samba` | The SAM-BA backend of the Arduino Nano 33 BLE and SAMD21 boards. Implies `flash`. | no |
 | `avr` | The STK500v1, STK500v2 and AVR109 backends of Arduino's AVR boards. Implies `flash`. | no |
+| `stm32-serial` | The backend of the serial bootloader in the ROM of an STM32 (AN3155), over `SerialPort`. Implies `flash`. | no |
 | `elf` | Reading the loadable segments of ELF images, over the `object` crate. Implies `flash`. | no |
 | `uf2` | The UF2 file format: an encoder and a decoder for UF2 files, the table of chip families, the information file of a UF2 bootloader and the traits of its drive. Image preparation reads UF2 images. Implies `flash`. | no |
 | `dfu` | The USB DFU engine (DFU 1.1 and DfuSe) and the orchestration over a USB device: `flash_usb`, `read_usb` and `detect_usb`. Implies `flash`. | no |
 | `picoboot` | The PICOBOOT backend of the RP2040 and the RP2350 and its orchestration over a USB device: `flash_usb`, `read_usb`, `detect_usb` and `detect_picoboot`. UF2 images also need `uf2`. Implies `flash`. | no |
 | `flip` | The FLIP v1 backend of Atmel AVR USB bridges, the ATmega16U2, and its orchestration over a USB device: `flash_usb`, `read_usb`, `detect_usb` and `detect_flip`. Implies `flash`. | no |
 | `session` | Scripted serial sessions: send text, wait for a regular expression with a time limit, answer a prompt when the device is quiet. | no |
-| `testing` | Transcript replay and recording transports, and `MemorySource`. With `dfu`, the simulator of a DFU device. With `picoboot`, the simulator of the boot ROM of an RP2040 or an RP2350. With `flip`, the simulator of an ATmega16U2 in FLIP DFU mode. With `session`, a fake device on a virtual clock. | no |
+| `testing` | Transcript replay and recording transports, and `MemorySource`. With `dfu`, the simulator of a DFU device. With `picoboot`, the simulator of the boot ROM of an RP2040 or an RP2350. With `flip`, the simulator of an ATmega16U2 in FLIP DFU mode. With `stm32-serial`, the simulator of the serial bootloader of an STM32. With `session`, a fake device on a virtual clock. | no |
 | `native` | The host serial port over the `serialport` crate, and port listing. | yes |
 | `native-usb` | The USB transport of the host over the `nusb` crate (control and bulk transfers), and device listing. | yes |
 | `web` | The serial port of the browser over Web Serial, through hand-written `wasm-bindgen` bindings, without `web-sys`. No `web_sys_unstable_apis` flag is needed downstream. | no |
@@ -60,6 +61,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `espressif` | `espressif` | `nanoflash-espressif` | The ROM loader backend: SLIP, commands, chip table, resets, writes, reads, the loading of a flasher stub into RAM and the read through it (the stubs with `espressif-stub`). |
 | `samba` | `samba` | `nanoflash-samba` | The SAM-BA backend of Arduino's bootloaders: the ASCII commands with Arduino's `X`, `Y` and `Z`, the chip families, writes and CRC-16 checks. |
 | `avr` | `avr` | `nanoflash-avr` | The AVR backend: the chip table, the commands of the STK500v1 (Optiboot, ATmegaBOOT), STK500v2 (Mega 2560) and AVR109 (Caterina) bootloaders, page writes and read-back checks, and the erase order of the Mega 2560. |
+| `stm32_serial` | `stm32-serial` | `nanoflash-stm32-serial` | The backend of the serial bootloader of an STM32: `Stm32SerialBackend`, which implements `Backend`, and the table of chips `CHIPS`. |
 | `uf2` | `uf2` | `nanoflash-uf2` | The UF2 file format: `encode` and `decode` for the blocks of a file, the table of chip families, `BootloaderInformation` (`INFO_UF2.TXT`), and the traits `Volume` and `VolumeProvider`. |
 | `dfu` | `dfu` | `nanoflash-dfu` | The USB DFU engine over `UsbDevice` and `UsbProvider`: the descriptors, the DfuSe memory layout, the requests and `DfuBackend`, which implements `Backend`. |
 | `picoboot` | `picoboot` | `nanoflash-picoboot` | The PICOBOOT backend over the bulk transfers of a `UsbDevice`: `PicobootBackend`, which implements `Backend`, and the constants of the interface and of the flash. |
@@ -69,7 +71,7 @@ image preparation returns `elf-not-enabled` for an ELF image without the `elf` f
 | `native_usb` | `native-usb` | `nanoflash-native-usb` | The USB transport of the host over `nusb`: `NativeUsbDevice`, `NativeUsbProvider` and `list_devices`. |
 | `web` | `web` | `nanoflash-web-serial` | The serial port of the browser over Web Serial, the provider that finds a device again among the granted ports, and `BrowserClock`. |
 | `web_usb` | `web-usb` | `nanoflash-web-usb` | The USB device of the browser over WebUSB (control and bulk transfers), and the provider that finds a device again among the granted devices. |
-| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording for serial and USB sessions, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`), `DfuSimulator` (with `dfu`), `PicobootSimulator` (with `picoboot`), `FlipSimulator` (with `flip`), `TimedPort` and `VirtualClock` (with `session`). |
+| `testing` | `testing` | `nanoflash-testing`, `nanoflash-flash` | Transcript replay and recording for serial and USB sessions, `MemorySource` (with `flash`), `FakeVolume` and `FakeVolumeProvider` (with `uf2`), `DfuSimulator` (with `dfu`), `PicobootSimulator` (with `picoboot`), `FlipSimulator` (with `flip`), `Stm32SerialSimulator` (with `stm32-serial`), `TimedPort` and `VirtualClock` (with `session`). |
 | `build` | `build` | `nanoflash-build` | Constants and linker regions for a `build.rs`, from a layout file or from the board of the package, and a whole `memory.x`. See [Build and cargo features](build-and-cargo.md). |
 | `cargo` | `cargo` | `nanoflash-build` | Finding the package from the Cargo variables or the working directory, reading the metadata, the layout of a board manifest. |
 
@@ -91,6 +93,8 @@ pub trait SerialPort {
     async fn read(&mut self, buffer: &mut [u8], timeout: Duration) -> Result<usize, TransportError>;
     async fn write(&mut self, data: &[u8]) -> Result<(), TransportError>;
     async fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), TransportError>;
+    /// The default accepts `Parity::None` only.
+    async fn set_parity(&mut self, parity: Parity) -> Result<(), TransportError>;
     async fn set_signals(&mut self, signals: Signals) -> Result<(), TransportError>; // DTR, RTS
     async fn sleep(&mut self, duration: Duration);
     fn identity(&self) -> Option<UsbIdentity>; // vendor, product, serial number

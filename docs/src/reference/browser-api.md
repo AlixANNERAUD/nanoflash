@@ -22,12 +22,15 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 | `NanoflashError` | The class of every failure. |
 | `camelize`, `fromWasm` | Helpers that turn the values of the library into the types of the package. |
 
-`protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"`, `"avr109"`, `"dfu"`,
-`"picoboot"` or `"flip"`. The three AVR protocols share the `avr` module. The first five protocols
-talk to a serial port over Web Serial. `dfu` (the system bootloader of an STM32 chip), `picoboot`
+`protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"`, `"avr109"`,
+`"stm32-serial"`, `"dfu"`, `"picoboot"` or `"flip"`. The three AVR protocols share the `avr`
+module. The first six protocols talk to a serial port over Web Serial. `dfu` (the system bootloader of an STM32 chip), `picoboot`
 (the boot ROM of an RP2040 or an RP2350) and `flip` (FLIP v1, the DFU bootloader of an ATmega16U2 USB bridge)
 talk to a USB device over WebUSB, and the modules with these names take a `USBDevice` where the
 other modules take a `SerialPort`.
+
+`stm32-serial` is the serial bootloader in the ROM of an STM32. The user starts it by hand (BOOT0
+at 1, then reset) before the flash, and `detect` leaves the board in it. The port uses even parity.
 
 ## `Prepared`
 
@@ -88,7 +91,7 @@ See [Errors and warnings](errors.md#warnings) for their meaning.
 | --- | --- |
 | `protocol` | The protocol. |
 | `chip` | The chip, such as `esp32-s3`. A DFU device cannot tell its chip: it is the chip that the manifest names for a flash, and `stm32` for `detect`. |
-| `flashSize` | The flash size in bytes, or `null` when the chip does not tell, as the RP2040 and the RP2350. |
+| `flashSize` | The flash size in bytes, or `null` when the chip does not tell, as the RP2040 and the RP2350, or an STM32 whose serial bootloader does not give it. |
 | `secureDownloadMode` | Whether an Espressif chip is in secure download mode. |
 | `usb` | `{ vendor, product, serialNumber }`, or `null`. |
 | `writableFrom` | The lowest offset that the bootloader writes, when it protects the flash below it: `0x10000` on the Nano 33 BLE, `0x2000` on the SAMD21 boards. Nothing below it is written or erased. |
@@ -208,6 +211,6 @@ loads: the state is `error` and the error has the kind `transport-required`. Use
 
 The WebAssembly modules ship in `dist/wasm` and are loaded relative to the module that imports them
 (`new URL("...wasm", import.meta.url)`). Each module (`espressif`, `samba`, `avr` for the three
-AVR protocols, `uf2`, `dfu`, `picoboot` and `flip`) is a separate dynamic import, so a bundler loads
+AVR protocols, `stm32-serial`, `uf2`, `dfu`, `picoboot` and `flip`) is a separate dynamic import, so a bundler loads
 only the module of the board that is flashed. If your bundler does not copy `.wasm` files that it finds this way, copy
 `node_modules/nanoflash/dist/wasm` next to the chunk.

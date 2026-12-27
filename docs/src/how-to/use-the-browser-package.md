@@ -2,7 +2,8 @@
 
 The npm package `nanoflash` flashes boards from a web page over Web Serial, and over WebUSB for
 STM32 boards in their DFU bootloader, RP2040 and RP2350 boards in BOOTSEL mode and ATmega16U2 USB
-bridges in FLIP DFU mode. It is the Rust library compiled to WebAssembly, behind a TypeScript API with no
+bridges in FLIP DFU mode. An STM32 on its serial bootloader uses Web Serial: see [Flash an STM32
+over its serial bootloader](flash-an-stm32-over-serial.md#flash-from-the-browser). The package is the Rust library compiled to WebAssembly, behind a TypeScript API with no
 runtime dependency. Every export is in
 [Browser API](../reference/browser-api.md).
 

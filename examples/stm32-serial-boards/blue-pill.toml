@@ -1,0 +1,23 @@
+# A Blue Pill with an STM32F103C8, through the serial bootloader of its ROM (AN3155). The ROM of
+# this chip has no USB bootloader. Connect a USB serial adapter with 3.3 V logic levels to USART1:
+# TX of the adapter to PA10, RX of the adapter to PA9, and GND to GND.
+#
+# To start the bootloader, set BOOT0 to 1 and BOOT1 to 0, then press reset. After the flash, set
+# BOOT0 to 0 again.
+#
+# The pins and the memory map are those of the documentation of STMicroelectronics (AN2606,
+# AN3155, RM0008). They were not checked on a board: nanoflash tests this protocol against a
+# simulator only.
+[[board]]
+identifier = "blue-pill"
+name = "Blue Pill (STM32F103C8)"
+protocol = "stm32-serial"
+chip = "stm32f103c8"
+layout = "blue-pill.layout.toml"
+# The user starts the bootloader. The board lists no USB device: the device is the serial adapter,
+# and any adapter suits.
+reset = "none"
+
+[[board.image]]
+partition = "application"
+path = "firmware.bin"
