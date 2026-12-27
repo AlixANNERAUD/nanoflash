@@ -24,6 +24,8 @@ dfu = []
 picoboot = []
 # The error of a FLIP v1 device.
 flip = []
+# The error of the serial bootloader of an STM32.
+stm32-serial = []
 # The 1200-baud touch that the SAM-BA and AVR109 backends share.
 touch = []
 
