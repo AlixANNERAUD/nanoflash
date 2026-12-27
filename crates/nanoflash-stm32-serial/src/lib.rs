@@ -34,3 +34,11 @@ fn device_error(message: String) -> Error {
         class: ErrorClass::Device,
     }
 }
+
+/// An error of the manifest, the layout or the images.
+fn input_error(message: String) -> Error {
+    Error::Stm32Serial {
+        message,
+        class: ErrorClass::Input,
+    }
+}
