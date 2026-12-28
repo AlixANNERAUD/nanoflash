@@ -128,6 +128,23 @@ pub(crate) struct Response {
     pub error: u8,
 }
 
+/// The error of the ROM loader for a request that it does not know.
+const UNKNOWN_REQUEST: u8 = 0x05;
+
+impl Response {
+    /// Whether this answers the request `code`, with a success or with a refusal.
+    ///
+    /// The ROM loader of the ESP32 does not know `GET_SECURITY_INFO`. It refuses it with the
+    /// opcode of `SYNC` and the error `0x05`. A late answer to an earlier `SYNC` has no error.
+    pub fn answers(&self, code: u8) -> bool {
+        self.opcode == code
+            || (code == opcode::GET_SECURITY_INFO
+                && self.opcode == opcode::SYNC
+                && self.status != 0
+                && self.error == UNKNOWN_REQUEST)
+    }
+}
+
 /// Parses a decoded frame; `None` when it is not a well-formed response. A response ends with
 /// `status_length` bytes of status, as [`ROM_STATUS_LENGTH`] and `STUB_STATUS_LENGTH` tell.
 pub(crate) fn parse_response(frame: &[u8], status_length: usize) -> Option<Response> {

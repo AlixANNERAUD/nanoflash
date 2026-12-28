@@ -2,6 +2,8 @@
 # connect at 115200 baud, load the stub of esp-flasher-stub v1.4.1 (text in two MEM_DATA blocks,
 # then data) and start it. The stub sends no greeting in QEMU, so the last line, the OHAI frame
 # the stub sends on a chip, is written by hand.
+# The client does not wait after the first refusal of GET_SECURITY_INFO: the other refusals
+# arrive after its next request.
 > c0 00 08 24 00 00 00 00 00 07 07 12 20 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 c0
 < c0
 < 01 08 04 00 07 07 12 20 00 00 00 00 c0
@@ -11,10 +13,8 @@
 ! timeout
 > c0 00 14 00 00 00 00 00 00 c0
 < c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12
-< 20 01 05 00 00
-< c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0
-! timeout
 > c0 00 0a 04 00 00 00 00 00 00 10 00 40 c0
+< 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0
 < c0 01 0a 04 00 83 1d f0 00 00 00 00 00 c0
 > c0 00 0d 08 00 00 00 00 00 00 00 00 00 00 00 00 00 c0
 < c0 01 0d 04 00 83 1d f0 00 00 00 00

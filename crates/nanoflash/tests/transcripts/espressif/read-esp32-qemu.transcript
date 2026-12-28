@@ -2,6 +2,8 @@
 # 0x0f, UART download) with hardware/qemu/run.sh: nanoflash read of 0x10000..0x12000 (the
 # application image that the flash command wrote). The emulated ESP32 stays at 115200 baud. One
 # READ_FLASH_SLOW for each block of 64 bytes, one SPI_FLASH_MD5 for the 8 KiB, and the soft reset.
+# The client does not wait after the first refusal of GET_SECURITY_INFO: the other refusals
+# arrive after its next request.
 > c0 00 08 24 00 00 00 00 00 07 07 12 20 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 55 c0
 < c0 01 08 04 00 07 07 12 20 00 00 00 00
 < c0
@@ -13,9 +15,8 @@
 ! timeout
 > c0 00 14 00 00 00 00 00 00 c0
 < c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12
-< 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0
-! timeout
 > c0 00 0a 04 00 00 00 00 00 00 10 00 40 c0
+< 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0 c0 01 08 04 00 07 07 12 20 01 05 00 00 c0
 < c0 01 0a 04 00 83 1d f0 00 00 00 00 00 c0
 > c0 00 0d 08 00 00 00 00 00 00 00 00 00 00 00 00 00 c0
 < c0 01 0d 04 00 83 1d f0 00 00 00 00 00 c0

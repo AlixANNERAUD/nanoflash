@@ -279,56 +279,90 @@ fn reads_the_boot_mode_from_the_boot_log() {
     assert_eq!(wrong_boot_mode(b""), None);
 }
 
-#[test]
-fn reads_the_security_flags() {
-    use super::{EspressifBackend, EspressifOptions, SecurityInformation};
+/// The request `GET_SECURITY_INFO` as a line of a transcript.
+fn security_request() -> String {
+    format!(
+        "> {}\n",
+        hex(&slip::encode(&request(opcode::GET_SECURITY_INFO, &[], 0)))
+    )
+}
+
+/// The answer of an ESP32-S3 with `flags`, as a line of a transcript.
+fn security_answer(flags: u32) -> String {
+    // Flags, the count of flash encryptions, 7 key purposes, the chip identifier (ESP32-S3) and
+    // the chip revision.
+    let mut data = flags.to_le_bytes().to_vec();
+    data.extend_from_slice(&[0; 8]);
+    data.extend_from_slice(&9_u32.to_le_bytes());
+    data.extend_from_slice(&[0; 4]);
+    let mut frame = alloc::vec![0x01, 0x14, 24, 0, 0, 0, 0, 0];
+    frame.extend_from_slice(&data);
+    frame.extend_from_slice(&[0; 4]);
+    format!("< {}\n", hex(&slip::encode(&frame)))
+}
+
+/// What `security_info` reads from `transcript`, and whether it used all of it.
+fn security_info_of(transcript: &str) -> (super::SecurityInformation, bool) {
+    use super::{EspressifBackend, EspressifOptions};
     use nanoflash_layout::manifest::ResetSequence;
     use nanoflash_testing::{Transcript, replay};
     use pollster::block_on;
 
-    // Flags, the count of flash encryptions, 7 key purposes, the chip identifier (ESP32-S3) and
-    // the chip revision.
-    let answer = |flags: u32| {
-        let mut data = flags.to_le_bytes().to_vec();
-        data.extend_from_slice(&[0; 8]);
-        data.extend_from_slice(&9_u32.to_le_bytes());
-        data.extend_from_slice(&[0; 4]);
-        let mut frame = alloc::vec![0x01, 0x14, 24, 0, 0, 0, 0, 0];
-        frame.extend_from_slice(&data);
-        frame.extend_from_slice(&[0; 4]);
-        format!(
-            "> {}\n< {}\n",
-            hex(&slip::encode(&request(opcode::GET_SECURITY_INFO, &[], 0))),
-            hex(&slip::encode(&frame))
+    let (port, mut provider) = replay(Transcript::parse(transcript).unwrap());
+    let information = {
+        let mut backend = EspressifBackend::new(
+            port,
+            &mut provider,
+            Some(ResetSequence::None),
+            EspressifOptions::default(),
         )
+        .unwrap();
+        block_on(backend.security_info()).unwrap()
     };
+    (information, provider.finish().is_ok())
+}
+
+#[test]
+fn reads_the_security_flags() {
     for (flags, secure_download_mode, secure_boot) in [
         (0, false, false),
         (1, false, true),
         (1 << 2, true, false),
         (1 | 1 << 2, true, true),
     ] {
-        let (port, mut provider) = replay(Transcript::parse(&answer(flags)).unwrap());
-        let information = {
-            let mut backend = EspressifBackend::new(
-                port,
-                &mut provider,
-                Some(ResetSequence::None),
-                EspressifOptions::default(),
-            )
-            .unwrap();
-            block_on(backend.security_info()).unwrap()
-        };
+        let transcript = security_request() + &security_answer(flags);
         assert_eq!(
-            information,
-            SecurityInformation {
-                chip_id: Some(9),
-                secure_download_mode,
-                secure_boot,
-                flash_encrypted: Some(false)
-            },
+            security_info_of(&transcript),
+            (
+                super::SecurityInformation {
+                    chip_id: Some(9),
+                    secure_download_mode,
+                    secure_boot,
+                    flash_encrypted: Some(false)
+                },
+                true
+            ),
             "{flags:#x}"
         );
-        provider.finish().unwrap();
     }
+}
+
+#[test]
+fn the_refusal_of_an_esp32_ends_the_wait() {
+    // Recorded from an ESP32. A read after the refusal would get the disconnection and fail.
+    let transcript =
+        security_request() + "< c0 01 08 04 00 07 12 55 55 01 05 00 00 c0\n! disconnect\n";
+    assert_eq!(
+        security_info_of(&transcript),
+        (super::SecurityInformation::default(), false)
+    );
+}
+
+#[test]
+fn a_late_answer_to_sync_is_not_a_refusal() {
+    let transcript =
+        security_request() + "< c0 01 08 04 00 07 07 12 20 00 00 00 00 c0\n" + &security_answer(0);
+    let (information, used) = security_info_of(&transcript);
+    assert_eq!(information.chip_id, Some(9));
+    assert!(used);
 }
