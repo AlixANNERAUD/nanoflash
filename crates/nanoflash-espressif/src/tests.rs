@@ -366,3 +366,12 @@ fn a_late_answer_to_sync_is_not_a_refusal() {
     assert_eq!(information.chip_id, Some(9));
     assert!(used);
 }
+
+#[test]
+fn another_error_of_sync_is_not_a_refusal() {
+    let transcript =
+        security_request() + "< c0 01 08 04 00 07 07 12 20 01 06 00 00 c0\n" + &security_answer(0);
+    let (information, used) = security_info_of(&transcript);
+    assert_eq!(information.chip_id, Some(9));
+    assert!(used);
+}
