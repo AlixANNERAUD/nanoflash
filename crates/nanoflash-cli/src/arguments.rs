@@ -61,7 +61,7 @@ pub(crate) struct FlashArguments {
     /// Do not check what was written.
     #[arg(long)]
     pub(crate) no_verify: bool,
-    /// The baud rate to flash at [default: 460800 through a UART bridge, 115200 on USB-Serial-JTAG; ignored on SAM-BA; the bootloader's rate on STK500v1 (default 115200, then 57600) and STK500v2 (115200), ignored on AVR109].
+    /// The baud rate to flash at [default: 460800 through a UART bridge, 115200 on USB-Serial-JTAG; ignored on SAM-BA; the bootloader's rate on STK500v1 (default 115200, then 57600) and STK500v2 (115200), ignored on AVR109; 115200 on stm32-serial].
     #[arg(long)]
     pub(crate) baud_rate: Option<u32>,
     #[command(flatten)]

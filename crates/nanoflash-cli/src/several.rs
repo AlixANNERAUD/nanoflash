@@ -84,6 +84,7 @@ fn unsuited(board: &Board) -> Option<&'static str> {
     );
     match board.protocol {
         Protocol::Espressif | Protocol::Stk500v1 | Protocol::Stk500v2 if !touches => None,
+        Protocol::Stm32Serial => None,
         Protocol::Samba | Protocol::Avr109 if board.reset == Some(ResetSequence::None) => None,
         Protocol::Espressif
         | Protocol::Stk500v1
@@ -811,6 +812,7 @@ mod tests {
         for (protocol, reset, accepted) in [
             ("espressif", "", true),
             ("stk500v1", "", true),
+            ("stm32-serial", "", true),
             ("samba", "", false),
             ("samba", "reset = \"none\"", true),
             ("avr109", "reset = \"touch-1200\"", false),

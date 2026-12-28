@@ -129,6 +129,8 @@ enum ProtocolArgument {
     Stk500v2,
     /// AVR109: Arduino Leonardo, Micro, Pro Micro (Caterina).
     Avr109,
+    /// The serial bootloader in the ROM of an STM32 (Blue Pill), on its USART pins, with BOOT0 at 1.
+    Stm32Serial,
     /// USB DFU: the system bootloader of an STM32, found by its USB identity, not a serial port.
     Dfu,
     /// PICOBOOT: the USB interface of the boot ROM of an RP2040 or an RP2350 in BOOTSEL mode, not a serial port.

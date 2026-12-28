@@ -607,6 +607,7 @@ pub fn detect_command(arguments: &DetectArguments) -> Result<String, Failure> {
                 ProtocolArgument::Stk500v1 => Protocol::Stk500v1,
                 ProtocolArgument::Stk500v2 => Protocol::Stk500v2,
                 ProtocolArgument::Avr109 => Protocol::Avr109,
+                ProtocolArgument::Stm32Serial => Protocol::Stm32Serial,
                 ProtocolArgument::Dfu => Protocol::Dfu,
                 ProtocolArgument::Picoboot => Protocol::Picoboot,
                 ProtocolArgument::Flip => Protocol::Flip,
@@ -659,12 +660,14 @@ fn detect_output(chip: &ChipInformation, json: bool) -> String {
 ///
 /// An Espressif chip behind a UART bridge resets or enters its bootloader through DTR and RTS,
 /// so both stay cleared for a board of the Espressif protocol and, without a board, for a port
-/// that the built-in table maps to Espressif or to nothing (a UART bridge may drive an ESP32).
+/// that the built-in table maps to Espressif or to nothing (a UART bridge may drive an ESP32). They
+/// also stay cleared for an STM32 on its serial bootloader: a board that connects them holds the
+/// chip in reset, or starts the bootloader, when one is set.
 /// Arduino sketches wait for DTR before they print: it is set for every other board.
 pub fn monitor_signals(board: Option<&Board>, identity: Option<&UsbIdentity>) -> Signals {
-    let espressif = match board {
+    let cleared = match board {
         Some(board) => {
-            board.protocol == Protocol::Espressif
+            matches!(board.protocol, Protocol::Espressif | Protocol::Stm32Serial)
                 || matches!(
                     board.reset,
                     Some(ResetSequence::EspressifClassic | ResetSequence::EspressifUsbSerialJtag)
@@ -678,7 +681,7 @@ pub fn monitor_signals(board: Option<&Board>, identity: Option<&UsbIdentity>) ->
         }),
     };
     Signals {
-        dtr: !espressif,
+        dtr: !cleared,
         rts: false,
     }
 }
@@ -1025,6 +1028,8 @@ mod tests {
         // The protocol decides, whatever the reset sequence is, or if there is none.
         let bare = board("espressif", None);
         assert_eq!(monitor_signals(Some(&bare), None), lines(false, false));
+        let stm32 = board("stm32-serial", None);
+        assert_eq!(monitor_signals(Some(&stm32), None), lines(false, false));
         let touch = board("samba", Some("touch-1200"));
         assert_eq!(monitor_signals(Some(&touch), None), lines(true, false));
         // Without a board, the identity of the port decides.
