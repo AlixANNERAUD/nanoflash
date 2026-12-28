@@ -73,6 +73,14 @@ Arduino never sends it. On AVR, "erased" means "programmed with `0xFF`".
   `--erase-all` erased every page first. A flash that breaks the order is refused before anything
   is written.
 
+### STM32 serial bootloader
+
+The bootloader erases pages: 1 KiB or 2 KiB on the STM32F1, sectors of 16 KiB to 128 KiB on the
+STM32F4. nanoflash erases the pages of each image, the last one whole, and refuses a layout in
+which another partition starts in that last page. It never sends the mass erase. The bootloader
+reports no error for a page with a write protection, so nanoflash reads the first 256 bytes of
+each erased page and checks that they are blank.
+
 ### PICOBOOT
 
 The boot ROM of the RP2040 and of the RP2350 erases sectors of 4 KiB. nanoflash erases the sectors of each image, the last one whole,

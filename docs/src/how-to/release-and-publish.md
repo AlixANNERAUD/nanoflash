@@ -42,9 +42,10 @@ run for a release is called by `release.yml` itself.
 
 ## The crates of the library
 
-The library is the facade `nanoflash` and seventeen crates behind it (`nanoflash-layout`,
+The library is the facade `nanoflash` and eighteen crates behind it (`nanoflash-layout`,
 `nanoflash-backend`, `nanoflash-espressif`, `nanoflash-samba`, `nanoflash-avr`,
-`nanoflash-uf2`, `nanoflash-dfu`, `nanoflash-picoboot`, `nanoflash-flip`, `nanoflash-flash`,
+`nanoflash-uf2`, `nanoflash-dfu`, `nanoflash-picoboot`, `nanoflash-flip`,
+`nanoflash-stm32-serial`, `nanoflash-flash`,
 `nanoflash-session`, `nanoflash-native`, `nanoflash-native-usb`, `nanoflash-web-serial`,
 `nanoflash-web-usb`, `nanoflash-testing`, `nanoflash-build`). In `release-plz.toml`:
 

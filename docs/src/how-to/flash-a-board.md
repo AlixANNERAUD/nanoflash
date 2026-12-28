@@ -67,7 +67,8 @@ entry for each port.
   also resets another device with such an identity, and refuses it before the first erase when its
   chip is not the one of the board. A converter with two ports, such as an FT2232 or a CP2105, gives
   two ports with one identity: `--all-ports` takes both, and one of them fails.
-- **Which boards.** Boards with the protocol `espressif`, `stk500v1` or `stk500v2`, and `samba` or
+- **Which boards.** Boards with the protocol `espressif`, `stk500v1`, `stk500v2` or
+  `stm32-serial` (each already in its bootloader), and `samba` or
   `avr109` boards with `reset = "none"`. A reset at 1200 baud starts a bootloader with another USB
   identity, which nanoflash cannot tell from the one of another board, so the command refuses it.
   It also refuses USB and UF2 boards.
@@ -154,6 +155,11 @@ the Uno listens for only about a second after a reset. On the Leonardo, press re
 pulses) and pass the port of the bootloader within 8 seconds.
 
 Pages are written whole and read back. The bootloader at the top of the flash is never written.
+
+## Flash an STM32 over its serial bootloader
+
+Set BOOT0 to 1, press reset, then flash through a serial adapter. See [Flash an STM32 over its
+serial bootloader](flash-an-stm32-over-serial.md).
 
 ## Flash a chip with more flash than the layout
 

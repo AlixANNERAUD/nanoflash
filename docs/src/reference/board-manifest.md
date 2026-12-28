@@ -42,7 +42,7 @@ partition = "nvs"
 | --- | --- | --- |
 | `identifier` | yes | The board, as `--board-identifier`, `boardIdentifier` and `board-identifier` of the Cargo metadata name it. |
 | `name` | no | A name for people. |
-| `protocol` | yes | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `dfu`, `picoboot`, `flip` or `uf2`. The aliases are the names of Arduino's `boards.txt`. |
+| `protocol` | yes | `espressif`, `samba`, `stk500v1` (alias `arduino`), `stk500v2` (alias `wiring`), `avr109`, `stm32-serial`, `dfu`, `picoboot`, `flip` or `uf2`. The aliases are the names of Arduino's `boards.txt`. |
 | `chip` | yes | The chip. See [Supported boards](supported-boards.md). |
 | `layout` | no | The layout file, relative to the manifest, or a URL in the browser. Without a layout, images are placed by offset only. |
 | `reset` | no | The reset sequence. See [Reset sequences](#reset-sequences). |
@@ -68,6 +68,11 @@ The USB identity of the selected port picks the board among the boards of the ma
 application and bootloader identities also let nanoflash find the board again after a reset that
 changes its USB identity (a 1200-baud touch). See [How nanoflash
 works](../explanation/how-it-works.md#choosing-a-backend-before-detection).
+
+A board with the protocol `stm32-serial` is an STM32 behind a serial adapter. Its `chip` is a
+family such as `stm32f103`, or a part number that starts with it. Its layout has `base-address =
+0x0800_0000`. It usually lists no device, because any serial adapter suits. See [Flash an STM32
+over its serial bootloader](../how-to/flash-an-stm32-over-serial.md).
 
 A board with the protocol `flip` is an ATmega16U2 USB bridge in FLIP DFU mode. You enter that mode
 by hand, so set `reset = "none"`, list the bootloader identity `03eb:2fef` in `bootloader-devices`,
@@ -169,11 +174,11 @@ size = "24 KiB"
 | `espressif-usb-serial-jtag` | The USB-Serial-JTAG peripheral of the ESP32-S3, ESP32-C3 and later chips. |
 | `touch-1200` | Open the port at 1200 baud and clear DTR: the sketch restarts into its bootloader, which appears as another USB device. SAM-BA and AVR109 boards. |
 | `uf2-touch-1200` | The same touch, for UF2 bootloaders. `flash` then waits up to 10 seconds for the drive of the bootloader, and opens no serial port after the touch. Only the protocol `uf2` accepts it. |
-| `none` | No reset: the board is already in its bootloader. The protocols `picoboot` and `flip` accept no other value. |
+| `none` | No reset: the board is already in its bootloader. The protocols `picoboot` and `flip` accept no other value. The protocol `stm32-serial` accepts `none` and `custom` only. |
 | `{ custom = [...] }` | A list of steps, each `{ dtr = true, rts = false, wait = "100 ms" }`. `wait` is a number of milliseconds or text such as `"100 ms"` or `"2 s"`, at most 10 s. |
 
-Without `reset`, the backend chooses the usual sequence of its protocol: `touch-1200` on SAM-BA and
-AVR109,
+Without `reset`, the backend chooses the usual sequence of its protocol: `none` on `stm32-serial`,
+`touch-1200` on SAM-BA and AVR109,
 and on Espressif `espressif-usb-serial-jtag` for the USB identity `303a:1001`, else
 `espressif-classic`. The STK500 boards (Uno, Nano, Pro Mini,
 Mega 2560) are reset by a pulse on DTR. A sequence that does not apply to the protocol is refused

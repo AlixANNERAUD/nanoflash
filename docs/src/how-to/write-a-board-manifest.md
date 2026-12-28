@@ -81,6 +81,9 @@ it to `application-devices` next to the identity of the Arduino sketch.
 An AVR board takes the `.hex` file of the Arduino IDE as its image. `protocol` is `stk500v1` (Uno,
 Nano, Pro Mini), `stk500v2` (Mega 2560) or `avr109` (Leonardo, Micro, Pro Micro).
 
+An STM32 on its serial bootloader takes `protocol = "stm32-serial"` and lists no device. See [Flash
+an STM32 over its serial bootloader](flash-an-stm32-over-serial.md).
+
 ## Several boards in one manifest
 
 List several `[[board]]` tables, with different identifiers. They may use different protocols.

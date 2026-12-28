@@ -16,13 +16,14 @@ browser, one WebAssembly module (the three AVR protocols share the `avr` module)
 | `stk500v2` (alias `wiring`) | `atmega2560` | Arduino Mega 2560 (the wiring bootloader) | Read-back | Binary, Intel HEX, ELF |
 | `avr109` | `atmega32u4` | Arduino Leonardo, Micro, Pro Micro (Caterina) | Read-back | Binary, Intel HEX, ELF |
 | `dfu` | `stm32f411` and the other chips whose system bootloader speaks DfuSe (the chip name is the one of the manifest: DFU does not tell it) | STM32 boards in the DFU mode, such as the WeAct Black Pill F411. Command line and browser (WebUSB) | Read-back, when the device can upload | Binary, Intel HEX, ELF |
+| `stm32-serial` | `stm32f100`, `stm32f101`, `stm32f102`, `stm32f103`, `stm32f105`, `stm32f107`, `stm32f401`, `stm32f405`, `stm32f407`, `stm32f410`, `stm32f411`, `stm32f412`, `stm32f413`, `stm32f415`, `stm32f417`, `stm32f423`, `stm32f446`, or a part number that starts with one of them | STM32 boards behind a USB serial adapter, such as the Blue Pill. Command line and browser (Web Serial) | Read-back | Binary, Intel HEX, ELF |
 | `picoboot` | `rp2040`, `rp2350` | Boards with an RP2040 or an RP2350 in BOOTSEL mode, such as the Raspberry Pi Pico and the Pico 2. Command line and browser (WebUSB) | Read-back | Binary, Intel HEX, ELF, UF2 |
 | `flip` | `atmega16u2` | Arduino Mega 2560 Rev3 and other ATmega16U2 USB bridges in FLIP DFU mode. Command line and browser (WebUSB) | Read-back | Binary, Intel HEX, ELF |
 | `uf2` | `rp2040`, `nrf52840`, `nrf52833`, `samd21`, `samd51`, `esp32-s2`, `esp32-s3`, `esp32-s31`, `esp32-p4`, or `uf2:0x<family>` | Boards with a UF2 bootloader: Raspberry Pi Pico, Adafruit Feather nRF52840, boards with an ESP32-S2, ESP32-S3, ESP32-S31 or ESP32-P4 that run TinyUF2 | None: accepted, not verified | Binary, Intel HEX, ELF, UF2 |
 
 The browser package reads binary and Intel HEX images: its WebAssembly modules do not have the
 `elf` feature. Its `picoboot` and `uf2` modules also read UF2 images. The ESP8266 is not supported.
-CMSIS-DAP (in the command only) and Nordic serial DFU are planned. The browser package flashes a
+CMSIS-DAP (in the command only) and Nordic serial DFU are planned. The `stm32-serial` module uses Web Serial. The browser package flashes a
 `dfu` board, a `picoboot` board and a `flip` board over WebUSB (modules `dfu`, `picoboot` and
 `flip`), and reads no flash in the browser: the TypeScript API has no `read`.
 
@@ -90,6 +91,53 @@ has the steps.
 - **Browser.** The module `dfu` of the browser package flashes and detects a board over WebUSB
   (control transfers only). The page asks for the device with `navigator.usb.requestDevice`, inside
   a click. See [Flash a DFU board](../how-to/flash-a-dfu-board.md#flash-from-the-browser).
+
+## STM32 serial bootloader (AN3155)
+
+The ROM of an STM32 has a bootloader that speaks the protocol of AN3155 on USART pins, when BOOT0
+is high during a reset. The guide [Flash an STM32 over its serial
+bootloader](../how-to/flash-an-stm32-over-serial.md) has the steps. Nobody has tested it on a real
+board.
+
+- **DFU or serial.** USB DFU suits a chip whose ROM has a USB bootloader, such as the STM32F4. The
+  ROM of the STM32F103 has none: use `stm32-serial`.
+- **Chips.** The bootloader gives a device identifier, which several chips share. `detect` and the
+  report name the family.
+
+  | Device identifier | Reported chip | Chips | Flash at most | Page |
+  | --- | --- | --- | --- | --- |
+  | `0x412` | `stm32f103` | STM32F101, F102, F103, low density | 32 KiB | 1 KiB |
+  | `0x410` | `stm32f103` | STM32F101, F102, F103, medium density | 128 KiB | 1 KiB |
+  | `0x414` | `stm32f103` | STM32F101, F103, high density | 512 KiB | 2 KiB |
+  | `0x430` | `stm32f103` | STM32F101, F103, XL density | 1024 KiB | 2 KiB |
+  | `0x418` | `stm32f105` | STM32F105, F107 | 256 KiB | 2 KiB |
+  | `0x420` | `stm32f100` | STM32F100, low and medium density | 128 KiB | 1 KiB |
+  | `0x428` | `stm32f100` | STM32F100, high density | 512 KiB | 2 KiB |
+  | `0x413` | `stm32f407` | STM32F405, F407, F415, F417 | 1024 KiB | Sectors |
+  | `0x423` | `stm32f401` | STM32F401, B and C | 256 KiB | Sectors |
+  | `0x433` | `stm32f401` | STM32F401, D and E | 512 KiB | Sectors |
+  | `0x458` | `stm32f410` | STM32F410 | 128 KiB | Sectors |
+  | `0x431` | `stm32f411` | STM32F411 | 512 KiB | Sectors |
+  | `0x441` | `stm32f412` | STM32F412 | 1024 KiB | Sectors |
+  | `0x421` | `stm32f446` | STM32F446 | 512 KiB | Sectors |
+  | `0x463` | `stm32f413` | STM32F413, F423 | 1536 KiB | Sectors |
+
+  The sectors of the STM32F4 are four of 16 KiB, one of 64 KiB, then sectors of 128 KiB. The
+  STM32F42x, F43x, F469 and F479 are not supported: their second bank numbers its sectors in
+  another way.
+- **Line.** 115200 baud by default (`--baud-rate`), 8 data bits, even parity.
+- **Reset.** `none` (the user starts the bootloader) or `custom` (a board that connects DTR and
+  RTS). The default is `none`.
+- **Erase.** The backend erases the pages of each image, the last one whole, with `Erase` or
+  `Extended Erase`, and checks that the first 256 bytes of each page are blank. It never sends the
+  mass erase. A layout in which another partition starts in the last page of an image is refused
+  before the first erase.
+- **Verify.** `Read Memory` reads the flash back.
+- **Start.** `Go` starts the application without a reset. `detect` does not start it. After a
+  failed flash that erased or wrote, the board stays in its bootloader.
+- **Protections.** With the read protection, nanoflash connects, and refuses every other
+  operation. It never removes the read protection or a write protection.
+- **Browser.** The module `stm32-serial` flashes and detects a board over Web Serial.
 
 ## FLIP v1 (ATmega16U2 USB bridge)
 
@@ -284,5 +332,6 @@ These are serial ports. `detect` looks for a USB device with `--usb-device`, `--
 `--usb-device` and no `--protocol`, `03eb:2fef` selects `flip`, `2e8a:000f` and `2e8a:0003` select
 `picoboot`, and any other identity selects `dfu`.
 
-A Nano or a Pro Mini behind a serial bridge (FTDI, CH340) has no known identity: pass
+A Nano or a Pro Mini behind a serial bridge (FTDI, CH340), and an STM32 behind any serial adapter
+(`stm32-serial`), have no known identity: pass
 `--protocol`, or a board manifest whose board lists no devices.
