@@ -20,6 +20,11 @@ After it opens a port, the monitor sets DTR and RTS:
 
 A port that refuses the lines (a pseudo-terminal) only gets a note.
 
+Linux and macOS set both lines when they open a port, and nanoflash then clears them one at a
+time. It clears RTS first: RTS set alone is the reset state of the usual Espressif circuit, so the
+other order restarts the board. On Windows it writes DTR first, because Windows only propagates
+DTR on a change of RTS.
+
 `--baud-rate 1200` is refused for a board whose reset is a 1200-baud touch, because that rate makes
 the sketch restart into its bootloader.
 

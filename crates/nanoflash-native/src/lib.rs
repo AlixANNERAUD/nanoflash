@@ -285,13 +285,11 @@ impl SerialPort for NativeSerialPort {
     }
 
     async fn set_signals(&mut self, signals: Signals) -> Result<(), TransportError> {
-        // DTR first, then RTS: Windows only propagates DTR on a change of RTS.
-        self.port
-            .write_data_terminal_ready(signals.dtr)
-            .map_err(|error| serial_error(&self.path, &error))?;
-        self.port
-            .write_request_to_send(signals.rts)
-            .map_err(|error| serial_error(&self.path, &error))
+        write_lines(signals, cfg!(windows), |line, level| match line {
+            Line::DataTerminalReady => self.port.write_data_terminal_ready(level),
+            Line::RequestToSend => self.port.write_request_to_send(level),
+        })
+        .map_err(|error| serial_error(&self.path, &error))
     }
 
     async fn sleep(&mut self, duration: Duration) {
@@ -300,6 +298,33 @@ impl SerialPort for NativeSerialPort {
 
     fn identity(&self) -> Option<UsbIdentity> {
         self.identity.clone()
+    }
+}
+
+/// One of the two control lines that nanoflash sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    DataTerminalReady,
+    RequestToSend,
+}
+
+/// Sets the two lines with `write`, one at a time.
+///
+/// The usual circuit of an Espressif board holds the chip in reset while RTS is set and DTR is
+/// not. Linux and macOS set both lines when they open a port. To clear both, DTR first would
+/// leave RTS set alone for a moment, which restarts the board: so RTS goes first then. Windows
+/// only propagates DTR on a change of RTS, so DTR always goes first there.
+fn write_lines<E>(
+    signals: Signals,
+    windows: bool,
+    mut write: impl FnMut(Line, bool) -> Result<(), E>,
+) -> Result<(), E> {
+    if !windows && !signals.dtr && !signals.rts {
+        write(Line::RequestToSend, false)?;
+        write(Line::DataTerminalReady, false)
+    } else {
+        write(Line::DataTerminalReady, signals.dtr)?;
+        write(Line::RequestToSend, signals.rts)
     }
 }
 
@@ -406,6 +431,54 @@ mod tests {
         let first = clock.now();
         assert!(first < Duration::from_secs(5));
         assert!(clock.now() >= first);
+    }
+
+    /// The writes of `write_lines`, and whether the lines were in the reset state of an
+    /// Espressif board (RTS set, DTR clear) between two of them. The lines are both set at the
+    /// start, as Linux leaves them when it opens a port.
+    fn writes(dtr: bool, rts: bool, windows: bool) -> (Vec<(Line, bool)>, bool) {
+        let mut written = Vec::new();
+        let (mut present_dtr, mut present_rts, mut reset) = (true, true, false);
+        write_lines(Signals { dtr, rts }, windows, |line, level| {
+            match line {
+                Line::DataTerminalReady => present_dtr = level,
+                Line::RequestToSend => present_rts = level,
+            }
+            reset |= present_rts && !present_dtr;
+            written.push((line, level));
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+        (written, reset)
+    }
+
+    #[test]
+    fn clearing_both_lines_of_an_open_port_does_not_reset_the_board() {
+        let (written, reset) = writes(false, false, false);
+        assert_eq!(
+            written,
+            [
+                (Line::RequestToSend, false),
+                (Line::DataTerminalReady, false)
+            ]
+        );
+        assert!(!reset);
+    }
+
+    #[test]
+    fn windows_and_the_other_states_set_data_terminal_ready_first() {
+        for (dtr, rts, windows) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+        ] {
+            assert_eq!(
+                writes(dtr, rts, windows).0,
+                [(Line::DataTerminalReady, dtr), (Line::RequestToSend, rts)],
+                "{dtr} {rts} {windows}"
+            );
+        }
     }
 
     #[test]
