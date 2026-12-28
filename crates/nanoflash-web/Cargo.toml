@@ -21,6 +21,8 @@ espressif = ["nanoflash/espressif"]
 samba = ["nanoflash/samba"]
 # Flashing and detecting Arduino AVR boards over STK500v1, STK500v2 and AVR109, through Web Serial.
 avr = ["nanoflash/avr"]
+# Flashing and detecting an STM32 over the serial bootloader of its ROM, through Web Serial.
+stm32-serial = ["nanoflash/stm32-serial"]
 # Flashing and detecting USB DFU devices (the system bootloader of STM32 chips) over WebUSB.
 dfu = ["nanoflash/dfu", "nanoflash/web-usb"]
 # Flashing and detecting an RP2040 or an RP2350 in BOOTSEL mode over PICOBOOT, through WebUSB. Its
