@@ -61,6 +61,12 @@ pub(crate) struct FlashArguments {
     /// Do not check what was written.
     #[arg(long)]
     pub(crate) no_verify: bool,
+    /// Refuse to flash, before the first erase, unless the chip holds the partition table of this file, a whole table. Nothing may then write or erase the table; the table that a layout generates must be the same one and is not written. Espressif boards only.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) expect_partition_table: Option<PathBuf>,
+    /// The flash offset of the table for --expect-partition-table, such as 0x8000 [default: 0x8000].
+    #[arg(long, value_name = "OFFSET", requires = "expect_partition_table")]
+    pub(crate) partition_table_offset: Option<String>,
     /// The baud rate to flash at [default: 460800 through a UART bridge, 115200 on USB-Serial-JTAG; ignored on SAM-BA; the bootloader's rate on STK500v1 (default 115200, then 57600) and STK500v2 (115200), ignored on AVR109; 115200 on stm32-serial].
     #[arg(long)]
     pub(crate) baud_rate: Option<u32>,

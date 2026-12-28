@@ -6,7 +6,7 @@ the serial output of a board. It has these subcommands:
 ```text
 nanoflash layout check [<layout>] [--image <partition>=<file>]... [--manifest <manifest>] [--board-identifier <identifier>] [--flash-size <size>] [--json]
 nanoflash layout write <layout> --format espressif|mbr|linker|constants --output <file> [--flash-size <size>] [--json]
-nanoflash flash [--board <manifest>] [--port <port>]... [--all-ports] [--volume <directory>] [--usb-device <device>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--baud-rate <rate>] [--progress <format>] [--json]
+nanoflash flash [--board <manifest>] [--port <port>]... [--all-ports] [--volume <directory>] [--usb-device <device>] [--board-identifier <identifier>] [--erase-all] [--no-verify] [--expect-partition-table <file>] [--partition-table-offset <offset>] [--baud-rate <rate>] [--progress <format>] [--json]
 nanoflash read [--board <manifest>] [--port <port>] [--usb-device <device>] [--board-identifier <identifier>] [--partition <name> | --address <offset> --size <size>] --output <file> [--force] [--baud-rate <rate>] [--no-stub] [--progress <format>] [--json]
 nanoflash detect [--port <port> | --usb-device <device>] [--protocol <protocol>] [--progress <format>] [--json]
 nanoflash image build [--board <manifest>] [--board-identifier <identifier>] --output <file> [--format binary|uf2] [--fill] [--flash-size <size>] [--json]
@@ -128,6 +128,8 @@ serial ports ([Several boards](#several-boards)).
 | `--board-identifier <identifier>` | The board of the manifest to flash, when the device cannot tell. By default the one that the Cargo package names. |
 | `--erase-all` | Erase the whole flash first, from the lowest offset that the bootloader writes to the end. A protected bootloader stays. On AVR, pages are programmed with `0xFF` up to where the bootloader starts. |
 | `--no-verify` | Do not check what was written (MD5, CRC-16 or read-back). |
+| `--expect-partition-table <file>` | Espressif boards. Refuse to flash, before the first erase, unless the chip holds the partition table of this file, a whole table. Nothing may then write or erase the table; the table that a layout generates must be the same one and is not written. See [Keep the partition table of the chip](../explanation/checks-before-erase.md#keep-the-partition-table-of-the-chip). |
+| `--partition-table-offset <offset>` | The flash offset of the table of `--expect-partition-table`, such as `0x8000`. Default `0x8000`. |
 | `--baud-rate <rate>` | The baud rate to flash at. Default 460800 through a UART bridge on an Espressif board. USB-Serial-JTAG and the ESP32-C2 stay at 115200 baud whatever the value ([Espressif](supported-boards.md#espressif)). On STK500 it is the rate of the bootloader: STK500v1 tries 115200, then 57600; STK500v2 uses 115200 only. SAM-BA and AVR109 ignore it. `stm32-serial` uses 115200. |
 | `--progress <format>` | `human`, `json` or `quiet`. |
 | `--json` | Print one JSON document instead of sentences. |

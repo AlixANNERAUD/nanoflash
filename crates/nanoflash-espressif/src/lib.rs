@@ -56,6 +56,8 @@ const USB_SERIAL_JTAG_PRODUCT: u16 = 0x1001;
 const SECURE_BOOT_FLAG: u32 = 1;
 /// Bit 2 of the `GET_SECURITY_INFO` flags: secure download mode.
 const SECURE_DOWNLOAD_FLAG: u32 = 1 << 2;
+/// The byte of the `GET_SECURITY_INFO` answer after the flags: the flash encryption counter.
+const FLASH_ENCRYPTION_COUNTER_BYTE: usize = 4;
 /// SPI user register bits: a command phase and a MISO phase.
 const SPI_USER_COMMAND_AND_MISO: u32 = 1 << 31 | 1 << 28;
 /// SPI user2 register: an 8-bit command (`7` is the length minus one), JEDEC `RDID` (`0x9F`).
@@ -108,6 +110,9 @@ pub struct EspressifBackend<'p, P: PortProvider> {
     secure_download_mode: bool,
     /// Whether the last connection found secure boot on (the flags of `GET_SECURITY_INFO`).
     secure_boot: bool,
+    /// Whether the last connection found flash encryption on; `None` when `GET_SECURITY_INFO`
+    /// did not tell.
+    flash_encrypted: Option<bool>,
     /// The baud rate of the port, which the chip has too.
     baud_rate: u32,
     /// The baud rate that `connect` planned: the one to use again once a flasher stub runs.
@@ -123,6 +128,7 @@ struct SecurityInformation {
     chip_id: Option<u32>,
     secure_download_mode: bool,
     secure_boot: bool,
+    flash_encrypted: Option<bool>,
 }
 
 fn is_usb_serial_jtag(identity: &UsbIdentity) -> bool {
@@ -228,6 +234,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             flash_size: None,
             secure_download_mode: false,
             secure_boot: false,
+            flash_encrypted: None,
             baud_rate: ROM_BAUD_RATE,
             target_baud_rate: ROM_BAUD_RATE,
             stub_running: false,
@@ -264,6 +271,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         self.flash_size = None;
         self.secure_download_mode = false;
         self.secure_boot = false;
+        self.flash_encrypted = None;
         self.stub_running = false;
         #[cfg(any(test, feature = "stub"))]
         if self.baud_rate != ROM_BAUD_RATE {
@@ -495,6 +503,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             chip_id,
             secure_download_mode,
             secure_boot,
+            flash_encrypted,
         } = self.security_info().await?;
         let chip = match chip_id.and_then(Chip::from_chip_id) {
             Some(chip) => chip,
@@ -537,6 +546,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         self.flash_size = flash_size;
         self.secure_download_mode = secure_download_mode;
         self.secure_boot = secure_boot;
+        self.flash_encrypted = flash_encrypted;
         Ok(ChipInformation {
             protocol: Protocol::Espressif,
             chip: chip.name().into(),
@@ -594,6 +604,11 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
             chip_id,
             secure_download_mode: flag(SECURE_DOWNLOAD_FLAG),
             secure_boot: flag(SECURE_BOOT_FLAG),
+            // Flash encryption is on when the counter has an odd number of bits set.
+            flash_encrypted: response
+                .data
+                .get(FLASH_ENCRYPTION_COUNTER_BYTE)
+                .map(|counter| counter.count_ones() % 2 == 1),
         })
     }
 

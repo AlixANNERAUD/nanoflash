@@ -293,6 +293,10 @@ pub async fn flash_usb<U: UsbProvider, S: ImageSource>(
         Some(&identity),
         options.board_identifier.as_deref(),
     )?;
+    // No USB protocol has a partition table to compare.
+    if options.expect_partition_table.is_some() {
+        return Err(super::partition_table::unsupported());
+    }
     let board = single_board(&selection)?;
     let prepared = prepare(board, source, verifier).await?;
     let base_address = prepared

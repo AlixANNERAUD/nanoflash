@@ -40,6 +40,26 @@ fn serialized(value: &impl Serialize) -> JsValue {
 /// `class`. A variant with a `message` field of its own takes the full text instead, which
 /// includes it.
 fn failure(error: &Error) -> JsValue {
+    to_js(&Value::Object(error_fields(error)))
+}
+
+/// A failure of a flash, which also tells whether the flash erased or wrote anything.
+#[cfg(any(
+    feature = "espressif",
+    feature = "samba",
+    feature = "avr",
+    feature = "stm32-serial",
+    feature = "dfu",
+    feature = "picoboot",
+    feature = "flip"
+))]
+fn flash_failure(error: &Error, flash_changed: bool) -> JsValue {
+    let mut fields = error_fields(error);
+    fields.insert("flash_changed".into(), Value::Bool(flash_changed));
+    to_js(&Value::Object(fields))
+}
+
+fn error_fields(error: &Error) -> Map<String, Value> {
     let mut fields = match serde_json::to_value(error) {
         Ok(Value::Object(fields)) => fields,
         _ => Map::new(),
@@ -49,7 +69,7 @@ fn failure(error: &Error) -> JsValue {
         "class".into(),
         serde_json::to_value(error.class()).unwrap_or(Value::Null),
     );
-    to_js(&Value::Object(fields))
+    fields
 }
 
 /// A malformed argument, such as options that are not the expected JSON.
@@ -256,6 +276,8 @@ mod session {
     /// and `{ message }` for every message. What the function throws is ignored.
     pub(crate) struct JsProgress {
         pub(crate) callback: Function,
+        /// Whether a flash reached its first erase or write.
+        pub(crate) flash_changed: bool,
     }
 
     impl Progress for JsProgress {
@@ -267,6 +289,10 @@ mod session {
             let message = Object::new();
             let _ = Reflect::set(&message, &"message".into(), &JsValue::from_str(text));
             let _ = self.callback.call1(&JsValue::NULL, &message);
+        }
+
+        fn flash_changing(&mut self) {
+            self.flash_changed = true;
         }
     }
 
@@ -295,7 +321,7 @@ mod device {
 
     use js_sys::Function;
     use nanoflash::Error;
-    use nanoflash::flash::{BackendOptions, FlashOptions, Hooks};
+    use nanoflash::flash::{BackendOptions, ExpectedPartitionTable, FlashOptions, Hooks};
     use nanoflash::manifest::{Manifest, Protocol};
     use nanoflash::web::{WebPortProvider, WebSerialPort, close_port};
     use serde::Deserialize;
@@ -303,7 +329,7 @@ mod device {
 
     use super::session::{JsProgress, parse_options, report};
     use super::source::JsImageSource;
-    use super::{failure, serialized};
+    use super::{failure, flash_failure, serialized};
 
     /// The baud rate the port is opened at: the one Espressif's ROM loaders start at, which
     /// Arduino's SAM-BA bootloaders also use.
@@ -358,8 +384,10 @@ mod device {
     ///
     /// `options` is `{"board_identifier": null, "erase_all": false, "verify": true,
     /// "baud_rate": null}`; `read_file(path)` gives the bytes of a file the manifest names, as
-    /// written there; `progress` receives the events and messages. Returns the report of the
-    /// flash. The port and every port opened on the way are closed before returning.
+    /// written there; `progress` receives the events and messages. `partition_table` is the
+    /// table that the chip must hold, at `partition_table_offset` or at the offset of ESP-IDF:
+    /// it is an argument and not an option, which keeps the modules small. Returns the report of
+    /// the flash. The port and every port opened on the way are closed before returning.
     #[wasm_bindgen]
     pub async fn flash(
         manifest: String,
@@ -367,6 +395,8 @@ mod device {
         options: String,
         read_file: Function,
         progress: Function,
+        partition_table: Option<Vec<u8>>,
+        partition_table_offset: Option<u32>,
     ) -> Result<JsValue, JsValue> {
         let manifest =
             Manifest::parse(&manifest).map_err(|error| failure(&Error::Manifest { error }))?;
@@ -375,6 +405,11 @@ mod device {
             board_identifier: options.board_identifier,
             erase_all: options.erase_all,
             verify: options.verify,
+            expect_partition_table: partition_table.map(|bytes| ExpectedPartitionTable {
+                offset: partition_table_offset
+                    .map_or(ExpectedPartitionTable::DEFAULT_OFFSET, u64::from),
+                bytes,
+            }),
             backend: BackendOptions {
                 baud_rate: options.baud_rate,
                 ..BackendOptions::default()
@@ -382,7 +417,10 @@ mod device {
         };
         let mut provider = WebPortProvider::new().await;
         let mut source = JsImageSource { read_file };
-        let mut progress = JsProgress { callback: progress };
+        let mut progress = JsProgress {
+            callback: progress,
+            flash_changed: false,
+        };
         let outcome = async {
             let opened = open(&port).await?;
             let hooks = Hooks {
@@ -396,7 +434,7 @@ mod device {
         close(&port, &provider).await;
         outcome
             .map(|flashed| report(&flashed))
-            .map_err(|error| failure(&error))
+            .map_err(|error| flash_failure(&error, progress.flash_changed))
     }
 
     /// Tells what chip the device on `port` is, then resets it into its application. An STM32 on
@@ -413,7 +451,10 @@ mod device {
     ) -> Result<JsValue, JsValue> {
         let options: WebDetectOptions = parse_options(&options, "detect")?;
         let mut provider = WebPortProvider::new().await;
-        let mut progress = JsProgress { callback: progress };
+        let mut progress = JsProgress {
+            callback: progress,
+            flash_changed: false,
+        };
         let outcome = async {
             let opened = open(&port).await?;
             nanoflash::flash::detect(opened, &mut provider, options.protocol, &mut progress).await
@@ -446,7 +487,7 @@ mod usb {
 
     use super::session::{JsProgress, parse_options, report};
     use super::source::JsImageSource;
-    use super::{failure, serialized};
+    use super::{failure, flash_failure, serialized};
 
     /// The options of `flash`, as JSON. A USB device has no baud rate.
     #[derive(Deserialize)]
@@ -518,11 +559,15 @@ mod usb {
             board_identifier: options.board_identifier,
             erase_all: options.erase_all,
             verify: options.verify,
+            expect_partition_table: None,
             backend: BackendOptions::default(),
         };
         let mut provider = WebUsbProvider::new().await;
         let mut source = JsImageSource { read_file };
-        let mut progress = JsProgress { callback: progress };
+        let mut progress = JsProgress {
+            callback: progress,
+            flash_changed: false,
+        };
         let outcome = async {
             let opened = open(&device).await?;
             let hooks = Hooks {
@@ -536,7 +581,7 @@ mod usb {
         close(&device, &provider).await;
         outcome
             .map(|flashed| report(&flashed))
-            .map_err(|error| failure(&error))
+            .map_err(|error| flash_failure(&error, progress.flash_changed))
     }
 
     /// Tells what the USB device `device` is. Nothing is transferred.
@@ -560,7 +605,10 @@ mod usb {
             ..BackendOptions::default()
         };
         let mut provider = WebUsbProvider::new().await;
-        let mut progress = JsProgress { callback: progress };
+        let mut progress = JsProgress {
+            callback: progress,
+            flash_changed: false,
+        };
         let outcome = async {
             let opened = open(&device).await?;
             match options.protocol {

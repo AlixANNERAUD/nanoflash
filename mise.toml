@@ -312,7 +312,7 @@ run = [
 ]
 
 [tasks.web-size]
-description = "Check that every WebAssembly module of the web package is at most 256000 bytes once compressed with gzip -9"
+description = "Check that every WebAssembly module of the web package is at most 256000 bytes (espressif: 258000) once compressed with gzip -9"
 depends = ["web-wasm"]
 run = """
 status=0
@@ -325,11 +325,15 @@ for module in {{vars.web_modules}}; do
   fi
   size=$(gzip -9 -c "$file" | wc -c)
   echo "$file $size"
+  # The espressif module has the most code: the stub, compression and the comparison of the
+  # partition table.
+  budget=256000
+  if [ "$module" = espressif ]; then budget=258000; fi
   if [ "$size" -eq 0 ]; then
     echo "$file could not be compressed" >&2
     status=1
-  elif [ "$size" -gt 256000 ]; then
-    echo "$file is $size bytes compressed, over the budget of 256000 bytes" >&2
+  elif [ "$size" -gt "$budget" ]; then
+    echo "$file is $size bytes compressed, over the budget of $budget bytes" >&2
     status=1
   fi
 done

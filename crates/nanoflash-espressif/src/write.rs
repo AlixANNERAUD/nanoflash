@@ -16,12 +16,14 @@ use miniz_oxide::deflate::compress_to_vec_zlib;
 use miniz_oxide::inflate::stream::{InflateState, inflate};
 use miniz_oxide::{DataFormat, MZError, MZFlush};
 
+use super::chip::{ESP32_EFUSE_BLOCK0, ESP32_FLASH_ENCRYPTION_COUNTER};
 use super::command::{self, opcode, words};
 use super::{Chip, EspressifBackend, reset};
 use nanoflash_backend::backend::{
     Backend, ChipInformation, Progress, ProgressEvent, ReadSink, Region, Segment, Stage,
 };
 use nanoflash_backend::error::Error;
+use nanoflash_layout::manifest::Protocol;
 use nanoflash_layout::transport::{Duration, PortProvider};
 
 /// The size of the blocks `FLASH_BEGIN` and `FLASH_DEFL_DATA` announce.
@@ -266,6 +268,101 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         })
     }
 
+    /// Compares the MD5 digest of `data` with the one that the board computes over the same
+    /// bytes of its flash at `offset`: `None` when they are equal, else the two digests in
+    /// hexadecimal, that of `data` first.
+    async fn md5_difference(
+        &mut self,
+        offset: u32,
+        data: &[u8],
+    ) -> Result<Option<(String, String)>, Error> {
+        let size = u32::try_from(data.len())
+            .map_err(|_| out_of_range("comparison", "size", data.len() as u64))?;
+        let computed = self.flash_md5(offset, size).await?;
+        let expected = Md5::digest(data);
+        Ok((expected.as_slice() != computed)
+            .then(|| (hexadecimal(&expected), hexadecimal(&computed))))
+    }
+
+    /// Compares the partition table on the chip at `offset` with `expected`, its bytes, over the
+    /// length of `expected`, which must be a multiple of four. It sends no command that erases or
+    /// writes the flash.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::WrongPartitionTable`] when the flash holds other bytes, and
+    /// [`Error::PartitionTableUnreadable`] when the flash cannot be compared: secure download
+    /// mode, flash encryption, no byte, a region past the end of the flash, or a ROM loader that
+    /// refuses or gives no usable answer. A failure of the port is returned as it is.
+    pub async fn check_partition_table(
+        &mut self,
+        offset: u64,
+        expected: &[u8],
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        // Without it, only the builds with a stub report something here.
+        let _ = &progress;
+        let Some(chip) = self.chip else {
+            return Err(Error::NotConnected {
+                protocol: Protocol::Espressif,
+            });
+        };
+        let size = expected.len() as u64;
+        let unreadable = |reason: String| Error::PartitionTableUnreadable { offset, reason };
+        // What the loader refuses or cannot say is not a comparison, and never an equal one.
+        let classify = |error: Error| match error {
+            Error::Rom { .. } | Error::Stub { .. } | Error::InvalidResponse { .. } => {
+                unreadable(format!("{error}"))
+            }
+            other => other,
+        };
+        // The digest of no byte, or of bytes past the end of the flash, says nothing.
+        let address = u32::try_from(offset).ok().filter(|_| {
+            size != 0
+                && self
+                    .flash_size
+                    .is_none_or(|flash_size| offset.saturating_add(size) <= flash_size)
+        });
+        let Some(address) = address else {
+            return Err(unreadable("it is not in the flash".into()));
+        };
+        let refusal = if self.secure_download_mode {
+            Some("the chip is in secure download mode")
+        } else {
+            #[cfg(any(test, feature = "stub"))]
+            self.return_to_rom(progress).await?;
+            self.flash_is_encrypted(chip)
+                .await
+                .map_err(classify)?
+                .then_some("flash encryption is on")
+        };
+        if let Some(refusal) = refusal {
+            return Err(unreadable(refusal.into()));
+        }
+        match self
+            .md5_difference(address, expected)
+            .await
+            .map_err(classify)?
+        {
+            None => Ok(()),
+            Some(_) => Err(Error::WrongPartitionTable { offset }),
+        }
+    }
+
+    /// Whether flash encryption is on. A chip other than the ESP32 told it in
+    /// `GET_SECURITY_INFO`; one that did not is taken as not encrypted, because the digest of
+    /// encrypted bytes is never that of the expected table.
+    async fn flash_is_encrypted(&mut self, chip: Chip) -> Result<bool, Error> {
+        match self.flash_encrypted {
+            Some(encrypted) => Ok(encrypted),
+            None if chip == Chip::Esp32 => {
+                let register = self.read_register(ESP32_EFUSE_BLOCK0).await?;
+                Ok((register & ESP32_FLASH_ENCRYPTION_COUNTER).count_ones() % 2 == 1)
+            }
+            None => Ok(false),
+        }
+    }
+
     async fn verify_segment(
         &mut self,
         segment: &Checked<'_>,
@@ -281,17 +378,16 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
             });
         };
         report(0);
-        let actual = self
-            .flash_md5(segment.offset, segment.padded_length)
-            .await?;
-        let expected = Md5::digest(segment.padded());
-        if expected.as_slice() != actual {
+        if let Some((expected, actual)) = self
+            .md5_difference(segment.offset, &segment.padded())
+            .await?
+        {
             return Err(Error::VerificationFailed {
                 label: segment.label.into(),
                 offset: u64::from(segment.offset),
                 size: u64::from(segment.padded_length),
-                expected: hexadecimal(&expected),
-                actual: hexadecimal(&actual),
+                expected,
+                actual,
                 checksum: "MD5",
             });
         }

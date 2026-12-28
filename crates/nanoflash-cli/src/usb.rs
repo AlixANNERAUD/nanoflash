@@ -9,7 +9,10 @@ use crate::source::FileSource;
 use crate::{ProgressFormat, ProtocolArgument};
 use nanoflash::Error;
 use nanoflash::backend::{BackendOptions, ChipInformation};
-use nanoflash::flash::{FlashOptions, FlashReport, Hooks, detect_picoboot, detect_usb, flash_usb};
+use nanoflash::flash::{
+    ExpectedPartitionTable, FlashOptions, FlashReport, Hooks, detect_picoboot, detect_usb,
+    flash_usb,
+};
 use nanoflash::manifest::{Manifest, Protocol};
 use nanoflash::native_usb::{NativeUsbProvider, UsbDeviceInformation, list_devices};
 use nanoflash::testing::{UsbTranscript, record_usb, replay_usb};
@@ -367,6 +370,7 @@ pub(crate) struct UsbFlashArguments<'a> {
     pub board_identifier: Option<&'a str>,
     pub erase_all: bool,
     pub no_verify: bool,
+    pub expect_partition_table: Option<ExpectedPartitionTable>,
     pub progress: Option<ProgressFormat>,
     pub json: bool,
     pub record: Option<&'a Path>,
@@ -387,15 +391,18 @@ pub(crate) fn flash_command(arguments: UsbFlashArguments<'_>) -> Result<String, 
         filters: filters(&arguments.manifest, arguments.board_identifier),
     };
     let progress = progress_format(arguments.progress, arguments.json);
+    let mut options = crate::device::flash_options(
+        arguments.board_identifier,
+        arguments.erase_all,
+        arguments.no_verify,
+        None,
+    );
+    // The library refuses it: no USB protocol has a partition table.
+    options.expect_partition_table = arguments.expect_partition_table;
     let report = connect(
         &connection,
         FlashOperation {
-            options: crate::device::flash_options(
-                arguments.board_identifier,
-                arguments.erase_all,
-                arguments.no_verify,
-                None,
-            ),
+            options,
             manifest: arguments.manifest,
             source: arguments.source,
             progress,

@@ -1,0 +1,12 @@
+{
+  "board": [
+    {
+      "identifier": "esp32-s3-devkitc",
+      "protocol": "espressif",
+      "chip": "esp32-s3",
+      "reset": "espressif-usb-serial-jtag",
+      "application-devices": [{ "vendor": "0x303a", "product": "0x1001" }],
+      "image": [{ "offset": "0x20000", "path": "../images/application.bin" }]
+    }
+  ]
+}

@@ -445,6 +445,29 @@ function transportFor(reading: Reading, known: Protocol | undefined, options: Fl
   );
 }
 
+/** Refuses, before the chooser of a port or a device, an expected table for a board without one. */
+function checkExpectedTable(protocol: Protocol | undefined, table: FlashOptions["expectPartitionTable"]): void {
+  if (table === undefined) return;
+  if (protocol !== undefined && protocol !== "espressif") {
+    throw new NanoflashError(
+      "invalid-expected-partition-table",
+      "input",
+      "the expected partition table cannot be used: only an Espressif chip has a partition table",
+      { flashChanged: false },
+    );
+  }
+  const offset = table.offset;
+  // The module takes the offset as 32 bits: another value would change on the way.
+  if (!(table.bytes instanceof Uint8Array) || (offset !== undefined && offset !== offset >>> 0)) {
+    throw new NanoflashError(
+      "invalid-argument",
+      "input",
+      "expectPartitionTable needs a Uint8Array of bytes, and an offset that is a whole number below 2^32",
+      { flashChanged: false },
+    );
+  }
+}
+
 /** Reads the manifest at `manifestUrl`, which is JSON, ours or esp-web-tools. */
 export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
   const { url, text } = await fetchManifest(manifestUrl);
@@ -481,6 +504,7 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
     async flash(options: FlashOptions = {}): Promise<FlashReport> {
       const known = knownProtocol(options.boardIdentifier);
       if (known !== undefined) assertUsable(moduleKey(known));
+      checkExpectedTable(known, options.expectPartitionTable);
       const transport = transportFor(reading, known, options);
       if (transport === "usb") {
         if (options.baudRate !== undefined) {
@@ -497,6 +521,7 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
             ? known
             : protocolOf(reading, "usb", device.vendorId, device.productId);
         assertUsable(moduleKey(protocol));
+        checkExpectedTable(protocol, options.expectPartitionTable);
         const backend = await loadBackend(protocol);
         const readFile = fileReader(url);
         const report = await guard(moduleKey(protocol), [device], () =>
@@ -520,8 +545,10 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
       const { usbVendorId, usbProductId } = known === undefined ? port.getInfo() : {};
       const protocol = known ?? protocolOf(reading, "serial", usbVendorId, usbProductId);
       assertUsable(moduleKey(protocol));
+      checkExpectedTable(protocol, options.expectPartitionTable);
       const backend = await loadBackend(protocol);
       const readFile = fileReader(url);
+      const table = options.expectPartitionTable;
       const report = await guard(moduleKey(protocol), [port], () =>
         backend.flash(
           text,
@@ -534,6 +561,8 @@ export async function prepare(manifestUrl: string | URL): Promise<Prepared> {
           }),
           readFile,
           progressHandler(options),
+          table?.bytes,
+          table?.offset,
         ),
       );
       return camelize<FlashReport>(report);

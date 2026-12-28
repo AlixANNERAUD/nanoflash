@@ -324,7 +324,8 @@ fn reads_the_security_flags() {
             SecurityInformation {
                 chip_id: Some(9),
                 secure_download_mode,
-                secure_boot
+                secure_boot,
+                flash_encrypted: Some(false)
             },
             "{flags:#x}"
         );

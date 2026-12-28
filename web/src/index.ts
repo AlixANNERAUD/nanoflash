@@ -11,6 +11,7 @@ export type { AnswerOptions, ExpectOptions, SessionMatch, SessionOptions } from 
 export { buildUf2, downloadUf2 } from "./uf2.js";
 export type {
   ChipInformation,
+  ExpectedPartitionTable,
   FlashOptions,
   FlashReport,
   FlashWarning,

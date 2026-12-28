@@ -19,6 +19,52 @@ mistake in a manifest costs an error message, not a board in its bootloader.
 Every error message names the partitions and the addresses involved. Addresses print as `0x`
 hexadecimal. See [Errors and warnings](../reference/errors.md).
 
+## Keep the partition table of the chip
+
+A tool can write only a new application to an Espressif device in use, and keep the data of the
+user. This is safe only when the partition table on the chip is the table that the application was
+made for. Give `flash` that table: `--expect-partition-table <file>`, `expectPartitionTable` in
+the browser API, or `FlashOptions::expect_partition_table` in the library. The offset is `0x8000`
+unless you give another one.
+
+- After the connection and the chip check, and before the first erase or write, nanoflash asks the
+  chip for the MD5 digest of the bytes at the offset (`SPI_FLASH_MD5`), over the length of the
+  given table, and compares it with the digest of the given bytes.
+- The given bytes are a whole table: rows of 32 bytes that start with `AA 50`, one for each
+  partition, then the MD5 entry (`EB EB`) or an end row (`FF FF`). After the MD5 entry, the bytes
+  end, or hold more partition rows and an end row. Other bytes are
+  `invalid-expected-partition-table`, before nanoflash connects. Without this, the first rows of a
+  table would be the same as a chip that holds another one.
+- The bootloader of ESP-IDF does not stop at the MD5 entry: it takes the rows after it as
+  partitions too, up to an end row. So when the given bytes end at the MD5 entry, the chip must
+  hold a row of `0xFF` after it, and the comparison includes this row.
+- A different table is the error `wrong-partition-table`. A flash that cannot be compared is the
+  error `partition-table-unreadable`: a ROM loader that refuses or gives no digest, secure
+  download mode, flash encryption (the chip holds encrypted bytes) or a table past the end of the
+  flash. A loader that does not answer in time gives `no-response`. In all these cases nothing was
+  erased or written, and the board restarts its application.
+- nanoflash does not write or erase the 4 KiB sector of the table. It refuses an image or an
+  erase entry in the sector, and `--erase-all`, before it connects
+  (`invalid-expected-partition-table`). An image that the manifest lists for the table is such a
+  write, even when its bytes are the expected ones.
+- A layout with a `partition-table` partition can keep it: the same board description writes a new
+  device and updates a device in use. nanoflash compares the table that it generates from the
+  layout with the given bytes, and then does not write it. The write would give no other bytes,
+  and a power failure during it would leave the device without a table. The report does not list
+  the table as written.
+- The two tables are the same when they have the same entries and the same MD5 entry, at the same
+  offset. The `0xFF` bytes after the MD5 entry do not count: the given bytes can be the table
+  without padding, the 3 KiB table of ESP-IDF or a dump of the 4 KiB sector.
+- A generated table that differs, or is at another offset, is
+  `invalid-expected-partition-table`, before nanoflash connects. With `size = "detect"`, the table
+  can depend on the flash of the chip, for example with a partition of the size `remaining`. It is
+  then compared after the connection, before the first erase. The same applies to a manifest with
+  several candidate boards.
+- nanoflash compares the table only. The caller makes sure that the images suit it: an image at a
+  wrong offset is written there.
+- The other protocols have no partition table and refuse the option
+  (`invalid-expected-partition-table`).
+
 ## What `flash` writes
 
 - It writes exactly the images that the manifest lists, plus the partition table generated from

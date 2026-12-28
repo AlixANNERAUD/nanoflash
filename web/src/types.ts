@@ -76,10 +76,32 @@ export interface FlashOptions {
   eraseAll?: boolean;
   /** Read back and check what was written (default `true`). */
   verify?: boolean;
+  /**
+   * The partition table that the chip must hold, for an Espressif board. The flash is refused
+   * before the first erase when the chip holds another one (`wrong-partition-table`) or when it
+   * cannot be compared (`partition-table-unreadable`).
+   *
+   * Nothing writes or erases the sector of the table. A table that the layout of the board
+   * generates must be this one, whatever `0xFF` bytes pad each of the two, and it is not written.
+   * The flash is refused with `invalid-expected-partition-table` when that table is another one,
+   * when the files write or erase the table, or when the protocol has no partition table.
+   */
+  expectPartitionTable?: ExpectedPartitionTable;
   /** The baud rate to flash at. A USB device has none: a board with the protocol `dfu`, `picoboot` or `flip` refuses it. */
   baudRate?: number;
   onProgress?: (event: ProgressEvent) => void;
   onMessage?: (text: string) => void;
+}
+
+/** The partition table that a flash expects on an Espressif chip. */
+export interface ExpectedPartitionTable {
+  /**
+   * The bytes of a whole table, with its MD5 entry or its end row: at most 4096, a multiple of
+   * four. With its padding, the table of ESP-IDF has 3072.
+   */
+  bytes: Uint8Array;
+  /** The flash offset of the table, a multiple of 4096 (default `0x8000`). */
+  offset?: number;
 }
 
 /** What `buildUf2` builds and where it reports. */

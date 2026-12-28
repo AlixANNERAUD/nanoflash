@@ -157,7 +157,7 @@ web component. See [Browser API](../reference/browser-api.md).
   module dynamically once the board is known.
 - `<nanoflash-button manifest="manifest.json">` is a custom element with progress, error and
   unsupported-browser states, styled through CSS custom properties and parts.
-- Every module is at most 256000 bytes once compressed with `gzip -9`. CI measures each module and
-  fails above it.
+- Every module is at most 256000 bytes once compressed with `gzip -9`, and the module `espressif`
+  at most 258000. CI measures each module and fails above it.
 - The flasher page is a page around `<nanoflash-button>`. See
   [Browser support and security](browser-security.md).

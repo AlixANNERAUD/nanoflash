@@ -413,12 +413,13 @@ fn flash_boards(
             ));
         }
     }
-    let options = crate::device::flash_options(
+    let mut options = crate::device::flash_options(
         board_identifier,
         arguments.erase_all,
         arguments.no_verify,
         arguments.baud_rate,
     );
+    options.expect_partition_table = crate::device::expected_partition_table(arguments)?;
     let json = arguments.reporting.json;
     let results: Vec<(String, Result<FlashReport, Failure>)> = std::thread::scope(|scope| {
         let threads: Vec<_> = targets
@@ -745,6 +746,8 @@ mod tests {
             board_identifier: None,
             erase_all: false,
             no_verify: false,
+            expect_partition_table: None,
+            partition_table_offset: None,
             baud_rate: None,
             reporting: crate::arguments::Reporting {
                 progress: None,

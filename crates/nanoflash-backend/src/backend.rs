@@ -96,6 +96,12 @@ pub trait Progress {
     fn message(&mut self, text: &str) {
         let _ = text;
     }
+
+    /// A flash has passed every check, and the next command erases or writes it.
+    ///
+    /// The flash operations of `nanoflash::flash` call this once, before the first such command. A
+    /// failure without this call left the flash as it was.
+    fn flash_changing(&mut self) {}
 }
 
 impl Progress for () {
