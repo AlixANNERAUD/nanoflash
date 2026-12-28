@@ -285,7 +285,8 @@ impl SerialPort for NativeSerialPort {
     }
 
     async fn set_signals(&mut self, signals: Signals) -> Result<(), TransportError> {
-        write_lines(signals, cfg!(windows), |line, level| match line {
+        let identity = self.identity.as_ref();
+        write_lines(signals, cfg!(windows), identity, |line, level| match line {
             Line::DataTerminalReady => self.port.write_data_terminal_ready(level),
             Line::RequestToSend => self.port.write_request_to_send(level),
         })
@@ -308,18 +309,32 @@ enum Line {
     RequestToSend,
 }
 
-/// Sets the two lines with `write`, one at a time.
+/// Whether `identity` is the USB-OTG device of an ESP32-S2, ESP32-S3 or ESP32-P4. Its product
+/// identifier is the chip identifier, as `usb_otg_product` in `nanoflash-espressif` gives it. That
+/// crate is above this one.
+fn is_espressif_usb_otg(identity: Option<&UsbIdentity>) -> bool {
+    identity
+        .is_some_and(|identity| identity.vendor == 0x303A && matches!(identity.product, 2 | 9 | 18))
+}
+
+/// Sets the two lines of the port `identity` with `write`, one at a time.
 ///
 /// The usual circuit of an Espressif board holds the chip in reset while RTS is set and DTR is
 /// not. Linux and macOS set both lines when they open a port. To clear both, DTR first would
 /// leave RTS set alone for a moment, which restarts the board: so RTS goes first then. Windows
 /// only propagates DTR on a change of RTS, so DTR always goes first there.
+///
+/// The USB-OTG device of an Espressif chip has no such circuit. The ESP-IDF console on it
+/// restarts the chip when RTS falls: into the boot loader when DTR is set, else into the
+/// application. So DTR goes first for it too.
 fn write_lines<E>(
     signals: Signals,
     windows: bool,
+    identity: Option<&UsbIdentity>,
     mut write: impl FnMut(Line, bool) -> Result<(), E>,
 ) -> Result<(), E> {
-    if !windows && !signals.dtr && !signals.rts {
+    let both_clear = !signals.dtr && !signals.rts;
+    if both_clear && !windows && !is_espressif_usb_otg(identity) {
         write(Line::RequestToSend, false)?;
         write(Line::DataTerminalReady, false)
     } else {
@@ -433,36 +448,83 @@ mod tests {
         assert!(clock.now() >= first);
     }
 
-    /// The writes of `write_lines`, and whether the lines were in the reset state of an
-    /// Espressif board (RTS set, DTR clear) between two of them. The lines are both set at the
-    /// start, as Linux leaves them when it opens a port.
-    fn writes(dtr: bool, rts: bool, windows: bool) -> (Vec<(Line, bool)>, bool) {
-        let mut written = Vec::new();
-        let (mut present_dtr, mut present_rts, mut reset) = (true, true, false);
-        write_lines(Signals { dtr, rts }, windows, |line, level| {
-            match line {
-                Line::DataTerminalReady => present_dtr = level,
-                Line::RequestToSend => present_rts = level,
-            }
-            reset |= present_rts && !present_dtr;
-            written.push((line, level));
-            Ok::<(), ()>(())
-        })
-        .unwrap();
-        (written, reset)
+    /// What `write_lines` does to lines that are both set, as Linux leaves them when it opens a
+    /// port.
+    struct Written {
+        lines: Vec<(Line, bool)>,
+        /// RTS was set and DTR clear between two writes: the reset state of the usual circuit.
+        reset: bool,
+        /// RTS fell while DTR was set: the ESP-IDF console on USB-OTG starts the boot loader.
+        boot_loader: bool,
     }
+
+    fn write(dtr: bool, rts: bool, windows: bool, device: Option<(u16, u16)>) -> Written {
+        let identity = device.map(
+            |(vendor, product)| nanoflash_layout::transport::UsbIdentity {
+                vendor,
+                product,
+                serial_number: None,
+            },
+        );
+        let mut written = Written {
+            lines: Vec::new(),
+            reset: false,
+            boot_loader: false,
+        };
+        let (mut present_dtr, mut present_rts) = (true, true);
+        write_lines(
+            Signals { dtr, rts },
+            windows,
+            identity.as_ref(),
+            |line, level| {
+                match line {
+                    Line::DataTerminalReady => present_dtr = level,
+                    Line::RequestToSend => {
+                        written.boot_loader |= present_rts && !level && present_dtr;
+                        present_rts = level;
+                    }
+                }
+                written.reset |= present_rts && !present_dtr;
+                written.lines.push((line, level));
+                Ok::<(), ()>(())
+            },
+        )
+        .unwrap();
+        written
+    }
+
+    const BOTH_CLEARED_REQUEST_TO_SEND_FIRST: [(Line, bool); 2] = [
+        (Line::RequestToSend, false),
+        (Line::DataTerminalReady, false),
+    ];
 
     #[test]
     fn clearing_both_lines_of_an_open_port_does_not_reset_the_board() {
-        let (written, reset) = writes(false, false, false);
-        assert_eq!(
-            written,
-            [
-                (Line::RequestToSend, false),
-                (Line::DataTerminalReady, false)
-            ]
-        );
-        assert!(!reset);
+        // An unknown port, a USB Serial/JTAG port and a UART bridge.
+        for device in [None, Some((0x303A, 0x1001)), Some((0x10C4, 0xEA60))] {
+            let written = write(false, false, false, device);
+            assert_eq!(
+                written.lines, BOTH_CLEARED_REQUEST_TO_SEND_FIRST,
+                "{device:?}"
+            );
+            assert!(!written.reset, "{device:?}");
+        }
+    }
+
+    #[test]
+    fn clearing_both_lines_of_a_usb_otg_device_does_not_start_the_boot_loader() {
+        for product in [2, 9, 18] {
+            let written = write(false, false, false, Some((0x303A, product)));
+            assert_eq!(
+                written.lines,
+                [
+                    (Line::DataTerminalReady, false),
+                    (Line::RequestToSend, false)
+                ],
+                "{product}"
+            );
+            assert!(!written.boot_loader, "{product}");
+        }
     }
 
     #[test]
@@ -474,7 +536,7 @@ mod tests {
             (true, true, false),
         ] {
             assert_eq!(
-                writes(dtr, rts, windows).0,
+                write(dtr, rts, windows, None).lines,
                 [(Line::DataTerminalReady, dtr), (Line::RequestToSend, rts)],
                 "{dtr} {rts} {windows}"
             );

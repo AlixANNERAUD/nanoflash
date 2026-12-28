@@ -144,7 +144,9 @@ reset = { custom = [
 
 `true` asserts a line. The level of the pin depends on the adapter and on the circuit.
 [Reset sequences](../reference/board-manifest.md#reset-sequences) gives the syntax. The monitor
-keeps both lines cleared for a board with the protocol `stm32-serial`.
+keeps both lines cleared for a board with the protocol `stm32-serial`. On a circuit in which RTS,
+when set, holds the reset and DTR, when set, puts BOOT0 to 1, the monitor can start the boot
+loader on Linux and macOS: it clears RTS while DTR is still set.
 
 ## Troubleshooting
 
