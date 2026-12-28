@@ -79,18 +79,25 @@ or whose original firmware you can put back.
    ```
 
    A USB board (`dfu`, `picoboot` or `flip`) has no port: leave `--port` out, and use
-   `detect --protocol <protocol>`. A UF2 board has no `detect` and no `read`, and the Nano 33 BLE
+   `detect --protocol <protocol>`. An STM32 over its serial bootloader needs `--port` and
+   `detect --protocol stm32-serial`. A UF2 board has no `detect` and no `read`, and the Nano 33 BLE
    has no `read`: see [Back up the flash](../how-to/back-up-the-flash.md).
 3. Check that your application runs after the flash.
 4. To test a restore, flash the original firmware again and check that it runs. [Back up the
    flash](../how-to/back-up-the-flash.md) tells what a backup can restore.
-5. [Open an issue](https://github.com/AlixANNERAUD/nanoflash/issues/new) with:
+5. [Open a new issue](https://github.com/AlixANNERAUD/nanoflash/issues/new) for each board. Put the
+   board and the protocol in its title, for example `Hardware test: Blue Pill, stm32-serial`. Write
+   in the issue:
 
    - the board and its chip;
    - the bootloader and the transport (USB, UART bridge, WebUSB);
    - the operating system;
    - each command and its whole output, the version included;
    - whether the application ran after the flash and after the restore.
+
+The maintainer adds the result to the tables of this page, with a link to the issue, and then
+closes the issue of a successful test. The issue of a failure stays open until the problem is
+corrected.
 
 > **Caution.** Remove serial numbers from what you paste: the output of `detect`, port paths under
 > `/dev/serial/by-id` and USB listings can contain them. Do not attach a backup or a recorded
