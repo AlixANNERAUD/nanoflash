@@ -246,6 +246,12 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         self.chip
     }
 
+    /// Gives the serial port back, for example to read what the application writes after
+    /// [`reset_to_application`](nanoflash_backend::backend::Backend::reset_to_application).
+    pub fn into_port(self) -> P::Port {
+        self.port
+    }
+
     /// Resets the board into download mode, synchronises with the ROM loader, detects the chip
     /// and its flash, and switches to the requested baud rate. Settings it cannot apply are
     /// reported through `progress.message`.

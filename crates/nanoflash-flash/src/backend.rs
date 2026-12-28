@@ -90,6 +90,18 @@ impl<'p, P: PortProvider> Backends<'p, P> {
         }
     }
 
+    /// The port of the backend, when the application of the board writes to it too: an Espressif
+    /// chip keeps its port through
+    /// [`reset_to_application`](Backend::reset_to_application). `None` for the other protocols,
+    /// whose bootloader may be another device than the application.
+    pub fn into_application_port(self) -> Option<P::Port> {
+        match self {
+            #[cfg(feature = "espressif")]
+            Backends::Espressif(backend) => Some(backend.into_port()),
+            _ => None,
+        }
+    }
+
     /// Resets the board into its bootloader and detects the chip, reporting through `progress`
     /// the settings the backend could not apply.
     pub async fn connect(&mut self, progress: &mut dyn Progress) -> Result<ChipInformation, Error> {

@@ -737,6 +737,16 @@ pub fn monitor_target(
     }
 }
 
+/// Whether the monitor of `target` follows the open port of the device `identity`.
+fn follows(target: &MonitorTarget, identity: Option<&UsbIdentity>) -> bool {
+    match target {
+        MonitorTarget::Path(_) => true,
+        MonitorTarget::Devices(filters) => {
+            identity.is_some_and(|identity| filters.iter().any(|filter| filter.matches(identity)))
+        }
+    }
+}
+
 /// What to do once the monitor has a port.
 #[allow(async_fn_in_trait)]
 pub trait MonitorOperation {
@@ -815,13 +825,14 @@ struct MonitorRun {
 }
 
 impl MonitorRun {
-    /// Resets the board into its application through its bootloader.
+    /// Resets the board into its application through its bootloader. Gives back the port that
+    /// the application writes to too, when the protocol has one.
     async fn reset_to_application<P: MonitorPorts>(
         &self,
         port: P::Port,
         identity: Option<&UsbIdentity>,
         provider: &mut P,
-    ) -> Result<(), Failure> {
+    ) -> Result<Option<P::Port>, Failure> {
         let protocol = self
             .board
             .as_ref()
@@ -840,7 +851,11 @@ impl MonitorRun {
             .identify(&mut reporter)
             .await
             .map_err(|error| Failure::Error(error.during(|| "connecting".into())))?;
-        backend.reset_to_application().await.map_err(Failure::Error)
+        backend
+            .reset_to_application()
+            .await
+            .map_err(Failure::Error)?;
+        Ok(backend.into_application_port())
     }
 }
 
@@ -849,7 +864,7 @@ impl MonitorOperation for MonitorRun {
 
     async fn run<P: MonitorPorts>(
         self,
-        mut port: P::Port,
+        port: P::Port,
         path: Option<String>,
         provider: &mut P,
     ) -> Result<(), Failure> {
@@ -861,16 +876,24 @@ impl MonitorOperation for MonitorRun {
             path.as_deref(),
         );
         let open = if self.reset {
+            // The first lines of the start wait in the port that did the reset. A port opened
+            // later does not have them.
             self.reset_to_application(port, identity.as_ref(), provider)
-                .await?;
-            None
+                .await?
+                .filter(|_| follows(&target, identity.as_ref()))
         } else {
-            if self.baud_rate != OPEN_BAUD_RATE {
-                port.set_baud_rate(self.baud_rate)
-                    .await
-                    .map_err(|error| Failure::Error(error.into()))?;
-            }
             Some(port)
+        };
+        let open = match open {
+            Some(mut port) if self.baud_rate != OPEN_BAUD_RATE => {
+                match port.set_baud_rate(self.baud_rate).await {
+                    Ok(()) => Some(port),
+                    // The device left in the reset: the monitor waits for it.
+                    Err(TransportError::Disconnected) if self.reset => None,
+                    Err(error) => return Err(Failure::Error(error.into())),
+                }
+            }
+            open => open,
         };
         // The terminal changes only now: the progress of the reset is written on a normal one.
         let mut console = TerminalConsole::for_run(self.raw, &self.end)?;
@@ -1130,5 +1153,22 @@ mod tests {
         ];
         let message = message(select_port(None, &ports, &[]));
         assert!(message.contains("/dev/a, /dev/b"), "{message}");
+    }
+
+    #[test]
+    fn the_monitor_follows_the_open_port_only_when_the_target_selects_it() {
+        let bridge = UsbIdentity {
+            vendor: 0x10c4,
+            product: 0xea60,
+            serial_number: None,
+        };
+        let devices = MonitorTarget::Devices(vec![DeviceFilter::exact(&bridge)]);
+        assert!(follows(&devices, Some(&bridge)));
+        assert!(!follows(&devices, None));
+        assert!(!follows(
+            &MonitorTarget::Devices(espressif()),
+            Some(&bridge)
+        ));
+        assert!(follows(&MonitorTarget::Path("replay".into()), None));
     }
 }
