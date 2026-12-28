@@ -209,9 +209,19 @@ impl SerialPort for ReplayPort {
 
     async fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), TransportError> {
         let got = format!("! baud {baud_rate}");
-        self.state
-            .borrow_mut()
-            .consume(|event| *event == Event::BaudRate(baud_rate), &got)
+        let mut state = self.state.borrow_mut();
+        // The device left before the change.
+        if matches!(
+            state.events.get(state.next),
+            Some(Entry {
+                event: Event::Disconnect,
+                ..
+            })
+        ) {
+            state.advance();
+            return Err(TransportError::Disconnected);
+        }
+        state.consume(|event| *event == Event::BaudRate(baud_rate), &got)
     }
 
     async fn set_parity(&mut self, parity: Parity) -> Result<(), TransportError> {

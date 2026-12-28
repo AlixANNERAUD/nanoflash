@@ -46,7 +46,7 @@ pub enum Event {
     Sleep(Duration),
     /// A read that returned 0.
     Timeout,
-    /// The next read or write fails with `Disconnected`.
+    /// The next read, write or change of the baud rate fails with `Disconnected`.
     Disconnect,
     /// `PortProvider::open` succeeded with a port of this identity (`None` when it has none).
     Reopen(Option<UsbIdentity>),

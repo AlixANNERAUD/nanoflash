@@ -2611,6 +2611,50 @@ fn monitor_reset_keeps_the_port_of_an_espressif_board() {
     assert_eq!(text(&output.stdout), "ESP-ROM:esp32s3\r\n");
 }
 
+/// Runs `monitor --reset --baud-rate 9600` over the reset of `detect` on an ESP32-S3, then
+/// `after`.
+fn monitor_reset_at_9600_baud(after: &str) -> Output {
+    let directory = scratch();
+    let transcript = directory.path().join("monitor-reset-baud.transcript");
+    let mut session = fs::read_to_string(transcript_path("detect-esp32s3-usb.transcript")).unwrap();
+    session.push_str(after);
+    fs::write(&transcript, session).unwrap();
+    monitor_replaying(
+        &transcript,
+        b"",
+        &["--reset", "--baud-rate", "9600", "--progress", "quiet"],
+    )
+}
+
+#[test]
+fn monitor_reset_sets_the_baud_rate_of_the_port_it_keeps() {
+    let output =
+        monitor_reset_at_9600_baud("\n! baud 9600\n! signals dtr=0 rts=0\n< \"started\\r\\n\"\n");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "started\r\n");
+}
+
+#[test]
+fn monitor_reset_waits_for_a_device_that_leaves_before_the_baud_rate_change() {
+    let output = monitor_reset_at_9600_baud(
+        "\n! disconnect\n! reopen 303a:1001\n! signals dtr=0 rts=0\n< \"started\\r\\n\"\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "started\r\n");
+}
+
+#[test]
+fn monitor_reset_fails_when_the_baud_rate_cannot_be_set() {
+    // The port expects the signals, so the change of the baud rate is an error.
+    let output = monitor_reset_at_9600_baud("\n! signals dtr=0 rts=0\n");
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("got ! baud 9600"),
+        "{}",
+        text(&output.stderr)
+    );
+}
+
 #[test]
 fn monitor_without_a_device_identity_names_the_replay() {
     let directory = scratch();
