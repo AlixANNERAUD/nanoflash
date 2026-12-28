@@ -12,7 +12,9 @@ use md5::{Digest, Md5};
 pub const TABLE_SIZE: usize = 0xC00;
 
 const WRITER: &str = "espressif";
-const MAXIMUM_ENTRIES: usize = 95;
+/// The table has 96 rows of 32 bytes. The checksum row takes one of them, and ESP-IDF needs one row
+/// of `0xFF` after it to end the table.
+const MAXIMUM_ENTRIES: usize = 94;
 const LABEL_SIZE: usize = 16;
 const APP_ALIGNMENT: u64 = 0x10000;
 const SECTOR_ALIGNMENT: u64 = 0x1000;
@@ -710,27 +712,45 @@ mod tests {
         );
     }
 
-    #[test]
-    fn too_many_partitions_are_refused() {
-        let mut partitions = vec![table_partition()];
-        for index in 0..96u64 {
+    /// A layout with a table of `count` entries: the application, then data partitions.
+    fn layout_of(count: u64) -> ResolvedLayout {
+        let mut partitions = vec![
+            table_partition(),
+            partition("app", Role::Firmware, Some(0x10000), 0x10000),
+        ];
+        for index in 1..count {
             partitions.push(with_espressif(
                 partition(
                     &alloc::format!("d{index}"),
                     Role::Custom,
-                    Some(0x10000 + index * 0x1000),
+                    Some(0x20000 + index * 0x1000),
                     0x1000,
                 ),
                 Some("data"),
                 Some("nvs"),
             ));
         }
+        resolve(partitions)
+    }
+
+    #[test]
+    fn the_fullest_table_keeps_a_row_to_end_it() {
+        let bytes = write(&layout_of(94)).unwrap();
+        assert_eq!(bytes.len(), TABLE_SIZE);
+        let (rows, end) = bytes.split_at(TABLE_SIZE - 32);
+        assert_eq!(rows.get(94 * 32..94 * 32 + 2), Some(&[0xEB, 0xEB][..]));
+        assert_eq!(end, [0xFF; 32]);
+        assert_eq!(parse(&bytes).partitions().len(), 94);
+    }
+
+    #[test]
+    fn too_many_partitions_are_refused() {
         assert_eq!(
-            write(&resolve(partitions)).unwrap_err(),
+            write(&layout_of(95)).unwrap_err(),
             TableError::TooManyPartitions {
                 writer: "espressif",
-                count: 96,
-                maximum: 95
+                count: 95,
+                maximum: 94
             }
         );
     }
