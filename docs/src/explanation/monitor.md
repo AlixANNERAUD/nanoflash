@@ -23,6 +23,13 @@ A port that refuses the lines (a pseudo-terminal) only gets a note.
 `--baud-rate 1200` is refused for a board whose reset is a 1200-baud touch, because that rate makes
 the sketch restart into its bootloader.
 
+## The port after `--reset`
+
+`--reset` resets an Espressif board through its serial port. The monitor then reads that same port,
+so it shows the first lines of the start. It does not keep the port when the device that it follows
+is another one, for example when `application-devices` of the board does not name the port. For the
+other protocols, the monitor opens the port again after the reset, and can miss the first lines.
+
 ## Devices that leave and come back
 
 A reset, or a sketch that restarts its USB device, makes the device leave. The monitor then waits up

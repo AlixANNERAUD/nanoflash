@@ -2598,6 +2598,20 @@ fn monitor_resets_first() {
 }
 
 #[test]
+fn monitor_reset_keeps_the_port_of_an_espressif_board() {
+    // The session of `detect` (the same connection and reset), then the monitor on the same port:
+    // a `! reopen` would be a second open, which misses the first lines of the start.
+    let directory = scratch();
+    let transcript = directory.path().join("monitor-reset-esp32s3.transcript");
+    let mut session = fs::read_to_string(transcript_path("detect-esp32s3-usb.transcript")).unwrap();
+    session.push_str("\n! signals dtr=0 rts=0\n< \"ESP-ROM:esp32s3\\r\\n\"\n");
+    fs::write(&transcript, session).unwrap();
+    let output = monitor_replaying(&transcript, b"", &["--reset", "--progress", "quiet"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "ESP-ROM:esp32s3\r\n");
+}
+
+#[test]
 fn monitor_without_a_device_identity_names_the_replay() {
     let directory = scratch();
     let transcript = directory.path().join("no-identity.transcript");
