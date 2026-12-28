@@ -118,6 +118,10 @@ name = "flash"
 required-features = ["espressif", "json", "testing"]
 
 [[test]]
+name = "partition_table"
+required-features = ["espressif", "json", "testing"]
+
+[[test]]
 name = "samba"
 required-features = ["samba", "testing"]
 

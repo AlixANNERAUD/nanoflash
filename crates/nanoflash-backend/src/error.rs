@@ -515,6 +515,34 @@ pub enum Error {
         /// The chips of the candidate boards.
         expected: Vec<String>,
     },
+    /// The partition table on the chip is not the one the caller expects. Nothing was erased or
+    /// written.
+    #[error(
+        "the partition table on the chip at 0x{offset:x} is not the expected one: nothing was erased or written"
+    )]
+    WrongPartitionTable {
+        /// The flash offset of the table.
+        offset: u64,
+    },
+    /// The partition table on the chip cannot be compared with the expected one. Nothing was
+    /// erased or written.
+    #[error(
+        "the partition table on the chip at 0x{offset:x} cannot be compared: {reason}: nothing was erased or written"
+    )]
+    PartitionTableUnreadable {
+        /// The flash offset of the table.
+        offset: u64,
+        /// Why the flash cannot be compared.
+        reason: String,
+    },
+    /// The expected partition table cannot be used: the protocol has no partition table, the
+    /// bytes are no whole table, or the flash writes or erases the table. Nothing was erased or
+    /// written.
+    #[error("the expected partition table cannot be used: {reason}")]
+    InvalidExpectedPartitionTable {
+        /// What is wrong with it.
+        reason: String,
+    },
     /// The flash does not hold what was written.
     #[error(
         "the image \"{label}\" at 0x{offset:x} (0x{size:x} bytes) does not read back as written: the board computed the {checksum} {actual} instead of {expected}: flash again, and check the power supply and the flash size of the board if it fails again"
@@ -840,6 +868,7 @@ impl Error {
             | Error::ReadOutsideFlash { .. }
             | Error::ReadPartition { .. }
             | Error::ReadOutput { .. }
+            | Error::InvalidExpectedPartitionTable { .. }
             | Error::NotConnected { .. } => ErrorClass::Input,
             #[cfg(feature = "elf")]
             Error::Elf { .. }
@@ -858,6 +887,8 @@ impl Error {
             | Error::UnknownChip { .. }
             | Error::UnsupportedChip { .. }
             | Error::WrongChip { .. }
+            | Error::WrongPartitionTable { .. }
+            | Error::PartitionTableUnreadable { .. }
             | Error::NoBootloader { .. }
             | Error::UnsupportedBootloader { .. } => ErrorClass::Device,
             Error::VerificationFailed { .. }

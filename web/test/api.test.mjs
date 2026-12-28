@@ -92,6 +92,51 @@ test("prepares an esp-web-tools manifest", async () => {
   assert.equal(prepared.promptErase, true);
 });
 
+/** A partition table of 0xC00 bytes, one partition and the end, that no chip of these tests holds. */
+function partitionTable() {
+  const bytes = new Uint8Array(0xc00).fill(0xff);
+  bytes.fill(0, 0, 32);
+  bytes.set([0xaa, 0x50]);
+  return bytes;
+}
+
+test("a page tells a different table from a change of the flash", async () => {
+  const { port, finish } = mockPort(transcript("flash-wrong-partition-table"));
+  const error = await rejection(
+    flash(`${BASE}/esp32-s3-application.json`, {
+      port,
+      expectPartitionTable: { bytes: partitionTable() },
+    }),
+  );
+  assert.ok(error instanceof NanoflashError);
+  assert.equal(error.kind, "wrong-partition-table");
+  assert.equal(error.errorClass, "device");
+  assert.equal(error.flashChanged, false);
+  assert.equal(error.details.offset, 0x8000);
+  finish();
+  assert.equal(port.isOpen, false);
+});
+
+test("an expected table that no board can hold is refused before the chooser", async () => {
+  let requested = false;
+  restoreNavigator = installNavigator([], {
+    onRequestPort: () => {
+      requested = true;
+    },
+  });
+  const bytes = new Uint8Array(0xc00);
+  const samba = await rejection(
+    flash(`${BASE}/nano33ble.json`, { expectPartitionTable: { bytes } }),
+  );
+  assert.equal(samba.kind, "invalid-expected-partition-table");
+  assert.equal(samba.flashChanged, false);
+  const invalid = await rejection(
+    flash(`${BASE}/esp32-s3-usb.json`, { expectPartitionTable: { bytes: [1, 2] } }),
+  );
+  assert.equal(invalid.kind, "invalid-argument");
+  assert.equal(requested, false);
+});
+
 test("flashes with the chosen port", async () => {
   const { port, finish } = mockPort(transcript("flash-esp32s3-usb"));
   const requested = [];

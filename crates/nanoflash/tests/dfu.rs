@@ -6,8 +6,8 @@ use nanoflash::backend::{
     BackendOptions, ChipInformation, Progress, ProgressEvent, ReadSink, Stage,
 };
 use nanoflash::flash::{
-    FlashOptions, FlashReport, Hooks, ReadHooks, ReadOptions, ReadRange, ReadReport, Warning,
-    detect_usb, flash_usb, read_usb,
+    ExpectedPartitionTable, FlashOptions, FlashReport, Hooks, ReadHooks, ReadOptions, ReadRange,
+    ReadReport, Warning, detect_usb, flash_usb, read_usb,
 };
 use nanoflash::manifest::Manifest;
 use nanoflash::testing::{
@@ -185,6 +185,27 @@ fn flashes_a_dfuse_board_and_checks_it() {
     assert!(stages.contains(&Stage::Writing));
     assert!(stages.contains(&Stage::Verifying));
     assert_eq!(stages.last(), Some(&Stage::Resetting));
+}
+
+#[test]
+fn a_usb_board_refuses_an_expected_partition_table() {
+    let (result, simulator, _) = flash(
+        MANIFEST,
+        LAYOUT,
+        DfuConfiguration::stm32f411(),
+        &FlashOptions {
+            expect_partition_table: Some(ExpectedPartitionTable {
+                offset: ExpectedPartitionTable::DEFAULT_OFFSET,
+                bytes: vec![0; 32],
+            }),
+            ..FlashOptions::default()
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(Error::InvalidExpectedPartitionTable { .. })
+    ));
+    assert!(simulator.operations().is_empty());
 }
 
 #[test]

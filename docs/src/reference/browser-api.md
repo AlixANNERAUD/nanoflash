@@ -55,6 +55,7 @@ at 1, then reset) before the flash, and `detect` leaves the board in it. The por
 | `boardIdentifier` | The board of the manifest to flash. Without it, the board that the chip is. |
 | `eraseAll` | Erase the whole flash first. |
 | `verify` | Read back and check what was written. Default `true`. |
+| `expectPartitionTable` | Espressif boards: `{ bytes: Uint8Array, offset?: number }`, the partition table that the chip must hold, at `offset` (default `0x8000`). `bytes` is a whole table. The table that a layout generates must be the same one, and is not written. The flash is refused before the first erase with `wrong-partition-table` or `partition-table-unreadable`. See [Keep the partition table of the chip](../explanation/checks-before-erase.md#keep-the-partition-table-of-the-chip). |
 | `baudRate` | The baud rate to flash at. USB-Serial-JTAG boards and the ESP32-C2 stay at 115200 baud ([Espressif](supported-boards.md#espressif)). A USB device has none: a board with the protocol `dfu`, `picoboot` or `flip` refuses it. |
 | `onProgress(event)` | Receives a `ProgressEvent`: `stage` (`connecting`, `erasing`, `writing`, `verifying`, `resetting`), `offset`, `done` and `total` in bytes. |
 | `onMessage(text)` | Receives the notes of the library, and the warnings about the flash size. |
@@ -168,9 +169,14 @@ module `session`, which is a module of its own (about 186000 bytes once compress
 | `message` | The message to show. |
 | `details` | The fields of the library, in camelCase. |
 | `during` | What the library was doing, for errors of the port. |
+| `flashChanged` | For a failure that the library gave during `flash`: `true` when it sent a command that erases or writes the flash before the failure, `false` when the flash is as it was. `undefined` for another call, for an error that the package raises before the library runs (no port chosen, a manifest that does not load) and after a trap of the module: the last one may have changed the flash. The refusal of `expectPartitionTable` by the package itself has `false`. |
 | `raw` | The object that the library threw, as it was. |
 
 See [Errors and warnings](errors.md) for every kind.
+
+A page that writes only an application tells three states apart: `wrong-partition-table` (the
+device has another table), `partition-table-unreadable` (the table cannot be checked), and
+`flashChanged` (something was written).
 
 ## `<nanoflash-button>`
 

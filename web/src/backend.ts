@@ -12,6 +12,9 @@ export interface BackendModule {
     options: string,
     readFile: (path: string) => Promise<Uint8Array>,
     progress: (event: unknown) => void,
+    /** The partition table that the chip must hold, and its offset. Serial modules only. */
+    partitionTable?: Uint8Array,
+    partitionTableOffset?: number,
   ): Promise<unknown>;
   detect(
     port: Transport,

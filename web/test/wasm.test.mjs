@@ -88,6 +88,54 @@ test("flashes the fixture board", async () => {
   assert.equal(port.isOpen, false);
 });
 
+/** A partition table of 0xC00 bytes, one partition and the end, that no chip of these tests holds. */
+function partitionTable() {
+  const bytes = new Uint8Array(0xc00).fill(0xff);
+  bytes.fill(0, 0, 32);
+  bytes.set([0xaa, 0x50]);
+  return bytes;
+}
+
+test("a different partition table is refused and nothing is written", async () => {
+  const { flash } = await loadModule("espressif");
+  const { port, finish } = mockPort(transcript("flash-wrong-partition-table"));
+  const events = [];
+  const error = await rejection(
+    flash(
+      repositoryFile(`${TESTS}/boards/esp32-s3-application.json`),
+      port,
+      FLASH_OPTIONS,
+      (path) => boardFile(path),
+      (event) => events.push(event.stage),
+      partitionTable(),
+    ),
+  );
+  assert.equal(error.kind, "wrong-partition-table");
+  assert.equal(error.class, "device");
+  assert.equal(error.offset, 0x8000);
+  assert.equal(error.flash_changed, false);
+  assert.ok(!events.includes("writing"));
+  finish();
+  assert.equal(port.isOpen, false);
+});
+
+test("a failure after the first write says that the flash changed", async () => {
+  const { flash } = await loadModule("espressif");
+  const { port, finish } = mockPort(transcript("flash-md5-mismatch"));
+  const error = await rejection(
+    flash(
+      repositoryFile(`${TESTS}/boards/esp32-s3-usb.json`),
+      port,
+      FLASH_OPTIONS,
+      (path) => boardFile(path),
+      () => {},
+    ),
+  );
+  assert.equal(error.kind, "verification-failed");
+  assert.equal(error.flash_changed, true);
+  finish();
+});
+
 test("keeps_leftovers_and_pending_reads", async () => {
   // The boot text, eight SYNC replies and a stale READ_REG reply arrive as one chunk, larger than
   // the 64-byte reads of the backend; the GET_SECURITY_INFO reply comes through the read kept

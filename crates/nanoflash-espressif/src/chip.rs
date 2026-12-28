@@ -6,6 +6,12 @@
 pub(crate) const WATCHDOG_KEY: u32 = 0x50D8_3AA1;
 /// The register every ROM exposes a chip-dependent magic value at.
 pub(crate) const MAGIC_ADDRESS: u32 = 0x4000_1000;
+/// The first eFuse read register of the ESP32, which has no `GET_SECURITY_INFO` to tell whether
+/// flash encryption is on.
+pub(crate) const ESP32_EFUSE_BLOCK0: u32 = 0x3FF5_A000;
+/// The bits of [`ESP32_EFUSE_BLOCK0`] that count flash encryption: it is on when an odd number of
+/// them is set.
+pub(crate) const ESP32_FLASH_ENCRYPTION_COUNTER: u32 = 0x7F << 20;
 /// The magic value of an ESP8266, which this crate recognises but does not support.
 pub(crate) const ESP8266_MAGIC: u32 = 0xFFF0_C101;
 

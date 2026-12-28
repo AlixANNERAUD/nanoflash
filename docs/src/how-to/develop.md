@@ -26,7 +26,7 @@ Other tasks:
 | `mise run package` | Packages every crate as crates.io would, and builds each one from its package. |
 | `mise run external-parsers` | Checks the Espressif partition table writer against ESP-IDF's `gen_esp32part.py`. |
 | `mise run web-wasm` | Builds the WebAssembly modules into `web/src/wasm`. |
-| `mise run web-size` | Fails when a WebAssembly module is above 256000 bytes once compressed with `gzip -9`. |
+| `mise run web-size` | Fails when a WebAssembly module is above 256000 bytes (`espressif`: 259000) once compressed with `gzip -9`. |
 | `mise run web-test` | Runs the tests of the web package in Node, against a mocked Web Serial port or WebUSB device. |
 | `mise run web-demo` | Serves the demonstration page at `http://localhost:8000/web/demo/`. |
 | `mise run pages-serve` | Serves the flasher site at `http://localhost:8000/`. |

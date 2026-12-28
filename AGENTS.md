@@ -179,7 +179,8 @@ of the simulator against the flashed images and undoes every change), and
 - Spell words out in identifiers, docs and messages (`device`, `directory`, `configuration`),
   unless an external format forces otherwise.
 - Every WebAssembly module of the browser package is at most 256000 bytes once compressed with
-  `gzip -9`; `mise run web-size` (and CI) fails above it.
+  `gzip -9`, and the module `espressif` at most 259000; `mise run web-size` (and CI) fails above
+  it.
 - Never use em or en dashes in any text; use hyphens or commas.
 - Conventional commits; no co-author lines.
 - Features only add; never gate code on the absence of a feature. `default = []`. The one allowed

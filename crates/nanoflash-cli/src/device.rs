@@ -15,7 +15,8 @@ use nanoflash::backend::{
     Backend, BackendOptions, Backends, ChipInformation, Progress, ProgressEvent, Stage,
 };
 use nanoflash::flash::{
-    FlashOptions, FlashReport, Hooks, Warning, detect, flash, protocol_for_identity,
+    ExpectedPartitionTable, FlashOptions, FlashReport, Hooks, Warning, detect, flash,
+    protocol_for_identity,
 };
 use nanoflash::manifest::{Board, Manifest, Protocol, ResetSequence};
 use nanoflash::native::{NativePortProvider, NativeSerialPort, PortInformation, list_ports};
@@ -385,11 +386,33 @@ pub fn flash_options(
         board_identifier: board_identifier.map(String::from),
         erase_all,
         verify: !no_verify,
+        expect_partition_table: None,
         backend: BackendOptions {
             baud_rate,
             ..BackendOptions::default()
         },
     }
+}
+
+/// The partition table that `--expect-partition-table` names, at `--partition-table-offset`.
+pub(crate) fn expected_partition_table(
+    arguments: &FlashArguments,
+) -> Result<Option<ExpectedPartitionTable>, Failure> {
+    let Some(path) = &arguments.expect_partition_table else {
+        return Ok(None);
+    };
+    let offset = match &arguments.partition_table_offset {
+        Some(text) => quantity::parse(text)
+            .map_err(|error| Failure::Input(format!("bad --partition-table-offset: {error}")))?,
+        None => ExpectedPartitionTable::DEFAULT_OFFSET,
+    };
+    let bytes = std::fs::read(path).map_err(|error| {
+        Failure::Input(format!(
+            "the partition table file \"{}\" could not be read: {error}",
+            path.display()
+        ))
+    })?;
+    Ok(Some(ExpectedPartitionTable { offset, bytes }))
 }
 
 pub fn flash_command(arguments: &FlashArguments, choice: &BoardChoice) -> Result<String, Failure> {
@@ -408,11 +431,18 @@ pub fn flash_command(arguments: &FlashArguments, choice: &BoardChoice) -> Result
             progress_format(progress, json),
         );
     }
+    let expect_partition_table = expected_partition_table(arguments)?;
     let volume = arguments.volume.as_deref();
     if crate::volume::is_volume_flash(&manifest, board_identifier, volume) {
         if replay.is_some() || record.is_some() {
             return Err(input(
                 "a UF2 drive has no serial session to record or replay".to_string(),
+            ));
+        }
+        if expect_partition_table.is_some() {
+            return Err(input(
+                "--expect-partition-table does not apply to a UF2 drive: nanoflash cannot read the flash of its board"
+                    .to_string(),
             ));
         }
         return crate::volume::flash_command(crate::volume::VolumeArguments {
@@ -449,6 +479,7 @@ pub fn flash_command(arguments: &FlashArguments, choice: &BoardChoice) -> Result
             board_identifier,
             erase_all: arguments.erase_all,
             no_verify: arguments.no_verify,
+            expect_partition_table,
             progress,
             json,
             record,
@@ -468,17 +499,19 @@ pub fn flash_command(arguments: &FlashArguments, choice: &BoardChoice) -> Result
         record,
         filters,
     };
+    let mut options = flash_options(
+        board_identifier,
+        arguments.erase_all,
+        arguments.no_verify,
+        arguments.baud_rate,
+    );
+    options.expect_partition_table = expect_partition_table;
     let report = connect(
         &connection,
         FlashOperation {
             manifest,
             source,
-            options: flash_options(
-                board_identifier,
-                arguments.erase_all,
-                arguments.no_verify,
-                arguments.baud_rate,
-            ),
+            options,
             progress: progress_format(progress, json),
         },
     )?;

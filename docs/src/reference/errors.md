@@ -25,6 +25,7 @@ The exit codes 4 and 5 are not error classes. A run of `monitor` or `run` with e
 | Kind | Meaning |
 | --- | --- |
 | `unsupported-reset` | The reset sequence does not apply to the protocol. |
+| `invalid-expected-partition-table` | The expected partition table cannot be used: the protocol has no partition table; the bytes are no whole table, longer than 4 KiB, not a multiple of four bytes, or at an offset that is not a multiple of `0x1000`; an image, an erase entry or `--erase-all` writes or erases its sector; or the table that the layout generates is another one. It has the field `reason`. Nothing was erased or written. |
 | `out-of-range` | A value does not fit what the protocol can carry. |
 | `manifest` | The manifest could not be read. |
 | `layout` | The layout of a board has errors. |
@@ -101,6 +102,8 @@ The exit codes 4 and 5 are not error classes. A run of `monitor` or `run` with e
 | `wrong-chip` | The chip found is not the one of the selected board. |
 | `no-bootloader` | No bootloader answered: none appeared after the reset, or the port is not one. |
 | `unsupported-bootloader` | The bootloader lacks the commands that nanoflash needs. |
+| `wrong-partition-table` | The partition table on the chip is not the expected one. Nothing was erased or written. It has the field `offset`. |
+| `partition-table-unreadable` | The partition table on the chip cannot be compared with the expected one: the ROM loader refuses or gives no digest, secure download mode, flash encryption, or a table past the end of the flash. A loader that does not answer in time gives `no-response` instead. Nothing was erased or written. It has the fields `offset` and `reason`. |
 
 ### Verification
 

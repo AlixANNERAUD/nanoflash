@@ -20,6 +20,17 @@ export class NanoflashError extends Error {
   /** What was thrown, as it was. */
   readonly raw: unknown;
 
+  /**
+   * For a failure that the library gave during `flash`: whether it sent a command that erases or
+   * writes the flash before the failure. `false` means that the flash is as it was. `undefined`
+   * for another call, and when it is not known (a trap of the module): the flash may then have
+   * changed.
+   */
+  get flashChanged(): boolean | undefined {
+    const changed = this.details["flashChanged"];
+    return typeof changed === "boolean" ? changed : undefined;
+  }
+
   constructor(
     kind: string,
     errorClass: ErrorClass,

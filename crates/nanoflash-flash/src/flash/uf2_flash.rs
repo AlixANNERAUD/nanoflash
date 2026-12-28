@@ -231,6 +231,7 @@ pub async fn flash_uf2<V: VolumeProvider, S: ImageSource>(
 
     let total = u64::try_from(file.len()).unwrap_or(u64::MAX);
     let mut warnings = prepared.warnings.clone();
+    progress.flash_changing();
     let mut written = |done: usize| {
         progress.report(ProgressEvent {
             stage: Stage::Writing,

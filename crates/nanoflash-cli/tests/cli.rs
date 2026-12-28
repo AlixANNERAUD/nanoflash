@@ -491,6 +491,87 @@ fn flash_progress_as_json_lines() {
     }
 }
 
+/// A partition table of 0xC00 bytes, one partition and the end, that no flash of these tests
+/// holds.
+fn partition_table_file(directory: &Path) -> PathBuf {
+    let path = directory.join("partition-table.bin");
+    let mut table = [0xFF; 0xC00];
+    table[..32].fill(0);
+    table[..2].copy_from_slice(&[0xAA, 0x50]);
+    std::fs::write(&path, table).unwrap();
+    path
+}
+
+#[test]
+fn a_different_partition_table_exits_2_and_writes_nothing() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let table = partition_table_file(directory.path());
+    let output = flash_replaying_board(
+        "esp32-s3-application.json",
+        "flash-wrong-partition-table.transcript",
+        &["--json", "--expect-partition-table", path_text(&table)],
+    );
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
+    let document = document(&output);
+    assert_eq!(document["errors"][0]["kind"], "wrong-partition-table");
+    assert_eq!(document["errors"][0]["class"], "device");
+    assert_eq!(document["errors"][0]["offset"], 0x8000);
+}
+
+#[test]
+fn a_layout_with_another_partition_table_exits_1() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let table = partition_table_file(directory.path());
+    let output = flash_replaying(
+        "identity-only.transcript",
+        &["--json", "--expect-partition-table", path_text(&table)],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert_eq!(
+        document(&output)["errors"][0]["kind"],
+        "invalid-expected-partition-table"
+    );
+}
+
+#[test]
+fn the_partition_table_offset_is_read_as_a_quantity() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let table = partition_table_file(directory.path());
+    let run_with = |offset: &str| {
+        flash_replaying_board(
+            "esp32-s3-application.json",
+            "identity-only.transcript",
+            &[
+                "--expect-partition-table",
+                path_text(&table),
+                "--partition-table-offset",
+                offset,
+            ],
+        )
+    };
+    // 0x20000 is where the application goes: the offset reached the library.
+    let output = run_with("128 KiB");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("\"image at 0x20000\" writes"), "{stderr}");
+    let output = run_with("there");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("--partition-table-offset"), "{stderr}");
+}
+
+#[test]
+fn a_missing_partition_table_file_exits_1() {
+    let output = flash_replaying_board(
+        "esp32-s3-application.json",
+        "identity-only.transcript",
+        &["--expect-partition-table", "no-such-file.bin"],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("no-such-file.bin"), "{stderr}");
+}
+
 #[test]
 fn verification_failure_exits_3() {
     let output = flash_replaying("flash-md5-mismatch.transcript", &["--json"]);
@@ -1186,6 +1267,25 @@ fn flash_refuses_erase_all_on_a_uf2_board() {
     assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
     assert!(text(&output.stderr).contains("no erase command"));
     assert!(!drive.join("NANOFLASH.UF2").exists());
+}
+
+#[test]
+fn flash_refuses_an_expected_partition_table_on_a_uf2_board() {
+    let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let board = uf2_board(directory.path());
+    let drive = directory.path().join("drive");
+    let table = partition_table_file(directory.path());
+    let output = run(&[
+        "flash",
+        "--board",
+        path_text(&board),
+        "--volume",
+        path_text(&drive),
+        "--expect-partition-table",
+        path_text(&table),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    assert!(text(&output.stderr).contains("--expect-partition-table"));
 }
 
 #[test]

@@ -283,7 +283,7 @@ writes), `writable_to` (the end of the flash that the bootloader writes) and `er
 | --- | --- |
 | `ImageSource` | Reads the bytes of an image: files natively, `fetch` in the browser. With the `elf` feature, `application_image` builds the Espressif application image of an ELF file; the default refuses (`application-image`). |
 | `ImageVerifier` | Called after the SHA-256 check, for signatures or anything else. `()` accepts every image. |
-| `Progress` | Receives the progress events: stage, offset, bytes done and total. |
+| `Progress` | Receives the progress events: stage, offset, bytes done and total. `flash_changing` is called once, after every check and before the first command that erases or writes the flash. |
 | `ReadSink` | Receives the chunks of a flash read, with their offsets. A closure `FnMut(u64, &[u8]) -> Result<(), String>` is one. A refusal stops the read (`read-output`). |
 
 ## Enums that can grow

@@ -7,6 +7,7 @@ pub(crate) mod elf;
 mod intel_hex;
 #[cfg(any(feature = "dfu", feature = "picoboot", feature = "stm32-serial"))]
 mod pages;
+mod partition_table;
 pub(crate) mod prepare;
 mod read;
 mod select;
@@ -40,6 +41,7 @@ pub use nanoflash_backend::touch::{VOLUME_TIMEOUT_AFTER_TOUCH, touch_for_volume}
 use nanoflash_layout::layout::{ResolvedLayout, Role};
 use nanoflash_layout::manifest::{Board, Manifest, Protocol};
 use nanoflash_layout::transport::{DeviceFilter, PortProvider, SerialPort};
+pub use partition_table::ExpectedPartitionTable;
 pub use prepare::{
     ImagePlacement, Prepared, PreparedErase, PreparedImage, SourceFormat, Warning, image_build,
     image_build_for_flash, is_elf_image, prepare,
@@ -139,6 +141,9 @@ pub struct FlashOptions {
     pub erase_all: bool,
     /// Whether to check what was written.
     pub verify: bool,
+    /// The partition table that the chip must hold. The flash is refused before the first erase
+    /// when it holds another one, or when it cannot be compared. Espressif chips only.
+    pub expect_partition_table: Option<ExpectedPartitionTable>,
     /// How to connect.
     pub backend: BackendOptions,
 }
@@ -149,6 +154,7 @@ impl Default for FlashOptions {
             board_identifier: None,
             erase_all: false,
             verify: true,
+            expect_partition_table: None,
             backend: BackendOptions::default(),
         }
     }
@@ -223,6 +229,17 @@ trait Session: Backend {
         Ok(())
     }
 
+    /// Compares the partition table on the chip with `table`, with reads only. Only Espressif
+    /// has one.
+    async fn check_partition_table(
+        &mut self,
+        table: &ExpectedPartitionTable,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        let _ = (table, progress);
+        Err(partition_table::unsupported())
+    }
+
     /// Checks the device before the first erase, with reads only. `layout_size` is the size of the
     /// flash in the layout. It exists with the feature `picoboot` only: the other WebAssembly
     /// modules would grow.
@@ -259,6 +276,22 @@ impl<P: PortProvider> Session for Backends<'_, P> {
         progress: &mut dyn Progress,
     ) -> Result<ChipInformation, Error> {
         Backends::connect(self, progress).await
+    }
+
+    #[cfg(feature = "espressif")]
+    async fn check_partition_table(
+        &mut self,
+        table: &ExpectedPartitionTable,
+        progress: &mut dyn Progress,
+    ) -> Result<(), Error> {
+        match self {
+            Backends::Espressif(backend) => {
+                backend
+                    .check_partition_table(table.offset, &table.compared(), progress)
+                    .await
+            }
+            _ => Err(partition_table::unsupported()),
+        }
     }
 
     #[cfg(feature = "stm32-serial")]
@@ -375,10 +408,19 @@ pub async fn flash<P: PortProvider, S: ImageSource>(
         identity.as_ref(),
         options.board_identifier.as_deref(),
     )?;
-    let prepared = match selection.boards.as_slice() {
+    let mut prepared = match selection.boards.as_slice() {
         [board] => Some(prepare(board, source, verifier).await?),
         _ => None,
     };
+    // Again after the connection, where the layout may move and the board may only then be known.
+    if let Some(table) = &options.expect_partition_table {
+        table.check(
+            selection.protocol,
+            options.erase_all,
+            prepared.as_mut(),
+            false,
+        )?;
+    }
     let mut backend_options = options.backend.clone();
     if backend_options.bootloader_devices.is_empty() {
         backend_options.bootloader_devices = bootloader_devices(&selection.boards);
@@ -738,6 +780,9 @@ async fn flash_connected<B: Session, S: ImageSource>(
     // the part its bootloader protects, which is all a board without a layout (esp-web-tools)
     // is checked against.
     check_against_chip(&prepared, &chip)?;
+    if let Some(table) = &options.expect_partition_table {
+        table.check(chip.protocol, options.erase_all, Some(&mut prepared), true)?;
+    }
     let erases_to_end = erases_to_end_warning(&prepared, &chip, options.erase_all);
     let erase_all = if options.erase_all {
         let bootloader_start = bootloader_above_application(&chip, prepared.layout.as_ref());
@@ -768,6 +813,11 @@ async fn flash_connected<B: Session, S: ImageSource>(
     backend
         .check_device(erase_all, &erases, &segments, layout_size, progress)
         .await?;
+    // The last check, and the only one that reads the flash before it changes.
+    if let Some(table) = &options.expect_partition_table {
+        backend.check_partition_table(table, progress).await?;
+    }
+    progress.flash_changing();
     if let Some(region) = erase_all {
         erase(backend, region, progress).await?;
     }
