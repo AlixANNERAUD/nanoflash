@@ -1,0 +1,27 @@
+[package]
+name = "nanoflash-stm32-serial"
+version = "0.3.4"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The STM32 serial bootloader backend for nanoflash: the USART protocol of the boot ROM (AN3155), over the serial port trait."
+homepage = "https://alixanneraud.github.io/nanoflash/"
+readme = "README.md"
+keywords = ["stm32", "bootloader", "serial", "an3155", "flash"]
+categories = ["embedded", "no-std", "hardware-support"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+nanoflash-backend = { path = "../nanoflash-backend", version = "0.3.4", features = ["stm32-serial", "touch"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.4" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.4", features = ["stm32-serial"] }
+pollster = "1"
