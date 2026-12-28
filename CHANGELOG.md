@@ -5,6 +5,27 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.4...v0.3.5) - 2026-12-28
+
+### Added
+
+- *(testing)* add a simulator of the STM32 serial bootloader ([#90](https://github.com/AlixANNERAUD/nanoflash/pull/90))
+- *(stm32-serial)* erase, write, check and read the flash ([#92](https://github.com/AlixANNERAUD/nanoflash/pull/92))
+- *(transport)* set the parity bit of a serial port ([#88](https://github.com/AlixANNERAUD/nanoflash/pull/88))
+- *(manifest)* add the protocol stm32-serial ([#89](https://github.com/AlixANNERAUD/nanoflash/pull/89))
+- *(cli)* flash several boards with repeated --port ([#84](https://github.com/AlixANNERAUD/nanoflash/pull/84))
+- *(cli)* flash every suitable port with --all-ports ([#85](https://github.com/AlixANNERAUD/nanoflash/pull/85))
+- *(stm32-serial)* connect to the serial bootloader of an STM32 ([#91](https://github.com/AlixANNERAUD/nanoflash/pull/91))
+- *(flash)* flash, read and detect an STM32 over its serial bootloader ([#93](https://github.com/AlixANNERAUD/nanoflash/pull/93))
+
+### Documentation
+
+- describe the serial bootloader of the STM32 ([#96](https://github.com/AlixANNERAUD/nanoflash/pull/96))
+
+### Fixed
+
+- *(native)* say why a serial port does not open ([#83](https://github.com/AlixANNERAUD/nanoflash/pull/83))
+
 ## [0.3.4](https://github.com/AlixANNERAUD/nanoflash/compare/v0.3.3...v0.3.4) - 2026-12-26
 
 ### Added
