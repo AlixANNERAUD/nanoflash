@@ -18,13 +18,13 @@ path = "src/main.rs"
 
 [dependencies]
 ctrlc = { version = "3", features = ["termination"] }
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.4" }
-nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.4", features = ["dfu"] }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.5" }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.5", features = ["dfu"] }
 pollster = "1"
 
 [dev-dependencies]
 # The tests run the real flash code over the function, with a fake ep0 and no kernel.
-nanoflash = { path = "../nanoflash", version = "0.3.4", default-features = false, features = ["dfu", "testing"] }
+nanoflash = { path = "../nanoflash", version = "0.3.5", default-features = false, features = ["dfu", "testing"] }
 
 [lints]
 workspace = true

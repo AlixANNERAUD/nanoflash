@@ -1,6 +1,6 @@
 [package]
 name = "nanoflash-session"
-version = "0.3.4"
+version = "0.3.5"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -16,7 +16,7 @@ categories = ["embedded", "no-std", "hardware-support", "development-tools::test
 all-features = true
 
 [dependencies]
-nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.4" }
+nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.5" }
 # The regular expression engine, without `std` and without the Unicode tables: the classes of
 # a pattern are ASCII classes. The lazy DFA (`hybrid`) keeps the search of a buffer of 64 KiB fast
 # when a device sends a lot of text that does not match. No C code. `regex-lite` would be smaller,
@@ -26,7 +26,7 @@ serde = { version = "1", default-features = false, features = ["derive", "alloc"
 thiserror = { version = "2", default-features = false }
 
 [dev-dependencies]
-nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.4", features = ["session"] }
+nanoflash-testing = { path = "../nanoflash-testing", version = "0.3.5", features = ["session"] }
 pollster = "1"
 
 [lints]
