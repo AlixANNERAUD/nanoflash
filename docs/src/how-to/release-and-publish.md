@@ -148,7 +148,7 @@ is at `https://alixanneraud.github.io/nanoflash/flasher/`. The site has a `sitem
 
 The job `build` runs `mise run pages`. That task builds the four WebAssembly modules and runs
 `mise run web-size`: the job fails when a module is over 256000 bytes with `gzip -9` (`espressif`:
-258000). The task then builds the guide (`mise run docs`) and assembles the site in `target/pages`, and the job
+259000). The task then builds the guide (`mise run docs`) and assembles the site in `target/pages`, and the job
 uploads it with
 `actions/upload-pages-artifact`. The job `deploy` publishes it with `actions/deploy-pages` in the
 environment `github-pages`. Runs of the workflow do not overlap, and a running deployment is not

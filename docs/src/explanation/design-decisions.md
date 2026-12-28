@@ -194,7 +194,7 @@ USB devices get a second family of traits in `nanoflash-layout::transport`: `Usb
 - The browser package has one WebAssembly module `dfu` for both DFU 1.1 and DfuSe, a separate
   module `picoboot`, and a separate module `flip`, and no browser `read`: the first need is to
   flash, and the modules stay below the size limit. The modules take a `USBDevice`, where the
-  serial modules take a `SerialPort`. The module `dfu` has about 900 bytes left under the limit of
+  serial modules take a `SerialPort`. The module `dfu` has about 200 bytes left under the limit of
   256000 bytes (compressed with `gzip -9`), so a browser `read` needs size work or a module of its
   own first.
 - `Prepared` carries the USB filters (`usbFilters`, `usbBootloaderFilters`) next to the serial

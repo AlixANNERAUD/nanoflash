@@ -268,22 +268,6 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         })
     }
 
-    /// Compares the MD5 digest of `data` with the one that the board computes over the same
-    /// bytes of its flash at `offset`: `None` when they are equal, else the two digests in
-    /// hexadecimal, that of `data` first.
-    async fn md5_difference(
-        &mut self,
-        offset: u32,
-        data: &[u8],
-    ) -> Result<Option<(String, String)>, Error> {
-        let size = u32::try_from(data.len())
-            .map_err(|_| out_of_range("comparison", "size", data.len() as u64))?;
-        let computed = self.flash_md5(offset, size).await?;
-        let expected = Md5::digest(data);
-        Ok((expected.as_slice() != computed)
-            .then(|| (hexadecimal(&expected), hexadecimal(&computed))))
-    }
-
     /// Compares the partition table on the chip at `offset` with `expected`, its bytes, over the
     /// length of `expected`, which must be a multiple of four. It sends no command that erases or
     /// writes the flash.
@@ -339,13 +323,12 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
         if let Some(refusal) = refusal {
             return Err(unreadable(refusal.into()));
         }
-        match self
-            .md5_difference(address, expected)
-            .await
-            .map_err(classify)?
-        {
-            None => Ok(()),
-            Some(_) => Err(Error::WrongPartitionTable { offset }),
+        let length = u32::try_from(size).map_err(|_| out_of_range("comparison", "size", size))?;
+        let computed = self.flash_md5(address, length).await.map_err(classify)?;
+        if Md5::digest(expected).as_slice() == computed {
+            Ok(())
+        } else {
+            Err(Error::WrongPartitionTable { offset })
         }
     }
 
@@ -378,16 +361,17 @@ impl<P: PortProvider> EspressifBackend<'_, P> {
             });
         };
         report(0);
-        if let Some((expected, actual)) = self
-            .md5_difference(segment.offset, &segment.padded())
-            .await?
-        {
+        let actual = self
+            .flash_md5(segment.offset, segment.padded_length)
+            .await?;
+        let expected = Md5::digest(segment.padded());
+        if expected.as_slice() != actual {
             return Err(Error::VerificationFailed {
                 label: segment.label.into(),
                 offset: u64::from(segment.offset),
                 size: u64::from(segment.padded_length),
-                expected,
-                actual,
+                expected: hexadecimal(&expected),
+                actual: hexadecimal(&actual),
                 checksum: "MD5",
             });
         }

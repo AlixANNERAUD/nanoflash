@@ -1,5 +1,6 @@
 //! The partition table that a flash expects on the chip, and what must not touch it.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::prepare::{ImagePlacement, Prepared};
@@ -114,14 +115,12 @@ impl ExpectedPartitionTable {
             }
         }
         match written {
-            Some(what) => Err(refused(
-                &[
-                    "\"",
-                    what,
-                    "\" writes or erases its sector: leave one of the two out",
-                ]
-                .concat(),
-            )),
+            Some(what) => {
+                let mut reason = String::from("\"");
+                reason.push_str(what);
+                reason.push_str("\" writes or erases its sector: leave one of the two out");
+                Err(Error::InvalidExpectedPartitionTable { reason })
+            }
             None => Ok(()),
         }
     }
