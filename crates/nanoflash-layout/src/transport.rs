@@ -21,6 +21,17 @@ pub struct Signals {
     pub rts: bool,
 }
 
+/// The parity bit of a serial port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Parity {
+    /// No parity bit. Every port opens like this.
+    #[default]
+    None,
+    /// Even parity. The serial bootloader in the ROM of an STM32 uses it.
+    Even,
+}
+
 /// The USB identity of a serial device.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsbIdentity {
@@ -183,6 +194,19 @@ pub trait SerialPort {
 
     /// Changes the baud rate.
     async fn set_baud_rate(&mut self, baud_rate: u32) -> Result<(), TransportError>;
+
+    /// Changes the parity bit. A port that this method does not change has no parity bit.
+    ///
+    /// The default implementation accepts [`Parity::None`] only, so that an older transport still
+    /// compiles.
+    async fn set_parity(&mut self, parity: Parity) -> Result<(), TransportError> {
+        match parity {
+            Parity::None => Ok(()),
+            _ => Err(TransportError::Unsupported {
+                message: "this serial port cannot change its parity bit".into(),
+            }),
+        }
+    }
 
     /// Sets the DTR and RTS lines.
     async fn set_signals(&mut self, signals: Signals) -> Result<(), TransportError>;
@@ -622,6 +646,39 @@ mod tests {
             product: 0x1001,
             serial_number: serial_number.map(String::from),
         }
+    }
+
+    /// A transport from before the parity: it has the required methods only.
+    struct Older;
+
+    impl SerialPort for Older {
+        async fn read(&mut self, _: &mut [u8], _: Duration) -> Result<usize, TransportError> {
+            Ok(0)
+        }
+        async fn write(&mut self, _: &[u8]) -> Result<(), TransportError> {
+            Ok(())
+        }
+        async fn set_baud_rate(&mut self, _: u32) -> Result<(), TransportError> {
+            Ok(())
+        }
+        async fn set_signals(&mut self, _: Signals) -> Result<(), TransportError> {
+            Ok(())
+        }
+        async fn sleep(&mut self, _: Duration) {}
+        fn identity(&self) -> Option<UsbIdentity> {
+            None
+        }
+    }
+
+    #[test]
+    fn an_older_transport_has_no_parity_bit() {
+        pollster::block_on(async {
+            assert_eq!(Older.set_parity(Parity::None).await, Ok(()));
+            assert!(matches!(
+                Older.set_parity(Parity::Even).await,
+                Err(TransportError::Unsupported { .. })
+            ));
+        });
     }
 
     #[test]

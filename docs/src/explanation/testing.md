@@ -12,7 +12,7 @@ A transcript is a text file with one event per line:
 | --- | --- |
 | `>` | Bytes from the host, in hexadecimal. |
 | `<` | Bytes from the device, in hexadecimal. |
-| `!` | Line changes, baud rate changes, waits, re-enumerations. |
+| `!` | Line changes, baud rate changes, parity changes (`! parity even`), waits, re-enumerations. |
 | `#` | A comment. |
 
 The `testing` feature provides a replay transport that fails on any divergence, and a recording
