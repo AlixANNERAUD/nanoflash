@@ -1,5 +1,7 @@
 //! The connection with the bootloader, and the exchange of one command.
 
+mod flash;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -21,6 +23,8 @@ const BAUD_RATE: u32 = 115_200;
 const ATTEMPTS: u8 = 3;
 /// How long the bootloader may take to answer `7f` or a command.
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long it may take to program a block of 256 bytes, which the host may still be sending.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the line must be quiet before the first byte.
 const QUIET: Duration = Duration::from_millis(50);
 /// How many reads of [`QUIET`] wait for a quiet line at most (2 s): an application that prints
@@ -39,6 +43,16 @@ pub struct Stm32SerialOptions {
 /// What `connect` found out, which the later commands need.
 struct Session {
     chip: &'static Chip,
+    /// The size of the flash, when the bootloader gave it.
+    flash_size: Option<u64>,
+    /// Whether the read protection is on: the bootloader refuses every command on the memory.
+    protected: bool,
+    /// Whether the bootloader has `Extended Erase` instead of `Erase`.
+    extended: bool,
+    /// The pages that this session erased and did not write.
+    blank: Vec<u16>,
+    /// Whether this session erased or wrote something.
+    changed: bool,
 }
 
 /// A connection to the serial bootloader of an STM32.
@@ -89,6 +103,18 @@ impl<S: SerialPort> Stm32SerialBackend<S> {
         self.chip()?.page_at(offset)
     }
 
+    /// Whether the application may be started after a failure: not after this session erased or
+    /// wrote something, because the flash may be incomplete.
+    pub fn starts_after_failure(&self) -> bool {
+        !self.session.as_ref().is_some_and(|session| session.changed)
+    }
+
+    fn session(&self) -> Result<&Session, Error> {
+        self.session.as_ref().ok_or(Error::NotConnected {
+            protocol: Protocol::Stm32Serial,
+        })
+    }
+
     /// Finds the bootloader and reads the chip, its flash size and its commands. It also works
     /// when an earlier connection at the same baud rate left the bootloader waiting for a command.
     pub async fn connect(&mut self, progress: &mut dyn Progress) -> Result<ChipInformation, Error> {
@@ -133,7 +159,14 @@ impl<S: SerialPort> Stm32SerialBackend<S> {
         } else if flash_size.is_none() {
             progress.message("the bootloader did not give the size of the flash");
         }
-        self.session = Some(Session { chip });
+        self.session = Some(Session {
+            chip,
+            flash_size,
+            protected,
+            extended,
+            blank: Vec::new(),
+            changed: false,
+        });
         Ok(ChipInformation {
             protocol: Protocol::Stm32Serial,
             chip: chip.name.into(),
