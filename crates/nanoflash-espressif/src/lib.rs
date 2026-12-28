@@ -413,7 +413,8 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         }
     }
 
-    /// Sends a command and waits for the response with its opcode, skipping other frames.
+    /// Sends a command and waits for the response that [`command::Response::answers`] it,
+    /// skipping other frames.
     /// `None` means a read timed out first; `budget` bytes read without the answer is
     /// `NoResponse`.
     async fn exchange(
@@ -429,7 +430,7 @@ impl<'p, P: PortProvider> EspressifBackend<'p, P> {
         loop {
             while let Some(frame) = self.frames.pop_front() {
                 match command::parse_response(&frame, self.status_length()) {
-                    Some(response) if response.opcode == code => return Ok(Some(response)),
+                    Some(response) if response.answers(code) => return Ok(Some(response)),
                     _ => {}
                 }
             }
