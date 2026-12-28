@@ -20,6 +20,17 @@ After it opens a port, the monitor sets DTR and RTS:
 
 A port that refuses the lines (a pseudo-terminal) only gets a note.
 
+Linux and macOS set both lines when they open a port, and nanoflash then clears them one at a
+time. It clears RTS first: RTS set alone is the reset state of the usual Espressif circuit, so the
+other order restarts the board.
+
+nanoflash writes DTR first in two cases:
+
+- on Windows, because Windows only propagates DTR on a change of RTS;
+- for the USB-OTG device of an ESP32-S2, ESP32-S3 or ESP32-P4. A firmware with the ESP-IDF
+  console on this device restarts when RTS falls: into the boot loader when DTR is then set, else
+  into its application. With DTR first, the start of the monitor restarts the application.
+
 `--baud-rate 1200` is refused for a board whose reset is a 1200-baud touch, because that rate makes
 the sketch restart into its bootloader.
 
