@@ -206,6 +206,18 @@ pub fn select<'m>(
     })
 }
 
+/// Whether the chip of `board` is the detected chip `chip`. The serial bootloader of an STM32 gives
+/// one identifier for several chips, and a board can name a part number (`stm32f103c8t6`).
+fn suits_chip(board: &Board, chip: &str) -> bool {
+    #[cfg(feature = "stm32-serial")]
+    if board.protocol == Protocol::Stm32Serial {
+        return nanoflash_stm32_serial::CHIPS
+            .iter()
+            .any(|known| known.name == chip && known.includes(&board.chip));
+    }
+    board.matches_chip(chip)
+}
+
 impl<'m> Selection<'m> {
     /// The board whose chip is `chip`, as the backend detected it.
     pub fn pick(&self, chip: &str) -> Result<&'m Board, Error> {
@@ -213,7 +225,7 @@ impl<'m> Selection<'m> {
             .boards
             .iter()
             .copied()
-            .filter(|board| board.matches_chip(chip));
+            .filter(|board| suits_chip(board, chip));
         let Some(first) = matching.next() else {
             return Err(Error::WrongChip {
                 detected: chip.to_string(),
@@ -228,7 +240,7 @@ impl<'m> Selection<'m> {
             boards: self
                 .boards
                 .iter()
-                .filter(|board| board.matches_chip(chip))
+                .filter(|board| suits_chip(board, chip))
                 .map(|board| board.identifier.clone())
                 .collect(),
         })

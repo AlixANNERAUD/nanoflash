@@ -15,6 +15,8 @@ use nanoflash_layout::manifest::{Protocol, ResetSequence};
 use nanoflash_layout::transport::PortProvider;
 #[cfg(feature = "samba")]
 use nanoflash_samba::{SambaBackend, SambaOptions};
+#[cfg(feature = "stm32-serial")]
+use nanoflash_stm32_serial::{Stm32SerialBackend, Stm32SerialOptions};
 
 /// The backends compiled in, chosen by protocol.
 #[non_exhaustive]
@@ -28,6 +30,9 @@ pub enum Backends<'p, P: PortProvider> {
     /// The STK500v1, STK500v2 and AVR109 bootloaders of Arduino's AVR boards.
     #[cfg(feature = "avr")]
     Avr(AvrBackend<'p, P>),
+    /// The serial bootloader in the ROM of an STM32.
+    #[cfg(feature = "stm32-serial")]
+    Stm32Serial(Stm32SerialBackend<P::Port>),
     /// No backend: keeps the type parameters used when every backend is left out.
     #[doc(hidden)]
     Unavailable(Infallible, PhantomData<&'p mut P>),
@@ -69,6 +74,14 @@ impl<'p, P: PortProvider> Backends<'p, P> {
                 };
                 AvrBackend::new(protocol, port, provider, reset, options).map(Backends::Avr)
             }
+            // The chip has no USB device that leaves and comes back: the port stays open.
+            #[cfg(feature = "stm32-serial")]
+            Protocol::Stm32Serial => {
+                let _ = provider;
+                let mut settings = Stm32SerialOptions::default();
+                settings.baud_rate = options.baud_rate;
+                Stm32SerialBackend::new(port, reset, settings).map(Backends::Stm32Serial)
+            }
             // A protocol whose backend is not compiled in, or that this version does not know.
             protocol => {
                 let _ = (port, provider, reset, options);
@@ -87,6 +100,8 @@ impl<'p, P: PortProvider> Backends<'p, P> {
             Backends::Samba(backend) => backend.connect(progress).await,
             #[cfg(feature = "avr")]
             Backends::Avr(backend) => backend.connect(progress).await,
+            #[cfg(feature = "stm32-serial")]
+            Backends::Stm32Serial(backend) => backend.connect(progress).await,
             Backends::Unavailable(never, _) => {
                 let _ = progress;
                 match *never {}
@@ -109,6 +124,8 @@ impl<'p, P: PortProvider> Backends<'p, P> {
             // The AVR backend keeps the rate its bootloader answered at: identifying is connecting.
             #[cfg(feature = "avr")]
             Backends::Avr(backend) => backend.connect(progress).await,
+            #[cfg(feature = "stm32-serial")]
+            Backends::Stm32Serial(backend) => backend.connect(progress).await,
             Backends::Unavailable(never, _) => {
                 let _ = progress;
                 match *never {}
@@ -130,6 +147,8 @@ impl<P: PortProvider> Backend for Backends<'_, P> {
             Backends::Samba(backend) => backend.erase(region, progress).await,
             #[cfg(feature = "avr")]
             Backends::Avr(backend) => backend.erase(region, progress).await,
+            #[cfg(feature = "stm32-serial")]
+            Backends::Stm32Serial(backend) => backend.erase(region, progress).await,
             Backends::Unavailable(never, _) => {
                 let _ = (region, progress);
                 match *never {}
@@ -149,6 +168,8 @@ impl<P: PortProvider> Backend for Backends<'_, P> {
             Backends::Samba(backend) => backend.write(segments, progress).await,
             #[cfg(feature = "avr")]
             Backends::Avr(backend) => backend.write(segments, progress).await,
+            #[cfg(feature = "stm32-serial")]
+            Backends::Stm32Serial(backend) => backend.write(segments, progress).await,
             Backends::Unavailable(never, _) => {
                 let _ = (segments, progress);
                 match *never {}
@@ -168,6 +189,8 @@ impl<P: PortProvider> Backend for Backends<'_, P> {
             Backends::Samba(backend) => backend.verify(segments, progress).await,
             #[cfg(feature = "avr")]
             Backends::Avr(backend) => backend.verify(segments, progress).await,
+            #[cfg(feature = "stm32-serial")]
+            Backends::Stm32Serial(backend) => backend.verify(segments, progress).await,
             Backends::Unavailable(never, _) => {
                 let _ = (segments, progress);
                 match *never {}
@@ -188,6 +211,8 @@ impl<P: PortProvider> Backend for Backends<'_, P> {
             Backends::Samba(backend) => backend.read(region, sink, progress).await,
             #[cfg(feature = "avr")]
             Backends::Avr(backend) => backend.read(region, sink, progress).await,
+            #[cfg(feature = "stm32-serial")]
+            Backends::Stm32Serial(backend) => backend.read(region, sink, progress).await,
             Backends::Unavailable(never, _) => {
                 let _ = (region, sink, progress);
                 match *never {}
@@ -203,6 +228,8 @@ impl<P: PortProvider> Backend for Backends<'_, P> {
             Backends::Samba(backend) => backend.reset_to_application().await,
             #[cfg(feature = "avr")]
             Backends::Avr(backend) => backend.reset_to_application().await,
+            #[cfg(feature = "stm32-serial")]
+            Backends::Stm32Serial(backend) => backend.reset_to_application().await,
             Backends::Unavailable(never, _) => match *never {},
         }
     }
@@ -220,6 +247,8 @@ impl<P: PortProvider> Backend for Backends<'_, P> {
             Backends::Samba(backend) => backend.check_plan(erase_all, erases, segments),
             #[cfg(feature = "avr")]
             Backends::Avr(backend) => backend.check_plan(erase_all, erases, segments),
+            #[cfg(feature = "stm32-serial")]
+            Backends::Stm32Serial(backend) => backend.check_plan(erase_all, erases, segments),
             Backends::Unavailable(never, _) => {
                 let _ = (erase_all, erases, segments);
                 match *never {}

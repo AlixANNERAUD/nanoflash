@@ -65,6 +65,7 @@ run = [
   "cargo test -p nanoflash --no-default-features --features picoboot,testing --test picoboot_transcripts",
   "cargo test -p nanoflash --no-default-features --features flip,testing --test flip",
   "cargo test -p nanoflash --no-default-features --features flip,testing --test flip_transcripts",
+  "cargo test -p nanoflash --no-default-features --features stm32-serial,json,testing --test stm32_serial",
   "cargo test -p nanoflash --no-default-features --features elf",
   # The flash tests without the samba feature, so that `disabled_protocol` runs.
   "cargo test -p nanoflash --no-default-features --features espressif,json,testing --test flash",
@@ -138,6 +139,7 @@ run = [
   "cargo test -p nanoflash-flash --no-default-features --features dfu",
   "cargo test -p nanoflash-flash --no-default-features --features picoboot",
   "cargo test -p nanoflash-flash --no-default-features --features flip",
+  "cargo test -p nanoflash-flash --no-default-features --features stm32-serial",
   "cargo test -p nanoflash-testing",
   "cargo test -p nanoflash-testing --features uf2",
   "cargo test -p nanoflash-testing --features dfu",

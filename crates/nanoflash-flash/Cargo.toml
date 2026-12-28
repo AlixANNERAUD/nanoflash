@@ -33,6 +33,8 @@ picoboot = ["dep:nanoflash-picoboot"]
 # Flashing, reading and detecting an ATmega16U2 over FLIP v1, the DFU bootloader protocol of Atmel
 # AVR USB bridges.
 flip = ["dep:nanoflash-flip"]
+# The serial bootloader in the ROM of an STM32 (AN3155).
+stm32-serial = ["dep:nanoflash-stm32-serial"]
 
 # docs.rs builds the default features only, which are none: document every feature.
 [package.metadata.docs.rs]
@@ -47,6 +49,7 @@ nanoflash-flip = { path = "../nanoflash-flip", version = "0.3.4", optional = tru
 nanoflash-layout = { path = "../nanoflash-layout", version = "0.3.4", features = ["toml", "table-espressif"] }
 nanoflash-picoboot = { path = "../nanoflash-picoboot", version = "0.3.4", optional = true }
 nanoflash-samba = { path = "../nanoflash-samba", version = "0.3.4", optional = true }
+nanoflash-stm32-serial = { path = "../nanoflash-stm32-serial", version = "0.3.4", optional = true }
 nanoflash-uf2 = { path = "../nanoflash-uf2", version = "0.3.4", optional = true }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }

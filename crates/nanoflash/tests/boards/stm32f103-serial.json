@@ -1,0 +1,12 @@
+{
+  "board": [
+    {
+      "identifier": "blue-pill",
+      "protocol": "stm32-serial",
+      "chip": "stm32f103c8",
+      "reset": "none",
+      "layout": "../layouts/stm32f103-serial.toml",
+      "image": [{ "partition": "application", "path": "../images/stm32f411-application.bin" }]
+    }
+  ]
+}

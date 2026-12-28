@@ -1692,6 +1692,7 @@ dependencies = [
  "nanoflash-layout",
  "nanoflash-picoboot",
  "nanoflash-samba",
+ "nanoflash-stm32-serial",
  "nanoflash-uf2",
  "object 0.40.0",
  "pollster",
