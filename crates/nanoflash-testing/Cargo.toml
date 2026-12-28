@@ -24,6 +24,8 @@ session = []
 picoboot = []
 # A FLIP v1 device in memory (`FlipSimulator`).
 flip = []
+# The serial bootloader of an STM32 in memory (`Stm32SerialSimulator`).
+stm32-serial = []
 
 [package.metadata.docs.rs]
 all-features = true

@@ -1,7 +1,8 @@
 //! Transcripts of a serial session and of a USB session, to replay against a backend and to record
 //! from a real one, a UF2 drive in memory (feature `uf2`), a USB DFU device in memory (feature
 //! `dfu`), a PICOBOOT device in memory (feature `picoboot`), a FLIP v1 device in memory (feature
-//! `flip`) and a device that sends text at chosen times on a virtual clock (feature `session`).
+//! `flip`), the serial bootloader of an STM32 in memory (feature `stm32-serial`) and a device that
+//! sends text at chosen times on a virtual clock (feature `session`).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -16,6 +17,8 @@ mod flip;
 mod picoboot;
 mod record;
 mod replay;
+#[cfg(feature = "stm32-serial")]
+mod stm32_serial;
 #[cfg(feature = "session")]
 mod timed;
 mod transcript;
@@ -42,6 +45,11 @@ pub use picoboot::{
 };
 pub use record::{RecordingPort, RecordingProvider, record};
 pub use replay::{ReplayPort, ReplayProvider, replay};
+#[cfg(feature = "stm32-serial")]
+pub use stm32_serial::{
+    Stm32SerialConfiguration, Stm32SerialFault, Stm32SerialOperation, Stm32SerialPort,
+    Stm32SerialProvider, Stm32SerialSimulator,
+};
 #[cfg(feature = "session")]
 pub use timed::{TimedPort, VirtualClock};
 pub use transcript::{Entry, Event, HostToken, OpenFailure, Transcript, TranscriptError};
