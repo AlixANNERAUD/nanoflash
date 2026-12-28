@@ -762,6 +762,17 @@ pub enum Error {
         /// Who can fix it.
         class: ErrorClass,
     },
+    /// The serial bootloader of an STM32 did not answer, refused a command or answered in a way
+    /// that the engine does not accept. The text is made by the crate `nanoflash-stm32-serial`,
+    /// so that this enum stays small.
+    #[cfg(feature = "stm32-serial")]
+    #[error("{message}")]
+    Stm32Serial {
+        /// What went wrong, with the addresses involved.
+        message: String,
+        /// Who can fix it.
+        class: ErrorClass,
+    },
 }
 
 /// Who can fix an error: the input (exit code 1), the device or its connection (2), or the
@@ -862,6 +873,8 @@ impl Error {
             Error::Picoboot { class, .. } => *class,
             #[cfg(feature = "flip")]
             Error::Flip { class, .. } => *class,
+            #[cfg(feature = "stm32-serial")]
+            Error::Stm32Serial { class, .. } => *class,
         }
     }
 }
@@ -1325,6 +1338,17 @@ mod tests {
             class: ErrorClass::Device,
         };
         assert_eq!(error.to_string(), "FLASH_ERASE at 0x10000000 failed");
+        assert_eq!(error.class(), ErrorClass::Device);
+    }
+
+    #[cfg(feature = "stm32-serial")]
+    #[test]
+    fn a_stm32_serial_error_has_the_text_and_the_class_that_the_engine_gives() {
+        let error = Error::Stm32Serial {
+            message: "the bootloader refused the erase".to_string(),
+            class: ErrorClass::Device,
+        };
+        assert_eq!(error.to_string(), "the bootloader refused the erase");
         assert_eq!(error.class(), ErrorClass::Device);
     }
 

@@ -44,6 +44,9 @@ pub enum Protocol {
     /// FLIP v1, the DFU bootloader protocol of Atmel AVR USB bridges such as the ATmega16U2:
     /// the host sends FLIP commands and write frames with class control transfers.
     Flip,
+    /// The serial bootloader in the ROM of an STM32 (AN3155 of STMicroelectronics), on the
+    /// USART pins of the chip.
+    Stm32Serial,
 }
 
 impl fmt::Display for Protocol {
@@ -58,6 +61,7 @@ impl fmt::Display for Protocol {
             Protocol::Dfu => "dfu",
             Protocol::Picoboot => "picoboot",
             Protocol::Flip => "flip",
+            Protocol::Stm32Serial => "stm32-serial",
         })
     }
 }
@@ -74,7 +78,9 @@ impl fmt::Display for Protocol {
 /// page under 128 bytes is not covered. The boot ROM of the RP2040 and of the RP2350 erases
 /// sectors of 4 KiB through PICOBOOT. FLIP has no page erase, only a full chip erase: its unit is the page of 128
 /// bytes that the ATmega16U2 writes, and the backend refuses an erase entry that does not cover
-/// the whole application region.
+/// the whole application region. The serial bootloader of an STM32 erases pages of 1 KiB or more on
+/// the chips that this library knows: as for DFU, it is a lower bound, and the backend checks the
+/// real pages after the connection.
 ///
 /// The match is exhaustive: a new protocol must say its erase unit, because a wrong unit lets an
 /// erase wipe the neighbour of a partition. The flash checks use this function. It is not a
@@ -86,6 +92,7 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
         Protocol::Stk500v1 | Protocol::Avr109 => 0x80,
         Protocol::Stk500v2 => 0x100,
         Protocol::Dfu | Protocol::Flip => 0x80,
+        Protocol::Stm32Serial => 0x400,
     }
 }
 
@@ -105,7 +112,8 @@ pub fn address_limit(protocol: Protocol) -> u64 {
         | Protocol::Samba
         | Protocol::Stk500v2
         | Protocol::Uf2
-        | Protocol::Dfu => 1 << 32,
+        | Protocol::Dfu
+        | Protocol::Stm32Serial => 1 << 32,
         Protocol::Stk500v1 | Protocol::Avr109 => 1 << 17,
         Protocol::Picoboot => 1 << 25,
         Protocol::Flip => 1 << 16,
@@ -1020,6 +1028,19 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         .unwrap();
         assert_eq!(manifest.boards[0].protocol, Protocol::Flip);
         assert_eq!(manifest.boards[0].reset, Some(ResetSequence::None));
+    }
+
+    #[test]
+    fn stm32_serial_protocol() {
+        assert_eq!(Protocol::Stm32Serial.to_string(), "stm32-serial");
+        assert_eq!(erase_unit(Protocol::Stm32Serial), 0x400);
+        assert_eq!(address_limit(Protocol::Stm32Serial), 1 << 32);
+        let manifest = Manifest::parse(
+            "[[board]]\nidentifier = \"blue-pill\"\nprotocol = \"stm32-serial\"\nchip = \"stm32f103\"\n",
+        )
+        .unwrap();
+        assert_eq!(manifest.boards[0].protocol, Protocol::Stm32Serial);
+        assert_eq!(manifest.boards[0].reset, None);
     }
 
     #[test]
