@@ -15,8 +15,7 @@ use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
 
 /// The wire protocol a board speaks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Protocol {
     /// The Espressif ROM and stub loader.
@@ -25,16 +24,13 @@ pub enum Protocol {
     Samba,
     /// STK500v1 (Optiboot and the older Arduino bootloaders); `arduino` in a manifest also
     /// names it, as Arduino's `boards.txt` does.
-    #[serde(alias = "arduino")]
     Stk500v1,
     /// STK500v2 (the Mega 2560's wiring bootloader); `wiring` in a manifest also names it, as
     /// Arduino's `boards.txt` does.
-    #[serde(alias = "wiring")]
     Stk500v2,
     /// AVR109 (Caterina).
     Avr109,
     /// JTAGICE MkII-compatible JTAG2UPDI bridge for MegaAVR-0 devices.
-    #[serde(rename = "jtag2updi", alias = "jtag2-updi")]
     Jtag2Updi,
     /// A UF2 bootloader: it shows a USB drive, and a UF2 file copied to it is written to flash.
     Uf2,
@@ -52,9 +48,23 @@ pub enum Protocol {
     Stm32Serial,
 }
 
-impl fmt::Display for Protocol {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
+const PROTOCOL_NAMES: &[&str] = &[
+    "espressif",
+    "samba",
+    "stk500v1",
+    "stk500v2",
+    "avr109",
+    "jtag2updi",
+    "uf2",
+    "dfu",
+    "picoboot",
+    "flip",
+    "stm32-serial",
+];
+
+impl Protocol {
+    const fn as_str(self) -> &'static str {
+        match self {
             Protocol::Espressif => "espressif",
             Protocol::Samba => "samba",
             Protocol::Stk500v1 => "stk500v1",
@@ -66,7 +76,61 @@ impl fmt::Display for Protocol {
             Protocol::Picoboot => "picoboot",
             Protocol::Flip => "flip",
             Protocol::Stm32Serial => "stm32-serial",
-        })
+        }
+    }
+}
+
+impl Serialize for Protocol {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Protocol {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct ProtocolVisitor;
+
+        impl Visitor<'_> for ProtocolVisitor {
+            type Value = Protocol;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a supported protocol")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                match value {
+                    "espressif" => Ok(Protocol::Espressif),
+                    "samba" => Ok(Protocol::Samba),
+                    "stk500v1" | "arduino" => Ok(Protocol::Stk500v1),
+                    "stk500v2" | "wiring" => Ok(Protocol::Stk500v2),
+                    "avr109" => Ok(Protocol::Avr109),
+                    "jtag2updi" | "jtag2-updi" => Ok(Protocol::Jtag2Updi),
+                    "uf2" => Ok(Protocol::Uf2),
+                    "dfu" => Ok(Protocol::Dfu),
+                    "picoboot" => Ok(Protocol::Picoboot),
+                    "flip" => Ok(Protocol::Flip),
+                    "stm32-serial" => Ok(Protocol::Stm32Serial),
+                    _ => Err(de::Error::unknown_variant(value, PROTOCOL_NAMES)),
+                }
+            }
+        }
+
+        deserializer.deserialize_str(ProtocolVisitor)
+    }
+}
+
+impl fmt::Display for Protocol {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
     }
 }
 
@@ -1071,6 +1135,8 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         assert_eq!(arduino, Protocol::Stk500v1);
         let wiring: Protocol = serde_json::from_value("wiring".into()).unwrap();
         assert_eq!(wiring, Protocol::Stk500v2);
+        let jtag2updi: Protocol = serde_json::from_value("jtag2-updi".into()).unwrap();
+        assert_eq!(jtag2updi, Protocol::Jtag2Updi);
         let manifest = Manifest::parse(
             "[[board]]\nidentifier = \"uno\"\nprotocol = \"arduino\"\nchip = \"atmega328p\"\n",
         )
