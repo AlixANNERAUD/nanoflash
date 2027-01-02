@@ -22,15 +22,18 @@ package](../how-to/use-the-browser-package.md) shows how to use them.
 | `NanoflashError` | The class of every failure. |
 | `camelize`, `fromWasm` | Helpers that turn the values of the library into the types of the package. |
 
-`protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"`, `"avr109"`,
-`"stm32-serial"`, `"dfu"`, `"picoboot"` or `"flip"`. The three AVR protocols share the `avr`
-module. The first six protocols talk to a serial port over Web Serial. `dfu` (the system bootloader of an STM32 chip), `picoboot`
-(the boot ROM of an RP2040 or an RP2350) and `flip` (FLIP v1, the DFU bootloader of an ATmega16U2 USB bridge)
-talk to a USB device over WebUSB, and the modules with these names take a `USBDevice` where the
-other modules take a `SerialPort`.
+`protocol` is `"espressif"`, `"samba"`, `"stk500v1"`, `"stk500v2"`, `"avr109"`, `"jtag2updi"`,
+`"stm32-serial"`, `"dfu"`, `"picoboot"` or `"flip"`. The four AVR protocols share the `avr`
+module. The first seven protocols talk to a serial port over Web Serial. `dfu` (the system
+bootloader of an STM32 chip), `picoboot` (the boot ROM of an RP2040 or an RP2350) and `flip` (FLIP
+v1, the DFU bootloader of an ATmega16U2 USB bridge) talk to a USB device over WebUSB, and the
+modules with these names take a `USBDevice` where the other modules take a `SerialPort`.
 
 `stm32-serial` is the serial bootloader in the ROM of an STM32. The user starts it by hand (BOOT0
 at 1, then reset) before the flash, and `detect` leaves the board in it. The port uses even parity.
+
+On the Nano Every the 1200-baud touch uses the selected Web Serial port. The browser closes
+and reopens that same port at 115200 baud without needing a second permission grant.
 
 ## `Prepared`
 

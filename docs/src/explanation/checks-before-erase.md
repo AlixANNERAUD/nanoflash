@@ -100,8 +100,12 @@ Arduino's `X` command depends on the chip:
 
 ### AVR
 
+Before accepting a session the backend checks the signature against the protocol: ATmega328P
+for STK500v1, ATmega2560 for STK500v2, ATmega32U4 for AVR109 and ATmega4809 for JTAG2UPDI.
+Recognising a different AVR chip is not enough: addressing and erase rules depend on the pair.
+
 The STK500v1, STK500v2 and AVR109 bootloaders have no usable chip erase: Optiboot ignores it, and
-Arduino never sends it. On AVR, "erased" means "programmed with `0xFF`".
+Arduino never sends it. On these bootloaders, "erased" means "programmed with `0xFF`".
 
 - Optiboot, ATmegaBOOT and Caterina erase each page as they program it. An erase entry or
   `--erase-all` programs `0xFF` over its pages.
@@ -110,6 +114,10 @@ Arduino never sends it. On AVR, "erased" means "programmed with `0xFF`".
   `writable_to`, or at the bootloader partition of the layout above the application when that
   partition starts lower. The layout of the Nano keeps 2 KiB for the old bootloader, while
   Optiboot takes 512 bytes.
+- The Nano Every has no bootloader: JTAG2UPDI programs its ATmega4809 over UPDI, so `writable_to`
+  is the whole 48 KiB. The bridge writes a page without erasing it, so the backend erases each page
+  (`CMND_XMEGA_ERASE`) before it writes it. An erase of the whole flash is one chip erase, which
+  also erases the EEPROM unless the EESAVE fuse is set; any other erase entry erases its pages.
 - The wiring bootloader of the Mega 2560 (STK500v2) erases one page per page programmed. Its erase
   address starts at `0x0` and moves on by one page each time, wherever the programmed page goes. It
   erases nothing from its `APP_END`, `0x3C000` (16 KiB under the end of flash, twice its 8 KiB). So

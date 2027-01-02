@@ -20,6 +20,7 @@ const PROTOCOLS: readonly Protocol[] = [
   "stk500v1",
   "stk500v2",
   "avr109",
+  "jtag2updi",
   "stm32-serial",
   "dfu",
   "picoboot",
@@ -44,7 +45,11 @@ function transportOf(protocol: Protocol): TransportKind {
 }
 
 /** The other names a manifest may give a protocol, as Arduino's `boards.txt` does. */
-const ALIASES: Readonly<Record<string, Protocol>> = { arduino: "stk500v1", wiring: "stk500v2" };
+const ALIASES: Readonly<Record<string, Protocol>> = {
+  arduino: "stk500v1",
+  wiring: "stk500v2",
+  "jtag2-updi": "jtag2updi",
+};
 
 /** The protocol `value` names in a manifest, if it names one. */
 function protocolNamed(value: unknown): Protocol | undefined {
@@ -207,7 +212,7 @@ function read(value: unknown): Reading {
     const protocol = protocolNamed(board["protocol"]);
     if (protocol === undefined) {
       throw manifestError(
-        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109", "stm32-serial", "dfu", "picoboot" or "flip", found ${JSON.stringify(board["protocol"])}`,
+        `the protocol of the board "${identifier}" must be "espressif", "samba", "stk500v1", "stk500v2", "avr109", "jtag2updi", "stm32-serial", "dfu", "picoboot" or "flip", found ${JSON.stringify(board["protocol"])}`,
       );
     }
     if (!protocols.includes(protocol)) protocols.push(protocol);

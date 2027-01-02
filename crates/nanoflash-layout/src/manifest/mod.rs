@@ -15,8 +15,7 @@ use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
 
 /// The wire protocol a board speaks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Protocol {
     /// The Espressif ROM and stub loader.
@@ -25,14 +24,14 @@ pub enum Protocol {
     Samba,
     /// STK500v1 (Optiboot and the older Arduino bootloaders); `arduino` in a manifest also
     /// names it, as Arduino's `boards.txt` does.
-    #[serde(alias = "arduino")]
     Stk500v1,
     /// STK500v2 (the Mega 2560's wiring bootloader); `wiring` in a manifest also names it, as
     /// Arduino's `boards.txt` does.
-    #[serde(alias = "wiring")]
     Stk500v2,
     /// AVR109 (Caterina).
     Avr109,
+    /// JTAGICE MkII-compatible JTAG2UPDI bridge for MegaAVR-0 devices.
+    Jtag2Updi,
     /// A UF2 bootloader: it shows a USB drive, and a UF2 file copied to it is written to flash.
     Uf2,
     /// USB DFU 1.1 and its STMicroelectronics extension, DfuSe: the board shows a USB device
@@ -49,20 +48,89 @@ pub enum Protocol {
     Stm32Serial,
 }
 
-impl fmt::Display for Protocol {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
+const PROTOCOL_NAMES: &[&str] = &[
+    "espressif",
+    "samba",
+    "stk500v1",
+    "stk500v2",
+    "avr109",
+    "jtag2updi",
+    "uf2",
+    "dfu",
+    "picoboot",
+    "flip",
+    "stm32-serial",
+];
+
+impl Protocol {
+    const fn as_str(self) -> &'static str {
+        match self {
             Protocol::Espressif => "espressif",
             Protocol::Samba => "samba",
             Protocol::Stk500v1 => "stk500v1",
             Protocol::Stk500v2 => "stk500v2",
             Protocol::Avr109 => "avr109",
+            Protocol::Jtag2Updi => "jtag2updi",
             Protocol::Uf2 => "uf2",
             Protocol::Dfu => "dfu",
             Protocol::Picoboot => "picoboot",
             Protocol::Flip => "flip",
             Protocol::Stm32Serial => "stm32-serial",
-        })
+        }
+    }
+}
+
+impl Serialize for Protocol {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Protocol {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct ProtocolVisitor;
+
+        impl Visitor<'_> for ProtocolVisitor {
+            type Value = Protocol;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a supported protocol")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                match value {
+                    "espressif" => Ok(Protocol::Espressif),
+                    "samba" => Ok(Protocol::Samba),
+                    "stk500v1" | "arduino" => Ok(Protocol::Stk500v1),
+                    "stk500v2" | "wiring" => Ok(Protocol::Stk500v2),
+                    "avr109" => Ok(Protocol::Avr109),
+                    "jtag2updi" | "jtag2-updi" => Ok(Protocol::Jtag2Updi),
+                    "uf2" => Ok(Protocol::Uf2),
+                    "dfu" => Ok(Protocol::Dfu),
+                    "picoboot" => Ok(Protocol::Picoboot),
+                    "flip" => Ok(Protocol::Flip),
+                    "stm32-serial" => Ok(Protocol::Stm32Serial),
+                    _ => Err(de::Error::unknown_variant(value, PROTOCOL_NAMES)),
+                }
+            }
+        }
+
+        deserializer.deserialize_str(ProtocolVisitor)
+    }
+}
+
+impl fmt::Display for Protocol {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
     }
 }
 
@@ -89,7 +157,7 @@ impl fmt::Display for Protocol {
 pub fn erase_unit(protocol: Protocol) -> u64 {
     match protocol {
         Protocol::Espressif | Protocol::Samba | Protocol::Uf2 | Protocol::Picoboot => 0x1000,
-        Protocol::Stk500v1 | Protocol::Avr109 => 0x80,
+        Protocol::Stk500v1 | Protocol::Avr109 | Protocol::Jtag2Updi => 0x80,
         Protocol::Stk500v2 => 0x100,
         Protocol::Dfu | Protocol::Flip => 0x80,
         Protocol::Stm32Serial => 0x400,
@@ -97,11 +165,13 @@ pub fn erase_unit(protocol: Protocol) -> u64 {
 }
 
 /// The end of what a protocol can address: its offsets and sizes are 32-bit words, except for
-/// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB, and FLIP, whose 16-bit byte
-/// addresses reach 64 KiB. FLIP can select another 64 KiB page of a larger chip: this library
-/// does not send that command. The target address of a UF2 block is a 32-bit word. The boot ROM of
-/// the RP2350 takes PICOBOOT flash addresses in the first 32 MiB of the flash window at
-/// 0x10000000. The RP2040 has 16 MiB: the check after the connection refuses the rest.
+/// STK500v1 and AVR109, whose 16-bit word addresses reach 128 KiB, and JTAG2UPDI, whose NVM
+/// version 1 firmware takes a 16-bit address in the data space, where the flash of the ATmega4809
+/// starts at 0x4000: 0xC000 bytes. FLIP uses 16-bit byte addresses and reaches 64 KiB. It can select
+/// another 64 KiB page of a larger chip: this library does not send that command. The target
+/// address of a UF2 block is a 32-bit word. The boot ROM of the RP2350 takes PICOBOOT flash
+/// addresses in the first 32 MiB of the flash window at 0x10000000. The RP2040 has 16 MiB: the
+/// check after the connection refuses the rest.
 ///
 /// The match is exhaustive, as the match of [`erase_unit`]. The flash checks and the AVR backend
 /// share this function. It is not a part of the interface of the library.
@@ -117,6 +187,7 @@ pub fn address_limit(protocol: Protocol) -> u64 {
         Protocol::Stk500v1 | Protocol::Avr109 => 1 << 17,
         Protocol::Picoboot => 1 << 25,
         Protocol::Flip => 1 << 16,
+        Protocol::Jtag2Updi => 0xC000,
     }
 }
 
@@ -1049,6 +1120,7 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
             (Protocol::Stk500v1, "stk500v1"),
             (Protocol::Stk500v2, "stk500v2"),
             (Protocol::Avr109, "avr109"),
+            (Protocol::Jtag2Updi, "jtag2updi"),
         ] {
             assert_eq!(protocol.to_string(), name);
             assert_eq!(
@@ -1063,6 +1135,8 @@ sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         assert_eq!(arduino, Protocol::Stk500v1);
         let wiring: Protocol = serde_json::from_value("wiring".into()).unwrap();
         assert_eq!(wiring, Protocol::Stk500v2);
+        let jtag2updi: Protocol = serde_json::from_value("jtag2-updi".into()).unwrap();
+        assert_eq!(jtag2updi, Protocol::Jtag2Updi);
         let manifest = Manifest::parse(
             "[[board]]\nidentifier = \"uno\"\nprotocol = \"arduino\"\nchip = \"atmega328p\"\n",
         )

@@ -546,6 +546,39 @@ test("flashes an Uno from an Intel HEX image", async () => {
   assert.equal(port.isOpen, false);
 });
 
+test("flashes a Nano Every through the same Web Serial port after the touch", async () => {
+  const { flash } = await loadModule("avr");
+  const { port, finish } = mockPort(
+    transcript("connect-nano-every", "avr") + transcript("write-nano-every", "avr"),
+  );
+  const other = mockPort("! identity 2341:0058\n");
+  restoreNavigator = installNavigator([other.port, port]);
+  const manifest = {
+    board: [
+      {
+        identifier: "arduino-nano-every",
+        protocol: "jtag2updi",
+        chip: "atmega4809",
+        layout: "../layouts/nano-every.toml",
+        image: [{ partition: "application", path: "../images/avr-application.hex" }],
+      },
+    ],
+  };
+  const report = await flash(
+    JSON.stringify(manifest),
+    port,
+    FLASH_OPTIONS,
+    (path) => boardFile(path),
+    () => {},
+  );
+  assert.equal(report.chip.chip, "atmega4809");
+  assert.equal(report.verified, true);
+  assert.deepEqual(other.port.log, []);
+  finish();
+  assert.deepEqual(port.log, ["open 115200", "close", "open 1200", "close", "open 115200", "close"]);
+  assert.equal(port.isOpen, false);
+});
+
 test("flashes a Leonardo through the touch", async () => {
   const { flash } = await loadModule("avr");
   const { sketch, bootloader } = leonardo();
@@ -591,7 +624,7 @@ test("a read-back difference is a verification error", async () => {
   assert.equal(port.isOpen, false);
 });
 
-test("the avr module speaks the three AVR protocols, and only them", async () => {
+test("the avr module speaks the four AVR protocols, and only them", async () => {
   const { detect } = await loadModule("avr");
   const { port } = mockPort("");
   const error = await rejection(detect(port, JSON.stringify({ protocol: "samba" }), () => {}));

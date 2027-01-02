@@ -212,6 +212,21 @@ fn unknown_signatures_are_named() {
 }
 
 #[test]
+fn a_known_signature_must_match_the_programming_protocol() {
+    let text = transcript("connect-uno").replace("< 14 1e 95 0f 10", "< 14 1e 96 51 10");
+    let (result, provider, _) =
+        connect_text(&text, Protocol::Stk500v1, None, AvrOptions::default());
+    assert_eq!(
+        result.unwrap_err(),
+        Error::WrongChip {
+            detected: "atmega4809".into(),
+            expected: vec!["atmega328p".into()],
+        }
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
 fn an_unanswered_signature_names_the_command() {
     let text = transcript("connect-uno");
     let cut = text.find("< 14 1e 95 0f 10").unwrap();
@@ -588,6 +603,37 @@ fn message(sequence: u8, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// A JTAG2 message of the JTAG2UPDI bridge: start, sequence, body length (32 bits), token, body
+/// and the CRC-16 (reflected 0x8408, from 0xFFFF) of every byte before it.
+fn jtag2_message(sequence: u16, body: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x1b];
+    bytes.extend_from_slice(&sequence.to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(body.len()).unwrap().to_le_bytes());
+    bytes.push(0x0e);
+    bytes.extend_from_slice(body);
+    let mut crc = 0xffff_u16;
+    for byte in &bytes {
+        crc ^= u16::from(*byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                crc >> 1 ^ 0x8408
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    bytes.extend_from_slice(&crc.to_le_bytes());
+    bytes
+}
+
+fn jtag2_exchange(sequence: u16, body: &[u8], answer: &[u8]) -> String {
+    format!(
+        "> {}\n< {}\n",
+        hexadecimal(&jtag2_message(sequence, body)),
+        hexadecimal(&jtag2_message(sequence, answer))
+    )
+}
+
 /// The pages of `image`, the last one padded with `0xFF`.
 fn pages(image: &[u8], page_size: usize) -> Vec<Vec<u8>> {
     image
@@ -703,6 +749,70 @@ fn session(protocol: Protocol, image: &[u8], page_size: usize) -> String {
             )
             .unwrap();
         }
+        Protocol::Jtag2Updi => {
+            // The messages continue the numbering of `connect-nano-every` (1 to 6).
+            let sequence = std::cell::Cell::new(6_u16);
+            let next = || {
+                sequence.set(sequence.get() + 1);
+                sequence.get()
+            };
+            let exchange = |body: &[u8], answer: &[u8]| jtag2_exchange(next(), body, answer);
+            let [length_low, length_high] = u16::try_from(page_size).unwrap().to_le_bytes();
+            let address = |index: usize| {
+                let [low, middle, high, _] = u32::try_from(0x4000 + index * page_size)
+                    .unwrap()
+                    .to_le_bytes();
+                [low, middle, high]
+            };
+            for index in 0..pages.len() {
+                let [low, middle, high] = address(index);
+                text.push_str(&exchange(&[0x34, 0x04, low, middle, high], &[0x80]));
+                let write_sequence = next();
+                let [sequence_low, sequence_high] = write_sequence.to_le_bytes();
+                let [body_low, body_high] = u16::try_from(page_size + 10).unwrap().to_le_bytes();
+                let head = [
+                    0x1b,
+                    sequence_low,
+                    sequence_high,
+                    body_low,
+                    body_high,
+                    0,
+                    0,
+                    0x0e,
+                    0x04,
+                    0xc0,
+                    length_low,
+                    length_high,
+                    0,
+                    0,
+                    low,
+                    middle,
+                    high,
+                    0,
+                ];
+                writeln!(
+                    text,
+                    "> {} ..{}\n< {}",
+                    hexadecimal(&head),
+                    page_size + 2,
+                    hexadecimal(&jtag2_message(write_sequence, &[0x80]))
+                )
+                .unwrap();
+            }
+            for (index, page) in pages.iter().enumerate() {
+                let [low, middle, high] = address(index);
+                let mut answer = vec![0x82];
+                answer.extend_from_slice(page);
+                text.push_str(&exchange(
+                    &[0x05, 0xc0, length_low, length_high, 0, 0, low, middle, high],
+                    &answer,
+                ));
+            }
+            for body in [0x15, 0x08, 0x00] {
+                text.push_str(&exchange(&[body], &[0x80]));
+            }
+            text.push_str("! sleep 500\n");
+        }
         Protocol::Avr109 => {
             let load = |index: usize| {
                 let [high, low] = u16::try_from(word(index)).unwrap().to_be_bytes();
@@ -793,6 +903,32 @@ fn programmed_pages(transcript: &Transcript, protocol: Protocol) -> Vec<Vec<u8>>
                 ],
             ) => rest.split_last().map(|(_, data)| data.to_vec()),
             (Protocol::Avr109, [b'B', _, _, b'F', data @ ..]) => Some(data.to_vec()),
+            // `CMND_WRITE_MEMORY` of the flash: the header, the command with its parameters and
+            // the data, then the CRC.
+            (
+                Protocol::Jtag2Updi,
+                [
+                    0x1b,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    0x0e,
+                    0x04,
+                    0xc0,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    _,
+                    rest @ ..,
+                ],
+            ) => rest.split_last_chunk::<2>().map(|(data, _)| data.to_vec()),
             _ => None,
         })
         .collect()
@@ -872,12 +1008,18 @@ fn writes_and_verifies_a_leonardo() {
 }
 
 #[test]
+fn writes_and_verifies_a_nano_every() {
+    writes_and_verifies("nano-every", Protocol::Jtag2Updi, &[128, 256, 300]);
+}
+
+#[test]
 fn committed_write_transcripts_match_the_protocol_summary() {
     let image = application();
     for (name, protocol, page_size) in [
         ("write-uno", Protocol::Stk500v1, 128),
         ("write-mega2560", Protocol::Stk500v2, 256),
         ("write-leonardo", Protocol::Avr109, 128),
+        ("write-nano-every", Protocol::Jtag2Updi, 128),
     ] {
         let committed = Transcript::parse(&transcript(name)).unwrap();
         let expected = Transcript::parse(&session(protocol, &image, page_size)).unwrap();
@@ -898,6 +1040,7 @@ fn sends_the_pages_as_given() {
         ("uno", Protocol::Stk500v1, 128),
         ("mega2560", Protocol::Stk500v2, 256),
         ("leonardo", Protocol::Avr109, 128),
+        ("nano-every", Protocol::Jtag2Updi, 128),
     ] {
         let text = transcript(&format!("connect-{board}")) + &transcript(&format!("write-{board}"));
         let (result, provider) = run_recorded(&text, protocol, |backend| {
@@ -1126,6 +1269,129 @@ fn erasing_programs_erased_pages() {
         recorder.events,
         [event(Stage::Erasing, 0x7D00, 0x80, 0x100)]
     );
+}
+
+#[test]
+fn a_nano_every_erases_the_whole_flash_with_one_chip_erase() {
+    let text = transcript("connect-nano-every") + &jtag2_exchange(7, &[0x34, 0], &[0x80]);
+    let region = Region {
+        offset: 0,
+        size: 0xC000,
+    };
+    let (result, provider, recorder) = run(&text, Protocol::Jtag2Updi, |backend, progress| {
+        block_on(backend.erase(region, progress))
+    });
+    result.unwrap();
+    provider.finish().unwrap();
+    // The orchestration reports completion, not the backend.
+    assert!(recorder.events.is_empty());
+}
+
+#[test]
+fn a_nano_every_erases_only_the_requested_pages_at_the_end_of_flash() {
+    let text = transcript("connect-nano-every")
+        + &jtag2_exchange(7, &[0x34, 4, 0, 0xff, 0], &[0x80])
+        + &jtag2_exchange(8, &[0x34, 4, 0x80, 0xff, 0], &[0x80]);
+    let region = Region {
+        offset: 0xBF00,
+        size: 0x100,
+    };
+    let (result, provider, recorder) = run(&text, Protocol::Jtag2Updi, |backend, progress| {
+        block_on(backend.erase(region, progress))
+    });
+    result.unwrap();
+    provider.finish().unwrap();
+    assert_eq!(
+        recorder.events,
+        [event(Stage::Erasing, 0xBF00, 0x80, 0x100)]
+    );
+}
+
+#[test]
+fn a_nano_every_erases_the_last_page_again_before_rewriting_it() {
+    let mut text = transcript("connect-nano-every");
+    for (sequence, value) in [(7, 0x00), (9, 0x55)] {
+        text.push_str(&jtag2_exchange(
+            sequence,
+            &[0x34, 4, 0x80, 0xff, 0],
+            &[0x80],
+        ));
+        let mut body = vec![4, 0xc0, 128, 0, 0, 0, 0x80, 0xff, 0, 0, value];
+        body.resize(138, 0xff);
+        text.push_str(&jtag2_exchange(sequence + 1, &body, &[0x80]));
+    }
+    let (result, provider, _) = run(&text, Protocol::Jtag2Updi, |backend, progress| {
+        for value in [0x00, 0x55] {
+            let segment = Segment {
+                label: "last page",
+                offset: 0xBF80,
+                data: &[value],
+            };
+            block_on(backend.write(&[segment], progress))?;
+        }
+        Ok::<_, Error>(())
+    });
+    result.unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_nano_every_rejects_an_image_past_flash_before_erasing() {
+    let segment = Segment {
+        label: "last page",
+        offset: 0xBF80,
+        data: &[0; 129],
+    };
+    let (result, provider, _) = run(
+        &transcript("connect-nano-every"),
+        Protocol::Jtag2Updi,
+        |backend, progress| block_on(backend.write(&[segment], progress)),
+    );
+    assert!(matches!(
+        result,
+        Err(Error::AboveWritableFlash {
+            end: 0xC001,
+            writable_to: 0xC000,
+            ..
+        })
+    ));
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_nano_every_stops_before_writing_if_chip_or_page_erase_fails() {
+    let manifest = Manifest::from_toml(
+        &(board_text("nano-every")
+            + "\n[[board.image]]\npartition = \"application\"\npath = \"../images/avr-application.hex\"\n"),
+    ).unwrap();
+    let mut source = fixture_source();
+    source.files.insert(
+        "../layouts/nano-every.toml".into(),
+        fixture("layouts/nano-every.toml"),
+    );
+    for (erase_all, command) in [(true, &[0x34, 0][..]), (false, &[0x34, 4, 0, 0x40, 0][..])] {
+        let text = transcript("connect-nano-every")
+            + &jtag2_exchange(7, command, &[0xa0])
+            + &jtag2_exchange(8, &[0x15], &[0x80])
+            + &jtag2_exchange(9, &[8], &[0x80])
+            + &jtag2_exchange(10, &[0], &[0x80])
+            + "! sleep 500\n";
+        let options = FlashOptions {
+            erase_all,
+            ..FlashOptions::default()
+        };
+        let (result, provider) = run_flash_with(
+            &manifest,
+            &text,
+            &mut source,
+            &mut Recorder::default(),
+            &options,
+        );
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("CMND_XMEGA_ERASE"), "{error}");
+        assert!(error.to_string().contains("RSP_FAILED"), "{error}");
+        provider.finish().unwrap();
+    }
 }
 
 #[test]
@@ -1989,5 +2255,169 @@ fn a_mega_2560_writes_images_anywhere_after_erase_all() {
         images(&report),
         [("image at 0x0", 0, 0x100), ("image at 0x200", 0x200, 0x10)]
     );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn connects_to_a_nano_every_after_an_unanswered_sign_on() {
+    let (result, provider, messages) = connect(
+        "connect-nano-every",
+        Protocol::Jtag2Updi,
+        None,
+        AvrOptions::default(),
+    );
+    assert_eq!(
+        result.unwrap(),
+        ChipInformation {
+            protocol: Protocol::Jtag2Updi,
+            chip: "atmega4809".into(),
+            flash_size: Some(0xC000),
+            secure_download_mode: false,
+            usb: identity(0x2341, 0x0058),
+            writable_from: None,
+            writable_to: Some(0xC000),
+            erases_to_end: false,
+        }
+    );
+    assert!(messages.is_empty(), "{messages:?}");
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_nano_every_keeps_the_selected_port_after_a_custom_reset() {
+    let text = transcript("connect-nano-every").replace(
+        "! identity 2341:0058\n! baud 1200\n! signals dtr=0 rts=0",
+        "! identity 2341:0058 selected\n! signals dtr=1 rts=0\n! sleep 50",
+    );
+    let reset = ResetSequence::Custom(vec![ResetStep {
+        dtr: true,
+        rts: false,
+        wait: Duration::from_millis(50),
+    }]);
+    let (result, provider, _) = connect_text(
+        &text,
+        Protocol::Jtag2Updi,
+        Some(reset),
+        AvrOptions::default(),
+    );
+    assert_eq!(
+        result.unwrap().usb.unwrap().serial_number.as_deref(),
+        Some("selected")
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_nano_every_stops_trying_to_sign_on_after_ten_tries() {
+    let (result, provider, _) = connect(
+        "connect-nano-every-silent",
+        Protocol::Jtag2Updi,
+        None,
+        AvrOptions::default(),
+    );
+    assert!(
+        matches!(
+            result,
+            Err(Error::NoResponse {
+                command: "CMND_SIGN_ON"
+            })
+        ),
+        "{result:?}"
+    );
+    provider.finish().unwrap();
+}
+
+// CMND_LEAVE_PROGMODE, CMND_GO and CMND_SIGN_OFF after the signature request.
+const NANO_EVERY_LEAVE: &str = "> 1b 07 00 01 00 00 00 0e 15 58 5d\n< 1b 07 00 01 00 00 00 0e 80 7c 9e\n\
+                 > 1b 08 00 01 00 00 00 0e 08 8e 27\n< 1b 08 00 01 00 00 00 0e 80 ce 2f\n\
+                 > 1b 09 00 01 00 00 00 0e 00 79 2a\n< 1b 09 00 01 00 00 00 0e 80 71 ae\n\
+                 ! sleep 500\n";
+
+#[test]
+fn a_nano_every_leaves_programming_mode_on_an_incompatible_signature() {
+    let text = transcript("connect-nano-every");
+    let (request, _) = text.split_once("< 1b 06 00").unwrap();
+    let reply = hexadecimal(&jtag2_message(6, &[0x82, 0x1e, 0x95, 0x0f]));
+    let text = format!("{request}< {reply}\n{NANO_EVERY_LEAVE}");
+    let (result, provider, messages) =
+        connect_text(&text, Protocol::Jtag2Updi, None, AvrOptions::default());
+    assert_eq!(
+        result.unwrap_err(),
+        Error::WrongChip {
+            detected: "atmega328p".into(),
+            expected: vec!["atmega4809".into()],
+        }
+    );
+    assert!(messages.is_empty());
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_failed_leave_does_not_hide_a_nano_every_signature_timeout() {
+    let text = transcript("connect-nano-every");
+    let (request, _) = text.split_once("< 1b 06 00").unwrap();
+    let (leave, _) = NANO_EVERY_LEAVE.split_once('<').unwrap();
+    let (result, provider, messages) = connect_text(
+        &format!("{request}{leave}"),
+        Protocol::Jtag2Updi,
+        None,
+        AvrOptions::default(),
+    );
+    assert_eq!(
+        result.unwrap_err(),
+        Error::NoResponse {
+            command: "CMND_READ_MEMORY"
+        }
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|text| text.contains("CMND_LEAVE_PROGMODE"))
+    );
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_nano_every_leaves_its_session_and_settles() {
+    let text = transcript("connect-nano-every") + NANO_EVERY_LEAVE;
+    let (result, provider, _) = run(&text, Protocol::Jtag2Updi, |backend, _| {
+        block_on(backend.reset_to_application())
+    });
+    result.unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_nano_every_that_does_not_answer_go_is_still_reset() {
+    let lines = "> 1b 07 00 01 00 00 00 0e 15 58 5d\n< 1b 07 00 01 00 00 00 0e 80 7c 9e\n\
+                 > 1b 08 00 01 00 00 00 0e 08 8e 27\n\
+                 > 1b 09 00 01 00 00 00 0e 00 79 2a\n\
+                 ! sleep 500\n";
+    let text = transcript("connect-nano-every") + lines;
+    let (result, provider, _) = run(&text, Protocol::Jtag2Updi, |backend, _| {
+        block_on(backend.reset_to_application())
+    });
+    result.unwrap();
+    provider.finish().unwrap();
+}
+
+#[test]
+fn a_locked_nano_every_says_so() {
+    // The answers of `connect-nano-every` up to `CMND_ENTER_PROGMODE`, which the firmware refuses
+    // with `RSP_ILLEGAL_MCU_STATE` and the lock bit.
+    let text = transcript("connect-nano-every");
+    let (kept, _) = text.split_once("< 1b 05 00 01").unwrap();
+    let text = format!(
+        "{kept}< {}\n",
+        hexadecimal(&jtag2_message(5, &[0xa5, 0x83]))
+    );
+    let (result, provider, _) =
+        connect_text(&text, Protocol::Jtag2Updi, None, AvrOptions::default());
+    let Err(Error::InvalidResponse { command, message }) = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(command, "CMND_ENTER_PROGMODE");
+    assert!(message.contains("RSP_ILLEGAL_MCU_STATE"), "{message}");
+    assert!(message.contains("the chip is locked"), "{message}");
     provider.finish().unwrap();
 }

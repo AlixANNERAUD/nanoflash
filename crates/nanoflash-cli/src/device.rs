@@ -640,6 +640,7 @@ pub fn detect_command(arguments: &DetectArguments) -> Result<String, Failure> {
                 ProtocolArgument::Stk500v1 => Protocol::Stk500v1,
                 ProtocolArgument::Stk500v2 => Protocol::Stk500v2,
                 ProtocolArgument::Avr109 => Protocol::Avr109,
+                ProtocolArgument::Jtag2Updi => Protocol::Jtag2Updi,
                 ProtocolArgument::Stm32Serial => Protocol::Stm32Serial,
                 ProtocolArgument::Dfu => Protocol::Dfu,
                 ProtocolArgument::Picoboot => Protocol::Picoboot,

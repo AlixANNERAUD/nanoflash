@@ -420,7 +420,7 @@ fn elf_image(
     );
     let avr = matches!(
         protocol,
-        Protocol::Stk500v1 | Protocol::Stk500v2 | Protocol::Avr109
+        Protocol::Stk500v1 | Protocol::Stk500v2 | Protocol::Avr109 | Protocol::Jtag2Updi
     ) || is_avr_elf(bytes);
     let window = ElfWindow {
         start: base,
@@ -1803,6 +1803,7 @@ mod tests {
         assert_eq!(address_limit(Protocol::Stk500v1), 1 << 17);
         assert_eq!(address_limit(Protocol::Avr109), 1 << 17);
         assert_eq!(address_limit(Protocol::Stk500v2), 1 << 32);
+        assert_eq!(address_limit(Protocol::Jtag2Updi), 0xC000);
     }
 
     #[test]

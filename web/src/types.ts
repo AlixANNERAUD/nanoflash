@@ -1,10 +1,10 @@
 /**
- * A flashing protocol. Each is spoken by a WebAssembly module of its own, except the three AVR
- * protocols (`stk500v1`, `stk500v2` and `avr109`), which share the `avr` module. `dfu` is USB DFU
- * (DfuSe, the system bootloader of an STM32 chip), `stm32-serial` is the serial bootloader in the ROM
- * of an STM32 (AN3155), `picoboot` is the boot ROM of an RP2040 or
- * an RP2350 in BOOTSEL mode, and `flip` is FLIP v1, the DFU bootloader of an ATmega16U2 USB bridge:
- * they talk to a USB device over WebUSB, the other protocols to a serial port over Web Serial.
+ * A flashing protocol. Each is spoken by a WebAssembly module of its own, except the four AVR
+ * protocols (`stk500v1`, `stk500v2`, `avr109` and `jtag2updi`), which share the `avr` module.
+ * `dfu` is USB DFU (DfuSe, the system bootloader of an STM32 chip), `stm32-serial` is the serial
+ * bootloader in the ROM of an STM32 (AN3155), `picoboot` is the boot ROM of an RP2040 or an RP2350
+ * in BOOTSEL mode, and `flip` is FLIP v1, the DFU bootloader of an ATmega16U2 USB bridge: they talk
+ * to a USB device over WebUSB, the other protocols to a serial port over Web Serial.
  */
 export type Protocol =
   | "espressif"
@@ -12,6 +12,7 @@ export type Protocol =
   | "stk500v1"
   | "stk500v2"
   | "avr109"
+  | "jtag2updi"
   | "stm32-serial"
   | "dfu"
   | "picoboot"

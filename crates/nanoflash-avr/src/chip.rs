@@ -20,8 +20,8 @@ pub struct Chip {
 }
 
 /// The chips of the supported boards: the Uno and the Nano, the Mega 2560, the Leonardo and the
-/// Micro.
-pub const CHIPS: [Chip; 3] = [
+/// Micro, and the Nano Every.
+pub const CHIPS: [Chip; 4] = [
     Chip {
         name: "atmega328p",
         signature: [0x1E, 0x95, 0x0F],
@@ -40,11 +40,27 @@ pub const CHIPS: [Chip; 3] = [
         flash_size: 0x8000,
         page_size: 0x80,
     },
+    Chip {
+        name: "atmega4809",
+        signature: [0x1E, 0x96, 0x51],
+        flash_size: 0xC000,
+        page_size: 0x80,
+    },
 ];
 
 /// The chip with this signature, if it is one of the supported chips.
 pub fn from_signature(signature: [u8; 3]) -> Option<&'static Chip> {
     CHIPS.iter().find(|chip| chip.signature == signature)
+}
+
+/// The chip whose addressing and erase rules the dialect implements.
+pub(crate) fn expected_chip(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Stk500v1 => "atmega328p",
+        Dialect::Stk500v2 => "atmega2560",
+        Dialect::Avr109 => "atmega32u4",
+        Dialect::Jtag2Updi => "atmega4809",
+    }
 }
 
 /// The bytes at the top of the flash that the bootloader of a dialect may occupy. The size
@@ -59,6 +75,7 @@ pub(crate) fn bootloader_size(dialect: Dialect, baud_rate: u32) -> u64 {
         Dialect::Stk500v1 => 0x800,
         Dialect::Stk500v2 => 0x2000,
         Dialect::Avr109 => 0x1000,
+        Dialect::Jtag2Updi => 0,
     }
 }
 
@@ -70,7 +87,7 @@ pub(crate) fn writable_to(chip: &Chip, dialect: Dialect, baud_rate: u32) -> u64 
     let size = bootloader_size(dialect, baud_rate);
     let reserved = match dialect {
         Dialect::Stk500v2 => size.saturating_mul(2),
-        Dialect::Stk500v1 | Dialect::Avr109 => size,
+        Dialect::Stk500v1 | Dialect::Avr109 | Dialect::Jtag2Updi => size,
     };
     chip.flash_size.saturating_sub(reserved)
 }
@@ -96,6 +113,10 @@ mod tests {
             from_signature([0x1E, 0x95, 0x87]).unwrap().name,
             "atmega32u4"
         );
+        assert_eq!(
+            from_signature([0x1E, 0x96, 0x51]).unwrap().name,
+            "atmega4809"
+        );
         assert_eq!(from_signature([0x1E, 0x95, 0x16]), None);
     }
 
@@ -105,6 +126,7 @@ mod tests {
         assert_eq!(bootloader_size(Dialect::Stk500v1, 57_600), 0x800);
         assert_eq!(bootloader_size(Dialect::Stk500v2, 115_200), 0x2000);
         assert_eq!(bootloader_size(Dialect::Avr109, 57_600), 0x1000);
+        assert_eq!(bootloader_size(Dialect::Jtag2Updi, 115_200), 0);
     }
 
     #[test]
@@ -133,7 +155,12 @@ mod tests {
     fn bootloaders_leave_whole_pages() {
         // The page loop pads the last page of an image up to `writable_to`, never past it.
         for chip in CHIPS {
-            for dialect in [Dialect::Stk500v1, Dialect::Stk500v2, Dialect::Avr109] {
+            for dialect in [
+                Dialect::Stk500v1,
+                Dialect::Stk500v2,
+                Dialect::Avr109,
+                Dialect::Jtag2Updi,
+            ] {
                 for rate in [57_600, 115_200] {
                     let end = writable_to(&chip, dialect, rate);
                     assert_eq!(end % chip.page_size, 0, "{}", chip.name);
@@ -149,6 +176,10 @@ mod tests {
         assert_eq!(erase_unit(Protocol::Stk500v1), chip("atmega328p").page_size);
         assert_eq!(erase_unit(Protocol::Stk500v2), chip("atmega2560").page_size);
         assert_eq!(erase_unit(Protocol::Avr109), chip("atmega32u4").page_size);
+        assert_eq!(
+            erase_unit(Protocol::Jtag2Updi),
+            chip("atmega4809").page_size
+        );
         assert_eq!(address_limit(Protocol::Stk500v2), 1 << 32);
     }
 }

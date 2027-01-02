@@ -1,6 +1,7 @@
 //! The 1200-baud touch shared by the bootloaders reached over the USB port of a sketch (SAM-BA
 //! and AVR109): opening the port at 1200 baud with DTR cleared asks the sketch to restart into
 //! its bootloader, which shows another USB identity; the backend then waits for that device.
+//! The Nano Every's JTAG2UPDI bridge instead stays on the selected port.
 
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -93,12 +94,17 @@ pub fn bootloader_filter(
 /// Whether the port of `identity` is the bootloader's already: `none` reset, no USB identity (an
 /// emulator), a listed bootloader identity with a product (a vendor alone also matches the
 /// sketch), an Arduino product without bit 15, or, for AVR109, a SparkFun bootloader product.
+/// JTAG2UPDI is the exception: its bridge keeps the USB identity of the sketch, so only the reset
+/// `none` tells.
 pub fn in_bootloader(
     identity: Option<&UsbIdentity>,
     reset: &ResetSequence,
     devices: &[DeviceFilter],
     protocol: Protocol,
 ) -> bool {
+    if protocol == Protocol::Jtag2Updi {
+        return *reset == ResetSequence::None;
+    }
     let Some(identity) = identity else {
         return true;
     };
@@ -115,8 +121,9 @@ pub fn in_bootloader(
 }
 
 /// Touches the sketch on `port` and opens the bootloader's port at `baud_rate` in its place,
-/// unless [`in_bootloader`] holds. The port stays in place on an error before the touch, and is
-/// `None` once it was closed for a bootloader that did not appear.
+/// unless [`in_bootloader`] holds. JTAG2UPDI keeps the selected port for every reset sequence;
+/// its caller sets the programming baud rate. For a bootloader that changes ports, the port
+/// stays in place on an error before the touch and is `None` if the new port did not appear.
 pub async fn enter_bootloader<P: PortProvider>(
     port: &mut Option<P::Port>,
     provider: &mut P,
@@ -128,6 +135,11 @@ pub async fn enter_bootloader<P: PortProvider>(
     let Some(current) = port.as_mut() else {
         return Err(Error::from(TransportError::Disconnected));
     };
+    if protocol == Protocol::Jtag2Updi {
+        // A vendor/product search could select another Nano Every. Web Serial also needs
+        // the original object to close and reopen it when the baud rate changes.
+        return touch(current, reset, protocol).await;
+    }
     let Some(identity) = current.identity() else {
         return Ok(());
     };
@@ -197,15 +209,14 @@ async fn touch<S: SerialPort>(
             // The host then reports the device that left with an error that is not always a
             // disconnection (`EPROTO` or `ESHUTDOWN` from the Linux USB serial driver). The wait
             // for the bootloader's device that follows tells whether the touch worked.
-            if port
+            let signals = port
                 .set_signals(Signals {
                     dtr: false,
                     rts: false,
                 })
-                .await
-                .is_err()
-            {
-                return Ok(());
+                .await;
+            if protocol == Protocol::Jtag2Updi {
+                signals?;
             }
         }
         ResetSequence::Custom(steps) => run_steps(port, steps).await?,
@@ -538,5 +549,24 @@ mod tests {
             assert_eq!(result, Ok(()));
             assert_eq!(provider.finish(), Ok(()));
         }
+    }
+
+    #[test]
+    fn a_jtag2updi_bridge_is_touched_unless_the_reset_is_none() {
+        let sketch = usb(0x2341, 0x0058);
+        let listed = [filter(0x2341, 0x0058)];
+        let touch = ResetSequence::Touch1200;
+        assert!(!in_bootloader(
+            Some(&sketch),
+            &touch,
+            &listed,
+            Protocol::Jtag2Updi
+        ));
+        assert!(in_bootloader(
+            Some(&sketch),
+            &ResetSequence::None,
+            &listed,
+            Protocol::Jtag2Updi
+        ));
     }
 }
